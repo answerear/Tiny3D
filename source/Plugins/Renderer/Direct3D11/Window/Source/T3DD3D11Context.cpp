@@ -119,6 +119,7 @@ namespace Tiny3D
         // setRenderTarget 的备份可能还握着 RTV、缓冲、布局和采样器。
         // 要在设备和 blit 资源之前放掉，否则退出时这些对象还活着。
         releaseBackupState();
+        clearPSUAVs();
 
         D3D_SAFE_RELEASE(mBlitVB)
         D3D_SAFE_RELEASE(mBlitLayout)
@@ -257,6 +258,8 @@ namespace Tiny3D
 
         // SRC1_COLOR 等双源因子从 FL 10.0 起可用
         mCapabilities.supportsDualSourceBlend = (mFeatureLevel >= D3D_FEATURE_LEVEL_10_0);
+        // PS 写 UAV（OMSetRenderTargetsAndUnorderedAccessViews 带 UAV）与 CS 的 UAV 同属 FL 11.0
+        mCapabilities.supportsPixelShaderUnorderedAccess = hasFullCompute;
 
         if (hasFullCompute)
         {
@@ -1342,15 +1345,19 @@ namespace Tiny3D
 
         // 释放前必须把管线上可能残留的绑定解掉，否则 D3D11 会保留内部引用，
         // 资源不会真正销毁，重建后还可能读到旧内容
-        ID3D11RenderTargetView *nullRTViews[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
-        mD3DDeviceContext->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, nullRTViews, nullptr);
+        const bool hasUAViews = (d3dBuffer->D3DUAView != nullptr || !d3dBuffer->SubViews.UAViews.empty());
+        if (hasUAViews)
+        {
+            clearPSUAVs();
+        }
+        bindOutputMerger(0, nullptr, nullptr);
 
         ID3D11ShaderResourceView *nullSRViews[D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT] = {};
         mD3DDeviceContext->VSSetShaderResources(0, D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT, nullSRViews);
         mD3DDeviceContext->PSSetShaderResources(0, D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT, nullSRViews);
         mD3DDeviceContext->CSSetShaderResources(0, D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT, nullSRViews);
 
-        if (d3dBuffer->D3DUAView != nullptr || !d3dBuffer->SubViews.UAViews.empty())
+        if (hasUAViews)
         {
             ID3D11UnorderedAccessView *nullUAViews[D3D11_1_UAV_SLOT_COUNT] = {};
             mD3DDeviceContext->CSSetUnorderedAccessViews(0, D3D11_1_UAV_SLOT_COUNT, nullUAViews, nullptr);
@@ -1492,7 +1499,7 @@ namespace Tiny3D
                 // ResizeBuffers 要求交换链缓冲上没有任何引用：管线上的绑定、setRenderTarget 的备份、
                 // blit 可能挂在 PS slot 上的后缓冲 SRV 都算。D3D11 延迟销毁对象，解绑后要 Flush。
                 releaseBackupState();
-                mD3DDeviceContext->OMSetRenderTargets(0, nullptr, nullptr);
+                bindOutputMerger(0, nullptr, nullptr);
                 ID3D11ShaderResourceView *nullSRViews[D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT] = {};
                 mD3DDeviceContext->PSSetShaderResources(0, D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT, nullSRViews);
                 pD3DRenderWindow->releaseBuffers();
@@ -1738,13 +1745,94 @@ namespace Tiny3D
 
         // 备份完成后，解绑所有 SRV 和 RTV，避免后续 OMSetRenderTargets 时
         // 新的 RTV 与残留的 SRV 指向同一资源导致 D3D11 HAZARD 警告。
-        // reset() 还原时会把备份的状态设回去。
+        // reset() 还原时会把备份的状态设回去。PS UAV 不在备份里，由 mBoundPSUAVs 跟踪
         ID3D11ShaderResourceView* nullSRVs[D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT] = {};
         mD3DDeviceContext->PSSetShaderResources(0, D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT, nullSRVs);
         mD3DDeviceContext->VSSetShaderResources(0, D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT, nullSRVs);
 
-        ID3D11RenderTargetView* nullRTVs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
-        mD3DDeviceContext->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, nullRTVs, nullptr);
+        bindOutputMerger(0, nullptr, nullptr);
+    }
+
+    //--------------------------------------------------------------------------
+
+    void D3D11Context::clearPSUAVs()
+    {
+        for (uint32_t slot = 0; slot < mBoundPSUAVCount; ++slot)
+        {
+            D3D_SAFE_RELEASE(mBoundPSUAVs[slot]);
+        }
+        mBoundPSUAVCount = 0;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void D3D11Context::dropConflictingPSUAVs(UINT numRTVs)
+    {
+        const uint32_t count = std::min<uint32_t>(numRTVs, mBoundPSUAVCount);
+        for (uint32_t slot = 0; slot < count; ++slot)
+        {
+            if (mBoundPSUAVs[slot] != nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Pixel shader UAV at slot [%u] conflicts with %u color outputs "
+                    "and is unbound, pixel shader UAVs must start at u%u !", slot, numRTVs, numRTVs);
+                D3D_SAFE_RELEASE(mBoundPSUAVs[slot]);
+            }
+        }
+
+        while (mBoundPSUAVCount > 0 && mBoundPSUAVs[mBoundPSUAVCount - 1] == nullptr)
+        {
+            --mBoundPSUAVCount;
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    namespace
+    {
+        /// OMSetRenderTargetsAndUnorderedAccessViews 的计数器数组，-1 表示保留当前计数
+        struct KeepUAVCounts
+        {
+            UINT values[D3D11_1_UAV_SLOT_COUNT];
+            KeepUAVCounts() { std::fill(std::begin(values), std::end(values), (UINT)kKeepUAVCounter); }
+        };
+
+        const UINT *keepUAVCounts()
+        {
+            static const KeepUAVCounts counts;
+            return counts.values;
+        }
+    }
+
+    void D3D11Context::bindOutputMerger(UINT numRTVs, ID3D11RenderTargetView * const *rtvs, ID3D11DepthStencilView *dsv)
+    {
+        while (numRTVs > 0 && rtvs[numRTVs - 1] == nullptr)
+        {
+            --numRTVs;
+        }
+        mBoundRTVCount = numRTVs;
+
+        if (!mCapabilities.supportsPixelShaderUnorderedAccess)
+        {
+            mD3DDeviceContext->OMSetRenderTargets(numRTVs, numRTVs > 0 ? rtvs : nullptr, dsv);
+            return;
+        }
+
+        dropConflictingPSUAVs(numRTVs);
+        const UINT numUAVs = (mBoundPSUAVCount > numRTVs) ? (mBoundPSUAVCount - numRTVs) : 0;
+        mD3DDeviceContext->OMSetRenderTargetsAndUnorderedAccessViews(numRTVs, numRTVs > 0 ? rtvs : nullptr, dsv,
+            numRTVs, numUAVs, numUAVs > 0 ? &mBoundPSUAVs[numRTVs] : nullptr, keepUAVCounts());
+    }
+
+    //--------------------------------------------------------------------------
+
+    void D3D11Context::submitPSUnorderedAccessViews(const UINT *initialCounts)
+    {
+        dropConflictingPSUAVs(mBoundRTVCount);
+        const UINT start = mBoundRTVCount;
+        const UINT numUAVs = (mBoundPSUAVCount > start) ? (mBoundPSUAVCount - start) : 0;
+        mD3DDeviceContext->OMSetRenderTargetsAndUnorderedAccessViews(D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL,
+            nullptr, nullptr, start, numUAVs, numUAVs > 0 ? &mBoundPSUAVs[start] : nullptr,
+            (initialCounts != nullptr ? initialCounts : keepUAVCounts()) + start);
     }
 
     //--------------------------------------------------------------------------
@@ -1765,7 +1853,7 @@ namespace Tiny3D
             // 外挂的 RenderTexture 优先，没有时退回窗口自带的深度模板附件
             ID3D11DepthStencilView *pD3DDSView = (pD3DDepthStencil != nullptr)
                 ? getD3DDSView(pD3DDepthStencil.get(), depthSub, depthReadOnly, "setRenderTarget") : pD3DRenderWindow->D3DDSView;
-            mD3DDeviceContext->OMSetRenderTargets(1, &pD3DRenderWindow->D3DRTView, pD3DDSView);
+            bindOutputMerger(1, &pD3DRenderWindow->D3DRTView, pD3DDSView);
 
             return T3D_OK;
         };
@@ -1817,7 +1905,7 @@ namespace Tiny3D
             {
                 pD3DDSView = getD3DDSView(pD3DDepthStencil.get(), depthSub, depthReadOnly, "setRenderTarget");
             }
-            mD3DDeviceContext->OMSetRenderTargets(uNumOfRTViews, ppD3DRTViews, pD3DDSView);
+            bindOutputMerger(uNumOfRTViews, ppD3DRTViews, pD3DDSView);
             
             return T3D_OK;
         };
@@ -1877,7 +1965,7 @@ namespace Tiny3D
 
         auto lambda = [this]()
         { 
-            mD3DDeviceContext->OMSetRenderTargets(0, nullptr, nullptr);
+            bindOutputMerger(0, nullptr, nullptr);
             return T3D_OK;
         };
 
@@ -4287,6 +4375,66 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    TResult D3D11Context::setPSUnorderedAccessBuffers(uint32_t startSlot, const UnorderedAccessBuffers &buffers,
+        const UAVInitialCounts &initialCounts, const TextureSubresources &subresources)
+    {
+        if (!mCapabilities.supportsPixelShaderUnorderedAccess)
+        {
+            T3D_RHI_UNSUPPORTED(supportsPixelShaderUnorderedAccess);
+        }
+
+        if (!mCapabilities.checkPSUnorderedAccessBuffers(LOG_TAG_D3D11RENDERER, "setPSUnorderedAccessBuffers",
+            mCurrentRenderTarget.get(), startSlot, buffers, initialCounts, subresources))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        auto lambda = [this](uint32_t startSlot, const UnorderedAccessBuffers &buffers, const UAVInitialCounts &initialCounts,
+            const TextureSubresources &subresources)
+        {
+            UINT counts[D3D11_1_UAV_SLOT_COUNT];
+            std::fill(std::begin(counts), std::end(counts), (UINT)kKeepUAVCounter);
+
+            for (uint32_t i = 0; i < buffers.size(); ++i)
+            {
+                const uint32_t slot = startSlot + i;
+                ID3D11UnorderedAccessView *pD3DUAView = nullptr;
+                RenderBuffer *buffer = buffers[i].get();
+                if (buffer != nullptr)
+                {
+                    pD3DUAView = subresources.empty()
+                        ? getD3DUAView(buffer)
+                        : getD3DUAView(buffer, subresources[i], "setPSUnorderedAccessBuffers");
+                    if (pD3DUAView == nullptr)
+                    {
+                        T3D_LOG_WARNING(LOG_TAG_D3D11RENDERER, "setPSUnorderedAccessBuffers : buffer at "
+                            "slot [%u] has no unordered access view, is kGPUUnorderedAccess missing ?", slot);
+                    }
+                }
+
+                if (pD3DUAView != nullptr)
+                {
+                    pD3DUAView->AddRef();
+                }
+                D3D_SAFE_RELEASE(mBoundPSUAVs[slot]);
+                mBoundPSUAVs[slot] = pD3DUAView;
+
+                if (!initialCounts.empty())
+                {
+                    counts[slot] = initialCounts[i];
+                }
+            }
+
+            mBoundPSUAVCount = std::max<uint32_t>(mBoundPSUAVCount, startSlot + (uint32_t)buffers.size());
+            submitPSUnorderedAccessViews(counts);
+            return T3D_OK;
+        };
+
+        return ENQUEUE_UNIQUE_COMMAND(lambda, startSlot, buffers, initialCounts, subresources);
+    }
+
+    //--------------------------------------------------------------------------
+
     TResult D3D11Context::dispatch(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ)
     {
         if (groupCountX == 0 || groupCountY == 0 || groupCountZ == 0)
@@ -4341,23 +4489,48 @@ namespace Tiny3D
     {
         auto lambda = [this](const UnorderedAccessBuffers &buffers)
         {
+            // PS 的 UAV 跟颜色输出一起挂在 OM 上，只能整组解绑再按跟踪表绑回
+            auto flushPSUAVs = [this]()
+            {
+                if (mBoundPSUAVCount == 0)
+                {
+                    return;
+                }
+                mD3DDeviceContext->OMSetRenderTargetsAndUnorderedAccessViews(D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL,
+                    nullptr, nullptr, mBoundRTVCount, 0, nullptr, nullptr);
+                submitPSUnorderedAccessViews(nullptr);
+            };
+
+            auto isSameResource = [](ID3D11UnorderedAccessView *pD3DUAView, ID3D11Resource *pD3DResource)
+            {
+                if (pD3DUAView == nullptr)
+                {
+                    return false;
+                }
+                ID3D11Resource *pBound = nullptr;
+                pD3DUAView->GetResource(&pBound);
+                const bool same = (pBound == pD3DResource);
+                D3D_SAFE_RELEASE(pBound);
+                return same;
+            };
+
             if (buffers.empty())
             {
                 // D3D11 没有显式屏障 API，唯一可靠的手段是把 UAV 全解绑再绑回，
-                // 迫使驱动在两次 dispatch 之间刷写缓存
-                if (mBoundCSUAVCount == 0)
+                // 迫使驱动在两次 dispatch / draw 之间刷写缓存
+                if (mBoundCSUAVCount != 0)
                 {
-                    return T3D_OK;
+                    ID3D11UnorderedAccessView *nullUAViews[D3D11_1_UAV_SLOT_COUNT] = {};
+                    mD3DDeviceContext->CSSetUnorderedAccessViews(0, mBoundCSUAVCount, nullUAViews, nullptr);
+                    mD3DDeviceContext->CSSetUnorderedAccessViews(0, mBoundCSUAVCount, mBoundCSUAVs, nullptr);
                 }
-
-                ID3D11UnorderedAccessView *nullUAViews[D3D11_1_UAV_SLOT_COUNT] = {};
-                mD3DDeviceContext->CSSetUnorderedAccessViews(0, mBoundCSUAVCount, nullUAViews, nullptr);
-                mD3DDeviceContext->CSSetUnorderedAccessViews(0, mBoundCSUAVCount, mBoundCSUAVs, nullptr);
+                flushPSUAVs();
                 return T3D_OK;
             }
 
             // 精确路径：只对指定资源所在的槽位做一次解绑再绑回。
             // 按底层资源比较，纹理的不同 mip / 层的子资源 UAV 都算同一资源
+            bool flushPS = false;
             for (const auto &buffer : buffers)
             {
                 ID3D11Resource *pD3DResource = getD3DResource(buffer.get());
@@ -4366,19 +4539,15 @@ namespace Tiny3D
                     continue;
                 }
 
+                for (uint32_t slot = 0; slot < mBoundPSUAVCount && !flushPS; ++slot)
+                {
+                    flushPS = isSameResource(mBoundPSUAVs[slot], pD3DResource);
+                }
+
                 for (uint32_t slot = 0; slot < mBoundCSUAVCount; ++slot)
                 {
                     ID3D11UnorderedAccessView *pD3DUAView = mBoundCSUAVs[slot];
-                    if (pD3DUAView == nullptr)
-                    {
-                        continue;
-                    }
-
-                    ID3D11Resource *pBound = nullptr;
-                    pD3DUAView->GetResource(&pBound);
-                    const bool same = (pBound == pD3DResource);
-                    D3D_SAFE_RELEASE(pBound);
-                    if (!same)
+                    if (!isSameResource(pD3DUAView, pD3DResource))
                     {
                         continue;
                     }
@@ -4387,6 +4556,11 @@ namespace Tiny3D
                     mD3DDeviceContext->CSSetUnorderedAccessViews(slot, 1, &nullUAView, nullptr);
                     mD3DDeviceContext->CSSetUnorderedAccessViews(slot, 1, &pD3DUAView, nullptr);
                 }
+            }
+
+            if (flushPS)
+            {
+                flushPSUAVs();
             }
 
             return T3D_OK;
@@ -4631,8 +4805,9 @@ namespace Tiny3D
             // 还原视口状态
             mD3DDeviceContext->RSSetViewports(mBackupState.ViewportsCount, mBackupState.Viewports);
 
-            // 还原所有渲染目标和深度模板
-            mD3DDeviceContext->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, mBackupState.RenderTargetViews, mBackupState.DepthStencilView);
+            // 还原所有渲染目标和深度模板。PS UAV 不跨 reset 保留，先清掉再提交
+            clearPSUAVs();
+            bindOutputMerger(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, mBackupState.RenderTargetViews, mBackupState.DepthStencilView);
             D3D_SAFE_RELEASE_ARRAY(mBackupState.RenderTargetViews);
             D3D_SAFE_RELEASE(mBackupState.DepthStencilView);
 
@@ -5934,7 +6109,7 @@ namespace Tiny3D
         mD3DDeviceContext->PSGetShaderResources(0, 1, &pCurSRV);
 
         // set render target
-        mD3DDeviceContext->OMSetRenderTargets(1, &pD3DRTView, pD3DDSView);
+        bindOutputMerger(1, &pD3DRTView, pD3DDSView);
 
         // blend state
         mD3DDeviceContext->OMSetBlendState(mBlitBState, nullptr, -1);
@@ -5987,7 +6162,7 @@ namespace Tiny3D
         mD3DDeviceContext->IASetVertexBuffers(0, 1, &pCurVB, &curVBStride, &curVBOffset);
         mD3DDeviceContext->IASetInputLayout(pCurLayout);
         mD3DDeviceContext->IASetPrimitiveTopology(curTopology);
-        mD3DDeviceContext->OMSetRenderTargets(1, &pCurRTV, pCurDSV);
+        bindOutputMerger(1, &pCurRTV, pCurDSV);
         mD3DDeviceContext->RSSetViewports(1, &originalVP);
         mD3DDeviceContext->OMSetBlendState(pCurBState, curBlendFactor, curSampleMask);
         mD3DDeviceContext->OMSetDepthStencilState(pCurDSState, curStencilRef);

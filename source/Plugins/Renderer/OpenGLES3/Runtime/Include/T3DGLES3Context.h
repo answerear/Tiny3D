@@ -131,6 +131,7 @@ namespace Tiny3D
         TResult setPSStructuredBuffers(uint32_t startSlot, const ShaderResourceBuffers &buffers) override;
         TResult setCSStructuredBuffers(uint32_t startSlot, const ShaderResourceBuffers &buffers) override;
         TResult setCSUnorderedAccessBuffers(uint32_t startSlot, const UnorderedAccessBuffers &buffers, const UAVInitialCounts &initialCounts = UAVInitialCounts(), const TextureSubresources &subresources = TextureSubresources()) override;
+        TResult setPSUnorderedAccessBuffers(uint32_t startSlot, const UnorderedAccessBuffers &buffers, const UAVInitialCounts &initialCounts = UAVInitialCounts(), const TextureSubresources &subresources = TextureSubresources()) override;
         TResult dispatch(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ) override;
         TResult dispatchIndirect(RenderBuffer *argsBuffer, size_t argsOffset = 0) override;
         TResult uavBarrier(const UnorderedAccessBuffers &buffers) override;
@@ -190,6 +191,17 @@ namespace Tiny3D
         TResult stageConstantBuffers(const ConstantBuffers &buffers);
         TResult bindPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers);
         TResult bindSamplers(uint32_t startSlot, const Samplers &samplers);
+
+        /**
+         * \brief 入队绑定 UAV。SSBO、atomic counter 与 image 绑定点全局共用，PS 与 CS 只在 image 跟踪表上区分
+         * \param [in] isPS : true 记入 mBoundPSImages，false 记入 mBoundCSImages
+         * \param [in] startSlot : 起始槽位
+         * \param [in] buffers : 待绑定资源，nullptr 表示解绑
+         * \param [in] initialCounts : 计数器初始值，空表示全部保留
+         * \return 入队结果；RHI 线程上纹理不能做 image load/store 时返回 T3D_ERR_INVALID_PARAM
+         */
+        TResult bindUnorderedAccessBuffers(bool isPS, uint32_t startSlot, const UnorderedAccessBuffers &buffers,
+            const UAVInitialCounts &initialCounts);
         TResult bindStructuredBuffers(uint32_t startSlot, const ShaderResourceBuffers &buffers);
 
         void bindPendingUniformBlocks(GLuint program);
@@ -332,6 +344,8 @@ namespace Tiny3D
 
         /// 当前绑定的 CS Image Unit 槽位 -> GL 纹理对象（供 uavBarrier 解绑）
         TMap<uint32_t, GLuint> mBoundCSImages;
+        /// 当前绑定的 PS Image Unit 槽位 -> GL 纹理对象。与 mBoundCSImages 的槽位互斥，uavBarrier 不解绑它们
+        TMap<uint32_t, GLuint> mBoundPSImages;
 
         /// 被 doBlit 与 map(texture) 共用：每次使用前必须重新 attach，不能按附件缓存跳过
         GLuint  mScratchReadFBO {0};

@@ -263,6 +263,8 @@ namespace Tiny3D
         mCapabilities.supportsReadOnlyDepthStencil = true;
         // 双源混合（GL_SRC1_COLOR 与 layout(index = 1)）是 GL 3.3 核心功能
         mCapabilities.supportsDualSourceBlend = true;
+        // 4.3 核心规范要求片元阶段至少 8 个 SSBO 块与 8 个 image uniform，image 与 atomic counter 4.2 就有
+        mCapabilities.supportsPixelShaderUnorderedAccess = has43;
 
         if (has43)
         {
@@ -299,6 +301,12 @@ namespace Tiny3D
         {
             glGetIntegerv(GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS, &mGLSLangLimits.atomicCounterBindings);
             glGetIntegerv(GL_MAX_IMAGE_UNITS, &mGLSLangLimits.imageUnits);
+            glGetIntegerv(GL_MAX_FRAGMENT_ATOMIC_COUNTERS, &mGLSLangLimits.fragmentAtomicCounters);
+            glGetIntegerv(GL_MAX_FRAGMENT_ATOMIC_COUNTER_BUFFERS, &mGLSLangLimits.fragmentAtomicCounterBuffers);
+            glGetIntegerv(GL_MAX_COMBINED_ATOMIC_COUNTERS, &mGLSLangLimits.combinedAtomicCounters);
+            glGetIntegerv(GL_MAX_COMBINED_ATOMIC_COUNTER_BUFFERS, &mGLSLangLimits.combinedAtomicCounterBuffers);
+            glGetIntegerv(GL_MAX_FRAGMENT_IMAGE_UNIFORMS, &mGLSLangLimits.fragmentImageUniforms);
+            glGetIntegerv(GL_MAX_COMBINED_IMAGE_UNIFORMS, &mGLSLangLimits.combinedImageUniforms);
         }
 
         // 一个 UAV 槽同时对应 SSBO 绑定点、image unit 与 atomic counter 绑定点，
@@ -915,6 +923,12 @@ namespace Tiny3D
             raise(resources.maxAtomicCounterBindings, mGLSLangLimits.atomicCounterBindings);
             raise(resources.maxComputeAtomicCounters, mGLSLangLimits.computeAtomicCounters);
             raise(resources.maxComputeAtomicCounterBuffers, mGLSLangLimits.computeAtomicCounterBuffers);
+            raise(resources.maxFragmentAtomicCounters, mGLSLangLimits.fragmentAtomicCounters);
+            raise(resources.maxFragmentAtomicCounterBuffers, mGLSLangLimits.fragmentAtomicCounterBuffers);
+            raise(resources.maxCombinedAtomicCounters, mGLSLangLimits.combinedAtomicCounters);
+            raise(resources.maxCombinedAtomicCounterBuffers, mGLSLangLimits.combinedAtomicCounterBuffers);
+            raise(resources.maxFragmentImageUniforms, mGLSLangLimits.fragmentImageUniforms);
+            raise(resources.maxCombinedImageUniforms, mGLSLangLimits.combinedImageUniforms);
             raise(resources.maxCombinedShaderOutputResources, mGLSLangLimits.combinedShaderOutputResources);
             raise(resources.maxImageUnits, mGLSLangLimits.imageUnits);
             raise(resources.maxComputeWorkGroupCountX, mGLSLangLimits.maxComputeWorkGroupCount[0]);

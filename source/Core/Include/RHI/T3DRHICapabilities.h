@@ -29,6 +29,7 @@
 
 #include "T3DPrerequisites.h"
 #include "Kernel/T3DPixelFormat.h"
+#include "Render/T3DRenderConstant.h"
 #include "RHI/T3DRHIQuery.h"
 
 
@@ -74,7 +75,8 @@ namespace Tiny3D
     {
         /// 实现了 compute shader 与 dispatch。为 false 时 dispatch 走 T3D_RHI_UNSUPPORTED(supportsCompute)
         bool        supportsCompute {false};
-        /// 实现了 UAV / storage image。为 false 时 setCSUnorderedAccessBuffers 与 uavBarrier 走 T3D_RHI_UNSUPPORTED
+        /// 实现了 UAV / storage image。为 false 时 setCSUnorderedAccessBuffers 与 uavBarrier 走 T3D_RHI_UNSUPPORTED。
+        /// 像素着色器的 UAV 另看 supportsPixelShaderUnorderedAccess
         bool        supportsUnorderedAccess {false};
         /// 实现了结构化缓冲。为 false 时 createStructuredBuffer 走 T3D_RHI_UNSUPPORTED_PTR，set*StructuredBuffers 走 T3D_RHI_UNSUPPORTED
         bool        supportsStructuredBuffer {false};
@@ -116,6 +118,10 @@ namespace Tiny3D
         /// 混合状态可以使用 BlendFactor::kSrc1Color 等双源因子。GLES 需要 GL_EXT_blend_func_extended，Vulkan 需要设备特性 dualSrcBlend。
         /// D3D11 在功能级别 10.0 及以上为 true，GL4 为 true
         bool        supportsDualSourceBlend {false};
+        /// 像素着色器可以写 UAV（setPSUnorderedAccessBuffers）。为 false 时该接口走 T3D_RHI_UNSUPPORTED。
+        /// D3D11 在功能级别 11.0 及以上为 true，GL4 与 supportsUnorderedAccess 一致，
+        /// GLES 需要 3.1 且片元阶段的 SSBO 与 image uniform 上限都大于 0。Vulkan 与 Metal 为 false
+        bool        supportsPixelShaderUnorderedAccess {false};
 
         /// 每个维度可派发的线程组数量上限。dispatch 的任一分量大于对应元素时返回 T3D_ERR_INVALID_PARAM。未填写时为 0
         uint32_t    maxDispatchGroupCount[3] {0, 0, 0};
@@ -248,6 +254,30 @@ namespace Tiny3D
          *         未启用混合的目标不读因子。其余情况返回 true
          */
         bool checkBlendDesc(const char *tag, const char *func, const BlendDesc &desc) const;
+
+        /**
+         * \brief 渲染目标占用的颜色输出槽数。D3D11 的 PS UAV 与颜色输出共用 u# 编号，UAV 槽号不能小于它
+         * \param [in] renderTarget : 渲染目标。nullptr 时返回 0
+         * \return 窗口型返回 1，纹理型返回颜色附件个数
+         */
+        static uint32_t getColorOutputCount(const RenderTarget *renderTarget);
+
+        /**
+         * \brief 检查 setPSUnorderedAccessBuffers 的参数，不检查 supportsPixelShaderUnorderedAccess
+         * \param [in] tag : 错误日志标签
+         * \param [in] func : 写入日志的调用方函数名
+         * \param [in] renderTarget : 当前渲染目标，可为 nullptr
+         * \param [in] startSlot : 起始 UAV 槽号
+         * \param [in] buffers : 要绑定的资源，nullptr 元素表示解绑
+         * \param [in] initialCounts : 初始计数，长度须为 0 或与 buffers 等长
+         * \param [in] subresources : 子资源，长度须为 0 或与 buffers 等长
+         * \return initialCounts 或 subresources 的长度不合法、[startSlot, startSlot + buffers.size()) 超过 maxUnorderedAccessSlots、
+         *         非空元素没有 kGPUUnorderedAccess、或非空元素的槽号小于 getColorOutputCount(renderTarget) 时打错误日志并返回 false。
+         *         其余情况返回 true
+         */
+        bool checkPSUnorderedAccessBuffers(const char *tag, const char *func, const RenderTarget *renderTarget,
+            uint32_t startSlot, const UnorderedAccessBuffers &buffers, const UAVInitialCounts &initialCounts,
+            const TextureSubresources &subresources) const;
 
         /**
          * \brief 按四个查询能力位判断类型是否可用

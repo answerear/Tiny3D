@@ -113,4 +113,12 @@ namespace Tiny3D
     }
 
     //--------------------------------------------------------------------------
+
+    TResult RHIContext::setPSUnorderedAccessBuffers(uint32_t startSlot, const UnorderedAccessBuffers &buffers,
+        const UAVInitialCounts &initialCounts, const TextureSubresources &subresources)
+    {
+        T3D_RHI_UNSUPPORTED(supportsPixelShaderUnorderedAccess);
+    }
+
+    //--------------------------------------------------------------------------
 }

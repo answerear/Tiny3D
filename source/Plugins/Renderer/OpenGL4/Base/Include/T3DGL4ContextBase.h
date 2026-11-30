@@ -188,6 +188,12 @@ namespace Tiny3D
             int atomicCounterBindings {0};
             int computeAtomicCounters {0};
             int computeAtomicCounterBuffers {0};
+            int fragmentAtomicCounters {0};
+            int fragmentAtomicCounterBuffers {0};
+            int combinedAtomicCounters {0};
+            int combinedAtomicCounterBuffers {0};
+            int fragmentImageUniforms {0};
+            int combinedImageUniforms {0};
             int combinedShaderOutputResources {0};
             int imageUnits {0};
             int maxComputeWorkGroupCount[3] {0, 0, 0};

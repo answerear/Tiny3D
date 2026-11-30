@@ -453,6 +453,26 @@ namespace Tiny3D
          * \return 调用成功返回 T3D_OK；GL4 在槽位越界时返回 T3D_ERR_INVALID_PARAM；不支持结构化缓冲时（如 Vulkan）返回 T3D_ERR_NOT_IMPLEMENT
          */
         virtual TResult setPSStructuredBuffers(uint32_t startSlot, const ShaderResourceBuffers &buffers) = 0;
+
+        /**
+         * \brief 设置像素着色器阶段的无序访问视图（UAV）数组，参数约束同 setCSUnorderedAccessBuffers
+         * \param [in] startSlot : 起始 UAV 槽位索引（对应 shader 中 u# 寄存器），不能小于当前渲染目标的颜色输出数
+         * \param [in] buffers : 可读写资源数组，元素为 nullptr 表示解绑对应槽位
+         * \param [in] initialCounts : 计数器初始值数组，长度须为 0 或与 buffers 等长；kKeepUAVCounter 表示保留当前计数
+         * \param [in] subresources : 像素缓冲 UAV 的子资源范围数组，长度须为 0 或与 buffers 等长
+         * \return 调用成功返回 T3D_OK；未开启 supportsPixelShaderUnorderedAccess 时返回 T3D_ERR_NOT_IMPLEMENT；
+         *         槽位越界、与当前颜色输出重叠、数组长度不匹配、缺少 kGPUUnorderedAccess 或子资源非法时返回 T3D_ERR_INVALID_PARAM
+         * \remarks D3D11 的 PS UAV 与颜色输出共用 u# 编号，后端在每次 setRenderTarget 时用 OMSetRenderTargetsAndUnorderedAccessViews
+         *          把颜色输出与 PS UAV 一起提交。绑定在 setRenderTarget 之后保留；D3D11 与 GL4 在新渲染目标的颜色输出数大于某个已绑 UAV 的槽号时，
+         *          把该 UAV 解绑并打错误日志。reset() 会解绑全部 PS UAV。
+         *          像素着色器写 UAV 时一般要声明 [earlydepthstencil]（GLSL 为 layout(early_fragment_tests) in），否则被深度测试剔除的片元也会写入。
+         *          GL4 与 GLES3 的 image unit、atomic counter 绑定点是全局的，PS 与 CS 用到同一个槽号时后绑的覆盖先绑的；
+         *          GLES3 的 PS 与 CS UAV 共用同一张绑定表
+         */
+        virtual TResult setPSUnorderedAccessBuffers(uint32_t startSlot,
+            const UnorderedAccessBuffers &buffers,
+            const UAVInitialCounts &initialCounts = UAVInitialCounts(),
+            const TextureSubresources &subresources = TextureSubresources());
         
         /**
          * \brief 创建 RHI 曲面细分控制（Hull）着色器对象
@@ -675,9 +695,11 @@ namespace Tiny3D
 
         /**
          * \brief 插入 UAV 写后读同步点，确保此前的 UAV 写入对后续读取可见
-         * \param [in] buffers : 需要同步的 UAV 资源列表；为空时作用于所有当前已绑定的 CS UAV
+         * \param [in] buffers : 需要同步的 UAV 资源列表；为空时作用于所有当前已绑定的 CS 与 PS UAV
          * \return 调用成功返回 T3D_OK；不支持 UAV 时（如 Vulkan 或 GL4/GLES3 未开启 supportsUnorderedAccess）返回 T3D_ERR_NOT_IMPLEMENT
-         * \remarks D3D11 会将目标或全部已绑定的 CS UAV 槽位短暂置空后再绑回以刷新驱动写缓存；GL4 与 GLES3 执行 glMemoryBarrier 并将对应或全部已绑定的计算阶段图像单元（mBoundCSImages）解绑；Vulkan 后端当前未实现并返回 T3D_ERR_NOT_IMPLEMENT
+         * \remarks D3D11 会将目标或全部已绑定的 CS / PS UAV 槽位短暂置空后再绑回以刷新驱动写缓存，PS UAV 绑回后保持绑定；
+         *          GL4 与 GLES3 执行全局的 glMemoryBarrier（同时覆盖 PS 的写入），并将对应或全部已绑定的计算阶段图像单元（mBoundCSImages）解绑，
+         *          PS 的图像绑定保留；Vulkan 后端当前未实现并返回 T3D_ERR_NOT_IMPLEMENT
          */
         virtual TResult uavBarrier(const UnorderedAccessBuffers &buffers) = 0;
 

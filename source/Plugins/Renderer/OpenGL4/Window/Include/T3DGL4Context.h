@@ -140,6 +140,7 @@ namespace Tiny3D
         TResult setPSStructuredBuffers(uint32_t startSlot, const ShaderResourceBuffers &buffers) override;
         TResult setCSStructuredBuffers(uint32_t startSlot, const ShaderResourceBuffers &buffers) override;
         TResult setCSUnorderedAccessBuffers(uint32_t startSlot, const UnorderedAccessBuffers &buffers, const UAVInitialCounts &initialCounts = UAVInitialCounts(), const TextureSubresources &subresources = TextureSubresources()) override;
+        TResult setPSUnorderedAccessBuffers(uint32_t startSlot, const UnorderedAccessBuffers &buffers, const UAVInitialCounts &initialCounts = UAVInitialCounts(), const TextureSubresources &subresources = TextureSubresources()) override;
         TResult dispatch(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ) override;
         TResult dispatchIndirect(RenderBuffer *argsBuffer, size_t argsOffset = 0) override;
         TResult uavBarrier(const UnorderedAccessBuffers &buffers) override;
@@ -243,6 +244,34 @@ namespace Tiny3D
 
         /// 记录 SSBO 绑定点 slot 上的缓冲（手写 GLSL 的块按绑定点查这张表）
         void setLegacyStorageBuffer(uint32_t slot, const RenderBufferPtr &buffer);
+
+        /**
+         * \brief 校验 UAV 的 image unit 与 atomic counter 绑定点上限
+         * \param [in] startSlot : 起始槽位
+         * \param [in] buffers : 待绑定资源
+         * \param [in] func : 写入日志的调用方函数名
+         * \return 纹理 / Typed 缓冲的槽号超过 image unit 数、或带计数器缓冲的槽号超过 atomic counter 绑定点数时返回 T3D_ERR_INVALID_PARAM
+         */
+        TResult checkUnorderedAccessBindingLimits(uint32_t startSlot, const UnorderedAccessBuffers &buffers, const char *func) const;
+
+        /**
+         * \brief 在 RHI 线程把 UAV 写进 CS 或 PS 的绑定表，image 与 atomic counter 立即绑定，SSBO 留到 draw / dispatch
+         * \param [in] isPS : true 写 mPSUAVs / mBoundPSImages，false 写 mCSUAVs / mBoundCSImages
+         * \param [in] startSlot : 起始槽位
+         * \param [in] buffers : 待绑定资源，nullptr 表示解绑
+         * \param [in] initialCounts : 计数器初始值，空表示全部保留
+         * \param [in] subresources : 像素缓冲的子资源范围，空表示全部默认
+         * \param [in] func : 写入日志的调用方函数名
+         * \return 调用成功返回 T3D_OK；纹理不能做 image load/store 或子资源非法时返回 T3D_ERR_INVALID_PARAM
+         */
+        TResult bindUnorderedAccessBuffers(bool isPS, uint32_t startSlot, const UnorderedAccessBuffers &buffers,
+            const UAVInitialCounts &initialCounts, const TextureSubresources &subresources, const char *func);
+
+        /**
+         * \brief 在 RHI 线程解绑槽号小于 numColorOutputs 的 PS UAV 并打错误日志，与 D3D11 的槽位共用规则保持一致
+         * \param [in] numColorOutputs : 新渲染目标的颜色输出数
+         */
+        void dropConflictingPSUAVs(uint32_t numColorOutputs);
 
         /// 链接后记录 graphics program 的 VS 输入与输入签名，建立 mProgramVertexInputs
         void setupVertexInputs(GLuint program);
@@ -603,6 +632,8 @@ namespace Tiny3D
         /// 再按当前 program 的 mProgramStorageBlocks 绑定
         ShaderResourceBuffers mStageSRVs[kTexStageCount];
         UnorderedAccessBuffers mCSUAVs;
+        /// PS 的 u# 上设置的 UAV，graphics program 里 HLSLCross 生成的 UAV 块查这张表
+        UnorderedAccessBuffers mPSUAVs;
         /// 按 SSBO 绑定点记录的缓冲，SRV 与 UAV 写同一张表，后设置的覆盖先设置的。
         /// 手写 GLSL 的块直接按自己的 binding 查这张表，调用方须把 UAV 槽号排在 SRV 之后（附录 D.3.2）
         TArray<RenderBufferPtr> mLegacySSBOs;
@@ -616,7 +647,7 @@ namespace Tiny3D
                 kLegacy,
                 /// HLSLCross 生成的 SRV：查 mStageSRVs[stage][slot]
                 kSRV,
-                /// HLSLCross 生成的 UAV：查 mCSUAVs[slot]
+                /// HLSLCross 生成的 UAV：compute program 查 mCSUAVs[slot]，graphics program 查 mPSUAVs[slot]
                 kUAV,
             };
 
@@ -632,6 +663,9 @@ namespace Tiny3D
 
         /// 当前绑定的 CS Image Unit 槽位 -> GL 纹理对象（供 uavBarrier 解绑）
         TMap<uint32_t, GLuint> mBoundCSImages;
+        /// 当前绑定的 PS Image Unit 槽位 -> GL 纹理对象。image unit 是全局的，与 mBoundCSImages 的槽位互斥，
+        /// 后绑的阶段把槽位从另一张表里摘掉
+        TMap<uint32_t, GLuint> mBoundPSImages;
 
         /// blit 用的临时 FBO（给没有自带 FBO 的普通纹理）
         GLuint  mScratchReadFBO {0};

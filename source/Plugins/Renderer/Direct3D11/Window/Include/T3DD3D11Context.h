@@ -534,6 +534,16 @@ namespace Tiny3D
         TResult setCSUnorderedAccessBuffers(uint32_t startSlot, const UnorderedAccessBuffers &buffers, const UAVInitialCounts &initialCounts = UAVInitialCounts(), const TextureSubresources &subresources = TextureSubresources()) override;
 
         /**
+         * \brief 设置 PS 阶段的 UAV，与当前颜色输出一起经 OMSetRenderTargetsAndUnorderedAccessViews 提交
+         * \param [in] startSlot : 起始槽位，不能小于当前渲染目标的颜色输出数
+         * \param [in] buffers : 待绑定资源数组，元素可为 nullptr 表示解绑该槽位
+         * \param [in] initialCounts : 带计数器缓冲的初始计数；空数组表示全部保持原值
+         * \param [in] subresources : 像素缓冲 UAV 的子资源范围
+         * \return 调用成功返回 T3D_OK；功能级别低于 11.0 返回 T3D_ERR_NOT_IMPLEMENT；参数非法返回 T3D_ERR_INVALID_PARAM
+         */
+        TResult setPSUnorderedAccessBuffers(uint32_t startSlot, const UnorderedAccessBuffers &buffers, const UAVInitialCounts &initialCounts = UAVInitialCounts(), const TextureSubresources &subresources = TextureSubresources()) override;
+
+        /**
          * \brief 派发计算任务
          * \param [in] groupCountX : X 维线程组数
          * \param [in] groupCountY : Y 维线程组数
@@ -1046,6 +1056,35 @@ namespace Tiny3D
         void releaseBackupState();
 
         /**
+         * \brief 绑定颜色输出与深度模板，并把 mBoundPSUAVs 一起重新提交
+         * \param [in] numRTVs : rtvs 的元素数，末尾的空 RTV 会被裁掉
+         * \param [in] rtvs : 颜色输出视图数组，numRTVs 为 0 时可为 nullptr
+         * \param [in] dsv : 深度模板视图，可为 nullptr
+         * \remarks 只在 RHI 线程调用。槽号小于颜色输出数的 PS UAV 会被解绑并打错误日志。
+         *          D3D11 的 OMSetRenderTargets 不动大于等于 NumViews 的 UAV 槽，所以开了 PS UAV 的设备上一律走
+         *          OMSetRenderTargetsAndUnorderedAccessViews 提交完整的 UAV 表，避免残留旧绑定
+         */
+        void bindOutputMerger(UINT numRTVs, ID3D11RenderTargetView * const *rtvs, ID3D11DepthStencilView *dsv);
+
+        /**
+         * \brief 保持颜色输出不变，按 mBoundPSUAVs 重新提交 PS UAV
+         * \param [in] initialCounts : 按槽号索引的初始计数表，长度为 D3D11_1_UAV_SLOT_COUNT；nullptr 表示全部保留
+         * \remarks 只在 RHI 线程调用。槽号小于 mBoundRTVCount 的 PS UAV 会被解绑并打错误日志
+         */
+        void submitPSUnorderedAccessViews(const UINT *initialCounts);
+
+        /**
+         * \brief 解绑并释放与 numRTVs 个颜色输出冲突的 PS UAV，重新计算 mBoundPSUAVCount
+         * \param [in] numRTVs : 颜色输出数
+         */
+        void dropConflictingPSUAVs(UINT numRTVs);
+
+        /**
+         * \brief 释放 mBoundPSUAVs 持有的引用并清空跟踪表，不调用 D3D11 API
+         */
+        void clearPSUAVs();
+
+        /**
          * \brief 一次 GPU 读回请求的全部状态
          * \remarks 主线程在 map 里填校验结果并插进 mPendingReadbacks，
          *          RHI 线程在 Copy 命令里填 staging 与实际尺寸，
@@ -1381,6 +1420,14 @@ namespace Tiny3D
         ID3D11UnorderedAccessView   *mBoundCSUAVs[D3D11_1_UAV_SLOT_COUNT] {nullptr};
         /// mBoundCSUAVs 中最高有效槽位 + 1，避免每次屏障都扫满 64 个槽
         uint32_t                     mBoundCSUAVCount {0};
+
+        /// 当前绑定到 PS 的 UAV，按 u# 槽号索引，每个非空元素持有一次 AddRef。
+        /// 只在 RHI 线程读写，bindOutputMerger 每次绑定颜色输出时把它一起提交
+        ID3D11UnorderedAccessView   *mBoundPSUAVs[D3D11_1_UAV_SLOT_COUNT] {nullptr};
+        /// mBoundPSUAVs 中最高有效槽位 + 1
+        uint32_t                     mBoundPSUAVCount {0};
+        /// 最近一次经 bindOutputMerger 绑定的颜色输出数（已裁掉末尾空 RTV），PS UAV 的起始槽号不能小于它
+        uint32_t                     mBoundRTVCount {0};
 
         /// 未完成的读回请求，键是票据的 index。用 map 是为了节点地址稳定
         TMap<uint32_t, ReadbackRequest> mPendingReadbacks;

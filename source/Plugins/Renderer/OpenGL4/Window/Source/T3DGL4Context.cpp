@@ -111,6 +111,7 @@ namespace Tiny3D
             mStageSRVs[stage].clear();
         }
         mCSUAVs.clear();
+        mPSUAVs.clear();
         mLegacySSBOs.clear();
 
         for (auto &pair : mGraphicsProgramCache)
@@ -681,6 +682,7 @@ namespace Tiny3D
 
                 mDepthStencilReadOnly = depthReadOnly;
                 applyDepthStencilWriteMasks();
+                dropConflictingPSUAVs(RHICapabilities::getColorOutputCount(renderTarget.get()));
 
                 const bool isWindow = (renderTarget->getType() == RenderTarget::Type::E_RT_WINDOW);
                 if (!isWindow || renderTarget->getDepthStencil() == nullptr)
@@ -4202,32 +4204,12 @@ namespace Tiny3D
         return bindStructuredBuffers(kTexStageCS, startSlot, buffers);
     }
 
-    TResult GL4Context::setCSUnorderedAccessBuffers(uint32_t startSlot, const UnorderedAccessBuffers &buffers, const UAVInitialCounts &initialCounts, const TextureSubresources &subresources)
+    TResult GL4Context::checkUnorderedAccessBindingLimits(uint32_t startSlot, const UnorderedAccessBuffers &buffers,
+        const char *func) const
     {
-        if (!mCapabilities.supportsUnorderedAccess)
-        {
-            T3D_RHI_UNSUPPORTED(supportsUnorderedAccess);
-        }
-
-        if (!initialCounts.empty() && initialCounts.size() != buffers.size())
-        {
-            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "setCSUnorderedAccessBuffers : initial count array "
-                "size [%zu] does not match buffer count [%zu] !", initialCounts.size(), buffers.size());
-            return T3D_ERR_INVALID_PARAM;
-        }
-
         // 槽位范围按 SSBO 上限（maxUnorderedAccessSlots）校验，image 与计数器只对实际用到它们的槽校验
-        const uint32_t maxSlots = mCapabilities.maxUnorderedAccessSlots;
         const uint32_t maxImageUnits = mCapabilities.maxImageUnorderedAccessSlots;
         const uint32_t maxCounterBindings = mCapabilities.maxCounterUnorderedAccessSlots;
-
-        if ((uint64_t)startSlot + buffers.size() > maxSlots)
-        {
-            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "setCSUnorderedAccessBuffers : slot range [%u, %llu) "
-                "exceeds the %u available UAV slots !", startSlot,
-                (unsigned long long)((uint64_t)startSlot + buffers.size()), maxSlots);
-            return T3D_ERR_INVALID_PARAM;
-        }
 
         for (uint32_t i = 0; i < buffers.size(); ++i)
         {
@@ -4240,8 +4222,8 @@ namespace Tiny3D
 
             if ((rb->getGPUAccess() & kGPUUnorderedAccess) == 0)
             {
-                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "setCSUnorderedAccessBuffers : resource at slot [%u] "
-                    "was not created with kGPUUnorderedAccess !", slot);
+                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "%s : resource at slot [%u] was not created with kGPUUnorderedAccess !",
+                    func, slot);
                 return T3D_ERR_INVALID_PARAM;
             }
 
@@ -4268,17 +4250,177 @@ namespace Tiny3D
 
             if (usesImage && slot >= maxImageUnits)
             {
-                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "setCSUnorderedAccessBuffers : image resource at slot [%u] "
-                    "exceeds the %u available image units !", slot, maxImageUnits);
+                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "%s : image resource at slot [%u] exceeds the %u available image units !",
+                    func, slot, maxImageUnits);
                 return T3D_ERR_INVALID_PARAM;
             }
 
             if (usesCounter && slot >= maxCounterBindings)
             {
-                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "setCSUnorderedAccessBuffers : counter buffer at slot [%u] "
-                    "exceeds the %u available atomic counter bindings !", slot, maxCounterBindings);
+                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "%s : counter buffer at slot [%u] exceeds the %u available atomic "
+                    "counter bindings !", func, slot, maxCounterBindings);
                 return T3D_ERR_INVALID_PARAM;
             }
+        }
+
+        return T3D_OK;
+    }
+
+    TResult GL4Context::bindUnorderedAccessBuffers(bool isPS, uint32_t startSlot, const UnorderedAccessBuffers &buffers,
+        const UAVInitialCounts &initialCounts, const TextureSubresources &subresources, const char *func)
+    {
+        TResult ret = T3D_OK;
+
+        const uint32_t maxImageUnits = mCapabilities.maxImageUnorderedAccessSlots;
+        const uint32_t maxCounterBindings = mCapabilities.maxCounterUnorderedAccessSlots;
+        UnorderedAccessBuffers &table = isPS ? mPSUAVs : mCSUAVs;
+        TMap<uint32_t, GLuint> &images = isPS ? mBoundPSImages : mBoundCSImages;
+        TMap<uint32_t, GLuint> &otherImages = isPS ? mBoundCSImages : mBoundPSImages;
+
+        // image unit 是全局的，槽位被另一个阶段占着时不去动它
+        auto unbindImage = [&](uint32_t slot)
+        {
+            if (slot < maxImageUnits && otherImages.count(slot) == 0)
+            {
+                glBindImageTexture(slot, 0, 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA8);
+            }
+            images.erase(slot);
+        };
+
+        auto unbindCounter = [maxCounterBindings](uint32_t slot)
+        {
+            if (slot < maxCounterBindings)
+            {
+                glBindBufferBase(GL_ATOMIC_COUNTER_BUFFER, slot, 0);
+            }
+        };
+
+        do
+        {
+            if (table.size() < startSlot + buffers.size())
+            {
+                table.resize(startSlot + buffers.size());
+            }
+
+            for (uint32_t i = 0; i < buffers.size(); ++i)
+            {
+                const uint32_t slot = startSlot + i;
+                RenderBuffer *rb = buffers[i].get();
+
+                if (rb == nullptr || rb->getRHIResource() == nullptr)
+                {
+                    table[slot] = nullptr;
+                    setLegacyStorageBuffer(slot, nullptr);
+                    unbindCounter(slot);
+                    unbindImage(slot);
+                    continue;
+                }
+
+                table[slot] = buffers[i];
+
+                GLuint imgTex = 0;
+                GLenum imgFmt = GL_RGBA8;
+                GLboolean imgLayered = GL_FALSE;
+                if (getGLImageInfo(rb, imgTex, imgFmt, imgLayered))
+                {
+                    if (imgTex == 0)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_GL4RENDERER,
+                            "%s : texture at slot [%u] is not valid for image load/store (MSAA not supported) !",
+                            func, slot);
+                        ret = T3D_ERR_INVALID_PARAM;
+                        break;
+                    }
+
+                    GLint imgLevel = 0;
+                    if (!subresources.empty() && !subresources[i].isDefault())
+                    {
+                        // 部分层走纹理视图并整体绑定，shader 侧维度与 D3D11 的 RWTexture2DArray 一致
+                        GLenum viewTarget = GL_TEXTURE_2D;
+                        if (!getGLSubresourceTexture(rb, subresources[i], true, imgTex, viewTarget, imgLevel, func))
+                        {
+                            ret = T3D_ERR_INVALID_PARAM;
+                            break;
+                        }
+                        imgLayered = (viewTarget != GL_TEXTURE_2D && viewTarget != GL_TEXTURE_1D) ? GL_TRUE : GL_FALSE;
+                    }
+
+                    if (otherImages.erase(slot) > 0)
+                    {
+                        T3D_LOG_WARNING(LOG_TAG_GL4RENDERER, "%s : image unit [%u] was bound by the %s stage and is "
+                            "replaced, GL image units are shared by all stages", func, slot, isPS ? "compute" : "pixel");
+                    }
+
+                    setLegacyStorageBuffer(slot, nullptr);
+                    unbindCounter(slot);
+                    glBindImageTexture(slot, imgTex, imgLevel, imgLayered, 0, GL_READ_WRITE, imgFmt);
+                    images[slot] = imgTex;
+                    continue;
+                }
+
+                GLuint counter = 0;
+                bool hasCounter = false;
+
+                if (rb->getRHIResource()->getResourceType() == RHIResource::ResourceType::kStructuredBuffer)
+                {
+                    GL4StructuredBuffer *glSB = static_cast<GL4StructuredBuffer*>(rb->getRHIResource().get());
+                    counter = glSB->GLCounterBuffer;
+                    hasCounter = glSB->HasCounter;
+                }
+
+                unbindImage(slot);
+                setLegacyStorageBuffer(slot, buffers[i]);
+
+                // 手写 GLSL 的计数器是与缓冲同 binding 的 atomic_uint；HLSLCross 生成的计数器是 SSBO 块，
+                // draw / dispatch 时由 bindPendingStorageBuffers 绑定
+                if (hasCounter && counter != 0)
+                {
+                    glBindBufferBase(GL_ATOMIC_COUNTER_BUFFER, slot, counter);
+                    if (!initialCounts.empty() && initialCounts[i] != kKeepUAVCounter)
+                    {
+                        uint32_t count = initialCounts[i];
+                        glNamedBufferSubData(counter, 0, sizeof(uint32_t), &count);
+                    }
+                }
+                else
+                {
+                    unbindCounter(slot);
+                }
+            }
+
+            GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, func);
+        } while (false);
+
+        return ret;
+    }
+
+    TResult GL4Context::setCSUnorderedAccessBuffers(uint32_t startSlot, const UnorderedAccessBuffers &buffers, const UAVInitialCounts &initialCounts, const TextureSubresources &subresources)
+    {
+        if (!mCapabilities.supportsUnorderedAccess)
+        {
+            T3D_RHI_UNSUPPORTED(supportsUnorderedAccess);
+        }
+
+        if (!initialCounts.empty() && initialCounts.size() != buffers.size())
+        {
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "setCSUnorderedAccessBuffers : initial count array "
+                "size [%zu] does not match buffer count [%zu] !", initialCounts.size(), buffers.size());
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const uint32_t maxSlots = mCapabilities.maxUnorderedAccessSlots;
+        if ((uint64_t)startSlot + buffers.size() > maxSlots)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "setCSUnorderedAccessBuffers : slot range [%u, %llu) "
+                "exceeds the %u available UAV slots !", startSlot,
+                (unsigned long long)((uint64_t)startSlot + buffers.size()), maxSlots);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        TResult ret = checkUnorderedAccessBindingLimits(startSlot, buffers, "setCSUnorderedAccessBuffers");
+        if (T3D_FAILED(ret))
+        {
+            return ret;
         }
 
         if (!subresources.empty() && subresources.size() != buffers.size())
@@ -4288,123 +4430,61 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
-        auto lambda = [this, maxImageUnits, maxCounterBindings](uint32_t startSlot, const UnorderedAccessBuffers &buffers,
+        auto lambda = [this](uint32_t startSlot, const UnorderedAccessBuffers &buffers,
             const UAVInitialCounts &initialCounts, const TextureSubresources &subresources)
         {
-            TResult ret = T3D_OK;
-
-            auto unbindImage = [this, maxImageUnits](uint32_t slot)
-            {
-                if (slot < maxImageUnits)
-                {
-                    glBindImageTexture(slot, 0, 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA8);
-                }
-                mBoundCSImages.erase(slot);
-            };
-
-            auto unbindCounter = [maxCounterBindings](uint32_t slot)
-            {
-                if (slot < maxCounterBindings)
-                {
-                    glBindBufferBase(GL_ATOMIC_COUNTER_BUFFER, slot, 0);
-                }
-            };
-
-            do
-            {
-                if (mCSUAVs.size() < startSlot + buffers.size())
-                {
-                    mCSUAVs.resize(startSlot + buffers.size());
-                }
-
-                for (uint32_t i = 0; i < buffers.size(); ++i)
-                {
-                    const uint32_t slot = startSlot + i;
-                    RenderBuffer *rb = buffers[i].get();
-
-                    if (rb == nullptr || rb->getRHIResource() == nullptr)
-                    {
-                        mCSUAVs[slot] = nullptr;
-                        setLegacyStorageBuffer(slot, nullptr);
-                        unbindCounter(slot);
-                        unbindImage(slot);
-                        continue;
-                    }
-
-                    mCSUAVs[slot] = buffers[i];
-
-                    GLuint imgTex = 0;
-                    GLenum imgFmt = GL_RGBA8;
-                    GLboolean imgLayered = GL_FALSE;
-                    if (getGLImageInfo(rb, imgTex, imgFmt, imgLayered))
-                    {
-                        if (imgTex == 0)
-                        {
-                            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER,
-                                "setCSUnorderedAccessBuffers : texture at slot [%u] is not valid for image load/store (MSAA not supported) !",
-                                slot);
-                            ret = T3D_ERR_INVALID_PARAM;
-                            break;
-                        }
-
-                        GLint imgLevel = 0;
-                        if (!subresources.empty() && !subresources[i].isDefault())
-                        {
-                            // 部分层走纹理视图并整体绑定，shader 侧维度与 D3D11 的 RWTexture2DArray 一致
-                            GLenum viewTarget = GL_TEXTURE_2D;
-                            if (!getGLSubresourceTexture(rb, subresources[i], true, imgTex, viewTarget, imgLevel,
-                                "setCSUnorderedAccessBuffers"))
-                            {
-                                ret = T3D_ERR_INVALID_PARAM;
-                                break;
-                            }
-                            imgLayered = (viewTarget != GL_TEXTURE_2D && viewTarget != GL_TEXTURE_1D) ? GL_TRUE : GL_FALSE;
-                        }
-
-                        setLegacyStorageBuffer(slot, nullptr);
-                        unbindCounter(slot);
-                        glBindImageTexture(slot, imgTex, imgLevel, imgLayered, 0, GL_READ_WRITE, imgFmt);
-                        mBoundCSImages[slot] = imgTex;
-                        continue;
-                    }
-
-                    GLuint counter = 0;
-                    bool hasCounter = false;
-
-                    if (rb->getRHIResource()->getResourceType() == RHIResource::ResourceType::kStructuredBuffer)
-                    {
-                        GL4StructuredBuffer *glSB = static_cast<GL4StructuredBuffer*>(rb->getRHIResource().get());
-                        counter = glSB->GLCounterBuffer;
-                        hasCounter = glSB->HasCounter;
-                    }
-
-                    unbindImage(slot);
-                    setLegacyStorageBuffer(slot, buffers[i]);
-
-                    // 手写 GLSL 的计数器是与缓冲同 binding 的 atomic_uint；HLSLCross 生成的计数器是 SSBO 块，
-                    // draw / dispatch 时由 bindPendingStorageBuffers 绑定
-                    if (hasCounter && counter != 0)
-                    {
-                        glBindBufferBase(GL_ATOMIC_COUNTER_BUFFER, slot, counter);
-                        if (!initialCounts.empty() && initialCounts[i] != kKeepUAVCounter)
-                        {
-                            uint32_t count = initialCounts[i];
-                            glNamedBufferSubData(counter, 0, sizeof(uint32_t), &count);
-                        }
-                    }
-                    else
-                    {
-                        unbindCounter(slot);
-                    }
-                }
-
-                GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::setCSUnorderedAccessBuffers");
-            } while (false);
-
-            return ret;
+            return bindUnorderedAccessBuffers(false, startSlot, buffers, initialCounts, subresources,
+                "GL4Context::setCSUnorderedAccessBuffers");
         };
 
         return ENQUEUE_UNIQUE_COMMAND(lambda, startSlot, buffers, initialCounts, subresources);
+    }
+
+    TResult GL4Context::setPSUnorderedAccessBuffers(uint32_t startSlot, const UnorderedAccessBuffers &buffers, const UAVInitialCounts &initialCounts, const TextureSubresources &subresources)
+    {
+        if (!mCapabilities.supportsPixelShaderUnorderedAccess)
+        {
+            T3D_RHI_UNSUPPORTED(supportsPixelShaderUnorderedAccess);
+        }
+
+        // GL 的颜色输出与 image unit 不共用编号，槽位重叠检查只为与 D3D11 行为一致
+        if (!mCapabilities.checkPSUnorderedAccessBuffers(LOG_TAG_GL4RENDERER, "setPSUnorderedAccessBuffers",
+            mCurrentRenderTarget.get(), startSlot, buffers, initialCounts, subresources))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        TResult ret = checkUnorderedAccessBindingLimits(startSlot, buffers, "setPSUnorderedAccessBuffers");
+        if (T3D_FAILED(ret))
+        {
+            return ret;
+        }
+
+        auto lambda = [this](uint32_t startSlot, const UnorderedAccessBuffers &buffers,
+            const UAVInitialCounts &initialCounts, const TextureSubresources &subresources)
+        {
+            return bindUnorderedAccessBuffers(true, startSlot, buffers, initialCounts, subresources,
+                "GL4Context::setPSUnorderedAccessBuffers");
+        };
+
+        return ENQUEUE_UNIQUE_COMMAND(lambda, startSlot, buffers, initialCounts, subresources);
+    }
+
+    void GL4Context::dropConflictingPSUAVs(uint32_t numColorOutputs)
+    {
+        const uint32_t count = std::min<uint32_t>(numColorOutputs, (uint32_t)mPSUAVs.size());
+        const UnorderedAccessBuffers unbind(1, nullptr);
+        for (uint32_t slot = 0; slot < count; ++slot)
+        {
+            if (mPSUAVs[slot] == nullptr)
+            {
+                continue;
+            }
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "Pixel shader UAV at slot [%u] conflicts with %u color outputs "
+                "and is unbound, pixel shader UAVs must start at u%u !", slot, numColorOutputs, numColorOutputs);
+            bindUnorderedAccessBuffers(true, slot, unbind, UAVInitialCounts(), TextureSubresources(),
+                "GL4Context::dropConflictingPSUAVs");
+        }
     }
 
     TResult GL4Context::dispatch(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ)
@@ -4745,6 +4825,11 @@ namespace Tiny3D
                     glBindImageTexture(kv.first, 0, 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA8);
                 }
                 mBoundCSImages.clear();
+                for (const auto &kv : mBoundPSImages)
+                {
+                    glBindImageTexture(kv.first, 0, 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA8);
+                }
+                mBoundPSImages.clear();
 
                 // program 归缓存所有，这里只解除当前引用
                 mCurrentComputeProgram = 0;
@@ -4764,6 +4849,7 @@ namespace Tiny3D
                     mStageSRVs[stage].clear();
                 }
                 mCSUAVs.clear();
+                mPSUAVs.clear();
                 for (uint32_t binding = 0; binding < mLegacySSBOs.size(); ++binding)
                 {
                     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, binding, 0);
@@ -5832,10 +5918,14 @@ namespace Tiny3D
             }
             else
             {
-                // 与 D3D11 槽位为空时一致，不留上一个 program 的 UBO
+                // 与 D3D11 槽位为空时一致，不留上一个 program 的 UBO。
+                // std140 块没被任何阶段读取时仍然 active（stageMask 为 0），不需要缓冲
                 glBindBufferBase(GL_UNIFORM_BUFFER, static_cast<GLuint>(i), 0);
-                T3D_LOG_WARNING(LOG_TAG_GL4RENDERER,
-                    "No pending UBO for cbuffer '%s'", cbufferName.c_str());
+                if (blocks[i].stageMask != 0)
+                {
+                    T3D_LOG_WARNING(LOG_TAG_GL4RENDERER,
+                        "No pending UBO for cbuffer '%s'", cbufferName.c_str());
+                }
             }
         }
 
@@ -6312,7 +6402,8 @@ namespace Tiny3D
             StorageBlock block;
             block.binding = nextBinding++;
             block.source = isUAV ? StorageBlock::Source::kUAV : StorageBlock::Source::kSRV;
-            block.stage = isCompute ? kTexStageCS : (isUAV ? kTexStageCS : findSRVStage(parsed.name.name));
+            // graphics program 里只有 PS 能写 UAV
+            block.stage = isCompute ? kTexStageCS : (isUAV ? kTexStagePS : findSRVStage(parsed.name.name));
             block.slot = static_cast<uint32_t>(std::max(slot, 0));
             block.isCounter = parsed.name.isCounter;
             glShaderStorageBlockBinding(program, parsed.index, block.binding);
@@ -6736,7 +6827,7 @@ namespace Tiny3D
                 table = &mStageSRVs[block.stage];
                 break;
             case StorageBlock::Source::kUAV:
-                table = &mCSUAVs;
+                table = (block.stage == kTexStagePS) ? &mPSUAVs : &mCSUAVs;
                 break;
             case StorageBlock::Source::kLegacy:
             default:

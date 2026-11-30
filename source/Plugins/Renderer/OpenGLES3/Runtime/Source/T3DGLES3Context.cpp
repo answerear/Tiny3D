@@ -149,6 +149,13 @@ namespace Tiny3D
             GLint vsStorage = 0;
             glGetIntegerv(GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS, &vsStorage);
             mMaxVertexShaderStorageBlocks = (uint32_t)vsStorage;
+
+            // GLES 3.1 只要求片元阶段至少 0 个 SSBO 与 image uniform，要按驱动的实际上限判断
+            GLint fsStorage = 0;
+            GLint fsImages = 0;
+            glGetIntegerv(GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS, &fsStorage);
+            glGetIntegerv(GL_MAX_FRAGMENT_IMAGE_UNIFORMS, &fsImages);
+            mCapabilities.supportsPixelShaderUnorderedAccess = (fsStorage > 0 && fsImages > 0);
         }
 
         // init() 时还没检测扩展，confirmDeviceVersion() 会在检测完扩展后再填一次
@@ -3101,9 +3108,34 @@ namespace Tiny3D
             }
         }
 
-        auto lambda = [this](uint32_t startSlot, const UnorderedAccessBuffers &buffers, const UAVInitialCounts &initialCounts)
+        return bindUnorderedAccessBuffers(false, startSlot, buffers, initialCounts);
+    }
+
+    TResult GLES3Context::setPSUnorderedAccessBuffers(uint32_t startSlot, const UnorderedAccessBuffers &buffers, const UAVInitialCounts &initialCounts, const TextureSubresources &subresources)
+    {
+        if (!mCapabilities.supportsPixelShaderUnorderedAccess)
+        {
+            T3D_RHI_UNSUPPORTED(supportsPixelShaderUnorderedAccess);
+        }
+
+        if (!mCapabilities.checkPSUnorderedAccessBuffers(LOG_TAG_GLES3RENDERER, "setPSUnorderedAccessBuffers",
+            mCurrentRenderTarget.get(), startSlot, buffers, initialCounts, subresources))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        return bindUnorderedAccessBuffers(true, startSlot, buffers, initialCounts);
+    }
+
+    TResult GLES3Context::bindUnorderedAccessBuffers(bool isPS, uint32_t startSlot, const UnorderedAccessBuffers &buffers,
+        const UAVInitialCounts &initialCounts)
+    {
+        // SSBO、atomic counter 与 image 的绑定点都是全局的，PS 与 CS 用同一个槽号时后绑的覆盖先绑的
+        auto lambda = [this, isPS](uint32_t startSlot, const UnorderedAccessBuffers &buffers, const UAVInitialCounts &initialCounts)
         {
             TResult ret = T3D_OK;
+            TMap<uint32_t, GLuint> &images = isPS ? mBoundPSImages : mBoundCSImages;
+            TMap<uint32_t, GLuint> &otherImages = isPS ? mBoundCSImages : mBoundPSImages;
 
             do
             {
@@ -3116,8 +3148,11 @@ namespace Tiny3D
                     {
                         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, slot, 0);
                         glBindBufferBase(GL_ATOMIC_COUNTER_BUFFER, slot, 0);
-                        glBindImageTexture(slot, 0, 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA8);
-                        mBoundCSImages.erase(slot);
+                        if (otherImages.count(slot) == 0)
+                        {
+                            glBindImageTexture(slot, 0, 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA8);
+                        }
+                        images.erase(slot);
                         continue;
                     }
 
@@ -3138,7 +3173,8 @@ namespace Tiny3D
                         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, slot, 0);
                         glBindBufferBase(GL_ATOMIC_COUNTER_BUFFER, slot, 0);
                         glBindImageTexture(slot, imgTex, 0, imgLayered, 0, GL_READ_WRITE, imgFmt);
-                        mBoundCSImages[slot] = imgTex;
+                        otherImages.erase(slot);
+                        images[slot] = imgTex;
                         continue;
                     }
 
@@ -3153,8 +3189,11 @@ namespace Tiny3D
                         hasCounter = glSB->HasCounter;
                     }
 
-                    glBindImageTexture(slot, 0, 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA8);
-                    mBoundCSImages.erase(slot);
+                    if (otherImages.count(slot) == 0)
+                    {
+                        glBindImageTexture(slot, 0, 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA8);
+                    }
+                    images.erase(slot);
                     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, slot, ssbo);
 
                     if (hasCounter && counter != 0)
@@ -3174,7 +3213,8 @@ namespace Tiny3D
                     }
                 }
 
-                GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::setCSUnorderedAccessBuffers");
+                GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, isPS ? "GLES3Context::setPSUnorderedAccessBuffers"
+                    : "GLES3Context::setCSUnorderedAccessBuffers");
             } while (false);
 
             return ret;
@@ -3490,6 +3530,11 @@ namespace Tiny3D
                     glBindImageTexture(kv.first, 0, 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA8);
                 }
                 mBoundCSImages.clear();
+                for (const auto &kv : mBoundPSImages)
+                {
+                    glBindImageTexture(kv.first, 0, 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA8);
+                }
+                mBoundPSImages.clear();
 
                 GL_SAFE_DELETE_PROGRAM(mCurrentComputeProgram);
                 mComputeProgramDirty = false;

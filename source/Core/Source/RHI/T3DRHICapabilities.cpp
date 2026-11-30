@@ -25,6 +25,7 @@
 #include "RHI/T3DRHICapabilities.h"
 #include "Render/T3DBlendState.h"
 #include "Render/T3DPixelBuffer.h"
+#include "Render/T3DRenderBuffer.h"
 #include "Render/T3DRenderTarget.h"
 #include "Render/T3DRenderTexture.h"
 
@@ -296,6 +297,71 @@ namespace Tiny3D
             {
                 T3D_LOG_ERROR(tag, "%s : dual source blend factors can only be used on render target 0, got render target %u !",
                     func, i);
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    //--------------------------------------------------------------------------
+
+    uint32_t RHICapabilities::getColorOutputCount(const RenderTarget *renderTarget)
+    {
+        if (renderTarget == nullptr)
+        {
+            return 0;
+        }
+        return renderTarget->getType() == RenderTarget::Type::E_RT_WINDOW ? 1 : renderTarget->getNumOfRenderTextures();
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool RHICapabilities::checkPSUnorderedAccessBuffers(const char *tag, const char *func, const RenderTarget *renderTarget,
+        uint32_t startSlot, const UnorderedAccessBuffers &buffers, const UAVInitialCounts &initialCounts,
+        const TextureSubresources &subresources) const
+    {
+        if (!initialCounts.empty() && initialCounts.size() != buffers.size())
+        {
+            T3D_LOG_ERROR(tag, "%s : initial count array size [%zu] does not match buffer count [%zu] !",
+                func, initialCounts.size(), buffers.size());
+            return false;
+        }
+
+        if (!subresources.empty() && subresources.size() != buffers.size())
+        {
+            T3D_LOG_ERROR(tag, "%s : subresource array size [%zu] does not match buffer count [%zu] !",
+                func, subresources.size(), buffers.size());
+            return false;
+        }
+
+        if ((uint64_t)startSlot + buffers.size() > maxUnorderedAccessSlots)
+        {
+            T3D_LOG_ERROR(tag, "%s : slot range [%u, %llu) exceeds the %u available UAV slots !", func, startSlot,
+                (unsigned long long)((uint64_t)startSlot + buffers.size()), maxUnorderedAccessSlots);
+            return false;
+        }
+
+        const uint32_t colorOutputs = getColorOutputCount(renderTarget);
+        for (uint32_t i = 0; i < buffers.size(); ++i)
+        {
+            const RenderBuffer *buffer = buffers[i].get();
+            if (buffer == nullptr)
+            {
+                continue;
+            }
+
+            if ((buffer->getGPUAccess() & kGPUUnorderedAccess) == 0)
+            {
+                T3D_LOG_ERROR(tag, "%s : resource at slot [%u] was not created with kGPUUnorderedAccess !",
+                    func, startSlot + i);
+                return false;
+            }
+
+            if (startSlot + i < colorOutputs)
+            {
+                T3D_LOG_ERROR(tag, "%s : UAV slot [%u] overlaps the %u color outputs of the current render target, "
+                    "pixel shader UAVs must start at u%u !", func, startSlot + i, colorOutputs, colorOutputs);
                 return false;
             }
         }
