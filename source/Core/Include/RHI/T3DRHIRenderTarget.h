@@ -35,16 +35,16 @@
 namespace Tiny3D
 {
     /**
-     * \brief RHI 层渲染目标抽象基类，作为窗口与离屏 RT 的共同父类
+     * \brief RHI 层渲染目标抽象基类，作为 RHIRenderWindow 等可渲染目标的公共父类
      */
     class T3D_ENGINE_API RHIRenderTarget : public RHIResource
     {
     public:
-        /// 默认析构
+        /// 默认虚析构
         ~RHIRenderTarget() override = default;
 
     protected:
-        /// 受保护默认构造，由后端派生类实例化
+        /// 受保护默认构造，供派生类初始化
         RHIRenderTarget() = default;
     };
 }

@@ -35,214 +35,240 @@
 namespace Tiny3D
 {
     /**
-     * \brief 单个像素格式在当前后端上可用的用途位标志
-     * \remarks 组合进 RHICapabilities::formatSupport。各位相互独立，例如
-     *          整数格式通常有 kFormatSupportRenderTarget 而没有 kFormatSupportBlend。
+     * \brief 像素格式用途位，按位或后写入 RHICapabilities::formatSupport
+     * \remarks 各位独立。logFormatSupport 按 T、F、R、B、M、D、U、Y 的顺序打印这 8 位，未置位的打印 '-'。
+     *          GL 在没有 ARB_internalformat_query2 的回退路径上，整数颜色格式有渲染目标位，没有线性过滤和混合位。
      */
     enum PixelFormatSupportFlags : uint32_t
     {
+        /// 没有任何用途位
         kFormatSupportNone              = 0,
-        /// 可创建 2D 纹理并在着色器中读取（Load / Sample）
+        /// 可作为着色器读取的纹理。D3D11 还要求 TEXTURE2D，并且具备 SHADER_LOAD 或 SHADER_SAMPLE；Vulkan 看 SAMPLED_IMAGE
         kFormatSupportTexture           = (1 << 0),
-        /// 采样时支持线性过滤；没有该位时只能用点采样或 Load
+        /// 采样支持线性过滤。D3D11 对应 SHADER_SAMPLE，Vulkan 对应 SAMPLED_IMAGE_FILTER_LINEAR。整数格式通常没有这一位
         kFormatSupportLinearFilter      = (1 << 1),
-        /// 可作为颜色渲染目标
+        /// 可作为颜色渲染目标。深度格式走 kFormatSupportDepthStencil，不靠这一位
         kFormatSupportRenderTarget      = (1 << 2),
         /// 作为颜色渲染目标时支持混合
         kFormatSupportBlend             = (1 << 3),
-        /// 可作为多重采样渲染目标；颜色格式还要求能 Resolve 到单采样纹理
+        /// 可作为多重采样渲染目标。D3D11 的颜色格式还要求 MULTISAMPLE_RESOLVE；GL、GLES 与 Vulkan 不对整数格式置位
         kFormatSupportMultisample       = (1 << 4),
-        /// 可作为深度模板目标
+        /// 可作为深度或深度模板渲染目标
         kFormatSupportDepthStencil      = (1 << 5),
-        /// 纹理可建 UAV 并在 compute 中写入
+        /// 可作为 UAV 或 storage image 写入。后端只在 supportsUnorderedAccess 为 true 时置位
         kFormatSupportUnorderedAccess   = (1 << 6),
-        /// 可作为 StructuredBufferKind::kTyped 缓冲的元素格式
+        /// 可作为 StructuredBufferKind::kTyped 的元素格式。后端只在 supportsStructuredBuffer 为 true 时置位
         kFormatSupportTypedBuffer       = (1 << 7),
     };
 
     /**
-     * \brief 后端能力查询结果
-     * \remarks 由各后端在 init() 中填充；上层据此决定走 GPU 路径还是 CPU 降级路径。
-     *          所有能力位默认为 false / 0，后端漏填时上层只会走降级路径，
-     *          损失性能但不会产生错误结果。
-     *
-     *          **降级契约**：上层在使用任何 GPU-driven 路径前必须先查能力位。
-     *          能力位为 false 时，对应的 RHIContext 接口是 T3D_RHI_UNSUPPORTED
-     *          规约 stub，会返回 T3D_ERR_NOT_IMPLEMENT 并打警告日志。
-     *          二者由该宏内的断言强制保持一致，不会出现「能力位说支持但接口是空壳」
-     *          的矛盾状态。
+     * \brief 当前图形后端的设备能力，由各后端的 init 路径写入
+     * \remarks 布尔成员默认 false，整数与 formatSupport 默认 0。
+     *          compute、无序访问、结构化缓冲、indirect、Append/Consume、读回这些接口在对应位为 false 时
+     *          走 T3D_RHI_UNSUPPORTED 系列宏：先 T3D_ASSERT 该位为 false（只在 T3D_DEBUG 下断言），
+     *          再用 LOG_TAG_RENDER 打警告。T3D_RHI_UNSUPPORTED 返回 T3D_ERR_NOT_IMPLEMENT，
+     *          T3D_RHI_UNSUPPORTED_PTR 返回 nullptr，T3D_RHI_UNSUPPORTED_VALUE 返回调用处给定的值。
+     *          supportsDebugAnnotations 为 false 时，调试分组和调试标记直接返回 T3D_OK，不走上述宏。
      */
     struct T3D_ENGINE_API RHICapabilities
     {
-        /// 支持 compute shader 与 dispatch
+        /// 实现了 compute shader 与 dispatch。为 false 时 dispatch 走 T3D_RHI_UNSUPPORTED(supportsCompute)
         bool        supportsCompute {false};
-        /// 支持 UAV / storage image / SSBO
+        /// 实现了 UAV / storage image。为 false 时 setCSUnorderedAccessBuffers 与 uavBarrier 走 T3D_RHI_UNSUPPORTED
         bool        supportsUnorderedAccess {false};
-        /// 支持结构化缓冲（StructuredBuffer / SSBO）
+        /// 实现了结构化缓冲。为 false 时 createStructuredBuffer 走 T3D_RHI_UNSUPPORTED_PTR，set*StructuredBuffers 走 T3D_RHI_UNSUPPORTED
         bool        supportsStructuredBuffer {false};
-        /// 支持实例化绘制
+        /// 支持实例化绘制。D3D11、GL4、GLES 与 Vulkan 的填充路径都写 true
         bool        supportsInstancing {false};
-        /// 支持实例化绘制的非零 startInstance（GL 需 4.2+，GLES 不支持）
+        /// 实例化绘制的 startInstance 可以为非 0。GL 4.2 及以上为 true，GLES 固定 false，D3D11 与 Vulkan 为 true
         bool        supportsBaseInstance {false};
-        /// 支持 indirect draw
+        /// 支持 indirect draw。为 false 时 renderIndirect 与 renderIndexedIndirect 走 T3D_RHI_UNSUPPORTED
         bool        supportsIndirectDraw {false};
-        /// 支持 indirect dispatch
+        /// 支持 indirect dispatch。为 false 时 dispatchIndirect 走 T3D_RHI_UNSUPPORTED
         bool        supportsIndirectDispatch {false};
-        /// 支持 Append/Consume 缓冲与隐藏计数器
+        /// 支持 Append/Consume 与带隐藏计数器的缓冲。为 false 时 copyStructureCount 走 T3D_RHI_UNSUPPORTED
         bool        supportsAppendConsumeBuffer {false};
-        /// 支持 GPU→CPU 读回（map / unmap）
+        /// 支持 GPU 到 CPU 的 map / unmap。为 false 时 map 走 T3D_RHI_UNSUPPORTED_VALUE 并返回 ReadbackHandle::invalid()，unmap 走 T3D_RHI_UNSUPPORTED
         bool        supportsReadback {false};
-        /// SRV 绑定可以只选纹理的部分 mip / 层（TextureSubresource）。
-        /// 不支持时 SRV 的子资源参数会被忽略并打 warning，仍绑定整张纹理；
-        /// 渲染目标附件与 UAV 的子资源不受此位影响
+        /// 能为 SRV 创建只覆盖部分 mip 或层的纹理视图。GL 4.3 及以上为 true；为 false 时 GL4 在需要这种视图时打错误日志并失败。
+        /// D3D11 与 Vulkan 填 true。GLES 不写这一位，set*PixelBuffers 不读取 subresources 参数
         bool        supportsTextureSubresourceViews {false};
-        /// 渲染目标可以一次绑定数组 / Cube 的多层，由 GS 输出 SV_RenderTargetArrayIndex 选层
+        /// 渲染目标可一次绑定数组或 Cube 的多层，由几何着色器选层。D3D11 在功能级别 10.0 及以上为 true，GL4 为 true。Vulkan 与 GLES 保持 false
         bool        supportsLayeredRendering {false};
-        /// 渲染目标的深度/模板附件可以只读（RenderTarget::setDepthStencilReadOnly），
-        /// 同一张深度纹理可以边做深度测试边作为 SRV 采样
+        /// 深度或模板附件可以只读，同一张深度纹理可以同时做测试并作为 SRV 采样。
+        /// D3D11 在功能级别 11.0 及以上为 true。GL4 与 GLES 在只读目标上关闭写掩码；Vulkan 使用只读深度布局
         bool        supportsReadOnlyDepthStencil {false};
-        /// 支持 QueryType::kOcclusion（样本计数）。GLES 只有布尔遮挡查询，这一位为 false
+        /// 支持 QueryType::kOcclusion，结果是通过深度或模板测试的样本数。GLES 固定 false，其核心查询只有 ANY_SAMPLES_PASSED
         bool        supportsOcclusionQuery {false};
-        /// 支持 QueryType::kBinaryOcclusion（是否有样本通过）
+        /// 支持 QueryType::kBinaryOcclusion，结果是 0 或 1。D3D11、GL4、GLES 与 Vulkan 的填充路径都写 true
         bool        supportsBinaryOcclusionQuery {false};
-        /// 支持 QueryType::kTimestamp。GLES 需要 EXT_disjoint_timer_query
+        /// 支持 QueryType::kTimestamp。GLES 需要 GL_EXT_disjoint_timer_query，且 glQueryCounterEXT 与 glGetQueryObjectui64vEXT 都取到。
+        /// Vulkan 要求队列族 timestampValidBits 大于 0 且 timestampPeriod 大于 0。D3D11 与 GL4 为 true
         bool        supportsTimestampQuery {false};
-        /// 支持 QueryType::kPipelineStatistics。GL 需要 4.6 或 ARB_pipeline_statistics_query，
-        /// Vulkan 需要设备特性 pipelineStatisticsQuery
+        /// 支持 QueryType::kPipelineStatistics。GL 只看 GLAD_GL_ARB_pipeline_statistics_query 是否非 0。
+        /// Vulkan 看设备特性 pipelineStatisticsQuery。GLES 固定 false，D3D11 为 true
         bool        supportsPipelineStatisticsQuery {false};
-        /// 支持 RHIContext::setPredication（按布尔遮挡查询的结果跳过绘制）
+        /// 支持 RHIContext::setPredication，用 kBinaryOcclusion 的结果在 GPU 上跳过绘制。D3D11 与 GL4 为 true，GLES 与 Vulkan 为 false
         bool        supportsPredication {false};
-        /// 调试分组、调试标记与资源名会转发到图形 API。为 false 时这些接口是空操作，不影响渲染结果
+        /// 为 true 时调试分组和调试标记才会转发到图形 API。为 false 时 beginDebugGroup、endDebugGroup 与 setDebugMarker 直接返回 T3D_OK。
+        /// D3D11 的 setDebugName 不看这一位，仍然调用 SetPrivateData
         bool        supportsDebugAnnotations {false};
-        /// 混合因子可以用 BlendFactor::kSrc1Color 等双源因子。GLES 需要 EXT_blend_func_extended，
-        /// Vulkan 需要设备特性 dualSrcBlend
+        /// 混合状态可以使用 BlendFactor::kSrc1Color 等双源因子。GLES 需要 GL_EXT_blend_func_extended，Vulkan 需要设备特性 dualSrcBlend。
+        /// D3D11 在功能级别 10.0 及以上为 true，GL4 为 true
         bool        supportsDualSourceBlend {false};
 
-        /// 每维最大线程组数
+        /// 每个维度可派发的线程组数量上限。dispatch 的任一分量大于对应元素时返回 T3D_ERR_INVALID_PARAM。未填写时为 0
         uint32_t    maxDispatchGroupCount[3] {0, 0, 0};
-        /// 每维最大线程组内线程数
+        /// 每个维度上单个线程组的最大线程数。D3D11、GL、GLES 与 Vulkan 各自写入设备上限。未填写时为 0
         uint32_t    maxComputeGroupSize[3] {0, 0, 0};
-        /// 单个线程组可用共享内存字节数
+        /// 单个线程组可用的共享内存字节数。未填写时为 0
         uint32_t    maxComputeSharedMemory {0};
-        /// 可同时绑定的 UAV 槽位数
+        /// 可同时绑定的 UAV 槽位数。GL4 的 setCSUnorderedAccessBuffers 用它拒绝越界的槽位区间
         uint32_t    maxUnorderedAccessSlots {0};
-        /// 纹理 UAV 与 Typed 结构化缓冲 UAV 可用的槽位数，槽号须小于该值；
-        /// 不超过 maxUnorderedAccessSlots（GL 受 image unit 数限制，可能更小）
+        /// 纹理 UAV 与 StructuredBufferKind::kTyped 的 UAV 可用槽位数，槽号须小于该值。
+        /// GL 取 image unit 数与 maxUnorderedAccessSlots 的较小值，因此可能更小；D3D11 与 maxUnorderedAccessSlots 相同
         uint32_t    maxImageUnorderedAccessSlots {0};
-        /// 带计数器或 Append/Consume 的结构化缓冲 UAV 可用的槽位数，槽号须小于该值；
-        /// 不超过 maxUnorderedAccessSlots（GL 受 atomic counter 绑定点数限制，可能更小）
+        /// 带计数器的结构化缓冲 UAV 可用槽位数，槽号须小于该值。
+        /// GL 取 atomic counter 绑定数与 maxUnorderedAccessSlots 的较小值；D3D11 与 maxUnorderedAccessSlots 相同
         uint32_t    maxCounterUnorderedAccessSlots {0};
 
-        /// 各像素格式可用的用途，按 PixelFormat 下标，取值为 PixelFormatSupportFlags 的组合
+        /// 按 PixelFormat 下标存放的 PixelFormatSupportFlags 组合。下标 0 是 E_PF_UNKNOWN
         uint32_t    formatSupport[kPixelFormatCount] {};
 
+        /**
+         * \brief 读取某个像素格式的用途位
+         * \param [in] format : 像素格式，转换成下标后访问 formatSupport
+         * \return 下标小于 kPixelFormatCount 时返回 formatSupport 中的组合位，否则返回 kFormatSupportNone
+         */
         uint32_t getFormatSupport(PixelFormat format) const
         {
             const uint32_t index = static_cast<uint32_t>(format);
             return (index < kPixelFormatCount) ? formatSupport[index] : kFormatSupportNone;
         }
 
-        /// flags 中的位必须全部支持才返回 true
+        /**
+         * \brief 判断格式是否同时具备 flags 里的每一位
+         * \param [in] format : 像素格式
+         * \param [in] flags : PixelFormatSupportFlags 的组合。为 0 时比较结果恒为 true
+         * \return getFormatSupport(format) 包含 flags 的全部位时返回 true
+         */
         bool supportsFormat(PixelFormat format, uint32_t flags) const
         {
             return (getFormatSupport(format) & flags) == flags;
         }
 
         /**
-         * \brief 按 formatSupport 校验渲染纹理的格式，不支持时打错误日志
-         * \param [in] tag : 日志 tag
-         * \param [in] func : 调用方函数名，用于日志
+         * \brief 按 formatSupport 检查渲染纹理格式，失败时打错误日志
+         * \param [in] tag : 错误日志标签
+         * \param [in] func : 写入日志的调用方函数名
          * \param [in] format : 渲染纹理格式
-         * \param [in] sampleCount : 采样数，0 和 1 都表示不开 MSAA
-         * \param [in] wantsUAV : 是否请求了 kGPUUnorderedAccess；MSAA 时不校验，由后端忽略该请求
+         * \param [in] sampleCount : 采样数。只有大于 1 才检查 kFormatSupportMultisample，0 和 1 都不检查
+         * \param [in] wantsUAV : 为 true 时，仅在 sampleCount 不大于 1 的颜色格式上检查 kFormatSupportUnorderedAccess
+         * \return 深度格式只要有 kFormatSupportDepthStencil 就返回 true，不检查多重采样和 UAV。
+         *         颜色格式缺少渲染目标位、sampleCount 大于 1 却没有多重采样位、
+         *         或 wantsUAV 为 true 且 sampleCount 不大于 1 却没有 UAV 位时，打错误日志并返回 false。
+         *         其余情况返回 true
+         * \note D3D11 与 GL4 在多重采样渲染纹理上会忽略 kGPUUnorderedAccess 并打警告；本函数对 sampleCount 大于 1 不检查 UAV 位
          */
         bool checkRenderTextureFormat(const char *tag, const char *func, PixelFormat format,
             uint32_t sampleCount, bool wantsUAV) const;
 
         /**
-         * \brief 校验块压缩纹理的创建参数，非压缩格式直接返回 true
-         * \param [in] tag : 日志 tag
-         * \param [in] func : 调用方函数名，用于日志
-         * \param [in] format : 纹理格式
-         * \param [in] dimension : 1 / 2 / 3，Cubemap 与 2D 数组按 2 传
-         * \param [in] width : mip 0 宽度
-         * \param [in] height : mip 0 高度
-         * \param [in] sampleCount : 采样数
-         * \param [in] wantsUAV : 是否请求了 kGPUUnorderedAccess
-         * \remarks 规则按各后端的交集定：只能是 2D / 2D 数组 / Cubemap（D3D11 没有 1D 压缩，
-         *          GL 不保证 3D 的 S3TC），mip 0 宽高必须是 4 的倍数（D3D11 的硬性要求），
-         *          不能 MSAA，不能 UAV，并且设备要报告 kFormatSupportTexture
+         * \brief 检查块压缩纹理的创建参数
+         * \param [in] tag : 错误日志标签
+         * \param [in] func : 写入日志的调用方函数名
+         * \param [in] format : 纹理格式。非压缩格式不再看后面的参数
+         * \param [in] dimension : 压缩格式必须为 2。现有调用对 1D 传 1，对 3D 传 3，对 2D 和 Cubemap 传 2
+         * \param [in] width : 宽度，压缩格式时必须能被 PixelFormatUtil::getBlockSize(format) 整除
+         * \param [in] height : 高度，规则与 width 相同
+         * \param [in] sampleCount : 压缩格式时大于 1 则失败
+         * \param [in] wantsUAV : 压缩格式时为 true 则失败
+         * \return 非压缩格式直接返回 true。压缩格式在 dimension 不是 2、没有 kFormatSupportTexture、
+         *         宽或高不能被 blockSize 整除、sampleCount 大于 1 或 wantsUAV 为 true 时打错误日志并返回 false，否则返回 true
+         * \note 失败日志写明压缩格式只支持 2D、2D 数组和 Cube
          */
         bool checkCompressedTextureFormat(const char *tag, const char *func, PixelFormat format,
             uint32_t dimension, uint32_t width, uint32_t height, uint32_t sampleCount, bool wantsUAV) const;
 
         /**
-         * \brief 校验渲染纹理的维度、层数与 mip 数，不合法时打错误日志
-         * \param [in] tag : 日志 tag
-         * \param [in] func : 调用方函数名，用于日志
-         * \param [in] desc : 渲染纹理描述
-         * \param [in] gpuAccess : 渲染纹理的 GPUAccessFlags
-         * \remarks 规则按各后端的交集定：Cube 要求宽高相等、arraySize 是 6 的倍数；
-         *          MSAA 只能是单层单 mip 的 2D（D3D11 的 Cube 不能 MSAA，多 mip 的 MSAA 纹理也不存在）；
-         *          mipmaps 不能超过完整 mip 链；带 kGPUGenerateMips 时格式须可作渲染目标并支持线性过滤，
-         *          深度格式不能带
+         * \brief 检查渲染纹理的 Cube、层数、mip 数和生成 mip 的格式条件，失败时打错误日志
+         * \param [in] tag : 错误日志标签
+         * \param [in] func : 写入日志的调用方函数名
+         * \param [in] desc : 渲染纹理描述。arraySize 和 mipmaps 为 0 时按 1 处理。采样数取 desc.sampleDesc.Count
+         * \param [in] gpuAccess : 含 kGPUGenerateMips 时额外检查格式
+         * \return Cube 的层数不是 6 的倍数或宽高不相等、采样数大于 1 但层数大于 1 或是 Cube 或 mip 数大于 1、
+         *         mip 数超过 TextureSubresource::getFullMipCount(width, height)、
+         *         或带 kGPUGenerateMips 却是深度格式、或该格式不同时具备渲染目标与线性过滤时，返回 false。
+         *         其余情况返回 true
          */
         bool checkRenderTextureLayout(const char *tag, const char *func, const PixelBuffer2DDesc &desc,
             uint32_t gpuAccess) const;
 
         /**
-         * \brief 校验 generateMips 的目标，不合法时打错误日志
-         * \param [in] tag : 日志 tag
-         * \param [in] func : 调用方函数名，用于日志
-         * \param [in] buffer : 目标像素缓冲
-         * \return 目标是带 kGPUGenerateMips、mipmaps > 1 且已创建 RHI 资源的渲染纹理时返回 true
+         * \brief 检查 generateMips 的目标
+         * \param [in] tag : 日志标签
+         * \param [in] func : 写入日志的调用方函数名
+         * \param [in] buffer : 目标像素缓冲。nullptr，或 getRHIResource() 为 nullptr 时失败
+         * \return buffer 为空、没有 RHI 资源、不是带 isRenderTexture() 的 PixelBuffer2D、
+         *         或创建时没有 kGPUGenerateMips 时打错误日志并返回 false。
+         *         mipmaps 不大于 1 时打警告日志并返回 false。其余情况返回 true
          */
         bool checkGenerateMips(const char *tag, const char *func, PixelBuffer *buffer) const;
 
         /**
-         * \brief 校验渲染目标的只读深度/模板设置，不合法时打错误日志
-         * \param [in] tag : 日志 tag
-         * \param [in] func : 调用方函数名，用于日志
-         * \param [in] renderTarget : 要绑定的渲染目标
-         * \return 没有只读位，或后端支持且有外挂的深度格式纹理时返回 true
+         * \brief 检查渲染目标的只读深度或模板设置
+         * \param [in] tag : 错误日志标签
+         * \param [in] func : 写入日志的调用方函数名
+         * \param [in] renderTarget : 要绑定的渲染目标。nullptr 时直接通过
+         * \return renderTarget 为 nullptr，或 getDepthStencilReadOnly() 为 kDepthStencilWritable 时返回 true。
+         *         只读位已设置但不支持只读深度模板、没有外挂深度纹理或其像素缓冲为空、附件不是深度格式时，
+         *         打错误日志并返回 false。外挂深度纹理格式是深度格式时返回 true
          */
         bool checkReadOnlyDepthStencil(const char *tag, const char *func, const RenderTarget *renderTarget) const;
 
         /**
-         * \brief 从要清除的部分里去掉渲染目标只读的部分，有去掉时打警告日志
-         * \param [in] tag : 日志 tag
-         * \param [in] func : 调用方函数名，用于日志
-         * \param [in] renderTarget : 当前渲染目标，可为 nullptr
-         * \param [in] parts : 要清除的部分，kReadOnlyDepth 表示深度、kReadOnlyStencil 表示模板
-         * \return 仍然可以清除的部分，编码同 parts
+         * \brief 去掉与渲染目标只读深度或模板重叠的清除部分
+         * \param [in] tag : 警告日志标签。renderTarget 为 nullptr 或没有重叠位时不使用
+         * \param [in] func : 写入警告日志的调用方函数名
+         * \param [in] renderTarget : 当前渲染目标。nullptr 时不修改 parts
+         * \param [in] parts : 要清除的部分，与 getDepthStencilReadOnly() 按位与。kReadOnlyDepth 表示深度，kReadOnlyStencil 表示模板
+         * \return renderTarget 为 nullptr 时返回 parts。否则返回去掉二者重叠位之后的 parts。有重叠位时打警告日志
          */
         static uint32_t filterDepthStencilClear(const char *tag, const char *func, const RenderTarget *renderTarget,
             uint32_t parts);
 
         /**
-         * \brief 校验混合状态描述，不合法时打错误日志
-         * \param [in] tag : 日志 tag
-         * \param [in] func : 调用方函数名，用于日志
-         * \param [in] desc : 混合状态描述
-         * \return 没有用双源因子，或后端支持且只有 RT 0 用到时返回 true
-         * \remarks 规则按各后端的交集定：双源因子只能出现在 RT 0 上（D3D11 与 GL 的双源混合都只有
-         *          一个输出槽）。用到双源因子时，渲染目标也只能有一个颜色附件，这一条在绑定时才能确定，
-         *          由调用方保证
+         * \brief 检查混合状态里的双源因子
+         * \param [in] tag : 错误日志标签
+         * \param [in] func : 写入日志的调用方函数名
+         * \param [in] desc : 混合状态描述。IndependentBlendEnable 为 false 时只看下标 0，为 true 时看全部 BlendDesc::kMaxRenderTarget 项
+         * \return 启用了混合且 SrcBlend、DestBlend、SrcBlendAlpha、DstBlendAlpha 之一是
+         *         kSrc1Color、kOneMinusSrc1Color、kSrc1Alpha 或 kOneMinusSrc1Alpha 时：
+         *         supportsDualSourceBlend 为 false，或该目标下标不是 0，则打错误日志并返回 false。
+         *         未启用混合的目标不读因子。其余情况返回 true
          */
         bool checkBlendDesc(const char *tag, const char *func, const BlendDesc &desc) const;
 
-        /// 是否支持某种查询类型
+        /**
+         * \brief 按四个查询能力位判断类型是否可用
+         * \param [in] type : 查询类型
+         * \return kOcclusion、kBinaryOcclusion、kTimestamp、kPipelineStatistics 分别返回对应的 supports*Query 成员。其它值返回 false
+         */
         bool supportsQuery(QueryType type) const;
 
         /**
-         * \brief 校验 createQuery 的类型，不支持时打警告日志
-         * \param [in] tag : 日志 tag
-         * \param [in] type : 查询类型
-         * \return 支持时返回 true
+         * \brief 检查 createQuery 要创建的类型
+         * \param [in] tag : 警告日志标签
+         * \param [in] type : 查询类型，先交给 supportsQuery
+         * \return supportsQuery 为 true 时返回 true。否则打警告日志并返回 false，日志带 getQueryTypeName(type)
          */
         bool checkQueryType(const char *tag, QueryType type) const;
 
-        /// 把 formatSupport 逐格式打到日志，后端填完能力位后调用
+        /**
+         * \brief 把 formatSupport 按格式打到日志
+         * \param [in] tag : 日志标签
+         * \note 跳过下标 0（E_PF_UNKNOWN），从 1 打印到 kPixelFormatCount - 1。每位用字母或 '-' 表示
+         */
         void logFormatSupport(const char *tag) const;
     };
 }

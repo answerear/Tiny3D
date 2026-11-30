@@ -31,15 +31,30 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief macOS 打包资源管理器占位；不持有原生句柄，也不复制文件
+     */
     class OSXAssetManager : public IZipAssetManager
     {
     public:
+        /// 默认构造
         OSXAssetManager() = default;
 
+        /// 默认析构
         ~OSXAssetManager() override = default;
 
+        /**
+         * \brief 返回原生资源句柄
+         * \return 固定返回 nullptr
+         */
         void *getNativeHandle() const override;
 
+        /**
+         * \brief 本实现不把资源解压到目标目录
+         * \param [in] assetSubDir : 未使用
+         * \param [in] destDir : 未使用
+         * \return 固定返回 true
+         */
         bool extractToPath(const String &assetSubDir, const String &destDir) override;
     };
 }

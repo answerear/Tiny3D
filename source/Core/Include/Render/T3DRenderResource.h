@@ -35,7 +35,7 @@
 namespace Tiny3D
 {
     /**
-     * \brief 渲染资源基类，封装 RHI 资源的加载/卸载生命周期
+     * \brief 渲染资源基类，保存底层 RHI 资源指针与调试名称，并定义加载/卸载回调接口
      */
     TCLASS()
     class T3D_ENGINE_API RenderResource : public Object
@@ -47,19 +47,20 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 渲染资源类型标识
+         * \brief 渲染资源具体类型标识，由派生类在 getType() 中返回
+         * \remarks 为避免既有日志中的数值含义发生漂移，新增枚举项须追加在末尾
          */
         enum class Type : uint32_t
         {
-            /// 未分类/初始值
+            /// 无效或未指定类型（数值 0）
             kNone = 0,
-            /// 颜色混合状态
+            /// 混合状态
             kBlendState,
-            /// 深度/模板测试状态
+            /// 深度/模板状态
             kDepthStencilState,
             /// 光栅化状态
             kRasterizerState,
-            /// 纹理采样器状态
+            /// 采样器状态
             kSamplerState,
             /// 顶点缓冲
             kVertexBuffer,
@@ -78,78 +79,86 @@ namespace Tiny3D
             /// 顶点声明
             kVertexDeclaration,
             // 新增类型一律追加在末尾，避免既有日志里已出现过的数值含义漂移
-            /// 结构化缓冲（Structured / ByteAddress / Typed）
+            /// 结构化缓冲
             kStructuredBuffer,
         };
         
+        /// 默认析构
         ~RenderResource() override = default;
 
         /**
-         * \brief 返回本资源的类型标识
-         * \return 资源类型枚举值
+         * \brief 返回派生类对应的渲染资源类型
+         * \return 派生类实现的 Type 枚举值
          */
         virtual Type getType() const = 0;
 
-        /// 返回已创建的底层 RHI 资源；未加载时为 nullptr
+        /// 获取底层 RHI 资源指针；onLoad 之前或 onUnload 之后为 nullptr
         RHIResourcePtr getRHIResource() const { return mRHIResource; }
 
         /**
-         * \brief 设置调试名，RHI 对象已存在时立即转发给后端
-         * \param [in] name : 调试名，RenderDoc / PIX 里显示的资源名
-         * \remarks 只用于调试，不参与缓存键和序列化。T3D_ENABLE_RHI_DEBUG_ANNOTATION 为 0 时只记录不转发
+         * \brief 保存调试名，并在开启 RHI 调试标注且条件满足时转发给当前 RHI 上下文
+         * \param [in] name : 写入 mDebugName 的名称；为空字符串时只保存，不调用 RHIContext::setDebugName
+         * \remarks 当 T3D_ENABLE_RHI_DEBUG_ANNOTATION 未开启时仅写 mDebugName；
+         *          开启后需同时满足 mRHIResource 非空、mDebugName 非空且活动 RHIContext 非空才调用 RHIContext::setDebugName(this)
          */
         void setDebugName(const String &name);
 
-        /// 调试名，未设置时为空
+        /// 获取保存的调试名，默认为空字符串
         const String &getDebugName() const { return mDebugName; }
 
     protected:
+        /// 默认构造
         RenderResource() = default;
 
         /**
-         * \brief 创建底层 RHI 资源（由 RenderResourceManager::postLoad 调用）
-         * \return 加载成功返回 true
+         * \brief 由派生类实现，创建并保存底层 RHI 资源；由 RenderResourceManager::postLoad 在资源非空时调用
+         * \return 加载是否成功，由派生类决定；postLoad 直接返回该值
          */
         virtual bool onLoad() = 0;
 
         /**
-         * \brief 释放底层 RHI 资源引用（由 RenderResourceManager::preUnload 调用）
-         * \return 卸载成功返回 true
+         * \brief 由派生类实现，释放或置空底层 RHI 资源；由 RenderResourceManager::preUnload 在资源非空时调用
+         * \return 卸载是否成功，由派生类决定；preUnload 直接返回该值
          */
         virtual bool onUnload() = 0;
         
-        /// 底层 RHI 资源指针，onLoad 创建、onUnload 置空
+        /// 底层 RHI 资源指针；基类不在 onLoad / onUnload 中修改它，由派生类负责写入或置空
         RHIResourcePtr mRHIResource {nullptr};
-        /// 调试名
+        /// 通过 setDebugName 保存的调试名称
         String mDebugName {};
     };
     
     /**
-     * \brief 可哈希缓存的渲染状态资源基类，保存描述与 CRC 键
-     * \tparam DESC_TYPE : 状态描述结构体类型
-     * \tparam RHI_STATE_TYPE : 对应的 RHI 状态类型
+     * \brief 渲染状态资源模板基类，保存状态描述与哈希值
+     * \tparam DESC_TYPE : 状态描述类型，保存于 mDesc 并在传入 hash 为 0 时对其整块内存计算 CRC32
+     * \tparam RHI_STATE_TYPE : 对应的 RHI 状态类型，供 getRHIState 转换返回
      */
     template<typename DESC_TYPE, typename RHI_STATE_TYPE>
     class T3D_ENGINE_API RenderStateResource : public RenderResource
     {
     public:
+        /// 状态描述类型别名
         using desc_t = DESC_TYPE;
+        /// 底层 RHI 状态类型别名
         using rhi_state_t = RHI_STATE_TYPE;
 
-        /// 返回用于缓存查找的 CRC 哈希值
+        /// 获取状态描述哈希值
         uint32_t hash() const { return mHash; }
 
-        /// 返回状态描述副本
+        /// 获取保存的状态描述常引用
         const DESC_TYPE &getStateDesc() const { return mDesc; }
 
-        /// 返回类型转换后的 RHI 状态对象；未加载时为 nullptr
+        /**
+         * \brief 将 mRHIResource 转换为对应的 RHI 状态智能指针
+         * \return 转换后的 RHI 状态智能指针；mRHIResource 为 nullptr 时返回 nullptr
+         */
         SmartPtr<rhi_state_t> getRHIState() const { return smart_pointer_cast<rhi_state_t>(mRHIResource); }
         
     protected:
         /**
-         * \brief 构造状态资源，保存描述与哈希
-         * \param [in] hash : 缓存键；为 0 时对 desc 做 CRC32 计算
-         * \param [in] desc : 状态描述
+         * \brief 保存哈希值与状态描述；传入 hash 为 0 时对 desc 整块内存计算 CRC32
+         * \param [in] hash : 初始哈希值；为 0 时使用 CRC::crc32 覆盖
+         * \param [in] desc : 状态描述，按值拷贝到 mDesc，并在 hash 为 0 时作为 CRC 输入
          */
         RenderStateResource(uint32_t hash, const desc_t &desc)
             : mHash(hash)
@@ -161,11 +170,12 @@ namespace Tiny3D
             }
         }
 
+        /// 默认析构
         ~RenderStateResource() override = default;
 
-        /// 缓存查找键
+        /// 构造时写入的哈希值；入参为 0 时改为描述整块内存的 CRC32
         uint32_t                mHash {0};
-        /// 状态描述
+        /// 构造时拷贝的状态描述
         desc_t                  mDesc {};
     };
 }

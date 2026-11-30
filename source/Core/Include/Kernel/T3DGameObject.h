@@ -63,13 +63,14 @@ namespace Tiny3D
         static GameObjectPtr createWithTransform(const String &name, bool managed = true);
 
         /**
-         * \brief 创建带 Transform 与 Geometry/SkinnedGeometry 的对象，并用 mesh 播种材质与 Bound
+         * \brief 创建带 Transform3D 的对象；mesh 为 kMesh 时再加 Geometry，为 kSkinnedMesh 时再加 SkinnedGeometry，然后 seedBoundFromMesh
          * \param [in] name : 对象名称
-         * \param [in] mesh : 网格资源；类型须为 kMesh 或 kSkinnedMesh，否则返回 nullptr
-         * \param [out] geometry : 输出创建的 Geometry（成功路径赋值）
-         * \param [in] parent : 可选父 TransformNode，非空时在填充骨骼前挂到父节点
-         * \param [in] managed : 是否登记到当前场景，默认 true
-         * \return 成功返回新对象；mesh 类型非法返回 nullptr
+         * \param [in] mesh : 网格。实现未判空。类型不是 kMesh 也不是 kSkinnedMesh 时返回 nullptr，并且不写 geometry
+         * \param [out] geometry : 类型合法时赋值为新建的 Geometry 或 SkinnedGeometry；类型非法时不修改
+         * \param [in] parent : 非空且新对象已有 TransformNode 时，在填充蒙皮子节点之前 addChild
+         * \param [in] managed : 传给 createWithTransform，默认 true
+         * \return 类型合法时返回新对象，否则返回 nullptr
+         * \note 会遍历 submesh，按材质 UUID 取 Material 并 switchKeywords，只对第一个 submesh 调用 setMeshObject。kSkinnedMesh 还会 populateAllChildren，并把 getAnimationClips() 起始项的名字设为默认剪辑。材质、骨骼动画或剪辑表不满足断言时会触发断言
          */
         static GameObjectPtr createWithMesh(const String &name, Mesh *mesh, Geometry *&geometry, TransformNode *parent = nullptr, bool managed = true);
 
@@ -83,8 +84,8 @@ namespace Tiny3D
         static BoundPtr seedBoundFromMesh(GameObject *go, Mesh *mesh, Geometry *geometry);
 
         /**
-         * \brief 处理等待销毁的组件队列：逐个 onDestroy、断开 GameObject 引用并出队
-         * \note 由 Agent::endFrame 调用
+         * \brief 排空待销毁组件队列
+         * \note 由 Agent::endFrame 调用。非 Behaviour，或 Behaviour 的 wasAwaked 为真时调用 onDestroy；然后一律 unregister、setGameObject(nullptr) 并出队
          */
         static void destroyComponents();
 
@@ -98,19 +99,21 @@ namespace Tiny3D
          * \brief 从根节点出发，收集整棵子树的所有 GameObject 到扁平表
          * \param [in] root : 子树根节点；为 nullptr 时直接返回
          * \param [out] out : 收集结果，key 为 UUID，value 为 GameObjectPtr（不 clear）
-         * \note 若节点没有 TransformNode 则只收集自身，不继续遍历子节点
+         * \note 若 root 为 nullptr 则直接返回。有 TransformNode 时 visitAll，把每个节点的 GameObject 按 UUID 写入 out，不先 clear；没有 TransformNode 时只写入 root。visit 回调里对 getGameObject 未判空
          */
         static void collectHierarchy(GameObject *root, GameObjects &out);
 
         /**
-         * \brief 模板 UUID → 实例 Object 映射（Prefab 实例化用）
+         * \brief UUID 到对象指针的表
+         * \remarks clone 在指针非空时写入。Prefab::instantiate 把表传给 clone，再交给 setupPrefabInstanceLink；instantiateUnlinked 传 nullptr
          */
         using TemplateInstanceMap = TUnorderedMap<UUID, Object*, UUIDHash, UUIDEqual>;
 
         /**
-         * \brief 深拷贝当前节点及其整个子树（组件与 Transform 父子关系）
-         * \param [out] outMap : 非空时记录模板 UUID → 实例 Object
-         * \return 新子树根节点
+         * \brief 深拷贝当前节点；有 TransformNode 时再按 child 顺序递归克隆子节点并 addChild
+         * \param [out] outMap : 非空时写入模板 UUID 到实例 Object 的映射，包括本节点、组件和子树。空指针则不记录
+         * \return 新子树的根。没有 TransformNode 时只有 cloneSelf 的结果
+         * \note cloneSelf 使用 create(mName)，managed 取默认 true，并在组件挂完后对当前场景调用 awakeBehaviours
          */
         GameObjectPtr clone(TemplateInstanceMap *outMap = nullptr) const;
 
@@ -141,17 +144,17 @@ namespace Tiny3D
         virtual void fixedUpdate();
 
         /**
-         * \brief 视锥剔除：将启用的 Renderable 按 Bound 测试结果加入管线
-         * \param [in] camera : 相机；为 nullptr 时为空操作
-         * \param [in] pipeline : 渲染管线（实现未判空）
-         * \note 无 TransformNode 或 camera 为空时不遍历；无 Bound / 无 FrustumBound 时不做剔除直接加入
+         * \brief 在激活子树上提交启用的 Renderable
+         * \param [in] camera : 相机。为空，或本对象没有 TransformNode 时直接返回
+         * \param [in] pipeline : 渲染管线。实现未判空
+         * \note 从 camera->getGameObject() 取 FrustumBound，该 GameObject 未判空。Renderable 已启用时：渲染包围体和任一 Bound 都没有，或没有 FrustumBound，则直接 addRenderable；否则仅 frustum->test 通过才加入。渲染包围体为空时用该对象上的任一 Bound
          */
         virtual void frustumCulling(Camera *camera, RenderPipeline *pipeline) const;
 
         /**
-         * \brief 将激活子树上启用的 Light 加入管线
-         * \param [in] pipeline : 渲染管线
-         * \note 无 TransformNode 时为空操作
+         * \brief 在激活子树上把已启用的 Light 交给 pipeline->addLight
+         * \param [in] pipeline : 渲染管线。实现未判空
+         * \note 没有 TransformNode 时直接返回
          */
         virtual void setupLights(RenderPipeline *pipeline) const;
 
@@ -164,42 +167,44 @@ namespace Tiny3D
         const String &getName() const { return mName; }
 
         /**
-         * \brief 返回自身激活标志（对标 Unity 的 activeSelf）
-         * \remarks 同时影响逻辑更新与渲染遍历；「只藏不停」由 Renderable.enabled 表达
+         * \brief 返回 mIsActive
+         * \remarks update、lateUpdate、fixedUpdate、frustumCulling、setupLights 都走 visitActive，其过滤条件是各节点的 isActive
          */
         TPROPERTY(RTTRFuncName="Active", RTTRFuncType="getter")
         bool isActive() const { return mIsActive; }
 
         /**
-         * \brief 设置自身激活标志，并按 activeInHierarchy 变化补发子树生命周期
-         * \param [in] active : 是否激活
+         * \brief 设置 mIsActive。与当前值相同则直接返回，否则写入并调用 syncHierarchyActiveState
+         * \param [in] active : 新的自身激活标志
          */
         TPROPERTY(RTTRFuncName="Active", RTTRFuncType="setter")
         void setActive(bool active);
 
         /**
-         * \brief 按当前 activeInHierarchy 刷本节点子树的 Behaviour 生命周期
-         * \remarks 换父后由 TransformNode 调用。setupHierarchy / 销毁路径用 ActiveSyncScope 抑制。
+         * \brief 按 isActiveInHierarchy 同步 Behaviour：激活则 tryAwakeBehaviour，否则 refreshActiveState
+         * \remarks sSuppressActiveSync 大于 0 时直接返回。有 TransformNode 时 visitAll，未激活节点也会访问；没有 TransformNode 时只处理自身。TransformNode 改父子关系后会调用本函数
          */
         void syncHierarchyActiveState();
 
         /**
-         * \brief 抑制 syncHierarchyActiveState（反序列化接线、销毁摘父）
+         * \brief 使 syncHierarchyActiveState 在计数大于 0 时直接返回的嵌套守卫
          */
         class ActiveSyncScope
         {
         public:
+            /// 递增 sSuppressActiveSync
             ActiveSyncScope();
+            /// 递减 sSuppressActiveSync
             ~ActiveSyncScope();
+            /// 禁止拷贝
             ActiveSyncScope(const ActiveSyncScope &) = delete;
+            /// 禁止拷贝赋值
             ActiveSyncScope &operator=(const ActiveSyncScope &) = delete;
         };
 
         /**
-         * \brief 自身与所有祖先是否都处于激活状态（对标 Unity 的 activeInHierarchy）
-         * \remarks 场景树 visitActive 会在祖先失活时裁掉子树；
-         *          从独立登记表取到的组件（如相机）才需要主动查询本接口。
-         *          无 TransformNode 时仅看自身 mIsActive。
+         * \brief 返回自身与祖先的 mIsActive 是否都为 true
+         * \remarks 自身为 false 则返回 false。有 mTransformNode 时从父节点向上看各节点 GameObject::isActive；没有 TransformNode 时只看自身。visitActive 过滤的是每一节点的 isActive，不是本函数
          */
         bool isActiveInHierarchy() const;
 
@@ -218,8 +223,8 @@ namespace Tiny3D
         TransformNode *getTransformNode() const { return mTransformNode; }
 
         /**
-         * \brief 销毁对象及其 Transform 子树：逆序 visit，每节点 removeAllComponents 再入待销毁队列
-         * \param [in] gameObject : 根对象；无 TransformNode 时为空操作
+         * \brief 先进入 ActiveSyncScope，再对 Transform 子树做后序遍历：每个节点 removeAllComponents，然后 destroyGameObject
+         * \param [in] gameObject : 根对象。实现未判空。没有 TransformNode 时不做任何事，该对象不会入队
          */
         static void destroy(GameObject *gameObject);
 
@@ -293,7 +298,7 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 移除全部组件：已 Awake 的 Behaviour 先 invokeDisable，再入销毁队列并清空表与更新队列
+         * \brief 已 wasAwaked 的 Behaviour 先 invokeDisable，然后全部组件入销毁队列，清空两张组件表和两个更新队列，并把 mTransformNode 置空
          */
         void removeAllComponents();
 
@@ -354,9 +359,9 @@ namespace Tiny3D
         GameObject() : GameObject("") {}
 
         /**
-         * \brief 构造：设名称、生成 UUID、按 Settings 初始化更新槽；managed 时登记到当前 Scene
+         * \brief 写入 mName，生成 UUID，并按 Settings::componentSettins.updateOrders 的下标预建空的更新槽
          * \param [in] name : 对象名称
-         * \param [in] managed : 是否登记到当前场景
+         * \param [in] managed : 为 true 且 SceneManager 的当前场景非空时，调用该场景的 addGameObject(this)
          */
         GameObject(const String &name, bool managed = true);
 
@@ -368,11 +373,10 @@ namespace Tiny3D
         void setName(const String &name) { mName = name; }
 
         /**
-         * \brief 按 RTTR 类型创建并挂载组件，写入更新队列并触发生命周期
-         * \param [in] type : 组件类型，须派生自 Component；TransformNode 不可重复
-         * \return 成功返回组件；类型非法 / 重复 Transform / 创建失败返回 nullptr
-         * \remarks Behaviour：仅在播放态或 executeInEditMode 时 Awake + refreshActiveState，
-         *          有 Scene 则 enqueuePendingStart，否则立即 Start；非 Behaviour：立即 onStart。
+         * \brief 用 RTTR 创建组件、写入两张组件表和更新队列，并触发生命周期
+         * \param [in] type : 须派生自 Component。本对象已有 TransformNode 时，再传入 TransformNode 的派生类会失败
+         * \return 成功返回组件。类型不是 Component、TransformNode 重复，或 RTTR 创建/转换成 Component* 失败时返回 nullptr
+         * \remarks 非 Behaviour 立刻 onStart。Behaviour 调用 tryAwakeBehaviour：还要处于播放态或 executeInEditMode，并且 isActiveInHierarchy 为真，才会 Awake 和 refreshActiveState
          */
         ComponentPtr addComponent(const RTTRType &type);
 
@@ -392,9 +396,9 @@ namespace Tiny3D
         TResult removeComponents(const RTTRType &type);
 
         /**
-         * \brief 获取第一个精确匹配，或首个已挂载的派生类组件
+         * \brief 先按 type 精确查找；没有再按 RTTR 派生类列表的顺序，返回第一个已在 mComponents 里的派生实例
          * \param [in] type : 组件类型
-         * \return 命中返回组件，否则返回 nullptr
+         * \return 命中返回该组件，否则返回 nullptr
          */
         ComponentPtr getComponent(const RTTRType &type) const;
 
@@ -446,25 +450,27 @@ namespace Tiny3D
         virtual void onDestroy();
 
         /**
-         * \brief 对本对象有序/无序更新队列中的组件调用 onUpdate
-         * \remarks Behaviour 仅在 enabled 且（播放态或 executeInEditMode）时执行
+         * \brief 按有序更新队列再无序队列调用 onUpdate
+         * \remarks 非 Behaviour 都会调用。Behaviour 还要 isEnabled 为真，并且 Agent::isPlaying 或 executeInEditMode 为真
          */
         void onUpdate();
 
         /**
-         * \brief 对本对象更新队列中的 Behaviour 调用 onLateUpdate（受 behaviourExecutable 约束）
+         * \brief 按两个更新队列调用 Behaviour::onLateUpdate
+         * \remarks 非 Behaviour 不调用。Behaviour 还要 isEnabled 为真，并且 Agent::isPlaying 或 executeInEditMode 为真
          */
         void onLateUpdate();
 
         /**
-         * \brief 对本对象更新队列中的 Behaviour 调用 onFixedUpdate（受 behaviourExecutable 约束）
+         * \brief 按两个更新队列调用 Behaviour::onFixedUpdate
+         * \remarks 条件与 onLateUpdate 相同
          */
         void onFixedUpdate();
 
         /**
-         * \brief 对本对象全部 Behaviour 同步 Awake + OnEnable，并向 scene 投递 pending-start（scene 为空则立即 Start）
-         * \param [in] scene : 目标场景，可为 nullptr
-         * \remarks 未处于播放态且非 executeInEditMode、或未 activeInHierarchy 的 Behaviour 跳过
+         * \brief 本对象 isActiveInHierarchy 为假时直接返回。否则对满足播放态或 executeInEditMode 的 Behaviour 先全部 invokeAwake，再 refreshActiveState；scene 非空则 enqueuePendingStart，为空则 invokeStart
+         * \param [in] scene : 接收 pending-start 的场景，可以为 nullptr
+         * \note 不读 Behaviour::isEnabled
          */
         void awakeBehaviours(Scene *scene);
 
@@ -508,9 +514,8 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 根据 mComponentObjects 重建 mComponents 与更新队列；可选触发非 Behaviour 的 onStart
-         * \note Behaviour 的 Awake/Start 由 Scene::onPostLoad / awakeBehaviours 统一处理；
-         *       编辑态或未 activeInHierarchy 时推迟
+         * \brief 按 mComponentObjects 重建 mComponents，并对每项 putUpdatingQueue
+         * \note SerializerManager::isInvokeLifecycleCallbacks 为真时 setGameObject，且对非 Behaviour 立刻 onStart。为假时不 setGameObject、不 onStart。本函数不调用 Behaviour 的 Awake 或 Start
          */
         void setupComponents();
 
@@ -551,7 +556,9 @@ namespace Tiny3D
         static WaitingDestroyGameObjects msWaitingDestroyGameObjects; ///< 待销毁对象队列
 
         /**
-         * \brief 播放态（或 executeInEditMode）且 activeInHierarchy 时 Awake + OnEnable + 投递 Start
+         * \brief 播放态或 executeInEditMode，且 isActiveInHierarchy 为真时：invokeAwake、refreshActiveState；当前场景非空则 enqueuePendingStart，否则 invokeStart
+         * \param [in] b : 为空，或不满足播放态 / executeInEditMode，或未 activeInHierarchy 时直接返回
+         * \note 不读 Behaviour::isEnabled
          */
         void tryAwakeBehaviour(Behaviour *b);
 

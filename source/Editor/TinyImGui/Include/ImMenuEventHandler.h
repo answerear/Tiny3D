@@ -47,49 +47,136 @@ namespace Tiny3D
     using ImMenuEventHandle = TFunction<bool(uint32_t, ImWidget*)>;
     using ImMenuQueryHandle = TFunction<bool(uint32_t, ImWidget*)>;
     
+    /**
+     * \brief 向 ImMenuEventManager 登记菜单点击与可用、勾选查询的入口
+     * \remarks 析构时移除本对象登记的点击处理，不移除查询回调
+     */
     class TINYIMGUI_API ImMenuEventHandler
     {
     public:
+        /// 析构时调用 unregisterAllMenuEvents
         virtual ~ImMenuEventHandler();
 
     protected:
+        /**
+         * \brief 为本对象登记指定菜单 ID 的点击处理
+         * \param [in] menuID : 菜单项 ID
+         * \param [in] handle : 点击回调，参数为菜单 ID 与从事件发送者解析出的控件
+         * \return 调用成功返回 T3D_OK
+         * \remarks 转调管理器；同一 menuID 与本对象可以登记多次
+         */
         TResult registerMenuEvent(uint32_t menuID, const ImMenuEventHandle &handle);
 
+        /**
+         * \brief 移除本对象在指定菜单 ID 下的全部点击处理
+         * \param [in] menuID : 菜单项 ID
+         * \return 该 ID 已有登记表时返回 T3D_OK，即使本对象并未登记；ID 不存在时返回 T3D_ERR_NOT_FOUND
+         */
         TResult unregisterMenuEvent(uint32_t menuID);
 
+        /// 从所有菜单 ID 的点击表中移除本对象，不移除查询回调
         void unregisterAllMenuEvents();
 
+        /**
+         * \brief 登记菜单项可用状态查询
+         * \param [in] menuID : 菜单项 ID
+         * \param [in] handle : 查询回调，参数为菜单 ID 与菜单控件
+         * \return 调用成功返回 T3D_OK
+         * \remarks 该 ID 已有查询时 emplace 不会覆盖，仍返回 T3D_OK
+         */
         TResult setMenuItemQueryEnabledHandle(uint32_t menuID, const ImMenuQueryHandle &handle);
 
+        /**
+         * \brief 登记菜单项勾选状态查询
+         * \param [in] menuID : 菜单项 ID
+         * \param [in] handle : 查询回调，参数为菜单 ID 与菜单控件
+         * \return 调用成功返回 T3D_OK
+         * \remarks 该 ID 已有查询时 emplace 不会覆盖，仍返回 T3D_OK
+         */
         TResult setMenuItemQueryCheckedHandle(uint32_t menuID, const ImMenuQueryHandle &handle);
     };
 
+    /**
+     * \brief 菜单事件单例：按菜单 ID 分发点击，并回答可用与勾选查询
+     */
     class TINYIMGUI_API ImMenuEventManager
         : public EventHandler
         , public Singleton<ImMenuEventManager>
     {
         friend class ImMenuEventHandler;
-        
+
     public:
+        /// 构造单例，并监听 kEvtMenuItemClicked
         ImMenuEventManager();
 
+        /// 析构时调用 unregisterAllEvent，注销本对象的事件监听
         ~ImMenuEventManager() override;
 
+        /**
+         * \brief 登记菜单项可用状态查询
+         * \param [in] menuID : 菜单项 ID
+         * \param [in] handle : 查询回调
+         * \return 调用成功返回 T3D_OK
+         * \remarks 该 ID 已存在时 emplace 不会覆盖原回调，仍返回 T3D_OK
+         */
         TResult setMenuItemQueryEnabledHandle(uint32_t menuID, const ImMenuQueryHandle &handle);
 
+        /**
+         * \brief 登记菜单项勾选状态查询
+         * \param [in] menuID : 菜单项 ID
+         * \param [in] handle : 查询回调
+         * \return 调用成功返回 T3D_OK
+         * \remarks 该 ID 已存在时 emplace 不会覆盖原回调，仍返回 T3D_OK
+         */
         TResult setMenuItemQueryCheckedHandle(uint32_t menuID, const ImMenuQueryHandle &handle);
 
+        /**
+         * \brief 查询菜单项当前是否可用
+         * \param [in] menuItem : 菜单控件，须非空；用其 getID 查找查询回调
+         * \return 已登记时返回回调结果，否则返回 true
+         */
         bool onQueryEnabled(ImWidget *menuItem);
 
+        /**
+         * \brief 查询菜单项当前是否勾选
+         * \param [in] menuItem : 菜单控件，须非空；用其 getID 查找查询回调
+         * \return 已登记时返回回调结果，否则返回 false
+         */
         bool onQueryChecked(ImWidget *menuItem);
 
     protected:
+        /**
+         * \brief 把点击回调登记到指定菜单 ID 下
+         * \param [in] menuID : 菜单项 ID；尚无记录时新建内层表
+         * \param [in] handler : 处理对象，作为内层 multimap 的键，本函数不校验空指针
+         * \param [in] handle : 点击回调
+         * \return 调用成功返回 T3D_OK
+         * \remarks 同一 handler 对同一 menuID 可以 emplace 多次
+         */
         TResult registerMenuEvent(uint32_t menuID, ImMenuEventHandler *handler, const ImMenuEventHandle &handle);
 
+        /**
+         * \brief 删除指定菜单 ID 下属于该 handler 的全部点击回调
+         * \param [in] menuID : 菜单项 ID
+         * \param [in] handler : 要移除的处理对象
+         * \return menuID 存在时返回 T3D_OK，即使该 handler 没有记录；menuID 不存在时返回 T3D_ERR_NOT_FOUND
+         */
         TResult unregisterMenuEvent(uint32_t menuID, ImMenuEventHandler *handler);
 
+        /**
+         * \brief 从每个菜单 ID 的点击表中删除该 handler
+         * \param [in] handler : 要移除的处理对象
+         * \return 调用成功返回 T3D_OK
+         * \note 不删除已经空的外层记录，也不移除查询回调
+         */
         TResult unregisterMenuEventHandler(ImMenuEventHandler *handler);
 
+        /**
+         * \brief 响应 kEvtMenuItemClicked，调用该菜单 ID 下已登记的点击回调
+         * \param [in] param : 须为 EventParamMenuItem 且 arg1 非空，菜单 ID 取自 arg1->getID()
+         * \param [in] sender : 传给 EventManager::getEventHandler；查找失败时回调收到的控件指针为 nullptr
+         * \return 没有回调时返回 true；否则对各回调返回值做与运算，任一为 false 则返回 false
+         */
         bool onHandleMenuItem(EventParam *param, TINSTANCE sender);
 
     protected:
@@ -97,14 +184,14 @@ namespace Tiny3D
         using ImMenuItemHandlers = TUnorderedMultimap<uint32_t, ImMenuItemHandles>;
 
         using ImMenuItemQueryHandles = TUnorderedMap<uint32_t, ImMenuQueryHandle>;
-        
-        /// 点击菜单项的回调集合
+
+        /// menuID 到「处理对象 → 点击回调」的 multimap
         ImMenuItemHandlers mMenuItemHandlers {};
 
-        /// 查询菜单项是否可点击回调集合
+        /// menuID 到可用状态查询；同一 ID 再次 emplace 不会覆盖
         ImMenuItemQueryHandles mMenuItemQueryEnabledHandles {};
 
-        /// 查询菜单项是否check状态回调集合
+        /// menuID 到勾选状态查询；同一 ID 再次 emplace 不会覆盖
         ImMenuItemQueryHandles mMenuItemQueryCheckedHandles {};
     };
 }

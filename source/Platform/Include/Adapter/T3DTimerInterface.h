@@ -36,36 +36,44 @@ namespace Tiny3D
 {
     class ITimerListener;
 
+    /**
+     * \brief 定时器服务：后台按毫秒间隔入队，由 pollEvents 在调用线程派发回调
+     */
     class ITimerService : public Allocator
     {
         T3D_DECLARE_INTERFACE(ITimerService);
 
     public:
-        static const ID INVALID_TIMER_ID;   /**< 无效定时器ID */
+        /// 无效定时器 ID，值等于 T3D_INVALID_ID
+        static const ID INVALID_TIMER_ID;
 
         /**
-         * @brief 启动定时器
-         * @param [in] interval : 时间间隔
-         * @param [in] repeat : 是否循环定时器
-         * @param [in] callback : 定时器回调函数
-         * @return 调用成功返回有效定时器ID，否则返回T3D_INVALID_TIMER_ID
+         * \brief 启动一次性或重复定时器
+         * \param [in] interval : 触发间隔，单位毫秒，加在当前毫秒时间戳上得到到期时间
+         * \param [in] repeat : 为 true 时到期后按 interval 再次入队；为 false 时只触发一次
+         * \param [in] callback : 到期回调。为 nullptr 时不创建定时器
+         * \return callback 为 nullptr 时返回 INVALID_TIMER_ID；否则返回新的定时器 ID
+         * \note 若在 pollEvents 派发回调期间调用，定时器会延后到本次派发结束再加入队列
          */
         virtual ID startTimer(uint32_t interval, bool repeat, const TimerCallback &callback) = 0;
 
         /**
-         * @brief 停止定时器
-         * @param [in] timerID : 有效定时器ID，通过startTimer返回
-         * @return 调用成功返回T3D_OK
+         * \brief 停止指定定时器，并作废尚未派发的同 ID 事件
+         * \param [in] timerID : startTimer 返回的 ID
+         * \return timerID 为 INVALID_TIMER_ID 时返回 T3D_ERR_INVALID_TIMERID，否则返回 T3D_OK
+         * \note 在 pollEvents 派发回调期间调用时，删除会延后到本次派发结束
          */
         virtual TResult stopTimer(ID timerID) = 0;
 
         /**
-         * @brief 初始化定时器服务
+         * \brief 启动后台计时线程
+         * \return 调用成功返回 T3D_OK
          */
         virtual TResult init() = 0;
 
         /**
-         * @brief 轮询是否有定时器事件触发
+         * \brief 在调用线程上派发已到期的定时器回调，并提交回调期间积压的添加与删除
+         * \return 调用成功返回 T3D_OK
          */
         virtual TResult pollEvents() = 0;
     };

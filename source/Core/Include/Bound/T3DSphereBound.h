@@ -33,8 +33,7 @@
 namespace Tiny3D
 {
     /**
-     * \brief 球体碰撞体组件
-     * \remarks 局部空间原始球体经 Transform 每帧变换球心并按最大缩放分量缩放半径，相交检测使用世界空间 mSphere
+     * \brief 球体碰撞体。局部球保存在 mOriginalSphere，世界球由 update() 写入 mSphere
      */
     TCLASS()
     class T3D_ENGINE_API SphereBound : public Bound
@@ -44,30 +43,31 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 创建默认 SphereBound 实例
-         * \return 新建的 SphereBound 智能指针
+         * \brief 用默认构造创建 SphereBound
+         * \return 新建实例的智能指针。未传入 UUID，保持 INVALID，构造时不注册到组件表
          */
         static SphereBoundPtr create();
 
+        /// 析构，函数体为空
         ~SphereBound() override;
 
         /**
-         * \brief 返回碰撞体类型
-         * \return Type::SPHERE
+         * \brief 返回本组件的形状
+         * \return 固定为 Type::SPHERE
          */
         TFUNCTION()
         Type getType() const override;
 
         /**
-         * \brief 克隆本组件
-         * \return 复制属性成功返回新 SphereBound；cloneProperties 失败返回 nullptr
+         * \brief 默认构造一个新 SphereBound，再调用 cloneProperties 复制属性
+         * \return T3D_FAILED(cloneProperties) 成立时返回 nullptr，否则返回新实例。新实例的 UUID 保持 INVALID
          */
         ComponentPtr clone() const override;
 
         /**
-         * \brief 以中心与半径设置局部空间球体
-         * \param [in] center : 球心
-         * \param [in] radius : 半径
+         * \brief 用球心和半径重建局部球体，并立刻把同一份数据写入 mSphere
+         * \param [in] center : 局部球心
+         * \param [in] radius : 局部半径，原样写入，不检查正负
          */
         TFUNCTION()
         void setParams(const Vector3 &center, Real radius)
@@ -78,97 +78,97 @@ namespace Tiny3D
             setOriginalSphere(sphere);
         }
 
-        /// 世界空间球体，由 update() 每帧重算，不参与反射与序列化
+        /// 返回世界空间 mSphere 的只读引用
         const Sphere &getSphere() const { return mSphere; }
 
-        /// 局部空间原始球体，作为编辑与序列化数据源
+        /// 返回局部空间 mOriginalSphere 的只读引用
         const Sphere& getOriginalSphere() const { return mOriginalSphere; }
 
         /**
-         * \brief 返回局部空间球心
-         * \return 只读引用，数据来自 mOriginalSphere
-         * \remarks 拆分为 Center/Radius 以匹配 Inspector 平铺展示，避免整体反射 Sphere 产生可折叠子结构
+         * \brief 返回局部球心
+         * \return mOriginalSphere.getCenter() 的只读引用
          */
         TPROPERTY(RTTRFuncName="Center", RTTRFuncType="getter", "Description"="Sphere center in local space")
         const Vector3 &getCenter() const { return mOriginalSphere.getCenter(); }
 
-        /// 返回局部空间球半径
+        /// 返回 mOriginalSphere 的半径
         TPROPERTY(RTTRFuncName="Radius", RTTRFuncType="getter", "Description"="Sphere radius in local space")
         Real getRadius() const { return mOriginalSphere.getRadius(); }
 
         /**
-         * \brief 获取关联 Renderable
-         * \return 当前实现恒为 nullptr
+         * \brief 取得可视化用的 Renderable
+         * \return 固定返回 nullptr
          */
         Renderable *getRenderable() override;
 
     protected:
+        /// 默认构造。UUID 保持 INVALID，不注册到组件表
         SphereBound() = default;
 
         /**
-         * \brief 以指定 UUID 构造
-         * \param [in] uuid : 组件实例 UUID
+         * \brief 以指定 UUID 调用 Bound 构造
+         * \param [in] uuid : 传给 Bound 的 UUID，由 Component 注册到组件表
          */
         SphereBound(const UUID &uuid);
 
         /**
-         * \brief 检测两个世界空间球体是否相交
-         * \param [in] sphere : 对方世界空间球体
-         * \return 使用 IntrSphereSphere 判定，相交返回 true
+         * \brief 用世界空间 mSphere 与给定球体调用 IntrSphereSphere::test()
+         * \param [in] sphere : 世界空间球体
+         * \return 两球心距离的平方小于两半径之和的平方时返回 true
          */
         bool testSphere(const Sphere &sphere) const override;
 
         /**
-         * \brief 检测世界空间球体与 AABB 是否相交
+         * \brief 用世界空间 mSphere 与给定 AABB 调用 IntrSphereAabb::test()
          * \param [in] aabb : 世界空间 AABB
-         * \return 使用 IntrSphereAabb 判定，相交返回 true
+         * \return IntrSphereAabb::test() 的结果。该实现在两个指针都非空时直接返回 true；此处传入的是对象地址，因此当前恒为 true
          */
         bool testAabb(const Aabb &aabb) const override; 
 
         /**
-         * \brief 检测世界空间球体与 OBB 是否相交
+         * \brief 用世界空间 mSphere 与给定 OBB 调用 IntrSphereObb::test()
          * \param [in] obb : 世界空间 OBB
-         * \return 使用 IntrSphereObb 判定，相交返回 true
+         * \return IntrSphereObb::test() 的结果。该实现在两个指针都非空时直接返回 true；此处传入的是对象地址，因此当前恒为 true
          */
         bool testObb(const Obb &obb) const override;
 
         /**
-         * \brief 检测世界空间球体与胶囊体是否相交
+         * \brief 用世界空间 mSphere 与给定胶囊体调用 IntrCapsuleSphere::test()
          * \param [in] capsule : 世界空间胶囊体
-         * \return 使用 IntrCapsuleSphere 判定，相交返回 true
+         * \return 球心到胶囊线段的距离平方小于等于两半径之和的平方时返回 true
          */
         bool testCapsule(const Capsule &capsule) const override;
 
         /**
-         * \brief 检测世界空间球体与视锥体是否相交
+         * \brief 用世界空间 mSphere 与给定视锥体调用 IntrFrustumSphere::test()
          * \param [in] frustum : 世界空间视锥体
-         * \return 使用 IntrFrustumSphere 判定，相交返回 true
+         * \return 六个裁剪平面依次测试，任一平面判定球体完全在背面（结果小于 0）则返回 false，否则返回 true
          */
         bool testFrustum(const Frustum &frustum) const override;
 
         /**
-         * \brief 复制 SphereBound 特有属性
-         * \param [in] src : 源 Component，须为 SphereBound
-         * \return 基类成功后复制 mOriginalSphere 与 mSphere
+         * \brief 基类复制成功后，复制 mOriginalSphere 与 mSphere
+         * \param [in] src : 源组件。基类返回 T3D_OK 后静态转为 SphereBound 并解引用；不检查空指针或动态类型
+         * \return 返回 Bound::cloneProperties 的结果；为 T3D_OK 时已复制这两个球体
          */
         TResult cloneProperties(const Component * const src) override;
         
         /**
-         * \brief 根据局部到世界变换重算世界空间 mSphere
-         * \remarks 球心经仿射矩阵变换；半径乘以缩放三轴分量的最大值；不回写 mOriginalSphere 以免累积漂移
+         * \brief 用局部到世界变换重算 mSphere 的球心和半径
+         * \note getGameObject() 为空时，定义了 T3D_DEBUG 会断言，否则断言宏为空并继续解引用。TransformNode 为空则不修改 mSphere。否则把它静态转为 Transform3D：球心用仿射矩阵按点变换（w 为 1），半径乘以 getScaling() 三分量的最大值，不取绝对值。不回写 mOriginalSphere，避免下一帧再乘一次变换
          */
         void update();
 
         /**
-         * \brief 每帧更新回调，调用 update()
+         * \brief 每帧回调，只调用 update()
          */
         void onUpdate() override;
 
     private:
         /**
-         * \brief 设置局部空间原始球体并同步世界空间副本
-         * \param [in] sphere : 新的局部空间球体
-         * \remarks 在下一帧 update() 运行前，先将 mSphere 设为相同值，避免剔除逻辑读到未初始化的世界球体
+         * \brief 把同一份球体写入 mOriginalSphere 和 mSphere
+         * \param [in] sphere : 新的局部球体，同时原样写入世界空间副本
+         * \remarks update() 要到下一帧才运行，这里先同步一份，避免剔除读到尚未写入的 mSphere
          */
         void setOriginalSphere(const Sphere &sphere)
         {
@@ -178,8 +178,8 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 设置局部空间球心，保留当前半径
-         * \param [in] center : 新的球心
+         * \brief 改局部球心并保持当前半径
+         * \param [in] center : 新的局部球心
          */
         TPROPERTY(RTTRFuncName="Center", RTTRFuncType="setter", "Description"="Sphere center in local space")
         void setCenter(const Vector3 &center)
@@ -188,8 +188,8 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 设置局部空间半径，保留当前球心
-         * \param [in] radius : 新的半径
+         * \brief 改局部半径并保持当前球心
+         * \param [in] radius : 新的局部半径，原样写入
          */
         TPROPERTY(RTTRFuncName="Radius", RTTRFuncType="setter", "Description"="Sphere radius in local space")
         void setRadius(Real radius)
@@ -198,9 +198,9 @@ namespace Tiny3D
         }
 
     private:
-        /// 局部空间原始球体，作为编辑与序列化数据源
+        /// 局部球体。setParams、setCenter、setRadius 经 setOriginalSphere 写入
         Sphere    mOriginalSphere {};
-        /// 世界空间球体，由 update() 每帧重算，不参与序列化
+        /// 世界空间球体。update() 在 Transform 存在时重写；setOriginalSphere 也会写入同一份局部球
         Sphere    mSphere {};
     };
 }

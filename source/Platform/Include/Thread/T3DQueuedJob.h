@@ -35,7 +35,9 @@
 namespace Tiny3D
 {
     /**
-     * \brief 队列化任务工作抽象基类
+     * \brief 投递到 QueuedJobPool 的任务
+     * \remarks QueuedThread::run 对取到的非空指针调用 execute。
+     *          QueuedJobPoolDefault::destroy 清空队列前对每个任务调用 abandon；addQueuedJob 在加锁前发现 mTimeToDie 时也对传入任务调用 abandon
      */
     class IQueuedJob : public Allocator
     {
@@ -43,12 +45,15 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 执行队列化工作
+         * \brief 在工作线程中执行任务
+         * \remarks QueuedThread::run 在内层循环里对非空任务调用。本接口没有默认实现
          */
         virtual void execute() = 0;
 
         /**
-         * \brief 提前放弃执行, 并通知队列里的所有对象清理数据
+         * \brief 任务不再被执行时由线程池调用
+         * \remarks QueuedJobPoolDefault::destroy 对当时队列里的每个任务调用。
+         *          addQueuedJob 在 mTimeToDie 为 true 时对传入任务调用后返回 T3D_OK。retractQueuedJob 移除队列项时不调用它
          */
         virtual void abandon() = 0;
     };

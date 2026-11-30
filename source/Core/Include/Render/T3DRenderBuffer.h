@@ -33,136 +33,145 @@
 
 namespace Tiny3D
 {
+    /// readData 异步重载的完成回调。形参为字节数和目标内存。当前该重载不会调用它
     using RenderBuffeReadCallback = TFunction<void(size_t size, void *dst)>;
     
     /**
-     * \brief 渲染缓冲基类，管理 CPU 侧数据与 RHI 缓冲的读写
+     * \brief 渲染缓冲基类，持有 CPU 镜像并提供读写与 GPU 读回
      */
     class T3D_ENGINE_API RenderBuffer : public RenderResource
     {
     public:
         /**
-         * \brief 同步读取缓冲数据到 dst（仅 kStatic 且非 kVRAM 时有效）
+         * \brief 从 CPU 镜像把一段数据拷到 dst
          * \param [in] offset : 起始字节偏移
          * \param [in] size : 请求读取的字节数
-         * \param [out] dst : 输出缓冲区，调用方需保证足够大
-         * \return 实际读取的字节数；不满足读取条件时返回 0
+         * \param [out] dst : 目标内存。本函数不检查空指针，调用方需保证可写入
+         * \return 实际拷贝的字节数。仅当 usage 为 kStatic 且内存类型不是 kVRAM 时读取：
+         *         offset + size 不超过 DataSize 时返回 size，否则返回 DataSize - offset。
+         *         不满足上述条件时返回 0。不检查 offset 是否超过 DataSize；
+         *         超过时 size_t 减法回绕，仍按回绕后的长度 memcpy
          */
         virtual size_t readData(size_t offset, size_t size, void *dst);
 
         /**
-         * \brief 异步读取缓冲数据（尚未接通 RHI，仅做前置校验）
-         * \param [in] offset : 起始字节偏移
-         * \param [in] size : 请求读取的字节数
-         * \param [in] callback : 读取完成回调
-         * \return 调用成功返回 T3D_OK；静态/RAM/无 CPU 读权限时返回对应错误码
-         * \note 回调式无栅栏异步读回还没实现，校验通过后直接返回 T3D_OK，
-         *       callback 不会被触发。要真正把 GPU 数据取回 CPU，用
-         *       map / unmap 这对接口。
+         * \brief 做异步读回的前置校验；通过后不发起读回，也不调用 callback
+         * \param [in] offset : 起始字节偏移，当前实现未使用
+         * \param [in] size : 请求读取的字节数，当前实现未使用
+         * \param [in] callback : 完成回调，当前实现不会调用
+         * \return usage 为 kStatic，或内存类型为 kRAM 时，返回 T3D_ERR_RENDER_BUFFER_READ_SYNC；
+         *         访问模式不含 kCPURead 时返回 T3D_ERR_FAIL；其余情况返回 T3D_OK
+         * \note 回调式读回尚未实现。要把 GPU 数据取回 CPU，使用 map / unmap。
          */
         virtual TResult readData(size_t offset, size_t size, RenderBuffeReadCallback callback);
 
         /**
-         * \brief 发起本缓冲的 GPU→CPU 读回，只录制 Copy 不等待
-         * \param [in] offset : 起始字节偏移
-         * \param [in] size : 读回字节数，传 0 表示从 offset 到缓冲末尾
-         * \return 成功返回读回票据，失败返回 ReadbackHandle::invalid()
-         * \remarks 必须在 Application::onRender 里调用，配对的 unmap 放 onPostRender。
-         *          创建时必须声明 kCPURead，否则被拒。
+         * \brief 让活动 RHI 上下文发起本缓冲的 GPU→CPU 读回
+         * \param [in] offset : 起始字节偏移，原样传给 RHIContext::map
+         * \param [in] size : 读回字节数，原样传给 RHIContext::map。该接口约定 0 表示从 offset 读到缓冲末尾
+         * \return 没有活动 RHI 上下文，或创建时未带 kCPURead 时，打错误日志并返回 ReadbackHandle::invalid()；
+         *         否则返回上下文 map 的结果
+         * \remarks RHIContext::map 只把拷贝录进当前命令流，立即返回。该接口要求在 beginRender / endRender
+         *          之间调用（应用层为 onRender），配对的 unmap 在 endRender 之后（onPostRender）。
          */
         ReadbackHandle map(size_t offset = 0, size_t size = 0);
 
         /**
-         * \brief 消费 map 的结果
+         * \brief 把 map 的票据交给活动 RHI 上下文完成读回
          * \param [in] handle : map 返回的票据
-         * \param [out] dst : 读回的数据，调用方负责 release()
-         * \return 调用成功返回 T3D_OK
-         * \warning 阻塞等待 GPU，只用于验证 / 截帧，不要放进游戏热路径
+         * \param [out] dst : 传给 RHIContext::unmap 的输出缓冲。成功时由该接口分配并填充，调用方负责 release()
+         * \return 没有活动 RHI 上下文时返回 T3D_ERR_INVALID_POINTER；否则返回上下文 unmap 的结果
+         * \warning RHIContext::unmap 会阻塞等待 GPU，用于验证或截帧，不要放进游戏热路径
          */
         TResult unmap(ReadbackHandle handle, Buffer &dst);
 
         /**
-         * \brief 向缓冲区写入数据，同步更新 CPU 镜像并通过 RHI 提交到 GPU
-         * \param [in] offset : 起始字节偏移
-         * \param [in] buffer : 待写入的数据
-         * \param [in] discardWholeBuffer : 是否丢弃整个缓冲区后再写入（传给 RHI writeBuffer）
-         * \return 成功写入的字节数；失败时返回 0
+         * \brief 经 RHI 写入 buffer，并在 CPU 镜像指针非空时同步这一段
+         * \param [in] offset : 只用于越界判断和 CPU 镜像拷贝，不会传给 writeBuffer
+         * \param [in] buffer : 待写入数据，整体传给 RHIContext::writeBuffer
+         * \param [in] discardWholeBuffer : 原样传给 RHIContext::writeBuffer
+         * \return 写入成功返回 buffer.DataSize。usage 为 kImmutable、访问模式不含 kCPUWrite、
+         *         offset + buffer.DataSize 大于 CPU 镜像大小，或 writeBuffer 失败时返回 0。
+         *         不检查活动 RHI 上下文是否为空，为空时会解引用
+         * \remarks 成功且 CPU 镜像指针非空、buffer.DataSize 大于 0 时，从 offset 拷入镜像，不修改 DataSize。
+         *          不检查 buffer.Data 是否为空
          */
         virtual size_t writeData(size_t offset, const Buffer &buffer, bool discardWholeBuffer = false);
 
         /**
-         * \brief 从另一个 RenderBuffer 拷贝指定区间（当前未实现）
-         * \param [in] srcBuffer : 源缓冲区
-         * \param [in] srcOffset : 源起始偏移
-         * \param [in] dstOffset : 目标起始偏移
-         * \param [in] size : 拷贝字节数
-         * \param [in] discardWholeBuffer : 是否丢弃整个目标缓冲区
-         * \return 当前始终返回 0
+         * \brief 从另一块 RenderBuffer 拷贝指定区间
+         * \param [in] srcBuffer : 源缓冲，当前实现未使用
+         * \param [in] srcOffset : 源起始偏移，当前实现未使用
+         * \param [in] dstOffset : 目标起始偏移，当前实现未使用
+         * \param [in] size : 拷贝字节数，当前实现未使用
+         * \param [in] discardWholeBuffer : 是否丢弃整个目标缓冲，当前实现未使用
+         * \return 始终返回 0
+         * \note 尚未实现
          */
         virtual size_t copyData(RenderBufferPtr srcBuffer, size_t srcOffset, size_t dstOffset, size_t size, bool discardWholeBuffer = false);
 
         /**
-         * \brief 从另一个 RenderBuffer 拷贝全部数据（当前未实现）
-         * \param [in] srcBuffer : 源缓冲区
-         * \return 当前始终返回 0
+         * \brief 从另一块 RenderBuffer 拷贝全部数据
+         * \param [in] srcBuffer : 源缓冲，当前实现未使用
+         * \return 始终返回 0
+         * \note 尚未实现
          */
         virtual size_t copyData(RenderBufferPtr srcBuffer);
 
-        /// CPU 侧镜像数据
+        /// 返回 CPU 镜像
         const Buffer &getBuffer() const { return mBuffer; }
 
-        /// CPU 镜像数据字节数
+        /// 返回 CPU 镜像的 DataSize
         size_t getBufferSize() const { return mBuffer.DataSize; }
 
         /**
-         * \brief GPU 侧资源的字节大小
-         * \return 默认与 CPU 镜像大小一致
-         * \remarks 允许无初始 CPU 数据的资源（典型是 compute 输出用的结构化缓冲）
-         *          仍然上报真实的 GPU 尺寸，供 indirect 参数偏移等越界校验使用；
-         *          否则那些校验会把「没有 CPU 镜像」误判成「零长度缓冲」。
+         * \brief 返回 GPU 侧字节大小
+         * \return 默认等于 CPU 镜像的 DataSize
+         * \remarks 派生类可改写。StructuredBuffer 改为 elementSize * elementCount，
+         *          indirect 参数的越界检查读的是这个值
          */
         virtual size_t getGPUSizeInBytes() const { return mBuffer.DataSize; }
 
-        /// 内存驻留类型
+        /// 返回构造时保存的内存驻留类型
         MemoryType getMemoryType() const { return mMemoryType; }
         
-        /// 缓冲区用途
+        /// 返回构造时保存的缓冲区用途
         Usage getUsage() const { return mUsage; }
         
-        /// CPU 访问模式（CPUAccessMode 组合）
+        /// 返回构造时保存的 CPU 访问模式
         uint32_t getCPUAccessMode() const { return mAccessMode; }
 
         /**
-         * \brief GPU 侧附加访问权限（GPUAccessFlags 组合）
-         * \return 构造时经一致性校验后的权限位
-         * \remarks 各后端在创建原生资源时统一从这里读取，据此决定是否额外附加
-         *          SRV / UAV / IndirectArgs 的绑定标记与视图。
+         * \brief 返回构造时经 validateGPUAccess 修正后的 GPU 访问权限
+         * \return GPUAccessFlags 组合
+         * \remarks 后端创建原生资源时读取该值
          */
         uint32_t getGPUAccess() const { return mGPUAccess; }
         
     protected:
         /**
-         * \brief 构造渲染缓冲；kBoth 时拷贝 buffer 数据，否则直接接管 buffer.Data
-         * \param [in] buffer : 初始 CPU 数据
+         * \brief 保存用途与访问权限，并建立 CPU 镜像
+         * \param [in] buffer : 初始数据。内存类型为 kBoth 时按 DataSize 分配新数组并拷贝，不检查 Data 是否为空；
+         *                      其他类型直接保存 Data 指针，析构时 release() 会释放这块内存
          * \param [in] memType : 内存驻留类型
          * \param [in] usage : 缓冲区用途
-         * \param [in] accMode : CPU 访问模式
-         * \param [in] gpuAccess : GPU 侧附加访问权限（GPUAccessFlags 组合）
-         * \note 与 usage 冲突的权限位会被打日志后清掉，见 validateGPUAccess
+         * \param [in] accMode : CPU 访问模式，原样保存
+         * \param [in] gpuAccess : GPU 访问权限，先经 validateGPUAccess 再保存，默认 kGPUNone
          */
         RenderBuffer(const Buffer &buffer, MemoryType memType, Usage usage, uint32_t accMode,
             uint32_t gpuAccess = kGPUNone);
 
+        /**
+         * \brief 析构时 release() CPU 镜像
+         */
         ~RenderBuffer() override;
 
         /**
-         * \brief 校验 GPU 权限位与 usage 的组合合法性，返回修正后的权限位
+         * \brief 去掉与 usage 冲突的 kGPUUnorderedAccess
          * \param [in] gpuAccess : 待校验的 GPUAccessFlags 组合
          * \param [in] usage : 缓冲区用途
-         * \return 剔除非法位之后的权限位
-         * \remarks 放在基类构造里做，一次性拦住所有后端的同类踩坑：
-         *          D3D11 明确禁止 IMMUTABLE / DYNAMIC 资源创建 UAV，
-         *          Vulkan / GL 侧虽然限制不同，但这类组合在语义上本身就是矛盾的。
+         * \return 带 kGPUUnorderedAccess 且 usage 为 kImmutable、kDynamic 或 kCopy 时，
+         *         打错误日志并清掉该位；其余位原样返回
          */
         static uint32_t validateGPUAccess(uint32_t gpuAccess, Usage usage);
         
@@ -170,7 +179,7 @@ namespace Tiny3D
         MemoryType  mMemoryType {MemoryType::kVRAM};
         Usage       mUsage {Usage::kStatic};
         uint32_t    mAccessMode {kCPUNone};
-        /// GPU 侧附加访问权限（GPUAccessFlags 组合）
+        /// 经 validateGPUAccess 修正后保存的 GPU 访问权限
         uint32_t    mGPUAccess {kGPUNone};
     };
 }

@@ -33,35 +33,67 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief 持有点与 AABB 的非拥有指针，用三个轴上的闭区间判断点是否在盒内
+     * \tparam T : 坐标使用的标量类型
+     */
     TSTRUCT()
     template <typename T>
     struct TIntrPointAabb
     {
+        /**
+         * \brief 将点与 AABB 指针都置为 nullptr
+         */
         TIntrPointAabb();
+        /**
+         * \brief 保存点与 AABB 指针，不拷贝几何体
+         * \param [in] point : 点指针，允许 nullptr；原样保存，不拥有对象
+         * \param [in] box : AABB 指针，允许 nullptr；原样保存，不拥有对象
+         */
         TIntrPointAabb(const TVector3<T> *point, const TAabb<T> *box);
+        /**
+         * \brief 保存点与 AABB 实参的地址，不拷贝几何体
+         * \param [in] point : 点；保存其地址，不拥有对象，实参须在本对象使用期间保持有效
+         * \param [in] box : AABB；保存其地址，不拥有对象，实参须在本对象使用期间保持有效
+         */
         TIntrPointAabb(const TVector3<T> &point, const TAabb<T> &box);
 
+        /**
+         * \brief 判断点的三个坐标是否都落在 AABB 对应的闭区间内
+         * \return 任一指针为 nullptr 时返回 false。x、y、z 分别满足 min <= 坐标 <= max 时返回 true（含落在面上），
+         *         否则返回 false。不写入交点
+         */
         TFUNCTION()
         bool test();
 
+        /// 返回点指针；未设置时为 nullptr
         TPROPERTY(RTTRFuncName="point", RTTRFuncType="getter")
         const TVector3<T> *getPoint() const
         {
             return mPoint;
         }
 
+        /// 返回 AABB 指针；未设置时为 nullptr
         TPROPERTY(RTTRFuncName="aabb", RTTRFuncType="getter")
         const TAabb<T> *getBox() const
         {
             return mBox;
         }
 
+        /**
+         * \brief 保存点指针，不拷贝几何体
+         * \param [in] point : 点指针，允许 nullptr；原样保存，不拥有对象
+         */
         TPROPERTY(RTTRFuncName="point", RTTRFuncType="setter")
         void setPoint(const TVector3<T> *point)
         {
             mPoint = point;
         }
 
+        /**
+         * \brief 保存 AABB 指针，不拷贝几何体
+         * \param [in] box : AABB 指针，允许 nullptr；原样保存，不拥有对象
+         */
         TPROPERTY(RTTRFuncName="aabb", RTTRFuncType="setter")
         void setBox(const TAabb<T> *box)
         {

@@ -33,22 +33,27 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief 控制台应用。只覆盖 getType，固定返回 kConsoleApp
+     * \remarks applicationDidFinishLaunching、applicationDidEnterBackground、applicationWillEnterForeground、applicationWillTerminate、applicationLowMemory 仍是纯虚函数，本类不能单独实例化。未覆盖的 pollEvents 使用 Application 的实现，返回值作为 bool 为 false
+     */
     class T3D_PLATFORM_API ConsoleApplication : public Application
     {
     public:
-        /**
-         * Constructor
-         */
+        /// 默认构造，不额外初始化
         ConsoleApplication() = default;
 
-        /**
-         * Destructor
-         */
+        /// 默认析构
         ~ConsoleApplication() override = default;
 
+        /**
+         * \brief 返回控制台应用类型
+         * \return Type::kConsoleApp
+         */
         Type getType() const override { return Type::kConsoleApp; }
     };
 
+    /// 展开为 (ConsoleApplication::getInstance())
     #define T3D_CONSOLE_APPLICATION     (ConsoleApplication::getInstance())
 }
 

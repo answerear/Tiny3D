@@ -91,7 +91,12 @@
 //-----------------------------------------------------------------------------
 #if defined(T3D_SIMD_SSE)
 
-    // Load 3 floats from ptr into __m128, 4th element = 0
+    /**
+     * \brief 从 ptr 读取 3 个 float，装入 __m128，第 4 通道为 0
+     * \param [in] ptr : 连续 3 个 float 的地址
+     * \return 通道为 (ptr[0], ptr[1], ptr[2], 0)
+     * \remarks _mm_loadl_pi 把 ptr[0]、ptr[1] 装入全零寄存器的低 64 位，_mm_load_ss 装入 ptr[2]，_mm_movelh_ps 把二者拼成上述四通道
+     */
     inline __m128 t3d_load_vec3(const float *ptr)
     {
         // ptr[0], ptr[1], ptr[2], 0.0f
@@ -101,17 +106,27 @@
         return _mm_movelh_ps(xy, z);
     }
 
-    // Store lower 3 floats from __m128 to ptr
+    /**
+     * \brief 把 __m128 的低 3 个通道写到 ptr
+     * \param [out] ptr : 接收 3 个 float 的地址
+     * \param [in] v : 源寄存器，通道记为 (v0, v1, v2, v3)
+     * \remarks _mm_storel_pi 写出 v0、v1；_mm_movehl_ps(v, v) 之后 _mm_store_ss 把 v2 写到 ptr[2]
+     */
     inline void t3d_store_vec3(float *ptr, __m128 v)
     {
         _mm_storel_pi(reinterpret_cast<__m64*>(ptr), v);
         _mm_store_ss(ptr + 2, _mm_movehl_ps(v, v));
     }
 
-    // Horizontal sum of all 4 floats in __m128 -> scalar
+    /**
+     * \brief 把 __m128 的四个通道相加
+     * \param [in] v : 四个 float 通道，记为 (v0, v1, v2, v3)
+     * \return v0 + v1 + v2 + v3
+     * \remarks _mm_movehdup_ps 得到 (v1, v1, v3, v3)，与 v 相加后用 _mm_movehl_ps 取出 v2+v3，再 _mm_add_ss 加到 v0+v1 上，最后 _mm_cvtss_f32 取出最低通道
+     */
     inline float t3d_hsum_ps(__m128 v)
     {
-        // SSE3 hadd approach, but we keep SSE2 compatible
+        // 使用 SSE3 的 _mm_movehdup_ps，不是只含 SSE2 指令的序列
         __m128 shuf = _mm_movehdup_ps(v);   // (v1, v1, v3, v3) - SSE3
         __m128 sums = _mm_add_ps(v, shuf);  // (v0+v1, -, v2+v3, -)
         shuf = _mm_movehl_ps(shuf, sums);   // (v2+v3, -, -, -)
@@ -121,7 +136,12 @@
 
 #elif defined(T3D_SIMD_NEON)
 
-    // Load 3 floats from ptr into float32x4_t, 4th element = 0
+    /**
+     * \brief 从 ptr 读取 3 个 float，装入 float32x4_t，第 4 通道为 0
+     * \param [in] ptr : 连续 3 个 float 的地址
+     * \return 通道为 (ptr[0], ptr[1], ptr[2], 0)
+     * \remarks vld1_f32 读入前两个；vld1_lane_f32 把 ptr[2] 写入 (0, 0) 的第 0 号通道；vcombine_f32 拼成四通道
+     */
     inline float32x4_t t3d_load_vec3(const float *ptr)
     {
         float32x2_t xy = vld1_f32(ptr);
@@ -129,14 +149,24 @@
         return vcombine_f32(xy, z0);
     }
 
-    // Store lower 3 floats from float32x4_t to ptr
+    /**
+     * \brief 把 float32x4_t 的低 3 个通道写到 ptr
+     * \param [out] ptr : 接收 3 个 float 的地址
+     * \param [in] v : 源寄存器
+     * \remarks vst1_f32 写出低 64 位的两个 float；vst1q_lane_f32 的通道号 2 写出第三个 float
+     */
     inline void t3d_store_vec3(float *ptr, float32x4_t v)
     {
         vst1_f32(ptr, vget_low_f32(v));
         vst1q_lane_f32(ptr + 2, v, 2);
     }
 
-    // Horizontal sum of all 4 floats in float32x4_t -> scalar
+    /**
+     * \brief 把 float32x4_t 的四个通道相加
+     * \param [in] v : 四个 float 通道
+     * \return 四个通道之和
+     * \remarks 低 64 位与高 64 位 vadd_f32 后，vpadd_f32 再把这两个和相加，vget_lane_f32 取第 0 号通道
+     */
     inline float t3d_hsum_f32(float32x4_t v)
     {
         float32x2_t sum = vadd_f32(vget_low_f32(v), vget_high_f32(v));

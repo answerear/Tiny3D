@@ -33,23 +33,57 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief IThread 的占位实现；各操作都不创建或操作线程
+     */
     class STDThread : public IThread
     {
     public:
+        /// 默认构造，函数体为空
         STDThread();
 
+        /// 析构，函数体为空
         ~STDThread() override;
 
+        /**
+         * \brief 当前实现不启动线程
+         * \param [in] routine : 未使用
+         * \param [in] parameter : 未使用
+         * \param [in] stackSize : 未使用
+         * \return 固定返回 T3D_OK
+         */
         TResult start(ThreadRoutine routine, void *parameter, uint32_t stackSize) override;
 
+        /**
+         * \brief 当前实现不挂起线程
+         * \return 固定返回 T3D_OK
+         */
         TResult suspend() override;
 
+        /**
+         * \brief 当前实现不恢复线程
+         * \return 固定返回 T3D_OK
+         */
         TResult resume() override;
 
+        /**
+         * \brief 当前实现不终止线程
+         * \param [in] wait : 未使用
+         * \param [in] runnable : 未使用
+         * \return 固定返回 T3D_OK
+         */
         TResult terminate(bool wait, Runnable *runnable) override;
 
+        /**
+         * \brief 当前实现不等待线程结束
+         * \return 固定返回 T3D_OK
+         */
         TResult wait() override;
 
+        /**
+         * \brief 返回线程 ID
+         * \return 固定返回 0
+         */
         ulong_t getID() const override;
     };
 }

@@ -33,8 +33,11 @@
 namespace Tiny3D
 {
     /**
-     * \brief 三维空间变换组件，管理局部 TRS 并缓存局部到世界的 Transform
-     * \remarks 变换变化时标记脏并可选递归标记子节点；提供位置/朝向/缩放变更回调。
+     * \brief 保存局部 TRS，并在脏时用父世界变换合成局部到世界的 Transform
+     * \remarks 位置、朝向、缩放只有值变化才回调并调用 setDirty(true, true)。
+     *          setDirty 在脏标记没有变化时直接返回，不会递归子节点。
+     *          setLocalMatrix 只分解写入并 setDirty(true, true)，不走这三类回调。
+     *          onAttachParent 调用 setDirty(true, true)；onDetachParent 不改脏标记。
      */
     TCLASS()
     class T3D_ENGINE_API Transform3D : public TransformNode
@@ -44,48 +47,50 @@ namespace Tiny3D
         
     public:
         /**
-         * \brief 创建带新生成 UUID 的 Transform3D 实例
-         * \return 新建的 Transform3D 智能指针
+         * \brief 用新生成的 UUID 构造一个 Transform3D
+         * \return 新建实例的智能指针
          */
         static Transform3DPtr create();
 
-        /// 析构
+        /// 析构函数体为空
         ~Transform3D() override;
 
         /**
-         * \brief 克隆当前 Transform3D，生成带新 UUID 的实例
-         * \return 克隆成功返回新组件；cloneProperties 失败返回 nullptr
+         * \brief 用新 UUID 构造 Transform3D，再 cloneProperties(this)
+         * \return cloneProperties 成功返回新组件；失败则把新建对象置空并返回 nullptr
          */
         ComponentPtr clone() const override;
 
         /**
-         * \brief 设置局部位置；值变化时触发回调并标记脏
-         * \param [in] pos : 父坐标系下的位置
+         * \brief 设置父坐标系下的局部位置；与当前值相同则直接返回
+         * \param [in] pos : 新的局部位置
+         * \remarks 值变化时先 onPositionChanged(旧值, 新值)，再 setDirty(true, true)
          */
         TPROPERTY(RTTRFuncName="Position", RTTRFuncType="setter")
         void setPosition(const Vector3 &pos);
 
         /**
-         * \brief 设置局部位置（分量形式）
+         * \brief 用三个分量组装 Vector3 后调用 setPosition(const Vector3 &)
          * \param [in] x : X 分量
          * \param [in] y : Y 分量
          * \param [in] z : Z 分量
          */
         void setPosition(Real x, Real y, Real z);
 
-        /// 返回父坐标系下的局部位置
+        /// 返回父坐标系下的局部位置 mPosition
         TPROPERTY(RTTRFuncName="Position", RTTRFuncType="getter")
         const Vector3 &getPosition() const;
 
         /**
-         * \brief 设置局部朝向；值变化时触发回调并标记脏
-         * \param [in] orientation : 四元数朝向
+         * \brief 设置父坐标系下的局部朝向；与当前值相同则直接返回
+         * \param [in] orientation : 新的四元数朝向
+         * \remarks 值变化时先 onOrientationChanged(旧值, 新值)，再 setDirty(true, true)
          */
         TPROPERTY(RTTRFuncName="Orientation",  RTTRFuncType="setter")
         void setOrientation(const Quaternion &orientation);
 
         /**
-         * \brief 设置局部朝向（四元数分量形式）
+         * \brief 用四元数分量组装后调用 setOrientation(const Quaternion &)
          * \param [in] w : 实部
          * \param [in] x : i 分量
          * \param [in] y : j 分量
@@ -94,65 +99,67 @@ namespace Tiny3D
         void setOrientation(Real w, Real x, Real y, Real z);
 
         /**
-         * \brief 设置局部朝向（轴角形式）
+         * \brief 用轴角构造四元数后调用 setOrientation(const Quaternion &)
          * \param [in] radian : 旋转角
          * \param [in] axis : 旋转轴
          */
         void setOrientation(const Radian &radian, const Vector3 &axis);
 
-        /// 返回父坐标系下的局部朝向
+        /// 返回父坐标系下的局部朝向 mOrientation
         TPROPERTY(RTTRFuncName="Orientation",  RTTRFuncType="getter")
         const Quaternion &getOrientation() const;
 
         /**
-         * \brief 设置局部缩放；值变化时触发回调并标记脏
-         * \param [in] scaling : 缩放向量
+         * \brief 设置父坐标系下的局部缩放；与当前值相同则直接返回
+         * \param [in] scaling : 新的缩放
+         * \remarks 值变化时先 onScalingChanged(旧值, 新值)，再 setDirty(true, true)
          */
         TPROPERTY(RTTRFuncName="Scaling",  RTTRFuncType="setter")
         void setScaling(const Vector3 &scaling);
 
         /**
-         * \brief 设置局部缩放（分量形式）
+         * \brief 用三个分量组装 Vector3 后调用 setScaling(const Vector3 &)
          * \param [in] x : X 缩放
          * \param [in] y : Y 缩放
          * \param [in] z : Z 缩放
          */
         void setScaling(Real x, Real y, Real z);
 
-        /// 返回父坐标系下的局部缩放
+        /// 返回父坐标系下的局部缩放 mScaling
         TPROPERTY(RTTRFuncName="Scaling",  RTTRFuncType="getter")
         const Vector3 &getScaling() const;
 
         /**
-         * \brief 将局部朝向分解为 YXZ 欧拉角（弧度）
-         * \param [out] pitch : 俯仰角
-         * \param [out] yaw : 偏航角
-         * \param [out] roll : 翻滚角
+         * \brief 把局部朝向分解成 YXZ 欧拉角（弧度）
+         * \param [out] pitch : 对应 toEulerAnglesYXZ 的 X 角
+         * \param [out] yaw : 对应 toEulerAnglesYXZ 的 Y 角
+         * \param [out] roll : 对应 toEulerAnglesYXZ 的 Z 角
          */
         void getRotation(Radian &pitch, Radian &yaw, Radian &roll) const;
 
         /**
-         * \brief 将局部朝向分解为 YXZ 欧拉角（角度）
-         * \param [out] pitch : 俯仰角
-         * \param [out] yaw : 偏航角
-         * \param [out] roll : 翻滚角
+         * \brief 把局部朝向分解成 YXZ 欧拉角（角度）
+         * \param [out] pitch : 俯仰角，由弧度重载的结果经 valueDegrees() 得到
+         * \param [out] yaw : 偏航角，由弧度重载的结果经 valueDegrees() 得到
+         * \param [out] roll : 翻滚角，由弧度重载的结果经 valueDegrees() 得到
          */
         void getRotation(Degree &pitch, Degree &yaw, Degree &roll) const;
         
         /**
-         * \brief 返回 YXZ 欧拉角（角度）组成的 Vector3
-         * \return (pitch°, yaw°, roll°)
+         * \brief 返回 YXZ 欧拉角的角度向量
+         * \return (pitch 的角度, yaw 的角度, roll 的角度)
          */
         Vector3 getRotation() const;
 
         /**
-         * \brief 在局部位置上累加偏移
-         * \param [in] offset : 位移向量；为零时不操作
+         * \brief 把 offset 加到局部位置上；offset 为 Vector3::ZERO 时直接返回
+         * \param [in] offset : 加到 mPosition 上的位移
+         * \remarks 非零时 onPositionChanged(加之前, 加之后)，再 setDirty(true, true)
          */
         void translate(const Vector3 &offset);
 
         /**
-         * \brief 在局部位置上累加偏移（分量形式）
+         * \brief 用三个分量组装偏移后调用 translate(const Vector3 &)
          * \param [in] x : X 偏移
          * \param [in] y : Y 偏移
          * \param [in] z : Z 偏移
@@ -160,64 +167,84 @@ namespace Tiny3D
         void translate(Real x, Real y, Real z);
 
         /**
-         * \brief 沿指定方向移动指定步长
-         * \param [in] dir : 方向向量
+         * \brief 计算 dir * step 后调用 translate(const Vector3 &)，不归一化 dir
+         * \param [in] dir : 方向，按分量乘 step
          * \param [in] step : 步长
          */
         void translate(const Vector3 &dir, Real step);
 
         /**
-         * \brief 右乘四元数旋转局部朝向
-         * \param [in] orientation : 旋转四元数；为单位四元数时不操作
+         * \brief 把 orientation 右乘到局部朝向；等于 Quaternion::IDENTITY 时直接返回
+         * \param [in] orientation : 右乘到 mOrientation 的四元数
+         * \remarks 非单位四元数时 onOrientationChanged(乘之前, 乘之后)，再 setDirty(true, true)
          */
         void rotate(const Quaternion &orientation);
 
         /**
-         * \brief 绕轴旋转（弧度）
-         * \param [in] axis : 旋转轴
+         * \brief 用轴角构造四元数后调用 rotate(const Quaternion &)
+         * \param [in] axis : 旋转轴，交给 fromAngleAxis
          * \param [in] radians : 旋转角
          */
         void rotate(const Vector3 &axis, const Radian &radians);
 
         /**
-         * \brief 绕轴旋转（角度）
+         * \brief 把角度换成弧度后调用 rotate(const Vector3 &, const Radian &)
          * \param [in] axis : 旋转轴
          * \param [in] degrees : 旋转角
          */
         void rotate(const Vector3 &axis, const Degree &degrees);
 
         /**
-         * \brief 以 YXZ 欧拉角（弧度）直接设置局部朝向
-         * \param [in] pitch : 俯仰角
-         * \param [in] yaw : 偏航角
-         * \param [in] roll : 翻滚角
+         * \brief 用 YXZ 欧拉角构造四元数并 setOrientation，不是右乘
+         * \param [in] pitch : 传给 fromEulerAnglesYXZ 的 X 角
+         * \param [in] yaw : 传给 fromEulerAnglesYXZ 的 Y 角
+         * \param [in] roll : 传给 fromEulerAnglesYXZ 的 Z 角
+         * \note 构造顺序是 fromEulerAnglesYXZ(yaw, pitch, roll)。与当前朝向相同则 setOrientation 不回调、不标脏
          */
         void rotate(const Radian &pitch, const Radian &yaw, const Radian &roll);
 
         /**
-         * \brief 以 YXZ 欧拉角（角度）直接设置局部朝向
+         * \brief 把三个角度换成弧度后调用 rotate(const Radian &, const Radian &, const Radian &)
          * \param [in] pitch : 俯仰角
          * \param [in] yaw : 偏航角
          * \param [in] roll : 翻滚角
          */
         void rotate(const Degree &pitch, const Degree &yaw, const Degree &roll);
 
-        /// 绕 X 轴旋转（角度）
+        /**
+         * \brief 绕 Vector3::UNIT_X 调用 rotate(const Vector3 &, const Degree &)
+         * \param [in] degrees : 旋转角。得到的四元数为单位元时不修改朝向
+         */
         void pitch(const Degree &degrees);
 
-        /// 绕 X 轴旋转（弧度）
+        /**
+         * \brief 绕 Vector3::UNIT_X 调用 rotate(const Vector3 &, const Radian &)
+         * \param [in] radians : 旋转角。得到的四元数为单位元时不修改朝向
+         */
         void pitch(const Radian &radians);
 
-        /// 绕 Y 轴旋转（角度）
+        /**
+         * \brief 绕 Vector3::UNIT_Y 调用 rotate(const Vector3 &, const Degree &)
+         * \param [in] degrees : 旋转角。得到的四元数为单位元时不修改朝向
+         */
         void yaw(const Degree &degrees);
 
-        /// 绕 Y 轴旋转（弧度）
+        /**
+         * \brief 绕 Vector3::UNIT_Y 调用 rotate(const Vector3 &, const Radian &)
+         * \param [in] radians : 旋转角。得到的四元数为单位元时不修改朝向
+         */
         void yaw(const Radian &radians);
 
-        /// 绕 Z 轴旋转（角度）
+        /**
+         * \brief 绕 Vector3::UNIT_Z 调用 rotate(const Vector3 &, const Degree &)
+         * \param [in] degrees : 旋转角。得到的四元数为单位元时不修改朝向
+         */
         void roll(const Degree &degrees);
 
-        /// 绕 Z 轴旋转（弧度）
+        /**
+         * \brief 绕 Vector3::UNIT_Z 调用 rotate(const Vector3 &, const Radian &)
+         * \param [in] radians : 旋转角。得到的四元数为单位元时不修改朝向
+         */
         void roll(const Radian &radians);
 
         // Matrix3 fromEulerAnglesXYZ(const Radian &xAngle, const Radian &yAngle, const Radian &zAngle);
@@ -245,13 +272,15 @@ namespace Tiny3D
         // void toEulerAnglesZYX(Radian &zAngle, Radian &yAngle, Radian &xAngle);
 
         /**
-         * \brief 累加局部缩放
-         * \param [in] scaling : 增量缩放；与当前值相同时不操作
+         * \brief scaling 与当前 mScaling 不等时，把 scaling 加到 mScaling 上并标脏
+         * \param [in] scaling : 增量。与 mScaling 相等时直接返回
+         * \remarks onScalingChanged 的旧值和新值参数都是 scaling，不是累加前后的 mScaling。
+         *          之后 setDirty(true, true)。
          */
         void scale(const Vector3 &scaling);
 
         /**
-         * \brief 累加局部缩放（分量形式）
+         * \brief 用三个分量组装增量后调用 scale(const Vector3 &)
          * \param [in] x : X 增量
          * \param [in] y : Y 增量
          * \param [in] z : Z 增量
@@ -259,148 +288,158 @@ namespace Tiny3D
         void scale(Real x, Real y, Real z);
 
         /**
-         * \brief 从 4x4 矩阵分解并设置局部 TRS，标记脏
-         * \param [in] m : 含 TRS 的矩阵
+         * \brief 把矩阵分解进局部 TRS 后 setDirty(true, true)，不触发 TRS 变更回调
+         * \param [in] m : 交给 Matrix4::decomposition 的矩阵；非仿射时由该函数断言
          */
         void setLocalMatrix(const Matrix4 &m);
 
         /**
-         * \brief 返回局部到世界的 Transform（脏时递归合成父变换）
-         * \return 缓存的世界 Transform 引用
+         * \brief 返回局部到世界的 Transform；mIsDirty 为真时重算并清脏
+         * \return 缓存 mWorldTransform 的引用
+         * \remarks 无父节点时用本地 TRS 调用 setTranslation、setOrientation、setScaling 再 update。
+         *          有父节点时把父节点 static_cast 为 Transform3D，取其世界变换后 applyTransform。
+         *          const 方法会改写 mutable 缓存。
          */
         virtual const Transform &getLocalToWorldTransform() const;
 
         /**
-         * \brief 返回仅含局部 TRS 的 Transform（不含父级）
-         * \return 由 mPosition、mScaling、mOrientation 构造的 Transform
+         * \brief 用当前局部 TRS 现造一个 Transform，不读世界缓存，也不改脏标记
+         * \return Transform(mPosition, mScaling, mOrientation)
          */
         Transform getLocalTransform() const;
 
         /**
-         * \brief 每帧刷新世界 Transform 缓存
+         * \brief 调用 getLocalToWorldTransform，在脏时刷新世界变换缓存
          */
         void onUpdate() override;
 
         /**
-         * \brief 设置脏标记并可递归标记所有子 Transform3D
-         * \param [in] isDirty : 脏标记值
-         * \param [in] recursive : 是否递归到子节点
+         * \brief 在脏标记与 isDirty 不同时写入新值，并可继续通知直接子节点
+         * \param [in] isDirty : 写入 mIsDirty 的新值
+         * \param [in] recursive : 为 true 且本次确实改了 mIsDirty 时，对每个直接子节点 static_cast 成 Transform3D 再 setDirty，默认 false
+         * \note 新值与当前值相同时直接返回。子节点若已经是目标值，它自己的 setDirty 也不会再往下递归。
          */
         virtual void setDirty(bool isDirty, bool recursive = false);
 
-        /// 返回世界 Transform 是否需要重新计算
+        /// 返回 mIsDirty，表示世界 Transform 缓存是否需要重算
         bool isDirty() const;
 
-        /// 位置变更回调类型：(旧位置, 新位置)
+        /// 位置变更回调，两个参数依次为变更前、变更后的位置
         using PositionChangedCallback = TFunction<void(const Vector3&, const Vector3&)>;
         
         /**
-         * \brief 注册位置变更回调
-         * \param [in] component : 回调所属组件（作 map 键）
-         * \param [in] callback : 回调函数
+         * \brief 以组件指针为键 emplace 一个位置变更回调
+         * \param [in] component : 映射键。本函数不检查空指针
+         * \param [in] callback : 位置变化时调用的函数
+         * \note 键已存在时 emplace 不覆盖原回调
          */
         void addPositionChangedCallback(Component *component, const PositionChangedCallback &callback);
 
         /**
-         * \brief 移除位置变更回调
-         * \param [in] component : 先前注册的组件
+         * \brief 按组件指针从位置回调表 erase
+         * \param [in] component : 登记时使用的键。表中没有该键时无操作
          */
         void removePositionChangedCallback(Component *component);
 
-        /// 朝向变更回调类型：(旧朝向, 新朝向)
+        /// 朝向变更回调，两个参数依次为变更前、变更后的四元数
         using OrientationChangedCallback = TFunction<void(const Quaternion&, const Quaternion&)>;
         
         /**
-         * \brief 注册朝向变更回调
-         * \param [in] component : 回调所属组件
-         * \param [in] callback : 回调函数
+         * \brief 以组件指针为键 emplace 一个朝向变更回调
+         * \param [in] component : 映射键。本函数不检查空指针
+         * \param [in] callback : 朝向变化时调用的函数
+         * \note 键已存在时 emplace 不覆盖原回调
          */
         void addOrientationChangedCallback(Component *component, const OrientationChangedCallback &callback);
 
         /**
-         * \brief 移除朝向变更回调
-         * \param [in] component : 先前注册的组件
+         * \brief 按组件指针从朝向回调表 erase
+         * \param [in] component : 登记时使用的键。表中没有该键时无操作
          */
         void removeOrientationChangedCallback(Component *component);
 
-        /// 缩放变更回调类型：(旧缩放, 新缩放)
+        /// 缩放变更回调，两个参数依次为变更前、变更后的缩放
         using ScalingChangedCallback = TFunction<void(const Vector3&, const Vector3&)>;
 
         /**
-         * \brief 注册缩放变更回调
-         * \param [in] component : 回调所属组件
-         * \param [in] callback : 回调函数
+         * \brief 以组件指针为键 emplace 一个缩放变更回调
+         * \param [in] component : 映射键。本函数不检查空指针
+         * \param [in] callback : 缩放变化时调用的函数
+         * \note 键已存在时 emplace 不覆盖原回调
          */
         void addScalingChangedCallback(Component *component, const ScalingChangedCallback &callback);
 
         /**
-         * \brief 移除缩放变更回调
-         * \param [in] component : 先前注册的组件
+         * \brief 按组件指针从缩放回调表 erase
+         * \param [in] component : 登记时使用的键。表中没有该键时无操作
          */
         void removeScalingChangedCallback(Component *component);
         
         /**
-         * \brief DFS 遍历子树并输出层次结构文本
-         * \param [in] outputLog : 是否写入 DEBUG 日志
-         * \param [in] verbose : 是否输出组件列表与局部 TRS
-         * \return 层次结构字符串
+         * \brief 前序遍历子树，拼出按深度缩进的层次文本
+         * \param [in] outputLog : 为 true 时用 T3D_LOG_DEBUG 输出整段文本
+         * \param [in] verbose : 为 true 时追加组件类型名，含 "Bone" 时再追加 [BONE]，并另起一行写局部 T、欧拉角 E、S
+         * \return 层次字符串。GameObject 为空的节点写成 [NULL_GAMEOBJECT]
+         * \note 欧拉角来自 getRotation()，单位是角度。本重载的 outputLog 没有默认参数
          */
         String printHierarchy(bool outputLog, bool verbose = false) override;
 
         // void debugInfo(int32_t tab = 0);
         
     protected:
-        /// 默认构造
+        /// 默认构造。不执行 UUID 构造函数，mWorldTransform 保持默认值，mIsDirty 为 true
         Transform3D() = default;
         
         /**
-         * \brief 以指定 UUID 构造并初始化 mWorldTransform
+         * \brief 以 UUID 构造，并把当前局部 TRS 写入 mWorldTransform 的平移、朝向和缩放
          * \param [in] uuid : 组件唯一标识
+         * \note 不调用 Transform::update。mIsDirty 仍为类内初值 true
          */
         Transform3D(const UUID &uuid);
 
         /**
-         * \brief 从源 Transform3D 拷贝 TRS、世界 Transform 与脏标记
-         * \param [in] src : 源组件，不可为 nullptr
-         * \return 成功返回 T3D_OK；src 为空返回 T3D_ERR_INVALID_POINTER
+         * \brief 先调用 TransformNode::cloneProperties，再复制 TRS、世界缓存和脏标记
+         * \param [in] src : 源组件。为空时记录日志并返回错误；非空则 static_cast 为 Transform3D
+         * \return 调用成功返回 T3D_OK。src 为空返回 T3D_ERR_INVALID_POINTER；父类失败时原样返回且不再复制本类字段
+         * \note 不复制位置、朝向、缩放的回调表
          */
         TResult cloneProperties(const Component * const src) override;
 
         /**
-         * \brief 挂接父节点后标记自身及子节点脏
-         * \param [in] parent : 新的父 TransformNode
+         * \brief 调用 TransformNode::onAttachParent 后 setDirty(true, true)
+         * \param [in] parent : 新父节点，转交给基类；基类函数体为空
          */
         void onAttachParent(TransformNode *parent) override;
 
         /**
-         * \brief 脱离父节点回调（当前无额外逻辑）
-         * \param [in] parent : 原父 TransformNode
+         * \brief 只调用 TransformNode::onDetachParent，不修改脏标记
+         * \param [in] parent : 原父节点，转交给基类；基类函数体为空
          */
         void onDetachParent(TransformNode *parent) override;
         
         /**
-         * \brief 销毁时调用 TransformNode::onDestroy
+         * \brief 只转调 TransformNode::onDestroy
          */
         void onDestroy() override;
 
         /**
-         * \brief 通知所有已注册的位置变更回调
-         * \param [in] oldPos : 变更前位置
-         * \param [in] newPos : 变更后位置
+         * \brief 遍历位置回调表并调用其中每个回调
+         * \param [in] oldPos : 传给回调的第一个参数
+         * \param [in] newPos : 传给回调的第二个参数
          */
         void onPositionChanged(const Vector3 &oldPos, const Vector3 &newPos);
 
         /**
-         * \brief 通知所有已注册的朝向变更回调
-         * \param [in] oldOrient : 变更前朝向
-         * \param [in] newOrient : 变更后朝向
+         * \brief 遍历朝向回调表并调用其中每个回调
+         * \param [in] oldOrient : 传给回调的第一个参数
+         * \param [in] newOrient : 传给回调的第二个参数
          */
         void onOrientationChanged(const Quaternion &oldOrient, const Quaternion &newOrient);
 
         /**
-         * \brief 通知所有已注册的缩放变更回调
-         * \param [in] oldScaling : 变更前缩放
-         * \param [in] newScaling : 变更后缩放
+         * \brief 遍历缩放回调表并调用其中每个回调
+         * \param [in] oldScaling : 传给回调的第一个参数
+         * \param [in] newScaling : 传给回调的第二个参数
          */
         void onScalingChanged(const Vector3 &oldScaling, const Vector3 &newScaling);
 
@@ -418,14 +457,17 @@ namespace Tiny3D
         /// 世界 Transform 是否需要重新计算
         mutable bool        mIsDirty {true};
 
+        /// 位置变更回调表类型，键为组件指针
         using PositionCallbacks = TUnorderedMap<Component*, PositionChangedCallback>;
         /// 位置变更回调表
         PositionCallbacks       mPositionCallbacks {};
         
+        /// 朝向变更回调表类型，键为组件指针
         using OrientationCallbacks = TUnorderedMap<Component*, OrientationChangedCallback>;
         /// 朝向变更回调表
         OrientationCallbacks    mOrientationCallbacks {};
         
+        /// 缩放变更回调表类型，键为组件指针
         using ScalingCallbacks = TUnorderedMap<Component*, ScalingChangedCallback>;
         /// 缩放变更回调表
         ScalingCallbacks        mScalingCallbacks {};

@@ -31,60 +31,80 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief 基于 SDL 初始化和事件循环的应用程序适配
+     */
     class SDLApplication : public IApplication
     {
     public:
+        /// 默认构造，函数体为空
         SDLApplication();
-        
+
+        /// 析构，函数体为空
         virtual ~SDLApplication();
 
         /**
-         * @brief 初始化应用程序
-         * @return 调用成功返回T3D_OK
+         * \brief 初始化 SDL 视频、事件与定时器子系统，并注册应用事件监视
+         * \return 调用成功返回 T3D_OK。SDL_Init(0) 或 SDL_InitSubSystem 失败返回 T3D_ERR_FAIL
+         * \remarks 先把 SDL_HINT_IME_SHOW_UI 设为 "1"，再初始化 VIDEO、EVENTS、TIMER，然后 SDL_AddEventWatch
          */
         TResult init() override;
 
         /**
-         * @brief 轮询处理应用程序事件
-         * @return 返回false时表示需要退出程序
+         * \brief 取出 SDL 事件，通知监听者并交给 processEvents
+         * \return processEvents 返回 false 时返回 false；没有事件或未要求退出时返回 true
+         * \note 把 SDL_Event 按字节拷到 AppEvent，并断言两者大小相同
          */
         bool pollEvents() override;
 
         /**
-         * @brief 处理应用程序事件
-         * @param [in] event : 事件，不同平台不一样定义，自己解析
-         * @return 返回 false 时表示需要退出程序
+         * \brief 处理退出与窗口焦点、最小化、最大化、还原
+         * \param [in] event : 已拷贝的应用事件
+         * \return 事件类型为 APP_QUIT 时返回 false，其余返回 true
+         * \remarks 获得焦点调用 applicationFocusGained，失去焦点调用 applicationFocusLost。最小化时若未允许后台运行则调用 applicationDidEnterBackground，并把状态设为 kMinimized。最大化只把状态设为 kMaxmized。从最小化还原且未允许后台运行时调用 applicationWillEnterForeground，并把状态设为 kNormal
          */
         bool processEvents(const AppEvent &event) override;
 
         /**
-         * @brief 释放应用程序对象资源
+         * \brief 调用 SDL_Quit
          */
         void release() override;
 
         /**
-         * @brief 获取平台原生应用对象
+         * \brief 返回平台原生应用对象
+         * \return 固定返回 nullptr
          */
         void *getNativeAppObject() override;
 
+        /**
+         * \brief 设置最小化时是否仍按前台处理
+         * \param [in] enable : 写入 mRunInBackground
+         */
         void setRunInBackground(bool enable) override { mRunInBackground = enable; }
 
+        /**
+         * \brief 返回是否允许在最小化时跳过后台/前台切换通知
+         * \return mRunInBackground，默认 false
+         */
         bool isRunInBackground() const override { return mRunInBackground; }
 
     protected:
+        /**
+         * \brief processEvents 根据窗口事件更新的状态
+         */
         enum class WindowState : uint32_t
         {
-            /// 一般状态
+            /// 初始值，以及收到 APP_WINDOWEVENT_RESTORED 之后
             kNormal,
-            /// 最小化
+            /// 收到 APP_WINDOWEVENT_MINIMIZED
             kMinimized,
-            /// 最大化
+            /// 收到 APP_WINDOWEVENT_MAXIMIZED
             kMaxmized,
         };
-        
-        /// 窗口状态
+
+        /// 由 processEvents 根据最小化、最大化、还原更新
         WindowState mState {WindowState::kNormal};
-        /// 能否后台运行标记
+        /// 为 true 时，最小化不调用 applicationDidEnterBackground，从最小化还原也不调用 applicationWillEnterForeground
         bool mRunInBackground {false};
     };
 }

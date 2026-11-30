@@ -88,7 +88,8 @@ namespace Tiny3D
         virtual void beginDocument() = 0;
 
         /**
-         * \brief 收尾文档结构。
+         * \brief 收尾文档结构
+         * \remarks JSON 后端结束根对象；二进制后端为空操作
          */
         virtual void endDocument() = 0;
 
@@ -284,16 +285,19 @@ namespace Tiny3D
         virtual ~IArchiveReader() = default;
 
         /**
-         * \brief 读并校验文件头。
-         * \return 成功返回 T3D_OK；magic/版本/结构缺失时返回 T3D_ERR_MISSING_MAGIC /
-         *         T3D_ERR_MISSING_VERSION / T3D_ERR_PARSE_STREAM 等
+         * \brief 读并校验文件头
+         * \return 成功返回 T3D_OK。JSON 根不是对象时返回 T3D_ERR_PARSE_STREAM；
+         *         缺 Magic 返回 T3D_ERR_MISSING_MAGIC；缺 Version 返回 T3D_ERR_MISSING_VERSION；
+         *         缺 Object 返回 T3D_ERR_MISSING_OBJECT。二进制 magic 不符返回
+         *         T3D_ERR_MISSING_MAGIC；版本为 0 或大于 kVersion 返回 T3D_ERR_MISSING_VERSION；
+         *         读不足 4 字节 magic 返回 T3D_ERR_PARSE_STREAM
          */
         virtual TResult readHeader() = 0;
 
         /**
-         * \brief 进入下一个值的信封并返回其类型标签。
-         * \return 值的 ArchiveKind；须与一次 endValue() 配对
-         * \remarks 每次调用消费类型标签（及 JSON 信封结构）；载荷由后续 read* 读取。
+         * \brief 进入下一个值并返回其 ArchiveKind
+         * \return 值的类型标签。JSON 的 Null 载荷在本调用内消费；二进制只消费 kind 字节，载荷留给随后的 read*
+         * \remarks 须与一次 endValue 配对。遍历层用返回值决定读哪个载荷
          */
         virtual ArchiveKind readKind() = 0;
 
@@ -303,8 +307,8 @@ namespace Tiny3D
         virtual void endValue() = 0;
 
         /**
-         * \brief 跳过一个完整值（含其类型标签与载荷）。
-         * \remarks 用于未注册类型、已删除属性等前向兼容场景。
+         * \brief 跳过一个完整值（含类型标签与载荷）
+         * \remarks 遍历层在属性名找不到时调用，把该值消费掉以保持后续流对齐
          */
         virtual void skipValue() = 0;
 
@@ -404,13 +408,15 @@ namespace Tiny3D
         virtual bool nextElement() = 0;
 
         /**
-         * \brief 进入关联容器。
-         * \remarks JSON 后端与 beginArray 等价（同为数组载荷）。
+         * \brief 进入关联容器
+         * \remarks JSON 后端转调 beginArray（关联容器与顺序容器同为数组载荷）。
+         *          二进制后端读取 keyOnly 标志和元素计数，但不把 keyOnly 报告给调用方
          */
         virtual void beginMap() = 0;
 
         /**
-         * \brief 离开当前关联容器。
+         * \brief 离开当前关联容器
+         * \remarks 二进制后端会补齐未读元素以保持流对齐；JSON 后端消费数组的 EndArray
          */
         virtual void endMap() = 0;
 
@@ -420,12 +426,16 @@ namespace Tiny3D
         virtual void beginMapEntry() = 0;
 
         /**
-         * \brief 读取并校验 map 条目的 key 侧标签。
+         * \brief 处理 map 条目的 key 侧标签
+         * \remarks JSON 后端消费键名：不是 Key token 时标记读取失败；名字不是 RTTI_Map_Key 时只写警告。
+         *          二进制后端为空操作
          */
         virtual void readMapKeyTag() = 0;
 
         /**
-         * \brief 读取并校验 map 条目的 value 侧标签。
+         * \brief 处理 map 条目的 value 侧标签
+         * \remarks JSON 后端消费键名：不是 Key token 时标记读取失败；名字不是 RTTI_Map_Value 时只写警告。
+         *          二进制后端为空操作
          */
         virtual void readMapValueTag() = 0;
 

@@ -34,8 +34,8 @@ namespace Tiny3D
 #if defined(T3D_OS_DESKTOP)
 
     /**
-     * \brief Prefab 资源（.tprefab）的 .meta 元数据
-     * \remarks UUID 与对应 Prefab 资源的 UUID 一致
+     * \brief .tprefab 预制体资源的旁路元数据
+     * \remarks 保存调用方传入的 UUID。MetaFSMonitor::generateFileMeta 传入对应 Prefab 的 UUID
      */
     TCLASS()
     class T3D_ENGINE_API MetaPrefab : public Meta
@@ -45,9 +45,9 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 创建 MetaPrefab 实例
-         * \param [in] uuid : 与 Prefab 资源相同的 UUID
-         * \return 新建的 MetaPrefabPtr
+         * \brief 以给定 UUID 构造 MetaPrefab
+         * \param [in] uuid : 写入本对象的 UUID
+         * \return 新建的 MetaPrefab
          */
         static MetaPrefabPtr create(const UUID &uuid)
         {
@@ -55,18 +55,18 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 返回 kPrefab 类型标识
+         * \brief 返回预制体元数据类型
          * \return Meta::kPrefab
          */
         Type getType() const override { return kPrefab; }
 
     protected:
-        /// 默认构造
+        /// 默认构造，UUID 为 UUID::INVALID
         MetaPrefab() = default;
 
         /**
-         * \brief 以指定 UUID 构造
-         * \param [in] uuid : 与 Prefab 资源相同的 UUID
+         * \brief 以指定 UUID 构造，并交给基类 Meta 保存
+         * \param [in] uuid : 本元数据的 UUID
          */
         MetaPrefab(const UUID &uuid)
             : Meta(uuid)

@@ -33,120 +33,132 @@
 namespace Tiny3D
 {
     /**
-     * \brief 渲染窗口，封装 OS 窗口与 RHI 交换链
+     * \brief 渲染窗口，封装原生 OS 窗口、窗口描述参数与底层 RHI 渲染窗口
      */
     class T3D_ENGINE_API RenderWindow : public Object
     {
     public:
         /**
-         * \brief 创建并初始化渲染窗口
-         * \param [in] name : 窗口名称
-         * \param [in] desc : 窗口创建参数
-         * \return init 成功返回 RenderWindow；失败返回 nullptr
+         * \brief 创建 RenderWindow 实例并调用 init 完成初始化
+         * \param [in] name : 窗口名称，透传给构造函数写入 mName
+         * \param [in] desc : 窗口描述，透传给 init
+         * \return 构造成功且 init 成功时返回 RenderWindow 智能指针；构造得到 nullptr 或 init 失败时返回 nullptr
          */
         static RenderWindowPtr create(const String &name, const RenderWindowDesc &desc);
 
         /**
-         * \brief 创建 OS 窗口与 RHI 渲染窗口
-         * \param [in] param : 窗口创建参数
-         * \return 调用成功返回 T3D_OK；窗口已创建或 RHI 创建失败时返回对应错误码
+         * \brief 初始化 OS 窗口与 RHI 渲染窗口，并回写实际窗口尺寸与 MSAA 参数
+         * \param [in] param : 窗口描述；externalHandle 非空时调用 Window::createFrom 关联外部窗口，
+         *                     否则按 IsFullscreen 与 IsResizable 组合标志并调用 Window::create 创建新窗口
+         * \return 调用成功返回 T3D_OK；mWindow 已非空时返回 T3D_ERR_RENDER_WINDOW_ALREADY；
+         *         Window::create 失败时返回对应错误码；createRenderWindow 返回 nullptr 时返回 T3D_ERR_INVALID_POINTER
+         * \remarks 自建窗口标题为 "param.Title - <活动 RHI 渲染器名称>"。
+         *          创建后若 Window::getWindowSize 返回的宽高均大于 0，会覆盖写入 mDesc.Width / Height；
+         *          若 RHI 窗口 getMSAADesc().Count 大于 0，会覆盖写入 mDesc.MSAA；
+         *          过程中会调用 loadIcon(param.IconPath)（当前恒返回 T3D_OK）
          */
         TResult init(const RenderWindowDesc &param);
 
         /**
-         * \brief 交换前后缓冲，将渲染结果显示到屏幕
-         * \return 调用成功返回 T3D_OK；mRHIRenderWindow 为空时返回 T3D_ERR_INVALID_POINTER
+         * \brief 交换前后缓冲以呈现画面
+         * \return mRHIRenderWindow 为 nullptr 时打错误日志并返回 T3D_ERR_INVALID_POINTER；否则返回 mRHIRenderWindow->swapBuffers() 的结果
          */
         virtual TResult swapBuffers();
 
         /**
-         * \brief 获取底层 OS 窗口的系统信息
-         * \param [out] info : 输出系统窗口信息
-         * \return mWindow 非空且获取成功返回 true
+         * \brief 获取 OS 窗口的系统底层信息
+         * \param [out] info : 系统窗口信息结构体，仅在 mWindow 非空时写入
+         * \return mWindow 为 nullptr 时返回 false；否则返回 mWindow->getSystemInfo(info) 的返回值
          */
         bool getSystemInfo(SysWMInfo &info) const;
 
         /**
-         * \brief 返回底层 OS 原生窗口对象
-         * \return mWindow 非空时返回其 native 对象；否则返回 nullptr
+         * \brief 获取 OS 窗口关联的原生窗口对象指针
+         * \return mWindow 为 nullptr 时返回 nullptr；否则返回 mWindow->getNativeObject()
          */
         void *getNativeObject() const;
 
-        /// 返回底层 OS 窗口对象；未 init 时为 nullptr
+        /// 获取内部持有的 OS 窗口指针，init 成功前或 destroy 后为 nullptr
         Window *getOSWindow() const { return mWindow; }
 
-        /// 返回窗口描述（init/resize 后 Width/Height 可能为实际尺寸）
+        /// 获取窗口描述；init 可能回写实际宽高与 MSAA，resize 会更新宽高
         const RenderWindowDesc &getDescriptor() const { return mDesc; }
 
-        /// 返回 RHI 渲染窗口对象；未 init 时为 nullptr
+        /// 获取底层 RHI 渲染窗口指针，init 成功前或 destroy 后为 nullptr
         RHIRenderWindow *getRHIRenderWindow() const { return mRHIRenderWindow; }
 
         // RHIPixelBuffer2D *getRHIDepthStencilTex() const { return mRHIDepthStencilTex; }
 
-        /// 返回窗口名称
+        /// 获取窗口名称
         const String &getName() const { return mName; }
 
         /**
-         * \brief 调整窗口与 RHI 渲染窗口尺寸
-         * \param [in] w : 新宽度
-         * \param [in] h : 新高度
-         * \return 调用成功返回 T3D_OK；mRHIRenderWindow 为空时返回 T3D_ERR_INVALID_POINTER
+         * \brief 更新描述中的宽高并通知底层 RHI 渲染窗口调整尺寸
+         * \param [in] w : 新宽度，写入 mDesc.Width 后传给 RHI
+         * \param [in] h : 新高度，写入 mDesc.Height 后传给 RHI
+         * \return mRHIRenderWindow 为 nullptr 时打错误日志并返回 T3D_ERR_INVALID_POINTER；否则返回 mRHIRenderWindow->resize(w, h) 的结果
+         * \remarks 本函数不调用 mWindow 的尺寸接口；mDesc 的宽高在调用 RHI resize 之前写入，不因 RHI 返回失败而回滚
          */
         TResult resize(uint32_t w, uint32_t h);
         
     protected:
         /**
-         * \brief 构造渲染窗口（仅保存名称，不创建 OS/RHI 对象）
-         * \param [in] name : 窗口名称
+         * \brief 构造函数，仅保存窗口名称
+         * \param [in] name : 写入 mName 的窗口名称
          */
         RenderWindow(const String &name);
 
+        /// 析构函数，调用 destroy 释放 RHI 与 OS 窗口资源
         ~RenderWindow() override;
 
         /**
-         * \brief 加载并设置窗口图标（当前实现为空操作，始终返回 T3D_OK）
-         * \param [in] iconPath : 图标文件路径
-         * \return 调用成功返回 T3D_OK
+         * \brief 预留的窗口图标加载接口（当前实现体已注释）
+         * \param [in] iconPath : 图标路径，当前实现未读取该参数
+         * \return 恒返回 T3D_OK
          */
         TResult loadIcon(const String &iconPath);
 
         /**
-         * \brief 销毁 RHI 渲染窗口与 OS 窗口
-         * \return 调用成功返回 T3D_OK；mWindow 为空时返回 T3D_ERR_INVALID_POINTER
+         * \brief 释放 RHI 渲染窗口引用并销毁删除 OS 窗口
+         * \return mWindow 为 nullptr 时打错误日志并返回 T3D_ERR_INVALID_POINTER；否则置空 mRHIRenderWindow、销毁并删除 mWindow 后返回 T3D_OK
          */
         TResult destroy();
         
-        /// OS 层窗口对象
+        /// OS 窗口指针，在 init 中创建、destroy 中销毁并删除
         Window              *mWindow {nullptr};
-        /// 窗口描述（init 后 Width/Height 可能被回写为实际尺寸）
+        /// 窗口描述，init 复制入参后可能回写实际宽高和 MSAA，resize 会更新宽高
         RenderWindowDesc    mDesc {};
-        /// 窗口名称
+        /// 构造时写入的窗口名称
         String              mName {};
-        /// RHI 渲染窗口
+        /// RHI 渲染窗口智能指针，init 成功后非空，destroy 时置空
         RHIRenderWindowPtr  mRHIRenderWindow {nullptr};
         // RHIPixelBuffer2DPtr mRHIDepthStencilTex {nullptr};
     };
 
     /**
-     * \brief 空实现渲染窗口，swapBuffers 直接返回 T3D_OK（用于无显示后端场景）
+     * \brief 空渲染窗口，跳过原生 OS 窗口与 RHI 渲染窗口的创建
      */
     class T3D_ENGINE_API NullRenderWindow : public RenderWindow
     {
     public:
         /**
-         * \brief 创建 NullRenderWindow 实例
-         * \param [in] name : 窗口名称
-         * \return 新创建的 NullRenderWindow 指针
+         * \brief 创建 NullRenderWindow 实例（不调用 init）
+         * \param [in] name : 透传给 RenderWindow 构造函数的窗口名称
+         * \return 新建的 NullRenderWindow 智能指针
          */
         static NullRenderWindowPtr create(const String &name) { return T3D_NEW NullRenderWindow(name); }
 
         /**
-         * \brief 空操作，直接返回 T3D_OK
-         * \return 调用成功返回 T3D_OK
+         * \brief 空实现，不执行实际的缓冲交换
+         * \return 恒返回 T3D_OK
          */
         TResult swapBuffers() override { return T3D_OK; }
 
     protected:
+        /**
+         * \brief 构造函数，仅将名称透传给 RenderWindow，不调用 init
+         * \param [in] name : 写入 mName 的窗口名称
+         */
         NullRenderWindow(const String &name) : RenderWindow(name) {}
     };
 }

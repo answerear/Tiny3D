@@ -35,22 +35,23 @@
 namespace Tiny3D
 {
     /**
-     * \brief RHI 层渲染纹理对象，封装离屏 color/depth 附件等 GPU 纹理资源
+     * \brief RHI 层渲染纹理抽象基类
+     * \remarks 当前仓库中无具体派生类，RHIContext::createRenderTexture 实际返回 RHIPixelBuffer2DPtr
      */
     class T3D_ENGINE_API RHIRenderTexture : public RHIResource
     {
     public:
-        /// 默认析构
+        /// 默认虚析构
         ~RHIRenderTexture() override = default;
 
         /**
-         * \brief 返回资源类型 kRenderTexture
-         * \return ResourceType::kRenderTexture
+         * \brief 返回本资源的 RHI 类型标识
+         * \return 固定返回 ResourceType::kRenderTexture
          */
         ResourceType getResourceType() const override { return ResourceType::kRenderTexture; }
 
     protected:
-        /// 受保护默认构造，由 RHIContext::createRenderTexture 及后端派生类创建
+        /// 受保护默认构造
         RHIRenderTexture() = default;
     };
 }

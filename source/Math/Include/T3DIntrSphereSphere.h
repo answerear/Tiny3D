@@ -33,35 +33,68 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief 持有两个球的非拥有指针，用球心距离平方与半径和的平方做严格小于比较
+     * \tparam T : 坐标与半径使用的标量类型
+     */
     TSTRUCT()
     template <typename T>
     struct TIntrSphereSphere
     {
+        /**
+         * \brief 将两个球指针都置为 nullptr
+         */
         TIntrSphereSphere();
+        /**
+         * \brief 保存两个球指针，不拷贝几何体
+         * \param [in] s0 : 第一个球指针，允许 nullptr；原样保存，不拥有对象
+         * \param [in] s1 : 第二个球指针，允许 nullptr；原样保存，不拥有对象
+         */
         TIntrSphereSphere(const TSphere<T> *s0, const TSphere<T> *s1);
+        /**
+         * \brief 保存两个球实参的地址，不拷贝几何体
+         * \param [in] s0 : 第一个球；保存其地址，不拥有对象，实参须在本对象使用期间保持有效
+         * \param [in] s1 : 第二个球；保存其地址，不拥有对象，实参须在本对象使用期间保持有效
+         */
         TIntrSphereSphere(const TSphere<T> &s0, const TSphere<T> &s1);
 
+        /**
+         * \brief 比较两球心距离的平方与两半径之和的平方
+         * \return mSphere0 或 mSphere1 为 nullptr 时返回 false。否则 r 为两半径之和，r2 为 r*r，
+         *         d2 为两球心之差的 length2()；d2 < r2 时返回 true，否则返回 false。
+         *         d2 == r2（含相切）返回 false。不写入交点或法线
+         */
         TFUNCTION()
         bool test();
 
+        /// 返回第一个球指针；未设置时为 nullptr
         TPROPERTY(RTTRFuncName="sphere0", RTTRFuncType="getter")
         const TSphere<T> *getSphere0() const
         {
             return mSphere0;
         }
 
+        /// 返回第二个球指针；未设置时为 nullptr
         TPROPERTY(RTTRFuncName="sphere1", RTTRFuncType="getter")
         const TSphere<T> *getSphere1() const
         {
             return mSphere1;
         }
 
+        /**
+         * \brief 保存第一个球指针，不拷贝几何体
+         * \param [in] sphere : 球指针，允许 nullptr；原样保存，不拥有对象
+         */
         TPROPERTY(RTTRFuncName="sphere0", RTTRFuncType="setter")
         void setSphere0(const TSphere<T> *sphere)
         {
             mSphere0 = sphere;
         }
 
+        /**
+         * \brief 保存第二个球指针，不拷贝几何体
+         * \param [in] sphere : 球指针，允许 nullptr；原样保存，不拥有对象
+         */
         TPROPERTY(RTTRFuncName="sphere1", RTTRFuncType="setter")
         void setSphere1(const TSphere<T> *sphere)
         {

@@ -31,13 +31,29 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief Windows 平台下的打包资源管理器空桩实现
+     * \remarks Windows 资源直接位于本地文件系统，不需要从压缩包中提取，各接口均为空操作实现
+     */
     class Win32AssetManager : public IZipAssetManager
     {
     public:
+        /// 默认构造
         Win32AssetManager() = default;
+        /// 默认析构
         ~Win32AssetManager() override = default;
 
+        /**
+         * \brief 获取平台原生资源管理器句柄
+         * \return Windows 平台无原生打包资源管理器，固定返回 nullptr
+         */
         void* getNativeHandle() const override { return nullptr; }
+        /**
+         * \brief 提取打包资源中指定子目录到目标路径（Windows 下为空桩实现）
+         * \param [in] assetSubDir : 未使用
+         * \param [in] destDir : 未使用
+         * \return 忽略输入参数，固定返回 true
+         */
         bool extractToPath(const String &assetSubDir, const String &destDir) override { return true; }
     };
 }

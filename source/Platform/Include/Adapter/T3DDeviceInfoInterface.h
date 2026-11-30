@@ -34,73 +34,90 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief 已采集的设备与系统信息。字符串引用在对象存活期间有效
+     * \remarks Android 的多数查询在第一次调用时才采集；Windows 与 Linux 在构造时采集
+     */
     class IDeviceInfo : public Allocator
     {
         T3D_DECLARE_INTERFACE(IDeviceInfo);
 
     public:
         /**
-         * @brief 獲取平台類型
+         * \brief 当前平台类型
+         * \return EPlatform 取值：已有实现分别返回 E_PLATFORM_WIN32、E_PLATFORM_OSX、E_PLATFORM_LINUX、E_PLATFORM_IOS、E_PLATFORM_ANDROID
          */
         virtual uint32_t getPlatform() const = 0;
 
         /**
-         * @brief 獲取軟件版本號字符串
+         * \brief 已保存的软件版本字符串
+         * \return 版本字符串引用。未设置时为空串
          */
         virtual const String &getSoftwareVersion() const = 0;
 
         /**
-         * @brief 設置軟件版本號字符串
+         * \brief 设置软件版本字符串
+         * \param [in] version : 版本文本。Windows 与 Linux 会保存，供 getSoftwareVersion 返回
          */
         virtual void setSoftwareVersion(const char *version) = 0;
 
         /**
-         * @brief 獲取操作系統版本號字符串
+         * \brief 已采集的操作系统版本字符串
+         * \return 版本字符串引用
          */
         virtual const String &getOSVersion() const = 0;
 
         /**
-         * @brief 獲取設備機型版本信息字符串
+         * \brief 已采集的设备型号字符串
+         * \return 型号字符串引用
          */
         virtual const String &getDeviceVersion() const = 0;
 
         /**
-         * @brief 獲取屏幕寬度
+         * \brief 已采集的屏幕宽度（像素）
+         * \return 宽度
          */
         virtual int32_t getScreenWidth() const = 0;
 
         /**
-         * @brief 獲取屏幕高度
+         * \brief 已采集的屏幕高度（像素）
+         * \return 高度
          */
         virtual int32_t getScreenHeight() const = 0;
 
         /**
-         * @brief 獲取屏幕像素密度
+         * \brief 已采集的屏幕 DPI
+         * \return DPI。Windows 取水平方向的 LOGPIXELSX
          */
         virtual float getScreenDPI() const = 0;
 
         /**
-         * @brief 獲取CPU類型信息
+         * \brief 已采集的 CPU 类型字符串
+         * \return 类型字符串引用
          */
         virtual const String &getCPUType() const = 0;
 
         /**
-         * @brief 獲取CPU架構
+         * \brief 已采集的 CPU 架构字符串
+         * \return 架构字符串引用
          */
         virtual const String &getCPUArchitecture() const = 0;
 
         /**
-         * @brief 獲取CPU核數
+         * \brief 已采集的 CPU 核数
+         * \return 核数
          */
         virtual int32_t getCPUCores() const = 0;
 
         /**
-         * @brief 獲取系統內存總數
+         * \brief 已采集的系统内存总量
+         * \return 内存大小，单位 MB。Windows、macOS、iOS 用物理内存字节数除以 1024*1024；Linux 与 Android 用 MemTotal 的 KB 数除以 1024
          */
         virtual uint64_t getSystemRAM() const = 0;
 
         /**
-         * @brief 獲取設備ID
+         * \brief 已采集的设备 ID
+         * \return 设备 ID 字符串引用
          */
         virtual const String &getDeviceID() const = 0;
     };

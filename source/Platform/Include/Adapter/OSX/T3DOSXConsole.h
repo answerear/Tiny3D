@@ -27,12 +27,20 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief 把文本用 printf 写到标准输出的控制台
+     */
     class OSXConsole : public IConsole, public Noncopyable
     {
     public:
+        /// 默认构造，函数体为空
         OSXConsole();
 
     protected:
+        /**
+         * \brief 以 "%s" 调用 printf 输出文本
+         * \param [in] pText : 输出文本；本实现不检查是否为 nullptr
+         */
         virtual void print(const char *pText);
     };
 }

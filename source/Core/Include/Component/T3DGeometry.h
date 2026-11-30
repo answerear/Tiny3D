@@ -32,7 +32,7 @@
 namespace Tiny3D
 {
     /**
-     * \brief 静态网格渲染组件，从 Mesh/SubMesh 加载几何数据并生成独立渲染材质
+     * \brief 从 Mesh 与 SubMesh 取绘制数据，并为每个实例克隆一份渲染材质
      */
     TCLASS()
     class T3D_ENGINE_API Geometry : public Renderable
@@ -41,74 +41,73 @@ namespace Tiny3D
         TRTTI_FRIEND
         
     public:
-        /// 析构
+        /// 析构函数体为空
         ~Geometry() override;
 
         /**
-         * \brief 克隆当前 Geometry
-         * \return 克隆成功返回新组件；cloneProperties 失败返回 nullptr
+         * \brief 默认构造一个 Geometry，并拷贝当前实例的属性
+         * \return cloneProperties 成功返回新组件；失败返回 nullptr
          */
         ComponentPtr clone() const override;
 
-        /**
-         * \brief 返回渲染材质
-         * \return 由 generateRenderMaterial 克隆生成的材质；未生成时为 nullptr
-         */
+        /// 返回实例渲染材质；尚未生成时为 nullptr
         Material *getMaterial() override;
 
         /**
-         * \brief 返回 SubMesh 关联的共享源材质（供动态合批分组使用）
-         * \return 共享源材质指针；未绑定时回退为 mMaterial
+         * \brief 返回合批分组用的材质；克隆材质的采样器与共享材质不一致时改返回克隆材质
+         * \return 采样器一致时：mSharedMaterial 非空则返回它，否则返回 mMaterial。采样器不一致时返回 mMaterial。二者都为空时返回 nullptr
+         * \remarks 仅当 mMaterial 与 mSharedMaterial 都非空且不是同一对象时比较采样器。
+         *          数量不同，或除名为 shadowMap 外任一采样器缺失、贴图 UUID 不同，则视为不一致。
          */
         Material *getSharedMaterial() override;
 
         /**
-         * \brief 返回图元类型
-         * \return mesh 与 submesh 就绪时返回 submesh 类型，否则 kTriangleList
+         * \brief 返回 SubMesh 的图元类型
+         * \return mMesh 与 mSubMesh 都非空时返回 SubMesh 的图元类型，否则返回 PrimitiveType::kTriangleList
          */
         PrimitiveType getPrimitiveType() const override;
 
         /**
-         * \brief 返回顶点声明
-         * \return mesh 就绪时返回其顶点声明，否则 nullptr
+         * \brief 返回 Mesh 的顶点声明
+         * \return mMesh 非空时返回其顶点声明，否则返回 nullptr
          */
         VertexDeclaration *getVertexDeclaration() const override;
         
         /**
-         * \brief 返回顶点缓冲集合
-         * \return mesh 就绪时返回其顶点缓冲，否则空静态容器
+         * \brief 返回 Mesh 的顶点缓冲
+         * \return mMesh 非空时返回其顶点缓冲，否则返回空的静态容器
          */
         const VertexBuffers &getVertexBuffers() const override;
 
         /**
-         * \brief 返回索引缓冲
-         * \return mesh 与 submesh 就绪时返回 submesh 索引缓冲，否则 nullptr
+         * \brief 返回 SubMesh 的索引缓冲
+         * \return mMesh 与 mSubMesh 都非空时返回 SubMesh 的索引缓冲，否则返回 nullptr
          */
         IndexBuffer *getIndexBuffer() const override;
 
         /**
-         * \brief 返回各顶点流 stride
-         * \return mesh 就绪时返回其 stride，否则空静态容器
+         * \brief 返回 Mesh 各顶点流的 stride
+         * \return mMesh 非空时返回其 stride，否则返回空的静态容器
          */
         const VertexStrides &getVertexStrides() const override;
 
         /**
-         * \brief 返回各顶点流 offset
-         * \return mesh 就绪时返回其 offset，否则空静态容器
+         * \brief 返回 Mesh 各顶点流的 offset
+         * \return mMesh 非空时返回其 offset，否则返回空的静态容器
          */
         const VertexOffsets &getVertexOffsets() const override;
 
-        /// 返回当前绑定的 Mesh 对象
+        /// 返回当前绑定的 Mesh；未绑定时为 nullptr
         Mesh *getMeshObject() const { return mMesh; }
 
         /**
-         * \brief 绑定 Mesh 与 SubMesh 并生成渲染材质
-         * \param [in] mesh : Mesh 资源，与 submesh 任一为 nullptr 时清空绑定并卸载材质
-         * \param [in] submesh : 须属于 mesh 的 SubMesh；不在 mesh 内时不更新绑定
+         * \brief 绑定 Mesh 与 SubMesh，或在参数为空时清空绑定
+         * \param [in] mesh : Mesh 资源；与 submesh 任一为 nullptr 时清空 Mesh、SubMesh、UUID、名称和共享材质，并卸掉非动态合批的实例材质
+         * \param [in] submesh : 以其名称在 mesh 的 SubMesh 表中查找；找到后写入绑定并调用 generateRenderMaterial，找不到则不修改当前绑定
          */
         void setMeshObject(Mesh *mesh, SubMesh *submesh);
         
-        /// 返回当前绑定的 SubMesh 对象
+        /// 返回当前绑定的 SubMesh；未绑定时为 nullptr
         SubMesh *getSubMeshObject() const { return mSubMesh; }
         
         // TPROPERTY(RTTRFuncName="Mesh", RTTRFuncType="getter")
@@ -117,25 +116,19 @@ namespace Tiny3D
         // TPROPERTY(RTTRFuncName="Mesh", RTTRFuncType="setter")
         // void setMesh(const String &name) { mMeshName = name; }
 
-        /// 返回序列化的 Mesh UUID
+        /// 返回序列化用的 Mesh UUID
         TPROPERTY(RTTRFuncName="MeshUUID", RTTRFuncType="getter")
         const UUID &getMeshUUID() const { return mMeshUUID; }
 
-        /**
-         * \brief 设置序列化的 Mesh UUID
-         * \param [in] uuid : Mesh 资源 UUID
-         */
+        /// 设置序列化用的 Mesh UUID
         TPROPERTY(RTTRFuncName="MeshUUID", RTTRFuncType="setter")
         void setMeshUUID(const UUID &uuid) { mMeshUUID = uuid; }
 
-        /// 返回序列化的 SubMesh 名称
+        /// 返回序列化用的 SubMesh 名称
         TPROPERTY(RTTRFuncName="SubMesh", RTTRFuncType="getter")
         const String &getSubMesh() const { return mSubMeshName; }
 
-        /**
-         * \brief 设置序列化的 SubMesh 名称
-         * \param [in] name : SubMesh 名称
-         */
+        /// 设置序列化用的 SubMesh 名称
         TPROPERTY(RTTRFuncName="SubMesh", RTTRFuncType="setter")
         void setSubMesh(const String &name) { mSubMeshName = name; }
 
@@ -145,36 +138,43 @@ namespace Tiny3D
 
         /**
          * \brief 以指定 UUID 构造
-         * \param [in] uuid : 组件唯一标识
+         * \param [in] uuid : 转交给 Renderable 的组件标识
          */
         Geometry(const UUID &uuid);
 
         /**
-         * \brief 从源 Geometry 拷贝 mesh/submesh 引用与 UUID 字段
-         * \param [in] src : 源组件
-         * \return 成功返回 T3D_OK
+         * \brief 拷贝源 Geometry 的 Mesh UUID、SubMesh 名称以及 Mesh、SubMesh 指针
+         * \param [in] src : 源组件，按 Geometry 静态转换后读取
+         * \return 先调用 Component::cloneProperties，失败则返回其错误码，否则返回 T3D_OK
+         * \note 不拷贝 mMaterial、mSharedMaterial 与 mIsDynamicBatch
          */
         TResult cloneProperties(const Component * const src) override;
 
         /**
-         * \brief 反序列化完成后回调（调用 Renderable::onPostLoad）
+         * \brief 转调 Renderable::onPostLoad
+         * \note 网格与材质的加载在 onLoadResource，本函数不加载资源
          */
         void onPostLoad() override;
 
         /**
-         * \brief 从 Archive 加载 Mesh，解析 SubMesh 并生成渲染材质
-         * \param [in] archive : 资源包；SubMesh 名称不匹配时回退到第一个 SubMesh
+         * \brief 按 mMeshUUID 加载 Mesh，解析 SubMesh 并生成渲染材质
+         * \param [in] archive : 交给 MeshManager::loadMesh；SubMesh 解析成功且本参数非空时，再用于加载该 SubMesh 的材质
+         * \remarks 已有 Mesh 且其 UUID 与 mMeshUUID 不同时，按与 onDestroy 相同的方式清空实例材质和共享材质，并丢掉该 Mesh，然后再加载。UUID 一致则保持现状。
+         *          按 mSubMeshName 找不到 SubMesh、且网格里仍有 SubMesh 时，改用第一个并写回其名称，同时记警告日志。
+         *          Mesh 加载成功后总会调用 generateRenderMaterial；加载失败时记错误日志。
          */
         void onLoadResource(Archive *archive) override;
 
         /**
-         * \brief 销毁时卸载非动态合批材质
+         * \brief 卸掉实例材质并转调 Renderable::onDestroy
+         * \remarks mIsDynamicBatch 为 false 且 mMaterial 非空时经 MaterialManager::unload 卸载，否则只清空指针。同时清空 mSharedMaterial。
          */
         void onDestroy() override;
 
         /**
-         * \brief 从 SubMesh 关联材质克隆生成 mMaterial
-         * \remarks mSubMesh 或材质未加载时记录日志并提前返回
+         * \brief 按 SubMesh 的材质 UUID 克隆实例材质，并把源材质记为共享材质
+         * \remarks mSubMesh 为空时记警告并返回。资源管理器中找不到该材质时记错误并返回。
+         *          成功时把 mIsDynamicBatch 设为 false，mSharedMaterial 指向源材质，mMaterial 为 MaterialManager::clone 的结果。
          */
         virtual void generateRenderMaterial();
         

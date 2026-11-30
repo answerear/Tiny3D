@@ -26,61 +26,75 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief Linux 平台对象工厂
+     */
     class LinuxFactory : public IFactory
     {
     public:
+        /// 默认构造，函数体为空
         LinuxFactory();
+
+        /// 析构，函数体为空
         virtual ~LinuxFactory();
 
         /**
-         * @brief 创建操作系统平台相关的应用程序对象
-         * @return 返回平台相关的应用程序对象，需要用户调用delete释放对象
+         * \brief 创建 SDL 应用对象
+         * \return 返回 new SDLApplication()。本函数不保存该指针
          */
         virtual IApplication *createPlatformApplication() override;
 
         /**
-         * @brief 创建操作系统平台相关的窗口.
-         * @return 返回平台相关的窗口操作对象，需要用户调用delete释放对象
+         * \brief 创建 SDL 桌面窗口
+         * \return 返回 new SDLDesktopWindow()。本函数不保存该指针
          */
         virtual IWindow *createPlatformWindow() override;
 
         /**
-         * @brief 创建操作系统平台相关的时间对象.
-         * @return 返回平台相关的时间对象，需要用户调用delete释放对象
+         * \brief 创建 Unix 时间对象
+         * \return 返回 new UnixTime()。本函数不保存该指针
          */
         virtual ITime *createPlatformTime() override;
 
         /**
-         * @brief 创建操作系统平台相关的定时器服务对象.
-         * @return 返回平台相关的定时器服务对象，需要用户调用delete释放对象
+         * \brief 创建定时器服务
+         * \return 返回 new TimerService()。本函数不保存该指针
          */
         virtual ITimerService *createPlatformTimerService() override;
 
         /**
-         * @brief 创建操作系统平台相关的路径搜索对象.
-         * @return 返回平台相关的路径搜索对象，需要用户调用delete释放对象
+         * \brief 创建 Linux 目录对象
+         * \return 返回 new LinuxDir()。本函数不保存该指针
          */
         virtual IDir *createPlatformDir() override;
 
         /**
-         * @brief 创建操作系统平台相关的设备信息对象.
-         * @return 返回平台相关的设备信息对象，需要用户调用delete释放对象
+         * \brief 创建设备信息对象
+         * \return 返回 new LinuxDeviceInfo()。本函数不保存该指针
          */
         virtual IDeviceInfo *createPlatformDeviceInfo() override;
 
         /**
-         * @brief 创建操作系统平台相关的控制台对象.
-         * @return 返回平台相关的控制台对象，需要用户调用delete释放对象
+         * \brief 创建 Linux 控制台对象
+         * \return 返回 new LinuxConsole()。本函数不保存该指针
          */
         virtual IConsole *createPlatformConsole() override;
 
+        /**
+         * \brief Linux 工厂不创建 Zip 资源管理器
+         * \return 始终返回 nullptr
+         */
         virtual IZipAssetManager *createPlatformZipAssetManager() override;
 
+        /**
+         * \brief 创建 Unix 动态库加载对象
+         * \return 返回 new UnixSharedLibrary()。本函数不保存该指针
+         */
         virtual ISharedLibrary *createPlatformSharedLibrary() override;
 
         /**
-         * @brief 获取当前平台类型.
-         * @return 返回当前平台类型
+         * \brief 返回 Linux 平台枚举
+         * \return E_PLATFORM_LINUX
          */
         virtual EPlatform getPlatform() override;
 

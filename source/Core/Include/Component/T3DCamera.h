@@ -35,9 +35,11 @@
 namespace Tiny3D
 {
     /**
-     * \brief 场景相机组件，管理视图/投影矩阵、渲染目标与清屏参数
-     * \remarks onStart 注册到当前 Scene 并监听 Transform3D 变换回调以标记视图矩阵脏；
-     *          onDestroy 反注册并移除变换回调。
+     * \brief 场景相机组件，保存视图与投影参数、清屏设置和渲染目标
+     * \remarks onStart 在宿主非空时监听 Transform3D 的位移、旋转和缩放，并缓存该节点；当前 Scene 非空时 addCamera。
+     *          当前 Scene 为空时不登记；Scene::onPostLoad 会把该场景里的 Camera 登记到自身。
+     *          onDestroy 移除这些回调、从当前 Scene 移除本相机，再调用 Component::onDestroy。析构时 releaseSrcRenderTarget。
+     *          前向管线跳过未 enabled 的相机；宿主非空且不在激活层级中时也跳过。
      */
     TCLASS()
     class T3D_ENGINE_API Camera : public Component
@@ -47,98 +49,111 @@ namespace Tiny3D
         
     public:
         /**
-         * \brief 投影矩阵类型
+         * \brief 投影类型，决定 getProjectionMatrix 走透视还是正交
          */
         TENUM()
         enum class Projection : uint32_t
         {
-            /// 正交投影
+            /// 正交投影：全高为 orthographicSize 的两倍，宽度为该全高乘 aspectRatio
             kOrthographic = 0,
-            /// 透视投影
+            /// 透视投影：使用 fovY、aspectRatio 与近远平面
             kPerspective
         };
 
         /**
-         * \brief 相机背景清屏方式
+         * \brief 清屏方式，由前向管线在绑定渲染目标之后解释
          */
         TENUM()
         enum class ClearFlags : uint32_t
         {
-            /// 画天空盒；找不到天空盒材质时自动回退为 kSolidColor
+            /// 清颜色、深度和模板，并绘制天空盒；解析不到天空盒材质时改为 kSolidColor，不再画天空盒
             kSkybox = 0,
-            /// 用 ClearColor 填充背景
+            /// 用 ClearColor 清颜色，并清深度与模板
             kSolidColor,
-            /// 只清深度模板，保留上一次的颜色内容
+            /// 不清颜色，只清深度与模板
             kDepthOnly,
-            /// 什么都不清
+            /// 不清颜色、深度和模板
             kNothing
         };
         
         /**
-         * \brief 创建带新生成 UUID 的 Camera 实例
-         * \return 新建的 Camera 智能指针
+         * \brief 用新生成的 UUID 构造 Camera
+         * \return 指向新实例的 CameraPtr
          */
         static CameraPtr create();
 
-        /// 析构并释放 mSrcRenderTarget 资源
+        /**
+         * \brief 析构时调用 releaseSrcRenderTarget
+         */
         ~Camera() override;
 
         /**
-         * \brief enabled 开关对本组件有效
-         * \return 恒返回 true；关闭后不再渲染且不出现在管线相机列表
+         * \brief 本相机使用 enabled 开关
+         * \return 返回 true
          */
         bool supportsEnabled() const override { return true; }
 
         /**
-         * \brief 克隆当前 Camera
-         * \return 克隆成功返回新组件；cloneProperties 失败返回 nullptr
+         * \brief 用默认构造创建 Camera 并拷贝属性
+         * \return cloneProperties 成功时返回新组件；失败时返回 nullptr
+         * \remarks 不走 create()。新实例的 UUID 保持 UUID::INVALID，构造时不进入 msComponents
          */
         ComponentPtr clone() const override;
 
         /**
-         * \brief 设置相机 Transform3D 的位置、朝向与单位缩放，实现 look-at
-         * \param [in] eye : 相机世界位置
-         * \param [in] obj : 观察目标点
-         * \param [in] up : 上方向
-         * \return 成功返回 T3D_OK；GameObject 或 Transform3D 为空返回 T3D_ERR_INVALID_POINTER
+         * \brief 把宿主 Transform3D 设成从 eye 看向 obj 的位置与朝向
+         * \param [in] eye : 写入 Transform3D 的位置
+         * \param [in] obj : 观察目标点，参与朝向矩阵
+         * \param [in] up : 上方向，参与朝向矩阵
+         * \return 调用成功返回 T3D_OK；宿主 GameObject 或 TransformNode 为 nullptr 时返回 T3D_ERR_INVALID_POINTER，并写错误日志
+         * \remarks 按 T3D_COORDINATION_RH 选择 lookAt_RH 或 lookAt_LH，把结果写成四元数朝向，缩放设为 Vector3::UNIT_SCALE
          */
         TResult lookAt(const Vector3 &eye, const Vector3 &obj, const Vector3 &up);
 
-        /// 返回最终渲染目标
+        /// 返回 mRenderTarget；未设置时为 nullptr
         RenderTarget *getRenderTarget() const { return mRenderTarget; }
 
         /**
-         * \brief 设置渲染目标；窗口目标时会自动创建中间 RenderTexture
-         * \param [in] target : 新的渲染目标，可为 nullptr
+         * \brief 更换最终渲染目标，并在指针变化时准备实际绘制目标
+         * \param [in] target : 新的最终目标，可为 nullptr
+         * \remarks 与当前 mRenderTarget 不是同一指针时先 releaseSrcRenderTarget。
+         *          target 为窗口时用其 RenderWindow 调用 setupRenderTexture；
+         *          为纹理目标时把 mSrcRenderTarget 指到 target，且不取得所有权；
+         *          其它类型或 target 为 nullptr 时不再建立源目标。
+         *          最后无论指针是否相同，都把 mRenderTarget 设为 target
          */
         void setRenderTarget(RenderTargetPtr target);
 
-        /// 返回实际绘制用的源渲染目标（窗口相机时为中间 RenderTexture 目标）
+        /// 返回实际绘制用的源渲染目标；尚未建立时为 nullptr
         RenderTarget *getSrcRenderTarget() const { return mSrcRenderTarget;}
 
-        /// 返回源渲染目标的颜色 RenderTexture
+        /**
+         * \brief 返回源渲染目标上的颜色纹理
+         * \return mSrcRenderTarget->getRenderTexture() 的结果
+         * \note mSrcRenderTarget 为 nullptr 时会解引用空指针
+         */
         RenderTexturePtr getRenderTexture() const { return mSrcRenderTarget->getRenderTexture(); }
 
-        /// 返回窗口相机是否请求浮点中间渲染纹理
+        /// 返回是否为自建中间颜色纹理请求浮点格式
         TPROPERTY(RTTRFuncName="AllowHDR", RTTRFuncType="getter", "TOOLTIP"="Render window cameras into a floating-point buffer so brightness above 1 survives until post-processing.")
         bool getAllowHDR() const { return mAllowHDR; }
 
         /**
-         * \brief 设置窗口相机是否用浮点中间渲染纹理
-         * \param [in] allow : true 时依次尝试 R16G16B16A16_FLOAT、R11G11B10_FLOAT，都不支持则退回 8 位格式并打日志
-         * \remarks 只影响相机自建的中间纹理，直接渲染到 RenderTexture 的相机由调用方决定格式。
-         *          实际选用的格式通过 getRenderTexture()->getPixelFormat() 查询
+         * \brief 设置是否为自建中间纹理请求浮点格式
+         * \param [in] allow : 与 mAllowHDR 相同时直接返回
+         * \remarks 值变化后，若本相机拥有源目标、最终目标非空且类型为窗口，则释放并按新设置重建中间纹理。
+         *          直接绑到纹理目标时不重建。格式选择见 chooseColorFormat
          */
         TPROPERTY(RTTRFuncName="AllowHDR", RTTRFuncType="setter")
         void setAllowHDR(bool allow);
 
-        /// 返回相机渲染排序值
+        /// 返回 mOrder
         TPROPERTY(RTTRFuncName="Order", RTTRFuncType="getter")
         uint32_t getOrder() const { return mOrder; }
 
         /**
-         * \brief 设置渲染排序并在当前 Scene 中重新注册
-         * \param [in] order : 新的排序值
+         * \brief 修改渲染排序
+         * \param [in] order : 传给 updateOrder；与 mOrder 相同时该函数不做修改
          */
         TPROPERTY(RTTRFuncName="Order", RTTRFuncType="setter")
         void setOrder(uint32_t order) { updateOrder(order); }
@@ -146,67 +161,52 @@ namespace Tiny3D
         // 反射注册按属性名的字母序排列，Viewport 排在最后，因此这里的分组标题只会
         // 覆盖它自己。分组标题只能在字母序上划边界，无法像 Unity 那样任意归组。
         // 标签还必须写成一行，跨行的标签会被预处理器漏掉（见 CHECK_TAG_RET_FILE_SPEC）
-        /// 返回渲染目标上的视口子区域
+        /// 返回 mViewport
         TPROPERTY(RTTRFuncName="Viewport", RTTRFuncType="getter", "HEADER"="Output", "TOOLTIP"="Sub-region of the render target to draw into.")
         const Viewport &getViewport() const { return mViewport; }
 
-        /**
-         * \brief 设置视口
-         * \param [in] vp : 视口参数
-         */
+        /// 将 mViewport 设为 vp
         TPROPERTY(RTTRFuncName="Viewport", RTTRFuncType="setter")
         void setViewport(const Viewport &vp) { mViewport = vp; }
 
-        /// 返回背景清屏方式
+        /// 返回 mClearFlags
         TPROPERTY(RTTRFuncName="ClearFlags", RTTRFuncType="getter")
         ClearFlags getClearFlags() const { return mClearFlags; }
 
-        /**
-         * \brief 设置背景清屏方式
-         * \param [in] flags : 清屏标志
-         */
+        /// 将 mClearFlags 设为 flags
         TPROPERTY(RTTRFuncName="ClearFlags", RTTRFuncType="setter")
         void setClearFlags(ClearFlags flags) { mClearFlags = flags; }
 
-        /// 返回背景填充颜色
+        /// 返回 mClearColor
         TPROPERTY(RTTRFuncName="ClearColor", RTTRFuncType="getter")
         const ColorRGB &getClearColor() const { return mClearColor; }
 
-        /**
-         * \brief 设置背景填充颜色
-         * \param [in] color : RGB 颜色
-         */
+        /// 将 mClearColor 设为 color
         TPROPERTY(RTTRFuncName="ClearColor", RTTRFuncType="setter")
         void setClearColor(const ColorRGB &color) { mClearColor = color; }
 
-        /// 返回深度缓冲填充值
+        /// 返回 mClearDepth
         TPROPERTY(RTTRFuncName="ClearDepth", RTTRFuncType="getter", "RANGE_MIN"=0, "RANGE_MAX"=1)
         Real getClearDepth() const { return mClearDepth; }
 
-        /**
-         * \brief 设置深度缓冲填充值
-         * \param [in] depth : 深度值，范围 0~1
-         */
+        /// 将 mClearDepth 设为 depth；不裁剪取值
         TPROPERTY(RTTRFuncName="ClearDepth", RTTRFuncType="setter")
         void setClearDepth(Real depth) { mClearDepth = depth; }
 
-        /// 返回模板缓冲填充值
+        /// 返回 mClearStencil
         TPROPERTY(RTTRFuncName="ClearStencil", RTTRFuncType="getter")
         uint8_t getClearStencil() const { return mClearStencil; }
 
-        /**
-         * \brief 设置模板缓冲填充值
-         * \param [in] stencil : 模板值
-         */
+        /// 将 mClearStencil 设为 stencil
         TPROPERTY(RTTRFuncName="ClearStencil", RTTRFuncType="setter")
         void setClearStencil(uint8_t stencil) { mClearStencil = stencil; }
 
-        /// 返回投影类型
+        /// 返回 mProjectionType
         TPROPERTY(RTTRFuncName="ProjectionType", RTTRFuncType="getter")
         Projection getProjectionType() const { return mProjectionType; }
 
         /**
-         * \brief 设置投影类型并标记投影矩阵脏
+         * \brief 写入投影类型；仅当类型变化时把 mIsProjDirty 置真
          * \param [in] type : 透视或正交
          */
         TPROPERTY(RTTRFuncName="ProjectionType", RTTRFuncType="setter")
@@ -218,133 +218,148 @@ namespace Tiny3D
             }
         }
 
-        /// 返回垂直视场角（透视投影）
+        /// 返回透视垂直视场角 mFovY
         TPROPERTY(RTTRFuncName="FovY", RTTRFuncType="getter", "DISPLAY_NAME"="Field of View", "RANGE_MIN"=1, "RANGE_MAX"=179)
         const Radian &getFovY() const { return mFovY; }
 
         /**
-         * \brief 设置垂直视场角并标记投影矩阵脏
-         * \param [in] fovY : 视场角
+         * \brief 写入垂直视场角，并把 mIsProjDirty 置真
+         * \param [in] fovY : 新的视场角；与原值相同时也置脏
          */
         TPROPERTY(RTTRFuncName="FovY", RTTRFuncType="setter")
         void setFovY(const Radian &fovY) { mFovY = fovY; mIsProjDirty = true; }
 
-        /// 返回宽高比
+        /// 返回 mAspectRatio
         TPROPERTY(RTTRFuncName="AspectRatio", RTTRFuncType="getter")
         const Real &getAspectRatio() const { return mAspectRatio; }
 
         /**
-         * \brief 设置宽高比并标记投影矩阵脏
-         * \param [in] ratio : 宽高比
+         * \brief 写入宽高比，并把 mIsProjDirty 置真
+         * \param [in] ratio : 新的宽高比；与原值相同时也置脏
          */
         TPROPERTY(RTTRFuncName="AspectRatio", RTTRFuncType="setter")
         void setAspectRatio(const Real &ratio) { mAspectRatio = ratio; mIsProjDirty = true; }
 
-        /// 返回正交相机半高度
+        /// 返回 mOrthographicSize；投影重算时全高取该值的两倍
         TPROPERTY(RTTRFuncName="OrthographicSize", RTTRFuncType="getter")
         const Real &getOrthographicSize() const { return mOrthographicSize; }
 
         /**
-         * \brief 设置正交相机半高度并标记投影矩阵脏
-         * \param [in] size : 半高度
+         * \brief 写入正交尺寸，并把 mIsProjDirty 置真
+         * \param [in] size : 新的尺寸；与原值相同时也置脏。投影重算时全高取该值的两倍
          */
         TPROPERTY(RTTRFuncName="OrthographicSize", RTTRFuncType="setter")
         void setOrthographicSize(const Real &size) { mOrthographicSize = size; mIsProjDirty = true; }
 
-        /// 返回远裁剪面距离
+        /// 返回远裁剪距离 mFar
         TPROPERTY(RTTRFuncName="FarPlane", RTTRFuncType="getter")
         const Real &getFarPlaneDistance() const { return mFar; }
 
         /**
-         * \brief 设置远裁剪面距离并标记投影矩阵脏
-         * \param [in] f : 远平面距离
+         * \brief 写入远裁剪距离，并把 mIsProjDirty 置真
+         * \param [in] f : 新的远平面距离；与原值相同时也置脏
          */
         TPROPERTY(RTTRFuncName="FarPlane", RTTRFuncType="setter")
         void setFarPlaneDistance(const Real &f) { mFar = f; mIsProjDirty = true; }
 
-        /// 返回近裁剪面距离
+        /// 返回近裁剪距离 mNear
         TPROPERTY(RTTRFuncName="NearPlane", RTTRFuncType="getter")
         const Real &getNearPlaneDistance() const { return mNear; }
 
         /**
-         * \brief 设置近裁剪面距离并标记投影矩阵脏
-         * \param [in] n : 近平面距离
+         * \brief 写入近裁剪距离，并把 mIsProjDirty 置真
+         * \param [in] n : 新的近平面距离；与原值相同时也置脏
          */
         TPROPERTY(RTTRFuncName="NearPlane", RTTRFuncType="setter")
         void setNearPlaneDistance(const Real &n) { mNear = n; mIsProjDirty = true; }
 
-        /// 返回层剔除掩码
+        /// 返回 mCullingMask
         TPROPERTY(RTTRFuncName="CullingMask", RTTRFuncType="getter")
         uint32_t getCullingMask() const { return mCullingMask; }
 
         /**
-         * \brief 设置层剔除掩码
-         * \param [in] mask : 位为 1 的层参与剔除判断，为 0 的层本相机不渲染
+         * \brief 写入层剔除掩码
+         * \param [in] mask : 保存到 mCullingMask，函数内不解释各位
+         * \remarks 前向管线用该掩码与根 GameObject 的 cameraMask 按位与，结果非零才对本相机做视锥剔除
          */
         TPROPERTY(RTTRFuncName="CullingMask", RTTRFuncType="setter")
         void setCullingMask(uint32_t mask) { mCullingMask = mask; }
         
         /**
-         * \brief 返回视图矩阵（世界到相机空间）
-         * \return 脏时从 Transform3D 世界变换求逆并缓存
+         * \brief 返回世界到相机的视图矩阵
+         * \return mIsViewDirty 为真时，用 mXformNode 的 LocalToWorld 求逆并写入缓存、清脏标记后返回；否则直接返回缓存
+         * \remarks 逆矩阵按逆缩放、旋转转置、平移取反相乘，顺序为逆缩放乘逆旋转乘逆平移
+         * \note 不检查 mXformNode；尚未在 onStart 缓存时会解引用空指针
          */
         const Matrix4 &getViewMatrix() const;
 
         /**
          * \brief 返回投影矩阵
-         * \return 脏时按投影类型与坐标系宏重新计算并缓存
+         * \return mIsProjDirty 为假时直接返回缓存。为真时按投影类型与 T3D_COORDINATION_RH 调用 perspective_RH/LH 或 orthographic_RH/LH，清脏标记后返回缓存
+         * \remarks 正交投影的全高是 mOrthographicSize 的两倍，宽度是该全高乘 mAspectRatio。
+         *          mIsProjDirty 默认为 false，在投影 setter 把它置真之前返回默认构造的矩阵
          */
         const Matrix4 &getProjectionMatrix() const;
         
     protected:
-        /// 默认构造
+        /// 默认构造：不登记 msComponents；视图矩阵初始为脏，投影矩阵初始不为脏
         Camera() = default;
 
         /**
-         * \brief 以指定 UUID 构造
-         * \param [in] uuid : 组件唯一标识
+         * \brief 以指定 UUID 构造并登记到 msComponents
+         * \param [in] uuid : 传给 Component 的构造函数
+         * \remarks 函数体为空。视图矩阵初始为脏，投影矩阵初始不为脏
          */
         Camera(const UUID &uuid);
 
         /**
-         * \brief 注册到 Scene 并监听 Transform3D 变换变化
+         * \brief 缓存宿主 Transform3D；当前 Scene 非空时登记本相机
+         * \remarks 宿主非空时向其 TransformNode 注册位移、旋转、缩放回调，回调把 mIsViewDirty 置真，并把该节点写入 mXformNode；此处不检查 TransformNode 是否为空。
+         *          当前 Scene 为空时不调用 addCamera。Scene::onPostLoad 会把正在加载的场景里的 Camera 登记到该场景
          */
         void onStart() override;
 
         /**
-         * \brief 从 Scene 移除并解除 Transform3D 回调
+         * \brief 移除变换回调和场景登记，再调用 Component::onDestroy
+         * \remarks 宿主非空且 TransformNode 非空时移除三类变换回调。当前 Scene 非空时 removeCamera(this)。不在这里释放渲染目标
          */
         void onDestroy() override;
 
         /**
-         * \brief 从源 Camera 拷贝渲染参数
-         * \param [in] src : 源组件
-         * \return 成功返回 T3D_OK
-         * \note cloneProperties 中 mCullingMask 当前从 mOrder 赋值，疑似实现笔误
+         * \brief 拷贝 enabled、HDR 开关、渲染目标以及清屏和投影参数
+         * \param [in] src : 源组件；基类返回成功后 static_cast 为 Camera。为 nullptr 时会在转型后解引用
+         * \return Component::cloneProperties 的结果；失败时不再拷贝其余字段
+         * \remarks 先写 mAllowHDR，再 setRenderTarget，使窗口目标按该开关建立中间纹理。
+         *          mOrder 直接赋值，不调用 updateOrder。mCullingMask 写成源对象的 mOrder，不读取源的 mCullingMask。
+         *          拷贝视图与投影缓存后把 mIsProjDirty 置真。不修改 mIsViewDirty、mXformNode 与源目标所有权标志
          */
         TResult cloneProperties(const Component * const src) override;
 
         /**
-         * \brief 为窗口渲染目标创建颜色与深度 RenderTexture 作为中间绘制目标
-         * \param [in] window : 渲染窗口
+         * \brief 按窗口尺寸、MSAA 和颜色格式创建中间颜色与深度纹理，作为本相机拥有的源目标
+         * \param [in] window : 提供宽高、色深与 MSAA；实现不检查空指针
+         * \remarks 颜色纹理名称为宿主名称加 "##RT"，格式来自 chooseColorFormat，shaderReadable 为 true。读取宿主名称时不检查空指针。
+         *          深度纹理名称再加 "_DS"，格式为 E_PF_D24_UNORM_S8_UINT。完成后 mOwnsSrcRenderTarget 为 true
          */
         void setupRenderTexture(RenderWindow *window);
 
         /**
-         * \brief 选中间颜色纹理的格式
-         * \param [in] window : 渲染窗口，提供色深与 MSAA
-         * \return mAllowHDR 且设备支持时返回浮点格式，否则按色深返回 8 位或 16 位格式
+         * \brief 为中间颜色纹理选择像素格式
+         * \param [in] window : 读取色深与 MSAA；实现不检查空指针
+         * \return mAllowHDR 时，若活动 RHI 支持相应能力，依次尝试 R16G16B16A16_FLOAT、R11G11B10_FLOAT 并返回第一个可用格式。都不满足或没有活动 RHI 时按色深回退：8 为 E_PF_PALETTE8，16 为 E_PF_B5G6R5，32 为 E_PF_B8G8R8A8，24 及其余为 E_PF_B8G8R8
+         * \remarks 能力要求为纹理与渲染目标；窗口 MSAA 数量大于 1 时再要求多重采样。回退日志会读取宿主名称
          */
         PixelFormat chooseColorFormat(RenderWindow *window) const;
 
         /**
-         * \brief 更新渲染排序并在 Scene 中重新注册
-         * \param [in] newOrder : 新的排序值
+         * \brief 更新 mOrder；有当前 Scene 时先按旧顺序移除，再按新顺序登记
+         * \param [in] newOrder : 与 mOrder 相同时直接返回。无当前 Scene 时只写 mOrder
          */
         void updateOrder(uint32_t newOrder);
 
         /**
-         * \brief 解除对源渲染目标的引用，只在本相机拥有它时才释放其附件
+         * \brief 放下源渲染目标；仅当 mOwnsSrcRenderTarget 为真时才 releaseAllResources
+         * \remarks 无论是否拥有，最后都把 mSrcRenderTarget 置为 nullptr，并把所有权标志清为 false
          */
         void releaseSrcRenderTarget();
         

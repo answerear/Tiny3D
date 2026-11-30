@@ -35,49 +35,76 @@ namespace Tiny3D
 {
     class IApplication;
 
+    /**
+     * \brief 窗口应用。构造时创建平台 IApplication，事件轮询与释放都转发给它
+     */
     class T3D_PLATFORM_API WindowApplication : public Application
     {
     public:
         /**
-         * Constructor
+         * \brief 用 T3D_PLATFORM_FACTORY.createPlatformApplication() 初始化 mApp
          */
         WindowApplication();
 
         /**
-         * Destructor
+         * \brief 用 T3D_SAFE_DELETE 释放 mApp。mApp 为空时该宏不做事
          */
         ~WindowApplication() override;
 
+        /**
+         * \brief 返回窗口应用类型
+         * \return Type::kWindowApp
+         */
         Type getType() const override { return Type::kWindowApp; }
 
         /**
-         * @brief 应用初始化，这个由具体平台来调用，用户不需要调用
-         * @return 调用成功返回T3D_OK
+         * \brief 先初始化平台应用对象，再调用 Application::init
+         * \return mApp 为 nullptr 时返回 T3D_ERR_INVALID_POINTER。mApp->init 失败时返回该结果，否则返回 Application::init 的结果
          */
         TResult init() override;
 
         /**
-         * @brief 应用事件处理
+         * \brief 让平台应用对象轮询事件；其返回 true 时再调用 T3D_PLATFORM.poll
+         * \return mApp 为 nullptr 或 mApp->pollEvents 返回 false 时返回 false，否则返回 true
          */
         bool pollEvents() override;
 
+        /**
+         * \brief 把事件交给平台应用对象处理
+         * \param [in] event : 待处理事件
+         * \return mApp->processEvents 的返回值
+         * \note 调用前执行 T3D_ASSERT(mApp != nullptr)
+         */
         bool processEvents(const AppEvent &event) override;
 
         /**
-         * @brief 应用程序退出释放资源
-         * @return void
+         * \brief 平台应用对象非空时调用其 release，不在这里 delete
          */
         void release() override;
 
+        /**
+         * \brief 取平台应用对象的原生应用指针
+         * \return mApp 为 nullptr 时返回 nullptr，否则返回 mApp->getNativeAppObject()
+         */
         void *getNativeAppObject() const override;
 
+        /**
+         * \brief 平台应用对象非空时把 enable 传给它
+         * \param [in] enable : 传给 mApp->setRunInBackground。mApp 为 nullptr 时忽略
+         */
         void setRunInBackground(bool enable) override;
 
+        /**
+         * \brief 询问平台应用对象是否在最小化时跳过后台与前台通知
+         * \return mApp 为 nullptr 时返回 true，否则返回 mApp->isRunInBackground()
+         */
         bool isRunInBackground() const override;     
     private:
-        IApplication    *mApp;          /// 具体平台应用程序对象
+        /// 工厂创建的平台应用对象。析构时 T3D_SAFE_DELETE
+        IApplication    *mApp;
     };
 
+    /// 展开为 (Application::getInstance())
     #define T3D_APPLICATION     (Application::getInstance())
 }
 

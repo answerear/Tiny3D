@@ -30,19 +30,57 @@
 
 
 #if defined T3D_USE_CUSTOM_NEW
+/// 展开为语言 new
 #define T3D_NEW new
+/// 展开为语言 delete
 #define T3D_DELETE delete
+/**
+ * \brief 展开为 New<T>()，分配原始内存且不调用构造函数
+ * \param [in] T : 类型名
+ */
 #define T3D_POD_NEW(T) New<T>()
+/**
+ * \brief 展开为 NewArray<T>(size)，分配原始内存且不构造元素
+ * \param [in] T : 元素类型名
+ * \param [in] size : 元素个数，传给 NewArray
+ */
 #define T3D_POD_NEW_ARRAY(T, size) NewArray<T>(size)
+/**
+ * \brief 展开为 Delete(ptr)，不调用析构函数
+ * \param [in] ptr : 传给 Delete 的指针
+ */
 #define T3D_POD_DELETE(ptr) Delete(ptr)
+/**
+ * \brief 展开为 DeleteArray(ptr)，不调用元素析构函数
+ * \param [in] ptr : 传给 DeleteArray 的指针
+ */
 #define T3D_POD_DELETE_ARRAY(ptr) DeleteArray(ptr)
 // #define new CUSTOM_NEW
 #else
+/// 展开为语言 new。仅当未定义 T3D_USE_CUSTOM_NEW 时生效；当前包含的 T3DMemoryManager.h 会定义该宏
 #define T3D_NEW new
+/// 展开为语言 delete。仅当未定义 T3D_USE_CUSTOM_NEW 时生效
 #define T3D_DELETE delete
+/**
+ * \brief 展开为 new T。仅当未定义 T3D_USE_CUSTOM_NEW 时生效
+ * \param [in] T : 类型名
+ */
 #define T3D_POD_NEW(T) new T
+/**
+ * \brief 展开为 new T[size]。仅当未定义 T3D_USE_CUSTOM_NEW 时生效
+ * \param [in] T : 元素类型名
+ * \param [in] size : 元素个数
+ */
 #define T3D_POD_NEW_ARRAY(T, size) new T[size]
+/**
+ * \brief 展开为 delete ptr。仅当未定义 T3D_USE_CUSTOM_NEW 时生效
+ * \param [in] ptr : 传给 delete 的指针
+ */
 #define T3D_POD_DELETE(ptr) delete ptr
+/**
+ * \brief 展开为 delete[] ptr。仅当未定义 T3D_USE_CUSTOM_NEW 时生效
+ * \param [in] ptr : 传给 delete[] 的指针
+ */
 #define T3D_POD_DELETE_ARRAY(ptr) delete[] ptr
 #endif
 

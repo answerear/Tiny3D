@@ -32,7 +32,7 @@
 namespace Tiny3D
 {
     /**
-     * \brief 骨骼节点组件，挂载于骨骼 GameObject 上，存储蒙皮用的偏移矩阵
+     * \brief 保存一份偏移矩阵的组件
      */
     TCLASS()
     class T3D_ENGINE_API Bone : public Component
@@ -45,31 +45,29 @@ namespace Tiny3D
         static const uint16_t kInvalidIndex;
         
         /**
-         * \brief 创建带新生成 UUID 的 Bone 实例
-         * \return 新建的 Bone 智能指针
+         * \brief 用新生成的 UUID 构造 Bone
+         * \return 指向新实例的 BonePtr
          */
         static BonePtr create();
 
-        /// 析构
+        /// 默认析构
         ~Bone() override = default;
         
         /**
-         * \brief 克隆当前 Bone
-         * \return 克隆成功返回新组件；cloneProperties 失败返回 nullptr
+         * \brief 用 create() 新建 Bone 并拷贝属性
+         * \return cloneProperties 成功时返回新组件；失败时返回 nullptr
+         * \note 新实例在构造时已插入 msComponents。失败路径只清空局部 BonePtr，不从该表移除，对象仍被表持有
          */
         ComponentPtr clone() const override;
         
-        /// 返回骨骼偏移矩阵（bind pose 逆矩阵）
+        /// 返回 mOffsetMatrix
         TPROPERTY(RTTRFuncName="OffsetMatrix", RTTRFuncType="getter")
         const Matrix4 &getOffsetMatrix() const
         {
             return mOffsetMatrix;
         }
         
-        /**
-         * \brief 设置骨骼偏移矩阵
-         * \param [in] offsetMatrix : 新的偏移矩阵
-         */
+        /// 将 mOffsetMatrix 设为 offsetMatrix
         TPROPERTY(RTTRFuncName="OffsetMatrix", RTTRFuncType="setter")
         void setOffsetMatrix(const Matrix4 &offsetMatrix)
         {
@@ -77,19 +75,20 @@ namespace Tiny3D
         }
         
     protected:
-        /// 默认构造
+        /// 默认构造：不登记 msComponents，偏移矩阵按 Matrix4(false) 初始化为单位矩阵
         Bone() = default;
         
         /**
-         * \brief 以指定 UUID 构造
-         * \param [in] uuid : 组件唯一标识
+         * \brief 以指定 UUID 构造并登记到 msComponents
+         * \param [in] uuid : 传给 Component 的构造函数
+         * \remarks 函数体为空
          */
         Bone(const UUID &uuid);
 
         /**
-         * \brief 从源 Bone 拷贝 mOffsetMatrix
-         * \param [in] src : 源组件
-         * \return 成功返回 T3D_OK
+         * \brief 拷贝 enabled，再把源对象的偏移矩阵写入 mOffsetMatrix
+         * \param [in] src : 源组件；基类返回成功后 static_cast 为 Bone。为 nullptr 时会在转型后解引用
+         * \return Component::cloneProperties 的结果；失败时不再拷贝矩阵
          */
         TResult cloneProperties(const Component * const src) override;
         

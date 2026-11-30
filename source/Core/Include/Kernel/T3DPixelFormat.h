@@ -65,57 +65,99 @@ namespace Tiny3D
     };
 
     /**
-     * \brief 与后端无关的像素格式属性查询
-     * \remarks 各后端的映射表只负责「引擎格式 → 原生格式」，每像素字节数、
-     *          是否深度 / 模板 / 整数这类属性统一从这里取，避免各后端各写一份。
+     * \brief 查询 PixelFormat 静态属性表的函数集
      */
     class T3D_ENGINE_API PixelFormatUtil
     {
     public:
-        /// 越界值返回 E_PF_UNKNOWN 的条目
+        /**
+         * \brief 用枚举值当下标读取属性表
+         * \param [in] format : 像素格式
+         * \return 下标大于等于 kPixelFormatCount 时返回 E_PF_UNKNOWN 那一项，否则返回对应项
+         * \note 下标合法时断言表项的 format 字段等于入参
+         */
         static const PixelFormatInfo &getInfo(PixelFormat format);
 
+        /// 返回属性表的 bytesPerPixel。块压缩和 E_PF_UNKNOWN 为 0
         static uint32_t getBytesPerPixel(PixelFormat format) { return getInfo(format).bytesPerPixel; }
 
+        /// 返回属性表的 channels。深度模板格式为 0
         static uint32_t getChannelCount(PixelFormat format) { return getInfo(format).channels; }
 
+        /// 返回属性表里的枚举名。越界格式得到 E_PF_UNKNOWN 的名字
         static const char *getName(PixelFormat format) { return getInfo(format).name; }
 
+        /// 属性表 type 为 kDepthStencil 时返回 true
         static bool isDepthFormat(PixelFormat format) { return getInfo(format).type == PixelFormatType::kDepthStencil; }
 
+        /// 返回属性表的 hasStencil
         static bool hasStencil(PixelFormat format) { return getInfo(format).hasStencil; }
 
+        /// 属性表 type 为 kFloat 时返回 true
         static bool isFloatFormat(PixelFormat format) { return getInfo(format).type == PixelFormatType::kFloat; }
 
+        /// 属性表 type 为 kUInt 时返回 true
         static bool isIntegerFormat(PixelFormat format) { return getInfo(format).type == PixelFormatType::kUInt; }
 
+        /// 返回属性表的 isSRGB
         static bool isSRGB(PixelFormat format) { return getInfo(format).isSRGB; }
 
+        /// blockSize 大于 1 时返回 true。当前块格式的 blockSize 都是 4
         static bool isCompressed(PixelFormat format) { return getInfo(format).blockSize > 1; }
 
+        /// 返回属性表的 blockSize。非压缩格式为 1
         static uint32_t getBlockSize(PixelFormat format) { return getInfo(format).blockSize; }
 
+        /// 返回属性表的 bytesPerBlock。非压缩格式等于 bytesPerPixel
         static uint32_t getBytesPerBlock(PixelFormat format) { return getInfo(format).bytesPerBlock; }
 
-        /// sRGB 格式对应的线性格式（存储布局相同），其它格式原样返回
+        /**
+         * \brief 若 format 是 sRGB 配对表中的 sRGB 项，返回对应的线性格式
+         * \param [in] format : 像素格式
+         * \return 配对表含 R8G8B8A8、B8G8R8A8、BC1、BC2、BC3、BC7。不是其中的 sRGB 项时原样返回
+         */
         static PixelFormat toLinear(PixelFormat format);
 
-        /// 有 sRGB 变体的格式返回该变体，没有的原样返回
+        /**
+         * \brief 若 format 是 sRGB 配对表中的线性项，返回对应的 sRGB 格式
+         * \param [in] format : 像素格式
+         * \return 配对范围与 toLinear 相同。没有 sRGB 配对时原样返回
+         */
         static PixelFormat toSRGB(PixelFormat format);
 
-        /// 一行像素（压缩格式为一行块）的紧凑字节数，未知格式返回 0
+        /**
+         * \brief 一行的紧凑字节数
+         * \param [in] format : 像素格式
+         * \param [in] width : 宽度，单位是像素
+         * \return 按 blockSize 向上取整后的块数乘 bytesPerBlock。E_PF_UNKNOWN 的 bytesPerBlock 为 0，结果为 0
+         */
         static size_t getRowPitch(PixelFormat format, uint32_t width);
 
-        /// 高为 height 的一层有多少行（压缩格式按块向上取整）
+        /**
+         * \brief 高度方向的行数；压缩格式按块行向上取整
+         * \param [in] format : 像素格式
+         * \param [in] height : 高度，单位是像素
+         * \return (height + blockSize - 1) / blockSize。非压缩 blockSize 为 1，结果等于 height
+         */
         static uint32_t getRowCount(PixelFormat format, uint32_t height);
 
-        /// 一层 width x height 的紧凑字节数，未知格式返回 0
+        /**
+         * \brief 一层的紧凑字节数
+         * \param [in] format : 像素格式
+         * \param [in] width : 宽度，单位是像素
+         * \param [in] height : 高度，单位是像素
+         * \return getRowPitch(format, width) * getRowCount(format, height)
+         */
         static size_t getSliceSize(PixelFormat format, uint32_t width, uint32_t height);
 
         /**
-         * \brief 一个数组层 / 立方体面上完整 mip 链的紧凑字节数
-         * \remarks 与各后端上传时的布局一致：mip 0 在前，每级宽高减半且至少为 1，
-         *          3D 纹理的深度同样减半
+         * \brief 从 mip 0 起连续若干级的紧凑字节数，每一级再乘该级深度
+         * \param [in] format : 像素格式
+         * \param [in] width : mip 0 宽度
+         * \param [in] height : mip 0 高度
+         * \param [in] depth : mip 0 深度。每一级右移，且至少为 1
+         * \param [in] mipLevels : 级数。小于 1 时仍按 1 级计算
+         * \return 各级 getSliceSize 乘该级深度的和。宽和高同样每级右移且至少为 1
          */
         static size_t getMipChainSize(PixelFormat format, uint32_t width, uint32_t height, uint32_t depth, uint32_t mipLevels);
     };

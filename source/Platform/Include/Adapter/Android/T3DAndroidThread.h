@@ -31,13 +31,27 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief Android 线程，在已创建时设置调用线程的 CPU 亲和性
+     */
     class AndroidThread : public PosixThread
     {
     public:
+        /**
+         * \brief 默认构造，转交 PosixThread 的默认构造
+         */
         AndroidThread() = default;
 
+        /**
+         * \brief 默认析构，转交 PosixThread 的析构
+         */
         ~AndroidThread() override = default;
 
+        /**
+         * \brief 按位掩码设置 CPU 亲和性
+         * \param [in] mask : bit 0–63 置位表示对应 CPU；sched_setaffinity 成功后写入 mAffinityMask
+         * \note mCreated 为 false 时直接返回。掩码填入 cpu_set_t 后对 pid 0（调用线程）调用 sched_setaffinity；失败则不改 mAffinityMask。
+         */
         void setAffinityMask(uint64_t mask) override;
     };
 }

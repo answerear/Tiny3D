@@ -87,18 +87,18 @@ namespace Tiny3D
     class ImTreeBarNode;
     class ImInputText;
     
-    /// 按钮点击回调
+    /// 按钮点击回调，参数为 ImWidget*
     using ImButtonClickedCallback = TFunction<void(ImWidget*)>;
-    /// 状态按钮查询回调
+    /// 状态按钮查询回调，参数为 const ImWidget*，返回 bool
     using ImButtonQueryCallback = TFunction<bool(const ImWidget*)>;
-    /// 树节点点击回调
+    /// 树节点点击回调，参数为 ImTreeNode*
     using ImTreeNodeClickedCallback = TFunction<void(ImTreeNode*)>;
-    /// 树节点右键单击回调
+    /// 树节点右键点击回调，参数为 ImTreeNode*
     using ImTreeNodeRClickedCallback = TFunction<void(ImTreeNode*)>;
-    /// 树节点被删除的时候回调
+    /// 树节点销毁回调，参数为 ImTreeNode*
     using ImTreeNodeDestroyCallback = TFunction<void(ImTreeNode*)>;
-    /// 列表项点击回调
+    /// 列表项点击回调，参数为 ImListItem*
     using ImListItemClickedCallback = TFunction<void(ImListItem*)>;
-    /// 树形工具栏点击节点回调
+    /// 树形工具栏节点点击回调，参数为 ImTreeBarNode*
     using ImTreeBarNodeClickedCallback = TFunction<void(ImTreeBarNode*)>;
 }

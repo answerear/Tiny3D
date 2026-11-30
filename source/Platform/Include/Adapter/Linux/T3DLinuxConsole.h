@@ -27,12 +27,20 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief Linux 控制台。print 把文本交给 printf
+     */
     class LinuxConsole : public IConsole, public Noncopyable
     {
     public:
+        /// 默认构造，函数体为空
         LinuxConsole();
 
     protected:
+        /**
+         * \brief 用 printf("%s") 输出文本
+         * \param [in] pText : 以 '\0' 结尾的文本。未判断是否为 nullptr，也不追加换行
+         */
         virtual void print(const char *pText);
     };
 }

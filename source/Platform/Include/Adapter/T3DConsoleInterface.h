@@ -35,8 +35,7 @@
 namespace Tiny3D
 {
     /**
-     * @class T3DConsoleAdapterInterface
-     * @brief Interface class
+     * \brief 把文本写到平台控制台
      */
     class IConsole : public Allocator
     {
@@ -44,8 +43,8 @@ namespace Tiny3D
 
     public:
         /**
-         * @brief 输出文本到控制台.
-         * @param [in] pText : 以'\0'结尾的字符串文本
+         * \brief 输出一段以 '\\0' 结尾的文本
+         * \param [in] pText : 要输出的文本
          */
         virtual void print(const char *pText) = 0;
     };

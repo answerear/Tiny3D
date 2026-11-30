@@ -33,8 +33,8 @@
 namespace Tiny3D
 {
     /**
-     * \brief 场景光源 Component 的抽象基类
-     * \remarks 具体光照参数由 IndirectLight / LocalLight 及其子类实现；渲染管线通过 getLightType() 区分类型
+     * \brief 光源组件的抽象基类，不保存颜色、强度或衰减
+     * \remarks 派生类实现 getLightType()。GameObject::setupLights 只把 isEnabled() 为 true 的 Light 交给渲染管线
      */
     TCLASS()
     class T3D_ENGINE_API Light : public Component
@@ -43,31 +43,36 @@ namespace Tiny3D
         TRTTI_FRIEND
         
     public:        
+        /// 默认析构
         ~Light() override = default;
 
-        /// 本组件支持 enabled 开关；禁用后不再参与照明
+        /**
+         * \brief enabled 开关对本组件有效
+         * \return 恒返回 true
+         * \remarks GameObject::setupLights 会跳过 isEnabled() 为 false 的 Light
+         */
         bool supportsEnabled() const override { return true; }
 
         /**
-         * \brief 返回本光源的具体类型
-         * \return 对应 LightType 枚举值
+         * \brief 返回本光源的类型
+         * \return 由派生类决定的 LightType
          */
         virtual LightType getLightType() const = 0;
         
     protected:
-        /// 默认构造，供子类与 RTTR 使用
+        /// 默认构造，转调 Component 的默认构造
         Light() = default;
 
         /**
-         * \brief 以指定 UUID 构造光源组件
-         * \param [in] uuid : 组件唯一标识
+         * \brief 以指定 UUID 构造
+         * \param [in] uuid : 传给 Component 的构造函数
          */
         Light(const UUID &uuid);
 
         /**
-         * \brief 从源组件拷贝 Light 层属性（当前仅委托 Component 拷贝 enabled）
-         * \param [in] src : 源组件，须为 Light 或其派生类
-         * \return 调用成功返回 T3D_OK；基类 cloneProperties 失败时原样返回其错误码
+         * \brief 转调 Component::cloneProperties，本类没有要拷贝的字段
+         * \param [in] src : 源组件，只传给基类。基类在 src 为 nullptr 时不拷贝 enabled
+         * \return 基类失败时返回其结果，否则返回 T3D_OK
          */
         TResult cloneProperties(const Component * const src) override;
     };

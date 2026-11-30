@@ -34,8 +34,8 @@ namespace Tiny3D
 #if defined(T3D_OS_DESKTOP)
 
     /**
-     * \brief Scene 资源（.tscene）的 .meta 元数据
-     * \remarks UUID 与对应 Scene 资源的 UUID 一致
+     * \brief .tscene 场景资源的旁路元数据
+     * \remarks 保存调用方传入的 UUID。MetaFSMonitor::generateFileMeta 传入对应 Scene 的 UUID
      */
     TCLASS()
     class T3D_ENGINE_API MetaScene : public Meta
@@ -45,9 +45,9 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 创建 MetaScene 实例
-         * \param [in] uuid : 与 Scene 资源的 UUID 一致
-         * \return 新建的 MetaScenePtr
+         * \brief 以给定 UUID 构造 MetaScene
+         * \param [in] uuid : 写入本对象的 UUID
+         * \return 新建的 MetaScene
          */
         static MetaScenePtr create(const UUID &uuid)
         {
@@ -55,18 +55,18 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 返回 kScene 类型标识
+         * \brief 返回场景元数据类型
          * \return Meta::kScene
          */
         Type getType() const override { return kScene; }
 
     protected:
-        /// 默认构造
+        /// 默认构造，UUID 为 UUID::INVALID
         MetaScene() = default;
 
         /**
-         * \brief 以指定 UUID 构造
-         * \param [in] uuid : 与 Scene 资源的 UUID 一致
+         * \brief 以指定 UUID 构造，并交给基类 Meta 保存
+         * \param [in] uuid : 本元数据的 UUID
          */
         MetaScene(const UUID &uuid)
             : Meta(uuid)

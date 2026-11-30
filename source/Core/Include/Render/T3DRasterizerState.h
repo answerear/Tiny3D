@@ -35,20 +35,23 @@
 namespace Tiny3D
 {
     /**
-     * \brief 光栅化状态描述，控制填充模式、剔除、深度偏移等
+     * \brief 光栅化状态描述。RasterizerState 保存它，onLoad 交给活动 RHI 的 createRasterizerState
+     * \remarks GLES3 的 createRasterizerState 不读取 FillMode、DepthBiasClamp、DepthClipEnable、AntialiasedLineEnable。
+     *          Vulkan 的 createRasterizerState 不读取描述；setRasterizerState 保存整份描述后，管线读取 FillMode、CullMode、FrontAnticlockwise、DepthBias、DepthBiasClamp、SlopeScaledDepthBias。
+     *          已查看的 createRasterizerState 都不读取 Conservative，Vulkan 管线也不按该字段名读取
      */
     TSTRUCT()
     struct T3D_ENGINE_API RasterizerDesc
     {
-        /// 多边形填充模式（点/线框/实体）
+        /// 填充模式。D3D11 与 GL4 的 createRasterizerState 写入 FillMode。Vulkan 管线把它映射成 polygonMode。GLES3 的 createRasterizerState 不读取
         TPROPERTY()
         PolygonMode FillMode = PolygonMode::kSolid;
         
-        /// 面剔除模式
+        /// 剔除模式。CullMode 为 kNone 时 GLES3 与 GL4 关闭剔除。D3D11 写入 CullMode。Vulkan 管线映射 cullMode
         TPROPERTY()
         CullingMode CullMode = CullingMode::kBack;
 
-        /// 是否将逆时针三角形视为正面（RH 坐标系默认为 true）
+        /// 为 true 时把逆时针三角形当作正面。D3D11 写入 FrontCounterClockwise，GL4 与 GLES3 写入 frontCCW，Vulkan 管线据此选择 FRONT_FACE。T3D_COORDINATION_RH 非 0 时默认 true，为 0 时默认 false
         TPROPERTY()
 #if (T3D_COORDINATION_RH)
         bool        FrontAnticlockwise = true;
@@ -56,35 +59,35 @@ namespace Tiny3D
         bool        FrontAnticlockwise = false;
 #endif
         
-        /// 深度偏移常量项
+        /// 深度偏移常量。D3D11 转成 INT 后写入 DepthBias，GL4 与 GLES3 写入 depthBias。Vulkan 管线读取该值
         TPROPERTY()
         Real        DepthBias = 0.0f;
         
-        /// 深度偏移钳制值
+        /// 深度偏移钳制。D3D11 与 GL4 的 createRasterizerState 读取。Vulkan 管线读取。GLES3 的 createRasterizerState 不读取
         TPROPERTY()
         Real        DepthBiasClamp = 0.0f;
         
-        /// 基于多边形斜率的深度偏移缩放
+        /// 按多边形斜率缩放的深度偏移。D3D11、GL4、GLES3 的 createRasterizerState 都写入。Vulkan 管线读取该值
         TPROPERTY()
         Real        SlopeScaledDepthBias = 0.0f;
         
-        /// 是否启用深度裁剪
+        /// 深度裁剪开关。D3D11 与 GL4 的 createRasterizerState 读取。GLES3 的 createRasterizerState 不读取
         TPROPERTY()
         bool        DepthClipEnable = true;
         
-        /// 是否启用裁剪矩形（Scissor）
+        /// 裁剪矩形开关。D3D11 写入 ScissorEnable，GL4 与 GLES3 写入 scissorEnabled。RHIContext::setScissorRect 注明须为 true 才生效
         TPROPERTY()
         bool        ScissorEnable = false;
         
-        /// 是否启用多重采样
+        /// 多重采样开关。D3D11 写入 MultisampleEnable，GL4 与 GLES3 写入 multisampleEnabled
         TPROPERTY()
         bool        MultisampleEnable = false;
         
-        /// 是否对线框启用抗锯齿
+        /// 线框抗锯齿开关。D3D11 与 GL4 的 createRasterizerState 读取。GLES3 的 createRasterizerState 不读取
         TPROPERTY()
         bool        AntialiasedLineEnable = false;
 
-        /// 是否启用保守光栅化
+        /// 着色器交叉编译写入的保守光栅化开关。已查看的 createRasterizerState 均不读取，Vulkan 管线也不按该字段名读取
         TPROPERTY()
         bool        Conservative = false;
     };
@@ -92,43 +95,45 @@ namespace Tiny3D
     template class T3D_ENGINE_API RenderStateResource<RasterizerDesc, RHIRasterizerState>;
     
     /**
-     * \brief 可加载的 RHI 光栅化状态资源
+     * \brief 光栅化状态资源。构造只把哈希和描述交给基类，RHI 对象在 onLoad 里创建
      */
     class T3D_ENGINE_API RasterizerState : public RenderStateResource<RasterizerDesc, RHIRasterizerState>
     {
     public:
         /**
-         * \brief 创建光栅化状态对象（尚未创建底层 RHI 资源，需经 RenderResourceManager 加载）
-         * \param [in] desc : 光栅化状态描述
-         * \param [in] hash : 缓存哈希；为 0 时由 desc 的 CRC32 自动计算
+         * \brief 构造 RasterizerState 并返回，函数内不调用 onLoad
+         * \param [in] desc : 光栅化状态描述，交给构造函数保存
+         * \param [in] hash : 缓存哈希。为 0 时基类 RenderStateResource 对 desc 的对象表示做 CRC32
          * \return 新建的 RasterizerState 智能指针
+         * \remarks RHI 对象要等 RenderResourceManager::postLoad 调用 onLoad 才会创建
          */
         static RasterizerStatePtr create(const RasterizerDesc &desc, uint32_t hash = 0);
         
         /**
-         * \brief 返回渲染资源类型标识
+         * \brief 返回本资源的类型标识
          * \return Type::kRasterizerState
          */
         Type getType() const override;
 
     protected:
         /**
-         * \brief 构造光栅化状态，保存描述与哈希
-         * \param [in] hash : 缓存哈希；为 0 时由 desc 自动计算
-         * \param [in] desc : 光栅化状态描述
+         * \brief 把哈希与描述交给 RenderStateResource 构造
+         * \param [in] hash : 缓存哈希。为 0 时基类对 desc 的对象表示做 CRC32
+         * \param [in] desc : 光栅化状态描述，拷贝到基类 mDesc
          */
         RasterizerState(uint32_t hash, const RasterizerDesc &desc);
 
+        /// 默认析构
         ~RasterizerState() override = default;
         
         /**
-         * \brief 通过活动 RHI 上下文创建 RHIRasterizerState
-         * \return 始终返回 true
+         * \brief 调用活动 RHI 上下文的 createRasterizerState，把返回值写入 mRHIResource
+         * \return 不检查返回指针，始终返回 true。因此创建得到 nullptr 时 postLoad 仍返回 true
          */
         bool onLoad() override;
 
         /**
-         * \brief 释放 RHI 光栅化状态引用
+         * \brief 把 mRHIResource 置为 nullptr
          * \return 始终返回 true
          */
         bool onUnload() override;

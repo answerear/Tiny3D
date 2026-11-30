@@ -29,6 +29,7 @@
 #include <stdarg.h>
 
 
+/// 已定义 T3DMATH_EXPORT 时展开为 T3D_EXPORT_API，否则展开为 T3D_IMPORT_API
 #if defined T3DMATH_EXPORT
     #define T3D_MATH_API        T3D_EXPORT_API
 #else

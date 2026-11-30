@@ -32,7 +32,7 @@
 namespace Tiny3D
 {
     /**
-     * \brief 预制体资源单例管理器，负责 Prefab 的加载与保存
+     * \brief Prefab 的单例资源管理器：创建、按名或 UUID 加载，以及保存
      */
     class T3D_ENGINE_API PrefabManager
         : public Singleton<PrefabManager>
@@ -40,91 +40,89 @@ namespace Tiny3D
     {
     public:
         /**
-         * \brief 创建 PrefabManager 实例
-         * \return 新创建的 PrefabManager 智能指针
+         * \brief 构造 PrefabManager
+         * \return 新建的 PrefabManager 智能指针
          */
         static PrefabManagerPtr create();
 
         /**
-         * \brief 新建预制体资源并纳入管理器缓存
-         * \param [in] name : 资源名称，一般用预制体文件名
-         * \param [in] root : 预制体根 GameObject，可为 nullptr 后续再设置
-         * \return 成功返回 Prefab 智能指针，失败返回 nullptr
-         * \remarks 相比直接 Prefab::create()，本接口会把资源登记到 UUID 缓存，
-         *          之后才能通过 UUID 反查到该 Prefab
+         * \brief 经 createResource 取得 Prefab，并在 root 非空时设为根
+         * \param [in] name : 资源名，同时作为名称缓存键
+         * \param [in] root : 为 nullptr 时不调用 setRootGameObject
+         * \return 名称已缓存时返回已有实例（root 非空仍会 setRootGameObject）；
+         *         新建、入缓存或 onCreate 失败时返回 nullptr
          */
         PrefabPtr createPrefab(const String &name, GameObjectPtr root = nullptr);
 
         /**
-         * \brief 按名称从 Archive 加载预制体
-         * \param [in] archive : 资源档案
-         * \param [in] name : 预制体名称或路径
-         * \return 成功返回 Prefab 智能指针，失败返回 nullptr
+         * \brief 把 ResourceManager::load 的结果转成 PrefabPtr
+         * \param [in] archive : 未命中缓存时用于 archive->read；本函数未判空
+         * \param [in] name : 名称缓存键，也是档案中的读取名
+         * \return 已缓存或加载成功返回 Prefab；读档、反序列化、入缓存或 onLoad 失败时返回 nullptr
          */
         PrefabPtr loadPrefab(Archive *archive, const String &name);
 
         /**
-         * \brief 将预制体保存到 Archive（使用资源自身文件名/名称）
-         * \param [in] archive : 目标档案
-         * \param [in] prefab : 待保存预制体，不可为 nullptr
-         * \return 成功返回 T3D_OK
+         * \brief 按 prefab 的 UUID 保存，成功后再 ensureCached
+         * \param [in] archive : 为 nullptr 时 save 返回 T3D_ERR_INVALID_PARAM
+         * \param [in] prefab : 为 nullptr 时 save 返回 T3D_ERR_INVALID_PARAM
+         * \return save 的结果；只有成功才写入 UUID 缓存
          */
         TResult savePrefab(Archive *archive, Prefab *prefab);
 
         /**
-         * \brief 将预制体保存到指定文件名
-         * \param [in] archive : 目标档案
-         * \param [in] filename : 目标文件名
-         * \param [in] prefab : 待保存预制体，不可为 nullptr
-         * \return 成功返回 T3D_OK
+         * \brief 按 filename 保存，成功后再 ensureCached
+         * \param [in] archive : 为 nullptr 时 save 返回 T3D_ERR_INVALID_PARAM
+         * \param [in] filename : 为空时 save 返回 T3D_ERR_INVALID_PARAM；成功后会设为资源文件名
+         * \param [in] prefab : 为 nullptr 时 save 返回 T3D_ERR_INVALID_PARAM
+         * \return save 的结果；只有成功才写入 UUID 缓存
          */
         TResult savePrefab(Archive *archive, const String &filename, Prefab *prefab);
 
         /**
-         * \brief 按 UUID 加载预制体
-         * \param [in] archive : 资源档案
-         * \param [in] uuid : 预制体 UUID
-         * \return 成功返回 Prefab 智能指针，失败返回 nullptr
+         * \brief 把 ResourceManager::load 的结果转成 PrefabPtr
+         * \param [in] archive : 未命中缓存时用于 archive->read；本函数未判空
+         * \param [in] uuid : UUID 缓存键
+         * \return 已缓存或加载成功返回 Prefab；读档、反序列化、入缓存或 onLoad 失败时返回 nullptr
          */
         PrefabPtr loadPrefab(Archive *archive, const UUID &uuid);
 
     protected:
         /**
-         * \brief 创建 Prefab 资源实例
-         * \param [in] name : 资源名称
-         * \param [in] argc : 可变参数个数（未使用）
-         * \param [in] args : 可变参数列表（未使用）
-         * \return 新 Prefab 智能指针
+         * \brief 创建未设根节点的 Prefab
+         * \param [in] name : 传给 Prefab::create
+         * \param [in] argc : 未使用
+         * \param [in] args : 未使用
+         * \return Prefab::create(name)
          */
         ResourcePtr newResource(const String &name, int32_t argc, va_list args) override;
 
         /**
-         * \brief 从数据流反序列化预制体（忽略 name，委托 loadResource(stream)）
-         * \param [in] name : 资源名称（未使用）
-         * \param [in,out] stream : 输入数据流
-         * \return 反序列化得到的 Prefab 智能指针
+         * \brief 忽略 name，转调 loadResource(stream)
+         * \param [in] name : 未使用
+         * \param [in,out] stream : 原样传给另一重载
+         * \return loadResource(stream) 的结果
          */
         ResourcePtr loadResource(const String &name, DataStream &stream) override;
 
         /**
-         * \brief 从数据流反序列化预制体
-         * \param [in,out] stream : 输入数据流
-         * \return 反序列化得到的 Prefab 智能指针
+         * \brief 从数据流反序列化 Prefab
+         * \param [in,out] stream : 交给 T3D_SERIALIZER_MGR.deserialize<Prefab>
+         * \return 反序列化失败或类型不匹配时返回 nullptr，否则返回堆上的 Prefab
          */
         ResourcePtr loadResource(DataStream &stream) override;
         
         /**
-         * \brief 将 Prefab 序列化写入数据流
-         * \param [in,out] stream : 输出数据流
-         * \param [in] res : 待保存的 Prefab 资源
-         * \return 成功返回 T3D_OK
+         * \brief 把 Prefab 序列化到数据流
+         * \param [in,out] stream : 交给 T3D_SERIALIZER_MGR.serialize
+         * \param [in] res : 静态转换为 Prefab*；未判空，也不检查类型
+         * \return serialize 的结果
          */
         TResult saveResource(DataStream &stream, Resource *res) override;
 
         /**
-         * \brief 保证预制体在 UUID 缓存中，使其可被 UUID 反查
-         * \param [in] prefab : 预制体资源；为 nullptr 或已缓存时不做处理
-         * \remarks 兼容外部直接 Prefab::create() 后再保存的路径
+         * \brief UUID 缓存中还没有该对象时 insertCache
+         * \param [in] prefab : 为 nullptr，或 lookup(uuid) 已有对象时直接返回
          */
         void ensureCached(Prefab *prefab);
     };

@@ -41,30 +41,30 @@ namespace Tiny3D
     {
     public:
         /**
-         * \brief 创建 BinSerializer 实例。
-         * \return 新建的 BinSerializer 智能指针
+         * \brief 在堆上新建 BinSerializer
+         * \return 新建实例的智能指针
          */
         static BinSerializerPtr create();
 
         /**
-         * \brief 把可反射对象序列化为 T3DB 二进制流。
-         * \param [in,out] stream : 输出数据流
-         * \param [in] obj        : 待序列化的可反射对象
-         * \return 成功返回 T3D_OK
+         * \brief 用 BinArchiveWriter 把对象交给 RttrArchive::write
+         * \param [in,out] stream : 交给 BinArchiveWriter 的输出流，生命周期须覆盖本次调用
+         * \param [in] obj : 待序列化的可反射对象
+         * \return RttrArchive::write 的返回值；当前实现恒为 T3D_OK
          */
         TResult serialize(DataStream &stream, const RTTRObject &obj) override;
 
         /**
-         * \brief 从 T3DB 二进制流反序列化出对象。
-         * \param [in,out] stream : 输入数据流
-         * \param [out] obj       : 还原出的对象变体
-         * \return 文件头或 RttrArchive 读入失败时返回对应错误码；
-         *         读入成功但 obj 无效时返回 T3D_ERR_DESERIALIZE_OBJECT
+         * \brief 用 BinArchiveReader 把流交给 RttrArchive::read
+         * \param [in,out] stream : 交给 BinArchiveReader 的输入流
+         * \param [out] obj : 还原出的对象变体
+         * \return read 失败时原样返回其错误码；read 成功但 obj 无效时返回
+         *         T3D_ERR_DESERIALIZE_OBJECT；否则返回 T3D_OK
          */
         TResult deserialize(DataStream& stream, RTTRVariant& obj) override;
 
     protected:
-        /// 默认构造，供 create() 使用。
+        /// create 使用的默认构造。不装配归档后端，序列化时再临时创建
         BinSerializer() = default;
     };
 }

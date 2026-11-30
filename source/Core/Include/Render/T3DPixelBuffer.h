@@ -35,58 +35,60 @@
 namespace Tiny3D
 {
     /**
-     * \brief 像素缓冲区基类，纹理与 RenderTexture 的 CPU/GPU 数据载体
+     * \brief 像素缓冲基类，只把构造参数转交给 RenderBuffer
      */
     class T3D_ENGINE_API PixelBuffer : public RenderBuffer
     {
     public:
         /**
-         * \brief 构造像素缓冲区
+         * \brief 把参数转交给 RenderBuffer
          * \param [in] buffer : 初始 CPU 像素数据
          * \param [in] memType : 内存驻留类型
          * \param [in] usage : 缓冲区用途
          * \param [in] accMode : CPU 访问模式
-         * \param [in] gpuAccess : GPU 侧附加访问权限（GPUAccessFlags 组合）
+         * \param [in] gpuAccess : GPU 访问权限，默认 kGPUNone，由基类校验后保存
          */
         PixelBuffer(const Buffer &buffer, MemoryType memType, Usage usage, uint32_t accMode,
             uint32_t gpuAccess = kGPUNone);
 
     protected:
+        /// 默认析构，基类会释放 CPU 镜像
         ~PixelBuffer() override = default;
     };
     
     /**
-     * \brief 带维度描述的像素缓冲区模板基类
-     * \tparam Object_t : 具体像素缓冲类型（PixelBuffer1D/2D/3D/Cubemap）
-     * \tparam Descriptor_t : 对应的描述结构体
+     * \brief 按维度描述持有像素缓冲
+     * \tparam Object_t : 具体像素缓冲类型，由 create 构造
+     * \tparam Descriptor_t : 描述类型。以指针保存，析构不释放
      */
     template<typename Object_t, typename Descriptor_t>
     class T3D_ENGINE_API PixelBufferT : public PixelBuffer
     {
     public:
         /**
-         * \brief 工厂创建具体维度的像素缓冲区
-         * \param [in] desc : 像素缓冲描述（生命周期由 Object_t 持有）
+         * \brief 用描述构造 Object_t
+         * \param [in] desc : 像素缓冲描述。不检查空指针，析构不释放；构造时会读取其 buffer、gpuAccess 与 shaderReadable
          * \param [in] memType : 内存驻留类型
          * \param [in] usage : 缓冲区用途
          * \param [in] accMode : CPU 访问模式
-         * \return 新建的 Object_t 智能指针
+         * \return 新建的 Object_t 智能指针。不在此处创建 RHI 资源
          */
         static SmartPtr<Object_t> create(Descriptor_t *desc, MemoryType memType, Usage usage, uint32_t accMode)
         {
             return T3D_NEW Object_t(desc, memType, usage, accMode);
         }
 
-        /// 像素缓冲维度与格式描述
+        /// 返回 *mDesc。构造时未检查空指针，此处也不检查
         const Descriptor_t &getDescriptor() const { return *mDesc; }
 
     protected:
         /**
-         * \brief 构造并保存描述指针
-         * \param [in] desc : 像素缓冲描述
+         * \brief 用描述里的 CPU 数据构造基类，并保存描述指针
+         * \param [in] desc : 像素缓冲描述。不检查空指针，析构不释放
          * \param [in] memType : 内存驻留类型
          * \param [in] usage : 缓冲区用途
          * \param [in] accMode : CPU 访问模式
+         * \remarks 传给基类的 GPU 权限是 desc->gpuAccess；desc->shaderReadable 为 true 时再或上 kGPUShaderResource
          */
         PixelBufferT(Descriptor_t *desc, MemoryType memType, Usage usage, uint32_t accMode)
             // shaderReadable 是 gpuAccess 之前的旧写法，两者在这里合并，
@@ -103,14 +105,14 @@ namespace Tiny3D
     };
 
     /**
-     * \brief 一维像素缓冲区（1D 纹理）
+     * \brief 一维像素缓冲。onLoad 时创建 RHIPixelBuffer1D
      */
     class T3D_ENGINE_API PixelBuffer1D : public PixelBufferT<PixelBuffer1D, PixelBuffer1DDesc>
     {
     public:
         /**
-         * \brief 构造 1D 像素缓冲
-         * \param [in] desc : 1D 描述
+         * \brief 把参数转交给 PixelBufferT
+         * \param [in] desc : 1D 描述。不检查空指针，析构不释放
          * \param [in] memType : 内存驻留类型
          * \param [in] usage : 缓冲区用途
          * \param [in] accMode : CPU 访问模式
@@ -118,23 +120,24 @@ namespace Tiny3D
         PixelBuffer1D(PixelBuffer1DDesc *desc, MemoryType memType, Usage usage, uint32_t accMode);
 
         /**
-         * \brief 返回渲染资源类型标识
+         * \brief 返回资源类型
          * \return Type::kPixelBuffer1D
          */
         Type getType() const override;
         
     protected:        
+        /// 默认析构，基类会释放 CPU 镜像
         ~PixelBuffer1D() override = default;
 
         /**
-         * \brief 通过活动 RHI 上下文创建 RHIPixelBuffer1D
-         * \return 始终返回 true
+         * \brief 用活动 RHI 上下文的 createPixelBuffer1D 创建资源并写入 mRHIResource
+         * \return 返回 true。不检查上下文或创建结果是否为空；活动上下文为空时会解引用
          */
         bool onLoad() override;
 
         /**
-         * \brief 释放 RHI 1D 像素缓冲引用
-         * \return 始终返回 true
+         * \brief 把 mRHIResource 置为 nullptr。原先非空时 release 该 RHI 资源
+         * \return 返回 true
          */
         bool onUnload() override;
     };
@@ -142,72 +145,74 @@ namespace Tiny3D
     template class T3D_ENGINE_API PixelBufferT<PixelBuffer1D, PixelBuffer1DDesc>;
 
     /**
-     * \brief 二维像素缓冲区（2D 纹理或 RenderTexture）
+     * \brief 二维像素缓冲。onLoad 时按标志创建 RenderTexture 或 RHIPixelBuffer2D
      */
     class T3D_ENGINE_API PixelBuffer2D : public PixelBufferT<PixelBuffer2D, PixelBuffer2DDesc>
     {
     public:
         /**
-         * \brief 创建 2D 像素缓冲或 RenderTexture
-         * \param [in] desc : 2D 描述
+         * \brief 构造 2D 像素缓冲，不创建 RHI 资源
+         * \param [in] desc : 2D 描述。不检查空指针，析构不释放
          * \param [in] memType : 内存驻留类型
          * \param [in] usage : 缓冲区用途
          * \param [in] accMode : CPU 访问模式
-         * \param [in] isRenderTexture : true 时 onLoad 创建 RenderTexture 而非普通 2D 纹理
+         * \param [in] isRenderTexture : 为 true 时 onLoad 调用 createRenderTexture，否则调用 createPixelBuffer2D
          * \return 新建的 PixelBuffer2D 智能指针
          */
         static PixelBuffer2DPtr create(PixelBuffer2DDesc *desc, MemoryType memType, Usage usage, uint32_t accMode, bool isRenderTexture);
 
         /**
-         * \brief 构造 2D 像素缓冲
-         * \param [in] desc : 2D 描述
+         * \brief 保存 isRenderTexture，其余参数转交给 PixelBufferT
+         * \param [in] desc : 2D 描述。不检查空指针，析构不释放
          * \param [in] memType : 内存驻留类型
          * \param [in] usage : 缓冲区用途
          * \param [in] accMode : CPU 访问模式
-         * \param [in] isRenderTexture : 是否为 RenderTexture
+         * \param [in] isRenderTexture : 写入 mIsRenderTexture，默认 false
          */
         PixelBuffer2D(PixelBuffer2DDesc *desc, MemoryType memType, Usage usage, uint32_t accMode, bool isRenderTexture = false);
 
         /**
-         * \brief 返回渲染资源类型标识
+         * \brief 返回资源类型
          * \return Type::kPixelBuffer2D
          */
         Type getType() const override;
 
-        /// 是否为渲染纹理（可绑定为渲染目标）
+        /// 返回构造时保存的 mIsRenderTexture
         bool isRenderTexture() const { return mIsRenderTexture; }
         
     protected:
+        /// 默认析构，基类会释放 CPU 镜像
         ~PixelBuffer2D() override = default;
         
         /**
-         * \brief 按 mIsRenderTexture 创建 RenderTexture 或 RHIPixelBuffer2D
-         * \return 始终返回 true
+         * \brief 按 mIsRenderTexture 创建 RHI 资源并写入 mRHIResource
+         * \return 返回 true。不检查上下文或创建结果是否为空；活动上下文为空时会解引用
+         * \remarks mIsRenderTexture 为 true 时调用 createRenderTexture，否则调用 createPixelBuffer2D
          */
         bool onLoad() override;
 
         /**
-         * \brief 释放 RHI 2D 像素缓冲引用
-         * \return 始终返回 true
+         * \brief 把 mRHIResource 置为 nullptr。原先非空时 release 该 RHI 资源
+         * \return 返回 true
          */
         bool onUnload() override;
 
     protected:
-        /// 为 true 时 onLoad 走 createRenderTexture 路径
+        /// 为 true 时 onLoad 调用 createRenderTexture，否则调用 createPixelBuffer2D
         bool    mIsRenderTexture {false};
     };
 
     template class T3D_ENGINE_API PixelBufferT<PixelBuffer2D, PixelBuffer2DDesc>;
 
     /**
-     * \brief 三维像素缓冲区（3D 纹理）
+     * \brief 三维像素缓冲。onLoad 时创建 RHIPixelBuffer3D
      */
     class T3D_ENGINE_API PixelBuffer3D : public PixelBufferT<PixelBuffer3D, PixelBuffer3DDesc>
     {
     public:
         /**
-         * \brief 构造 3D 像素缓冲
-         * \param [in] desc : 3D 描述
+         * \brief 把参数转交给 PixelBufferT
+         * \param [in] desc : 3D 描述。不检查空指针，析构不释放
          * \param [in] memType : 内存驻留类型
          * \param [in] usage : 缓冲区用途
          * \param [in] accMode : CPU 访问模式
@@ -215,23 +220,24 @@ namespace Tiny3D
         PixelBuffer3D(PixelBuffer3DDesc *desc, MemoryType memType, Usage usage, uint32_t accMode);
 
         /**
-         * \brief 返回渲染资源类型标识
+         * \brief 返回资源类型
          * \return Type::kPixelBuffer3D
          */
         Type getType() const override;
         
     protected:
+        /// 默认析构，基类会释放 CPU 镜像
         ~PixelBuffer3D() override = default;
 
         /**
-         * \brief 通过活动 RHI 上下文创建 RHIPixelBuffer3D
-         * \return 始终返回 true
+         * \brief 用活动 RHI 上下文的 createPixelBuffer3D 创建资源并写入 mRHIResource
+         * \return 返回 true。不检查上下文或创建结果是否为空；活动上下文为空时会解引用
          */
         bool onLoad() override;
 
         /**
-         * \brief 释放 RHI 3D 像素缓冲引用
-         * \return 始终返回 true
+         * \brief 把 mRHIResource 置为 nullptr。原先非空时 release 该 RHI 资源
+         * \return 返回 true
          */
         bool onUnload() override;
     };
@@ -239,19 +245,20 @@ namespace Tiny3D
     template class T3D_ENGINE_API PixelBufferT<PixelBuffer3D, PixelBuffer3DDesc>;
 
     /**
-     * \brief 立方体贴图像素缓冲区
-     * \remarks 复用 PixelBuffer2DDesc，arraySize 固定为 6，buffer 按
-     *          +X、-X、+Y、-Y、+Z、-Z 顺序连续存放六个面的像素数据
+     * \brief 立方体贴图像素缓冲，描述类型复用 PixelBuffer2DDesc
+     * \remarks 本类不改写 arraySize，也不重排像素。FACE_COUNT 为 6。
+     *          D3D11 创建路径把 arraySize 当作总面数（除以 6 得到立方体个数），面序为 +X、-X、+Y、-Y、+Z、-Z。
+     *          GLES3 固定上传 FACE_COUNT 个面，从 GL_TEXTURE_CUBE_MAP_POSITIVE_X 起，不读取 arraySize。
      */
     class T3D_ENGINE_API PixelBufferCubemap : public PixelBufferT<PixelBufferCubemap, PixelBuffer2DDesc>
     {
     public:
-        /// 立方体贴图面数
+        /// 立方体贴图面数，值为 6
         static const uint32_t FACE_COUNT = 6;
 
         /**
-         * \brief 构建立方体贴图像素缓冲
-         * \param [in] desc : 2D 描述（arraySize 应为 6）
+         * \brief 把参数转交给 PixelBufferT
+         * \param [in] desc : 2D 描述。不检查空指针，析构不释放，也不改写 arraySize
          * \param [in] memType : 内存驻留类型
          * \param [in] usage : 缓冲区用途
          * \param [in] accMode : CPU 访问模式
@@ -259,23 +266,24 @@ namespace Tiny3D
         PixelBufferCubemap(PixelBuffer2DDesc *desc, MemoryType memType, Usage usage, uint32_t accMode);
 
         /**
-         * \brief 返回渲染资源类型标识
+         * \brief 返回资源类型
          * \return Type::kPixelBufferCubemap
          */
         Type getType() const override;
 
     protected:
+        /// 默认析构，基类会释放 CPU 镜像
         ~PixelBufferCubemap() override = default;
 
         /**
-         * \brief 通过活动 RHI 上下文创建 RHIPixelBufferCubemap
-         * \return 始终返回 true
+         * \brief 用活动 RHI 上下文的 createPixelBufferCubemap 创建资源并写入 mRHIResource
+         * \return 返回 true。不检查上下文或创建结果是否为空；活动上下文为空时会解引用
          */
         bool onLoad() override;
 
         /**
-         * \brief 释放 RHI 立方体贴图引用
-         * \return 始终返回 true
+         * \brief 把 mRHIResource 置为 nullptr。原先非空时 release 该 RHI 资源
+         * \return 返回 true
          */
         bool onUnload() override;
     };

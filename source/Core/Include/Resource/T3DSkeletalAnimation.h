@@ -32,7 +32,7 @@
 namespace Tiny3D
 {
     /**
-     * \brief 骨骼动画数据资源，存储 AnimationClip 集合
+     * \brief 骨骼动画资源，保存 AnimationClips，并在加载时走空的渲染资源生成钩子
      */
     TCLASS()
     class T3D_ENGINE_API SkeletalAnimation : public Resource
@@ -42,89 +42,91 @@ namespace Tiny3D
         
     public:
         /**
-         * \brief 创建空白骨骼动画资源
-         * \param [in] name : 动画资源名称
-         * \return 新 SkeletalAnimation 智能指针
+         * \brief 按名称创建骨骼动画，片段表保持默认空
+         * \param [in] name : 资源名称，传给 Resource 构造
+         * \return 新建的 SkeletalAnimation 智能指针
          */
         static SkeletalAnimationPtr create(const String &name);
 
         /**
-         * \brief 创建并初始化 AnimationClips 的骨骼动画资源
-         * \param [in] name : 动画资源名称
-         * \param [in] clips : 动画片段集合
-         * \return 新 SkeletalAnimation 智能指针
+         * \brief 按名称创建骨骼动画，并拷贝 clips 到片段表
+         * \param [in] name : 资源名称，传给 Resource 构造
+         * \param [in] clips : 拷贝进 mAnimationClips 的片段集合
+         * \return 新建的 SkeletalAnimation 智能指针
          */
         static SkeletalAnimationPtr create(const String &name, const AnimationClips &clips);
 
-        /// 析构 SkeletalAnimation
+        /// 析构函数体为空
         ~SkeletalAnimation() override;
 
         /**
-         * \brief 返回资源类型标识
+         * \brief 返回本资源的类型标识
          * \return Type::kSkeletalAnimation
          */
         Type getType() const override;
 
-        /// 获取动画片段集合
+        /// 返回 mAnimationClips 的常量引用
         TPROPERTY(RTTRFuncName="AnimationClips", RTTRFuncType="getter")
         const AnimationClips &getAnimationClips() const { return mAnimationClips; }
         
     protected:
-        /// 默认构造
+        /**
+         * \brief 默认构造：名称为空，状态为 kUnloaded，UUID 由基类生成，片段表为空
+         */
         SkeletalAnimation() = default;
         
         /**
-         * \brief 构造骨骼动画资源
-         * \param [in] name : 动画资源名称
+         * \brief 以名称构造；状态为 kUnloaded，UUID 由基类生成，片段表为空
+         * \param [in] name : 资源名称
          */
         SkeletalAnimation(const String &name);
 
         /**
-         * \brief 构造并复制 AnimationClips
-         * \param [in] name : 动画资源名称
-         * \param [in] clips : 动画片段集合
+         * \brief 以名称构造，并把 clips 拷贝到 mAnimationClips
+         * \param [in] name : 资源名称
+         * \param [in] clips : 拷贝进片段表的集合
          */
         SkeletalAnimation(const String &name, const AnimationClips &clips);
         
         /**
-         * \brief 克隆骨骼动画（当前 cloneProperties 为空，不复制 clips）
-         * \return 新 SkeletalAnimation 智能指针
+         * \brief 按当前名称新建一份 SkeletalAnimation，再调用 cloneProperties
+         * \return 新智能指针；因 cloneProperties 不复制字段，片段表为空，UUID 为新建时生成的值
          */
         ResourcePtr clone() const override;
 
         /**
-         * \brief 克隆属性（当前实现为空，不复制 mAnimationClips）
-         * \param [in] src : 源 SkeletalAnimation 资源
+         * \brief 把 src 转成 SkeletalAnimation 指针后不再读取或复制
+         * \param [in] src : 源资源；不调用 Resource::cloneProperties，也不复制 mAnimationClips
          */
         void cloneProperties(const Resource * const src) override;
 
         /**
-         * \brief 资源创建回调，委托基类 onCreate
-         * \return 基类 onCreate 返回值
+         * \brief 调用 Resource::onCreate，把状态设为 kLoaded
+         * \return 基类结果；当前实现返回 T3D_OK
          */
         TResult onCreate() override;
         
         /**
-         * \brief 从 Archive 加载后调用 generateRenderResource
-         * \param [in] archive : 资源档案
-         * \return 加载或 generateRenderResource 失败返回对应错误码
+         * \brief 先调用 Resource::onLoad，成功后再调用 generateRenderResource
+         * \param [in] archive : 传给基类 onLoad 与 generateRenderResource
+         * \return 基类 onLoad 失败时返回其错误码；否则返回 generateRenderResource 的结果。当前该钩子恒为 T3D_OK
          */
         TResult onLoad(Archive *archive) override;
         
         /**
-         * \brief 加载后生成渲染相关资源（当前实现为空，恒返回 T3D_OK）
-         * \param [in] archive : 资源档案
+         * \brief 加载后的渲染资源生成钩子；函数体为空
+         * \param [in] archive : 未使用
          * \return T3D_OK
          */
         TResult generateRenderResource(Archive *archive);
 
     private:
-        /// RTTR：设置动画片段集合
+        /// 用 clips 整体替换 mAnimationClips
         TPROPERTY(RTTRFuncName="AnimationClips", RTTRFuncType="setter")
         void setAnimationClips(const AnimationClips &clips) { mAnimationClips = clips; }
         
     protected:
-        /// 动画片段数据
+        /// 动画片段集合，经 AnimationClips 属性读写
         AnimationClips mAnimationClips {};
     };
 }

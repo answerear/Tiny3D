@@ -34,60 +34,63 @@
 namespace Tiny3D
 {
     /**
-     * \brief 纹理采样器状态描述，对应 RHI 采样器配置
+     * \brief 采样器描述。SamplerState 保存它，onLoad 交给活动 RHI 的 createSamplerState
+     * \remarks GLES3 的 createSamplerState 不读取 MipLODBias。
+     *          Vulkan 不读取 BorderColor，边界色固定为 VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE。
+     *          GL4 把大于 1000 的 MaxLOD 写成 1000。Vulkan 在 MipFilter 为 kNone 时把 maxLod 写成 0
      */
     TSTRUCT()
     struct T3D_ENGINE_API SamplerDesc
     {
-        /// 缩小过滤方式
+        /// 缩小过滤。与 MipFilter 一起决定 GLES3/GL4 的 min filter。D3D11 把它和 MagFilter、MipFilter、IsComparison 合成 Filter。Vulkan 写入 minFilter
         TPROPERTY()
         FilterOptions       MinFilter {FilterOptions::kLinear};
         
-        /// 放大过滤方式
+        /// 放大过滤。D3D11 参与合成 Filter。GLES3/GL4 写入 mag filter。Vulkan 写入 magFilter
         TPROPERTY()
         FilterOptions       MagFilter {FilterOptions::kLinear};
         
-        /// Mipmap 过滤方式
+        /// mip 过滤。与 MinFilter 合成 GLES3/GL4 的 min filter，并参与 D3D11 的 Filter。Vulkan 在其为 kNone 时把 maxLod 写成 0
         TPROPERTY()
         FilterOptions       MipFilter {FilterOptions::kLinear};
         
-        /// U 方向寻址模式
+        /// U 方向寻址。D3D11 写入 AddressU，GLES3/GL4 写入 WRAP_S，Vulkan 写入 addressModeU
         TPROPERTY()
         TextureAddressMode  AddressU {TextureAddressMode::kWrap};
         
-        /// V 方向寻址模式
+        /// V 方向寻址。D3D11 写入 AddressV，GLES3/GL4 写入 WRAP_T，Vulkan 写入 addressModeV
         TPROPERTY()
         TextureAddressMode  AddressV {TextureAddressMode::kWrap};
         
-        /// W 方向寻址模式
+        /// W 方向寻址。D3D11 写入 AddressW，GLES3/GL4 写入 WRAP_R，Vulkan 写入 addressModeW
         TPROPERTY()
         TextureAddressMode  AddressW {TextureAddressMode::kWrap};
         
-        /// Mipmap LOD 偏移
+        /// mip LOD 偏移。D3D11 写入 MipLODBias，GL4 写入 GL_TEXTURE_LOD_BIAS，Vulkan 写入 mipLodBias。GLES3 的 createSamplerState 不读取
         TPROPERTY()
         Real                MipLODBias {0.0f};
         
-        /// 各向异性过滤最大采样数
+        /// 各向异性上限。D3D11 与 GL4 原样写入。GLES3 仅在大于 1 且扩展可用时设置，并钳到实现上限。Vulkan 始终写入 maxAnisotropy，大于 1 时才打开各向异性
         TPROPERTY()
         uint32_t            MaxAnisotropy {1};
         
-        /// 比较采样函数（IsComparison 为 true 时生效）
+        /// 比较函数。D3D11 始终写入 ComparisonFunc。GLES3 与 GL4 仅在 IsComparison 为 true 时设置比较模式和该函数。Vulkan 写入 compareOp
         TPROPERTY()
         CompareFunction     CompareFunc {CompareFunction::kAlwaysFail};
         
-        /// 边界颜色
+        /// 边界颜色。D3D11 写入 BorderColor。GL4 始终设置 GL_TEXTURE_BORDER_COLOR。GLES3 仅在某一轴为 kBorder 且支持边界钳制时设置。Vulkan 不读取，固定为 VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE
         TPROPERTY()
         ColorRGBA           BorderColor {ColorRGBA::WHITE};
         
-        /// 最小 LOD 限制
+        /// 最小 LOD。D3D11 写入 MinLOD，GL4 写入 GL_TEXTURE_MIN_LOD，GLES3 使用该值，Vulkan 写入 minLod
         TPROPERTY()
         Real                MinLOD {0.0f};
         
-        /// 最大 LOD 限制
+        /// 最大 LOD。D3D11 原样写入 MaxLOD。GL4 把大于 1000 的值写成 1000。Vulkan 在 MipFilter 为 kNone 时改写为 0，否则原样写入。GLES3 使用该值
         TPROPERTY()
         Real                MaxLOD {FLT_MAX};
 
-        /// 是否启用比较采样（阴影贴图等）
+        /// 比较采样开关。为 true 时 GLES3/GL4 使用 GL_COMPARE_REF_TO_TEXTURE，为 false 时两者都写成 GL_NONE。D3D11 据此选择比较型 Filter。Vulkan 写入 compareEnable
         TPROPERTY()
         bool                IsComparison {false};
     };
@@ -95,58 +98,61 @@ namespace Tiny3D
     template class T3D_ENGINE_API RenderStateResource<SamplerDesc, RHISamplerState>;
     
     /**
-     * \brief 可加载的 RHI 纹理采样器状态资源
+     * \brief 采样器状态资源。构造只把哈希和描述交给基类，RHI 对象在 onLoad 里创建
      */
     class T3D_ENGINE_API SamplerState : public RenderStateResource<SamplerDesc, RHISamplerState>
     {
     public:
         /**
-         * \brief 创建采样器状态对象（尚未创建底层 RHI 资源，需经 RenderResourceManager 加载）
-         * \param [in] desc : 采样器描述
-         * \param [in] hash : 缓存键；为 0 时对 desc 做 CRC32
-         * \return 新创建的 SamplerState 指针
+         * \brief 构造 SamplerState 并返回，函数内不调用 onLoad
+         * \param [in] desc : 采样器描述，交给构造函数保存
+         * \param [in] hash : 缓存哈希。为 0 时基类 RenderStateResource 对 desc 的对象表示做 CRC32
+         * \return 新建的 SamplerState 智能指针
+         * \remarks RHI 对象要等 RenderResourceManager::postLoad 调用 onLoad 才会创建
          */
         static SamplerStatePtr create(const SamplerDesc &desc, uint32_t hash = 0);
 
         /**
-         * \brief 从独立采样器的名字推断采样器描述（与 Unity 的内联采样器写法相同）
-         * \remarks 名字按 '_' 和大小写边界拆成单词后不区分大小写匹配，其余单词忽略：
-         *          - 过滤：point（全部点采样）、linear / bilinear（mip 用点采样）、trilinear（全部线性）
-         *          - 寻址：repeat / wrap、clamp、mirror、mirror + once、border。后面紧跟 u、v、w 组成的单词
-         *            （如 ClampU、RepeatUV）时只作用于这些轴，否则作用于全部轴
-         *          - compare：启用比较采样，比较函数为 LessEqual
-         *          例如 "LinearClamp"、"point_repeat"、"LinearClampU_RepeatV"、"LinearClampCompare"。
-         *          没写的项保持 desc 原值。
-         * \param [in] name : 采样器名，可带或不带 "sampler" 前缀
-         * \param [in, out] desc : 输出的采样器描述
-         * \return 至少识别出一个关键字时返回 true
+         * \brief 按采样器名字改写 desc 里被识别的过滤、寻址和比较字段
+         * \param [in] name : 采样器名。长度大于 "sampler" 且不区分大小写地以该前缀开头时去掉前缀，否则整串参与拆词
+         * \param [in,out] desc : 被识别的字段就地改写，其余字段保持调用前的值
+         * \return 至少识别出一个关键字时返回 true。一个都没有时返回 false，且不改 desc
+         * \remarks 先按非字母数字、大小写边界和数字边界拆词，再转成小写匹配，未识别的词跳过。
+         *          连续大写算一个词，最后一个大写字母后跟小写时归下一个词。
+         *          point 把 Min/Mag/Mip 都设为 kPoint；linear 与 bilinear 把 Min/Mag 设为 kLinear、Mip 设为 kPoint；
+         *          trilinear 把三项都设为 kLinear。
+         *          repeat 与 wrap 为 kWrap，clamp 为 kClamp，border 为 kBorder；
+         *          mirror 为 kMirror，单词 mirroronce 或 mirror 后紧跟 once 为 kMirrorOnce。
+         *          寻址词后面若是只含 u/v/w 且长度不超过 3 的词，则只改这些轴，否则 U/V/W 一起改。
+         *          compare 与 comparison 把 IsComparison 设为 true，CompareFunc 设为 kLessEqual
          */
         static bool inferDescFromName(const String &name, SamplerDesc &desc);
         
         /**
-         * \brief 返回渲染资源类型标识
-         * \return 资源类型枚举值
+         * \brief 返回本资源的类型标识
+         * \return Type::kSamplerState
          */
         Type getType() const override;
         
     protected:
         /**
-         * \brief 构造采样器状态，保存描述与哈希
-         * \param [in] hash : 缓存键
-         * \param [in] desc : 采样器描述
+         * \brief 把哈希与描述交给 RenderStateResource 构造
+         * \param [in] hash : 缓存哈希。为 0 时基类对 desc 的对象表示做 CRC32
+         * \param [in] desc : 采样器描述，拷贝到基类 mDesc
          */
         SamplerState(uint32_t hash, const SamplerDesc &desc);
 
+        /// 默认析构
         ~SamplerState() override = default;
         
         /**
-         * \brief 通过活动 RHI 上下文创建 RHISamplerState
-         * \return 始终返回 true
+         * \brief 调用活动 RHI 上下文的 createSamplerState，把返回值写入 mRHIResource
+         * \return 不检查返回指针，始终返回 true。因此创建得到 nullptr 时 postLoad 仍返回 true
          */
         bool onLoad() override;
 
         /**
-         * \brief 释放 RHI 采样器状态引用
+         * \brief 把 mRHIResource 置为 nullptr
          * \return 始终返回 true
          */
         bool onUnload() override;

@@ -32,7 +32,7 @@
 namespace Tiny3D
 {
     /**
-     * \brief 骨骼动画片段，按骨骼名称索引各 AnimationTrack
+     * \brief 一段动画数据：名称、时长，以及按名称索引的 AnimationTrack 表
      */
     TCLASS()
     class T3D_ENGINE_API AnimationClip : public Object
@@ -42,57 +42,58 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 创建动画片段
-         * \param [in] name : 片段名称
-         * \param [in] duration : 片段时长（毫秒）
-         * \param [in] tracks : 骨骼名到 AnimationTrack 的映射，右值移入
-         * \return 新建的 AnimationClip 智能指针
+         * \brief 构造 AnimationClip，轨道表以移动方式写入
+         * \param [in] name : 拷贝到 mName
+         * \param [in] duration : 原样写入 mDuration（毫秒），不检查是否为 0
+         * \param [in] tracks : 经 std::move 写入 mTracks
+         * \return 新建对象的 AnimationClipPtr
          */
         static AnimationClipPtr create(const String &name, uint32_t duration, AnimationTracks &&tracks);
 
-        /// 获取片段名称
+        /// 返回 mName 的常量引用
         TPROPERTY(RTTRFuncName="Name", RTTRFuncType="getter")
         const String &getName() const { return mName; }
 
-        /// 获取片段时长（毫秒）
+        /// 返回 mDuration（毫秒）
         TPROPERTY(RTTRFuncName="Duration", RTTRFuncType="getter")
         uint32_t getDuration() const { return mDuration; }
 
-        /// 获取全部骨骼动画轨道
+        /// 返回 mTracks 的常量引用
         TPROPERTY(RTTRFuncName="Tracks", RTTRFuncType="getter")
         const AnimationTracks &getTracks() const { return mTracks; }
 
     private:
-        /// 设置片段名称，供 RTTR 反序列化使用
+        /// 把 mName 设为 name。私有 setter，反射注册可通过 TRTTI_FRIEND 访问
         TPROPERTY(RTTRFuncName="Name", RTTRFuncType="setter")
         void setName(const String &name) { mName = name; }
 
-        /// 设置片段时长，供 RTTR 反序列化使用
+        /// 把 mDuration 设为 duration，不检查是否为 0。私有 setter，反射注册可通过 TRTTI_FRIEND 访问
         TPROPERTY(RTTRFuncName="Duration", RTTRFuncType="setter")
         void setDuration(uint32_t duration) { mDuration = duration; }
 
-        /// 设置骨骼轨道表，供 RTTR 反序列化使用
+        /// 用 tracks 拷贝赋值 mTracks。私有 setter，反射注册可通过 TRTTI_FRIEND 访问
         TPROPERTY(RTTRFuncName="Tracks", RTTRFuncType="setter")
         void setTracks(const AnimationTracks &tracks) { mTracks = tracks; }
 
     protected:
+        /// 默认构造，名称为空，时长为 0，轨道表为空
         AnimationClip() = default;
 
         /**
-         * \brief 构造动画片段
-         * \param [in] name : 片段名称
-         * \param [in] duration : 片段时长（毫秒）
-         * \param [in] tracks : 骨骼轨道映射，右值移入
+         * \brief 用名称、时长和轨道表初始化
+         * \param [in] name : 拷贝到 mName
+         * \param [in] duration : 写入 mDuration（毫秒）
+         * \param [in] tracks : 经 std::move 写入 mTracks
          */
         AnimationClip(const String &name, uint32_t duration, AnimationTracks &&tracks);
         
         /// 片段名称
         String mName {};
 
-        /// 片段时长（毫秒）
+        /// 片段时长（毫秒）。播放器把它当作 elapsedMS 的上界
         uint32_t mDuration {0};
 
-        /// 骨骼名 → AnimationTrack 映射
+        /// 名称到 AnimationTrackPtr 的映射。播放器按骨骼 GameObject 名查找
         AnimationTracks mTracks {};
     };
 }

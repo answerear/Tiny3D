@@ -31,11 +31,16 @@
 
 namespace Tiny3D
 {
+    /// 展开为 EventManager::INVALID_INSTANCE，其定义为 nullptr
     #define T3D_INVALID_INSTANCE        EventManager::INVALID_INSTANCE
+    /// 展开为 EventManager::BROADCAST_INSTANCE，其定义为 (const TINSTANCE)-1
     #define T3D_BROADCAST_INSTANCE      EventManager::BROADCAST_INSTANCE
+    /// 展开为 EventManager::MULTICAST_INSTANCE，其定义为 (const TINSTANCE)1
     #define T3D_MULTICAST_INSTANCE      EventManager::MULTICAST_INSTANCE
 
+    /// 展开为 registerEvent(evid, func)，在能访问 EventHandler::registerEvent 的成员函数中使用
     #define ON_EVENT(evid, func)        registerEvent(evid, func)
+    /// 展开为 ON_EVENT(evid, std::bind(&func, this, _1, _2))。依赖当前成员函数里的 this，宏内不检查 func 签名
     #define ON_MEMBER(evid, func)       ON_EVENT(evid, std::bind(&func, this, std::placeholders::_1, std::placeholders::_2))
     
     // // 声明事件MAP

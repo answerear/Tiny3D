@@ -24,40 +24,60 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief Linux 目录实现。在 UnixDir 上提供当前枚举项的时间戳，以及基于 getcwd 的路径
+     */
     class LinuxDir : public UnixDir
     {
     public:
+        /// 默认构造，函数体为空
         LinuxDir();
+
+        /// 析构，函数体为空
         virtual ~LinuxDir();
 
+		/**
+		 * \brief 对当前枚举项做 stat 并返回 st_ctime
+		 * \return stat 成功时返回 st_ctime，失败返回 0
+		 * \remarks 路径为 m_strRoot + m_pDirent->d_name。未判断 m_pDirent 是否为空
+		 */
 		virtual long_t getCreationTime() const override;
 
+		/**
+		 * \brief 对当前枚举项做 stat 并返回 st_atime
+		 * \return stat 成功时返回 st_atime，失败返回 0
+		 * \remarks 路径为 m_strRoot + m_pDirent->d_name。未判断 m_pDirent 是否为空
+		 */
 		virtual long_t getLastAccessTime() const override;
 
+		/**
+		 * \brief 对当前枚举项做 stat 并返回 st_mtime
+		 * \return stat 成功时返回 st_mtime，失败返回 0
+		 * \remarks 路径为 m_strRoot + m_pDirent->d_name。未判断 m_pDirent 是否为空
+		 */
 		virtual long_t getLastWriteTime() const override;
 
 		/**
-		 * @brief 获取应用程序缓存数据存储路径，不同平台指定对应的路径
-		 * @return 返回应用程序缓存数据存储路径.
+		 * \brief 返回应用路径下的 Caches 目录
+		 * \return getAppPath() + "/Caches"
 		 */
 		virtual String getCachePath() const override;
 
 		/**
-		 * @brief 获取应用程序路径
-		 * @return 返回应用程序路径
+		 * \brief 用 getcwd 取当前工作目录
+		 * \return getcwd 成功时返回该路径；失败返回空串
 		 */
 		virtual String getAppPath() const override;
 
         /**
-         * @brief 获取应用程序可写路径，不同平台指定对应的路径
-         * @return 返回应用程序可写路径.
+         * \brief 返回应用路径下的 Documents 目录
+         * \return getAppPath() + "/Documents"
          */
         virtual String getWritablePath() const override;
 
         /**
-         * @brief 获取动态库路径
-         * @return 返回动态库路径
-         * @remarks 本接口在android上才有效，其他平台跟getAppPath()相同
+         * \brief 返回与 getAppPath() 相同的路径
+         * \return getAppPath() 的结果
          */
         virtual String getLibraryPath() const override;
     };

@@ -43,31 +43,31 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 把可反射对象序列化写入数据流。
+         * \brief 把可反射对象写入数据流
          * \param [in,out] stream : 输出数据流
-         * \param [in] obj        : 待序列化的可反射对象
-         * \return 成功返回 T3D_OK；失败含义由 RttrArchive 与归档后端决定
+         * \param [in] obj : 待序列化的可反射对象
+         * \return 由派生类决定。BinSerializer 与 JsonSerializer 都转调 RttrArchive::write，
+         *         该函数当前恒返回 T3D_OK
          */
         virtual TResult serialize(DataStream &stream, const RTTRObject &obj) = 0;
 
         /**
-         * \brief 从数据流反序列化出对象。
+         * \brief 从数据流还原出对象变体
          * \param [in,out] stream : 输入数据流
-         * \param [out] obj       : 还原出的对象变体，由调用方持有生命周期
-         * \return 成功返回 T3D_OK；文件头校验失败返回对应错误码；
-         *         派生实现还会在 obj 无效时返回 T3D_ERR_DESERIALIZE_OBJECT
-         * \remarks 只提供出参形式：返回 RTTRObject(=rttr::instance) 会把非拥有
-         *          视图的生命周期隐患留给调用方，见 SerializerManager::deserializeObject。
+         * \param [out] obj : 还原结果，由调用方持有该 variant
+         * \return 由派生类决定。BinSerializer 与 JsonSerializer 在 RttrArchive::read
+         *         失败时返回其错误码；读入成功但 obj 无效时返回 T3D_ERR_DESERIALIZE_OBJECT；
+         *         否则返回 T3D_OK
          */
         virtual TResult deserialize(DataStream &stream, RTTRVariant &obj) = 0;
 
         /**
-         * \brief 回收无人接管的反序列化产物。
-         * \param [in,out] var : 已还原出的对象，回收后置为无效变体
-         * \param [in] wanted  : 调用方请求的类型，仅用于报错日志
-         * \remarks var 无效时直接返回。as_object 策略的值类型由 variant 自行释放；
-         *          as_raw_ptr 产出的裸指针 variant 析构时不释放所指对象，须通过
-         *          ObjectPtr 接管并释放，否则整棵对象图泄漏。
+         * \brief 记录类型不匹配，并尽量释放无人接管的反序列化产物
+         * \param [in,out] var : 已还原的对象。函数返回前若曾有效则被置为空 variant
+         * \param [in] wanted : 只写入错误日志的请求类型，不参与释放判断
+         * \remarks var 无效时直接返回，不写日志。指针类型会 try_convert<Object> 到
+         *          局部 ObjectPtr：转换成功则离开作用域时按引用计数释放；转换失败只写警告，
+         *          不 delete 裸指针。非指针类型不额外释放，交给 variant 自己析构
          */
         static void discardUnclaimed(RTTRVariant &var, const rttr::type &wanted)
         {

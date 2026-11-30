@@ -62,10 +62,10 @@ namespace Tiny3D
      * - **前向兼容**：未知属性整值跳过；标签与声明类型不兼容时丢弃载荷并告警。两者
      *   都必须保持流对齐——跳过是"消费掉"而不是"忽略"，否则后续属性全部读坏。
      * - 容器元素按**拉取**读取（个数只有二进制后端能预知），顺序容器按需增长。
-     * - 生命周期回调 `onPostInit` / `onPostLoad` /
-     *   `onAddComponentForLoadingResource`（写出侧为 `onPreSave` / `onPostSave`）
-     *   受 SerializerManager::isInvokeLifecycleCallbacks 控制，离线工具应关闭，
-     *   原因见该 setter 的说明。
+     * - 写出侧 `onPreSave` / `onPostSave`，读入侧 `onPostLoad` /
+     *   `onAddComponentForLoadingResource` 受
+     *   SerializerManager::isInvokeLifecycleCallbacks 控制。`readNew` 里的
+     *   `onPostInit` 不受该开关控制：类型派生自 Object 且注册了该方法时总会调用。
      *
      * ### 格式版本
      * 两种格式的版本号描述的都只是**容器编码**，与资产 schema 无关；schema 变化由
@@ -75,21 +75,21 @@ namespace Tiny3D
     {
     public:
         /**
-         * \brief 把可反射对象经归档后端写出（含文件头）。
-         * \param [in,out] writer : 目标格式的写入归档后端
-         * \param [in] obj        : 待序列化的可反射对象
-         * \return 成功返回 T3D_OK
-         * \remarks 顶层 Object 在此显式触发 onPreSave / onPostSave；嵌套对象在
-         *          writeValue 内触发。是否调用受 isInvokeLifecycleCallbacks 控制。
+         * \brief 写出文件头，再把可反射对象交给归档后端
+         * \param [in,out] writer : 目标格式的写入后端。本函数不检查其写出是否失败
+         * \param [in] obj : 待序列化的可反射对象。顶层不经过 writeValue，直接写对象体
+         * \return 恒返回 T3D_OK
+         * \remarks 顶层类型派生自 Object 且允许生命周期回调时，在写体前后调用
+         *          onPreSave / onPostSave。嵌套对象的同类回调在 writeValue 内，同样受该开关控制
          */
         static TResult write(IArchiveWriter &writer, const RTTRObject &obj);
 
         /**
-         * \brief 经归档后端读入并新建可反射对象（含文件头校验）。
-         * \param [in,out] reader : 源格式的读取归档后端
-         * \param [out] obj       : 还原出的对象变体；读入失败或类型未注册时可能无效
-         * \return 文件头校验失败返回对应错误码（如 T3D_ERR_MISSING_MAGIC）；
-         *         头校验通过后一律返回 T3D_OK，内容还原失败由 obj 是否有效体现
+         * \brief 校验文件头后，按根值新建可反射对象
+         * \param [in,out] reader : 源格式的读取后端
+         * \param [out] obj : readNew 的结果。根类型名未在 RTTR 注册时可以是无效 variant
+         * \return reader.readHeader 失败时返回其错误码；头通过后恒返回 T3D_OK，
+         *         内容是否还原看 obj.is_valid()
          */
         static TResult read(IArchiveReader &reader, RTTRVariant &obj);
     };

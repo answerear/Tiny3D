@@ -32,106 +32,173 @@
 namespace Tiny3D
 {
     /**
-     * \brief Core 模块错误码，基址为编译期常量 T3D_ERR_CORE
+     * \brief Core 模块的 TResult 错误码
+     * \remarks 显式赋值以编译定义 T3D_ERR_CORE 为基址。CMake 将其定义为 0x00004000。
+     *          显式起点为 +0x0000、+0x0020、+0x0060、+0x0080、+0x00A0、+0x00E0、
+     *          +0x0100、+0x0200、+0x0400，同组后续枚举值依次加 1。
      */
     enum CoreErrorCode : TResult
     {
-        /** \brief 配置文件与 XML（+0x0000） */
-        /// 解析 XML 出错
+        /// 值为 T3D_ERR_CORE + 0x0000 的 CoreErrorCode 项
         T3D_ERR_CFG_FILE_PARSING_XML    = T3D_ERR_CORE + 0x0000,
-        /// XML 格式错误
+        /// 值为前一项加 1 的 CoreErrorCode 项
         T3D_ERR_CFG_FILE_XML_FORMAT,
-        /// 构建 XML 出错
+        /// 值为前一项加 1 的 CoreErrorCode 项
         T3D_ERR_CFG_FILE_BUILDING_XML,
 
-        /** \brief 插件加载与管理（+0x0020） */
-        /// 加载插件出错
+        /**
+         * \brief 动态库插件打开失败
+         * \remarks Dylib::onLoad 在 SharedLibrary::open 失败时返回。值为 T3D_ERR_CORE + 0x0020。
+         */
         T3D_ERR_PLG_LOAD_FAILED         = T3D_ERR_CORE + 0x0020,
-        /// 插件不存在
+        /**
+         * \brief 要卸载的插件动态库不在已加载表中
+         * \remarks Agent::unloadPlugin 在 mDylibs 找不到该名称时返回。
+         */
         T3D_ERR_PLG_NOT_EXISTS,
-        /// 插件已存在
+        /**
+         * \brief 同名插件已经登记
+         * \remarks Agent::installPlugin 在 mPlugins.emplace 因重名失败时返回。
+         */
         T3D_ERR_PLG_DUPLICATED,
-        /// 不是插件动态库
+        /**
+         * \brief 按插件加载到的资源不是动态库
+         * \remarks Agent::loadPluginFromPath 在资源类型不是 Resource::Type::kDylib 时返回。
+         */
         T3D_ERR_PLG_NOT_DYLIB,
-        /// 获取插件函数失败
+        /**
+         * \brief 插件动态库缺少启动或停止符号
+         * \remarks Agent::loadPluginFromPath 取不到 dllStartPlugin，
+         *          或 Agent::unloadPlugin 取不到 dllStopPlugin 时返回。
+         */
         T3D_ERR_PLG_NO_FUNCTION,
-        /// 无法获取插件路径
+        /// 值为前一项加 1 的 CoreErrorCode 项
         T3D_ERR_PLG_NO_PATH,
-        /// 插件未加载
+        /**
+         * \brief 设置里指定的渲染器尚未登记
+         * \remarks Agent::initRenderer 按 renderSettings.renderer 调用 getRHIRenderer，
+         *          结果为空时返回。
+         */
         T3D_ERR_PLG_NOT_LOADED,
 
-        /** \brief 图像编解码（+0x0060） */
-        /// 找不到对应的图像编解码器
+        /**
+         * \brief 找不到匹配的图像编解码器
+         * \remarks ImageCodec::decode(数据)、flip、mirror、fill、copy 以及两个 convert
+         *          在 getImageCodec 返回空时返回。值为 T3D_ERR_CORE + 0x0060。
+         */
         T3D_ERR_IMG_NOT_FOUND           = T3D_ERR_CORE + 0x0060,
 
-        /** \brief 引擎设置项（+0x0080） */
-        /// 找不到设置项
+        /// 值为 T3D_ERR_CORE + 0x0080 的 CoreErrorCode 项
         T3D_ERR_SETTINGS_NOT_FOUND      = T3D_ERR_CORE + 0x0080,
 
-        /** \brief 资源加载与材质构建（+0x00A0） */
-        /// 加载资源失败
+        /**
+         * \brief 加载或创建资源失败
+         * \remarks 例如 ResourceManager 读入后对象为空、Mesh 找不到子网格材质、
+         *          ForwardRenderPipeline 创建天空盒顶点缓冲或顶点声明得到空指针。
+         *          值为 T3D_ERR_CORE + 0x00A0。
+         */
         T3D_ERR_RES_LOAD_FAILED         = T3D_ERR_CORE + 0x00A0,
-        /// 非法资源类型
+        /// 值为前一项加 1 的 CoreErrorCode 项
         T3D_ERR_RES_INVALID_TYPE,
-        /// 非法文件类型
+        /// 值为前一项加 1 的 CoreErrorCode 项
         T3D_ERR_RES_INVALID_FILETYPE,
-        /// 无效文件版本
+        /// 值为前一项加 1 的 CoreErrorCode 项
         T3D_ERR_RES_INVALID_VERSION,
-        /// 无效对象
+        /**
+         * \brief 资源对象无效
+         * \remarks ResourceManager::unload 在 res 为空时返回。
+         *          SkinnedGeometry::populateAllChildren 在 SkinnedMesh、Skeleton、
+         *          根骨骼模板、克隆结果或宿主 TransformNode 为空时返回。
+         */
         T3D_ERR_RES_INVALID_OBJECT,
-        /// 无效文件内容
+        /// 值为前一项加 1 的 CoreErrorCode 项
         T3D_ERR_RES_INVALID_CONTENT,
-        /// 无效属性
+        /// 值为前一项加 1 的 CoreErrorCode 项
         T3D_ERR_RES_INVALID_PROPERTY,
-        /// 克隆资源属性失败
+        /// 值为前一项加 1 的 CoreErrorCode 项
         T3D_ERR_RES_CLONE,
-        /// 无效的 Shader
+        /**
+         * \brief 着色器变体不可用
+         * \remarks Pass::compile 与 Pass::reflect 在 getActiveVariant 为空时返回。
+         *          Pass::addShaderVariant 在 stage 没有对应的 ShaderVariantSets 时返回。
+         *          Mesh 在材质没有 Technique，或取不到用于顶点声明的顶点着色器变体时返回。
+         */
         T3D_ERR_RES_INVALID_SHADER,
-        /// 重复资源
+        /// 值为前一项加 1 的 CoreErrorCode 项
         T3D_ERR_RES_DUPLICATED,
-        /// 创建 Technique 失败
+        /// 值为前一项加 1 的 CoreErrorCode 项
         T3D_ERR_RES_CREATE_TECHNIQUE,
-        /// 创建 Shader 失败
+        /// 值为前一项加 1 的 CoreErrorCode 项
         T3D_ERR_RES_CREATE_SHADER,
-        /// 创建 Pass 失败
+        /// 值为前一项加 1 的 CoreErrorCode 项
         T3D_ERR_RES_CREATE_PASS,
 
-        /** \brief 硬件缓冲读写（+0x00E0） */
-        /// 写硬件缓冲失败
+        /// 值为 T3D_ERR_CORE + 0x00E0 的 CoreErrorCode 项
         T3D_ERR_HW_BUFFER_WRITE         = T3D_ERR_CORE + 0x00E0,
-        /// 读硬件缓冲失败
+        /// 值为前一项加 1 的 CoreErrorCode 项
         T3D_ERR_HW_BUFFER_READ,
 
-        /** \brief GPU 着色器对象（+0x0100） */
-        /// 同阶段着色器重复
+        /// 值为 T3D_ERR_CORE + 0x0100 的 CoreErrorCode 项
         T3D_ERR_GPU_DUPLICATED_STAGE    = T3D_ERR_CORE + 0x0100,
-        /// 着色器对象不存在
+        /// 值为前一项加 1 的 CoreErrorCode 项
         T3D_ERR_GPU_NONEXISTENT,
 
-        /** \brief 渲染与窗口（+0x0200） */
-        /// 应使用同步读接口
+        /**
+         * \brief 这次读取应改用同步接口
+         * \remarks RenderBuffer::readData(offset, size, callback) 在 Usage 为 kStatic，
+         *          或 MemoryType 为 kRAM 时返回，并提示改用把数据写入 dst 的 readData。
+         *          值为 T3D_ERR_CORE + 0x0200。
+         */
         T3D_ERR_RENDER_BUFFER_READ_SYNC = T3D_ERR_CORE + 0x0200,
-        /// CPU 无法读取数据
+        /// 值为前一项加 1 的 CoreErrorCode 项
         T3D_ERR_RENDER_BUFFER_CPY_READ,
-        /// 渲染窗口已存在
+        /**
+         * \brief 渲染窗口的原生窗口已经创建
+         * \remarks RenderWindow::init 在 mWindow 已非空时返回。
+         */
         T3D_ERR_RENDER_WINDOW_ALREADY,
-        /// 创建渲染窗口失败
+        /**
+         * \brief 默认渲染窗口创建失败
+         * \remarks Agent::createDefaultRenderWindow 在 RenderWindow::create 或
+         *          NullRenderWindow::create 返回空时返回。
+         */
         T3D_ERR_RENDER_CREATE_WINDOW,
-        /// 创建阴影贴图失败
+        /**
+         * \brief 阴影贴图创建失败
+         * \remarks ForwardRenderPipeline::init 在 createRenderTexture 返回空时返回。
+         */
         T3D_ERR_RENDER_CRATE_SHADOWMAP,
 
-        /** \brief 序列化与反射解析（+0x0400） */
-        /// 序列化对象失败
+        /// 值为 T3D_ERR_CORE + 0x0400 的 CoreErrorCode 项
         T3D_ERR_SERIALIZE_OBJECT        = T3D_ERR_CORE + 0x0400,
-        /// 反序列化对象失败
+        /**
+         * \brief 反序列化读入完成但对象无效
+         * \remarks JsonSerializer::deserialize 与 BinSerializer::deserialize 在
+         *          RttrArchive::read 成功后，RTTRVariant::is_valid() 为 false 时返回。
+         */
         T3D_ERR_DESERIALIZE_OBJECT,
-        /// 反射无法解析数据流
+        /**
+         * \brief 序列化流的文件头无法解析
+         * \remarks JsonArchiveReader::readHeader 在根节点不是 JSON object 时返回。
+         *          BinArchiveIO::readHeader 在读不足 4 字节 magic 时返回。
+         */
         T3D_ERR_PARSE_STREAM,
-        /// 缺少 magic 字段
+        /**
+         * \brief 序列化文件头缺少或不符合 magic
+         * \remarks JSON 顶层没有 magic 键时返回。
+         *          二进制头 4 字节不是 T3DB 时返回。
+         */
         T3D_ERR_MISSING_MAGIC,
-        /// 缺少 version 字段
+        /**
+         * \brief 序列化文件头缺少或不符合 version
+         * \remarks JSON 顶层没有 version 键时返回。
+         *          二进制 version 为 0 或大于 kVersion 时返回。
+         */
         T3D_ERR_MISSING_VERSION,
-        /// 缺少 object 内容
+        /**
+         * \brief JSON 文件头缺少 object 内容
+         * \remarks JsonArchiveReader::readHeader 扫描顶层键时没有遇到 object 键则返回。
+         */
         T3D_ERR_MISSING_OBJECT,
     };
 }

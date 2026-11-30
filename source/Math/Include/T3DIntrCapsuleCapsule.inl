@@ -37,7 +37,7 @@ namespace Tiny3D
             return value;
         }
 
-        /// Squared distance between segments [p1,q1] and [p2,q2].
+        /// [p1,q1] 与 [p2,q2] 的最近点平方距离；方向长度平方不超过 EPSILON 的线段按点处理
         template <typename T>
         inline T sqrDistanceSegmentSegment(
             const TVector3<T> &p1, const TVector3<T> &q1,

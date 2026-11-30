@@ -34,8 +34,8 @@ namespace Tiny3D
 #if defined(T3D_OS_DESKTOP)
 
     /**
-     * \brief SkeletalAnimation 资源（.tanimation）的 .meta 元数据
-     * \remarks UUID 与对应 SkeletalAnimation 资源的 UUID 一致
+     * \brief .tani 骨骼动画资源的旁路元数据
+     * \remarks 保存调用方传入的 UUID。MetaFSMonitor::generateFileMeta 传入对应 SkeletalAnimation 的 UUID
      */
     TCLASS()
     class T3D_ENGINE_API MetaAnimation : public Meta
@@ -45,9 +45,9 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 创建 MetaAnimation 实例
-         * \param [in] uuid : 与 SkeletalAnimation 资源相同的 UUID
-         * \return 新建的 MetaAnimationPtr
+         * \brief 以给定 UUID 构造 MetaAnimation
+         * \param [in] uuid : 写入本对象的 UUID
+         * \return 新建的 MetaAnimation
          */
         static MetaAnimationPtr create(const UUID &uuid)
         {
@@ -55,18 +55,18 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 返回 kAnimation 类型标识
+         * \brief 返回骨骼动画元数据类型
          * \return Meta::kAnimation
          */
         Type getType() const override { return kAnimation; }
 
     protected:
-        /// 默认构造
+        /// 默认构造，UUID 为 UUID::INVALID
         MetaAnimation() = default;
 
         /**
-         * \brief 以指定 UUID 构造
-         * \param [in] uuid : 与 SkeletalAnimation 资源相同的 UUID
+         * \brief 以指定 UUID 构造，并交给基类 Meta 保存
+         * \param [in] uuid : 本元数据的 UUID
          */
         MetaAnimation(const UUID &uuid)
             : Meta(uuid)

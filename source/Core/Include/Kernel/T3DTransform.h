@@ -41,7 +41,8 @@ namespace Tiny3D
     {
     public:
         /**
-         * \brief 默认构造：平移为零、缩放为单位、朝向为单位四元数；仿射矩阵未按 TRS 重建
+         * \brief 默认构造：平移为 Vector3::ZERO，缩放为 Vector3::UNIT_SCALE，朝向为 Quaternion::IDENTITY
+         * \note 仿射矩阵由 Matrix4(false) 设为单位矩阵，与这份 TRS 一致，但没有调用 makeAffineMatrix
          */
         Transform();
 
@@ -146,7 +147,7 @@ namespace Tiny3D
         void update();
 
     private:
-        /// 由 mOrientation / mScaling / mTranslation 写入 mAffineMatrix
+        /// 用朝向转成的旋转矩阵乘缩放对角矩阵，再 setTranslate(mTranslation)
         void makeAffineMatrix();
 
     private:

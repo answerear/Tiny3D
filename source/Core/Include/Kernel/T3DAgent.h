@@ -32,18 +32,10 @@
 #include "ImageCodec/T3DImageCodecBase.h"
 
 
-/**
- * \brief 引擎代理：负责初始化、主循环、插件、渲染器与子系统生命周期
- * \remarks 引擎坐标与矩阵约定：
- *      1. 基于左手坐标系（世界 / 相机 / 裁剪空间）
- *      2. 矩阵 × 列向量
- *      3. NDC 空间 z 轴范围 [-1, 1]
- *      4. 纹理空间：原点在左下角，x 向右，y 向上
- *      5. 欧拉角旋转顺序：Z-X-Y
- */
 namespace Tiny3D
 {
     // using PollEvents = TFunction<bool()>;
+    /// runForEditor 里 Agent::update 之后调用的逻辑更新回调
     using Update = TFunction<void()>;
     /// beginRender 之前的回调
     using PreEngineRender = TFunction<void()>;
@@ -51,6 +43,7 @@ namespace Tiny3D
     using OnEngineRender = TFunction<void()>;
     /// endRender 之后、swapBuffers 之前的回调
     using PostEngineRender = TFunction<void()>;
+    /// 帧末安全点执行的任务，由 postFrameEndTask 投递
     using FrameEndTask = TFunction<void()>;
 
     /**
@@ -63,10 +56,10 @@ namespace Tiny3D
     struct EditorRunningData
     {
         // PollEvents          pollEvents {nullptr};
-        Update              update {nullptr};       ///< 可选：自定义逻辑更新
+        Update              update {nullptr};       ///< 可选：Agent::update 之后
         PreEngineRender     preRender {nullptr};    ///< 可选：beginRender 之前
-        OnEngineRender      onRender {nullptr};     ///< 可选：beginRender 内、endRender 之前
-        PostEngineRender    postRender {nullptr};   ///< 可选：endRender 之后
+        OnEngineRender      onRender {nullptr};     ///< 可选：pipeline.render 之后、endRender 之前
+        PostEngineRender    postRender {nullptr};   ///< 可选：endRender 之后、swapBuffers 之前
     };
 
     /**
@@ -75,10 +68,11 @@ namespace Tiny3D
     class T3D_ENGINE_API Agent : public Singleton<Agent>
     {
     public:
+        /// 默认构造，函数体为空，不创建子系统
         Agent();
 
         /**
-         * \brief 按与初始化大致相反的顺序拆除子系统、插件与 Time 单例
+         * \brief 拆掉引擎：清空帧末任务，关闭已 startup 的 UISystem，停止 RHI 线程并 destroy 活动渲染器与管线，卸载场景与各类资源，销毁待删组件与 GameObject，卸载插件，再销毁 Input、Time、事件、对象追踪与日志，最后 MemoryManager::exit
          */
         virtual ~Agent();
 
@@ -107,8 +101,8 @@ namespace Tiny3D
         Settings &getSettings() { return mSettings; }
 
         /**
-         * \brief 向活动 RHI 查询编辑器相关信息
-         * \param [in] info : 由 RHI 实现解释的输出缓冲；无活动渲染器时本函数为空操作
+         * \brief 活动渲染器非空时，把 info 与默认窗口交给 RHIRenderer::getEditorInfo
+         * \param [in] info : 原样转发，本函数不读写其内容；无活动渲染器时为空操作
          */
         void getEditorInfo(void *info) const;
 
@@ -121,6 +115,7 @@ namespace Tiny3D
          * \param [in] config : 配置文件名，默认 "Tiny3D.cfg"
          * \param [in] maxEvent : 事件管理器容量，传给 EventManager
          * \return 调用成功返回 T3D_OK；argc==0 返回 T3D_ERR_INVALID_PARAM；任一步失败返回该步错误码
+         * \note ArchiveManager 在 loadConfig 里创建。成功路径会 initTime，管线非空时按 renderSettings.enableDynamicBatch 打开动态合批，并在末尾把 mIsRunning 置 true 后调用 applicationDidFinishLaunching
          */
         TResult init(int32_t argc, char *argv[], bool autoCreateWindow, bool isWindowApp, const String &config = "Tiny3D.cfg", uint32_t maxEvent = 0);
 
@@ -130,9 +125,10 @@ namespace Tiny3D
          * \param [in] argv : 命令行参数
          * \param [in] autoCreateWindow : 是否创建并登记默认窗口
          * \param [in] isWindowApp : true 创建真实窗口，false 创建 NullRenderWindow
-         * \param [in] settings : 直接赋值给 mSettings 的配置
+         * \param [in] settings : 赋给 mSettings。不调用 loadConfig
          * \param [in] maxEvent : 事件管理器容量
          * \return 调用成功返回 T3D_OK；argc==0 返回 T3D_ERR_INVALID_PARAM；任一步失败返回该步错误码
+         * \note initSystem 之后写入 mSettings、initTime，并在管线非空时 enableDynamicBatch。ArchiveManager 在这里 create，因为本重载不走 loadConfig
          */
         TResult init(int32_t argc, char *argv[], bool autoCreateWindow, bool isWindowApp, const Settings &settings, uint32_t maxEvent = 0);
 
@@ -141,7 +137,7 @@ namespace Tiny3D
          * \param [out] window : 创建出的窗口
          * \param [in] isWindowApp : true 用 RenderWindow，false 用 NullRenderWindow
          * \return 成功返回 T3D_OK；创建失败返回 T3D_ERR_RENDER_CREATE_WINDOW
-         * \note 窗口标题会拼上版本代号与版本号；MSAA 在实现中固定为 Count=4
+         * \note 窗口标题会改写成 "Tiny3D " + 版本代号 + "(" + 版本号 + ") - " + 原标题。MSAA.Count 固定为 4，Quality 固定为 0，不读 renderSettings.MSAA
          */
         TResult createDefaultRenderWindow(RenderWindowPtr &window, bool isWindowApp);
 
@@ -178,9 +174,10 @@ namespace Tiny3D
         bool run();
 
         /**
-         * \brief 运行带编辑器回调的主循环
-         * \param [in] updateData : 可选 update / preRender / postRender
+         * \brief 带编辑器回调的主循环，直到 mIsRunning 为 false
+         * \param [in] updateData : update 在 Agent::update 之后调用；preRender / onRender / postRender 与 Application 的同槽回调合并，两者都非空时先跑编辑器回调
          * \return 恒返回 true
+         * \remarks 帧序与 run 相同。退出循环后调用 applicationWillTerminate
          */
         bool runForEditor(const EditorRunningData &updateData);
 
@@ -201,7 +198,7 @@ namespace Tiny3D
         /// 渲染一帧（无 pre/post 回调）
         void renderOneFrame();
 
-        /// 进入后台时通知日志子系统
+        /// 通知日志子系统进入后台；Input 单例存在时再 reset
         void appDidEnterBackground();
 
         /// 回到前台时通知日志子系统
@@ -221,7 +218,7 @@ namespace Tiny3D
          * \brief 注册并启动插件（install → startup）
          * \param [in] plugin : 插件实例，不可为 nullptr
          * \return 成功返回 T3D_OK；空指针返回 T3D_ERR_INVALID_POINTER；
-         *         重名返回 T3D_ERR_PLG_DUPLICATED；install/startup 失败时回滚 map 并返回对应错误码
+         *         重名返回 T3D_ERR_PLG_DUPLICATED；install 或 startup 失败时从插件表 erase 并返回对应错误码。startup 失败不会再调用 uninstall
          */
         TResult installPlugin(Plugin *plugin);
 
@@ -234,25 +231,24 @@ namespace Tiny3D
         TResult uninstallPlugin(Plugin *plugin);
 
         /**
-         * \brief 加载动态库插件并调用 dllStartPlugin
+         * \brief 调用 loadPluginFromPath(name, "")
          * \param [in] name : 动态库资源名
-         * \return 成功或已加载返回 T3D_OK；加载失败 / 非 dylib / 无符号时返回对应错误码
+         * \return 与 loadPluginFromPath 相同
          */
         TResult loadPlugin(const String &name);
 
         /**
-         * \brief 从指定目录加载动态库插件并调用 dllStartPlugin
-         * \param [in] name : 动态库资源名（不含平台前后缀）
-         * \param [in] dir : 动态库所在目录；为空时等价于 loadPlugin
-         * \return 成功或已加载返回 T3D_OK；加载失败 / 非 dylib / 无符号时返回对应错误码
-         * \remarks 供编辑器加载工程业务插件使用，这类插件不在引擎插件目录下
+         * \brief 从目录加载动态库并调用 dllStartPlugin；该 name 已在 mDylibs 中则直接返回
+         * \param [in] name : 动态库资源名，传给 DylibManager::loadDylib
+         * \param [in] dir : 传给 loadDylib 的目录。loadPlugin 传入空字符串
+         * \return 已加载，或 dllStartPlugin 成功，返回 T3D_OK。loadDylib 得到空指针返回 T3D_ERR_INVALID_POINTER；类型不是 kDylib 返回 T3D_ERR_PLG_NOT_DYLIB；没有 dllStartPlugin 返回 T3D_ERR_PLG_NO_FUNCTION；dllStartPlugin 失败返回其错误码，且不写入 mDylibs
          */
         TResult loadPluginFromPath(const String &name, const String &dir);
 
         /**
-         * \brief 调用 dllStopPlugin 并卸载动态库
-         * \param [in] name : 动态库资源名
-         * \return 成功返回 T3D_OK；未加载返回 T3D_ERR_PLG_NOT_EXISTS；无符号返回 T3D_ERR_PLG_NO_FUNCTION
+         * \brief 先 drainRHICommands，再调用 dllStopPlugin，成功后从 mDylibs 移除并 unloadDylib
+         * \param [in] name : mDylibs 的键
+         * \return 成功返回 T3D_OK；不在表中返回 T3D_ERR_PLG_NOT_EXISTS；没有 dllStopPlugin 返回 T3D_ERR_PLG_NO_FUNCTION 且不移除；dllStopPlugin 失败返回其错误码，不移除也不 unloadDylib
          */
         TResult unloadPlugin(const String &name);
 
@@ -263,9 +259,9 @@ namespace Tiny3D
         void enumerateAvailableRenderers(RHIRenderers &renderers) const;
 
         /**
-         * \brief 切换活动 RHI：停旧线程、destroy 旧渲染器、init 新渲染器并重启 RHI 线程与管线
-         * \param [in] renderer : 目标渲染器（实现未判空；与当前相同则直接 OK）
-         * \return 成功返回 T3D_OK；init / 渲染线程 / 管线失败返回对应错误码
+         * \brief 切换活动 RHI。与当前渲染器是同一指针时直接返回
+         * \param [in] renderer : 目标渲染器。实现未判空；与 mActiveRHIRenderer 相同则不再 init
+         * \return 指针相同返回 T3D_OK。否则先 destroy 管线、停止 RHI 线程并 destroy 旧渲染器，再调用 renderer->init()，仅 init 成功才写入 mActiveRHIRenderer。随后无论 init 是否成功都调用 initRenderThread，并用它的返回值覆盖 init 的结果；线程启动失败则清空活动渲染器并返回该错误码。管线非空时再 init 管线，失败则停线程、清空活动渲染器并返回该错误码
          */
         TResult setActiveRHIRenderer(RHIRendererPtr renderer);
 
@@ -289,18 +285,17 @@ namespace Tiny3D
         bool isRunInBackground() const { return T3D_APPLICATION.isRunInBackground(); }
 
         /**
-         * \brief 按名称注册 RHI 渲染器到 mRenderers（不自动设为活动）
-         * \param [in] renderer : 渲染器
-         * \return 成功返回 T3D_OK；重名返回 T3D_ERR_DUPLICATED_ITEM
+         * \brief 按 renderer->getName() 插入 mRenderers，不改为活动渲染器
+         * \param [in] renderer : 渲染器。实现未判空
+         * \return 插入成功返回 T3D_OK；同名已存在返回 T3D_ERR_DUPLICATED_ITEM
          */
         TResult addRHIRenderer(RHIRendererPtr renderer);
 
         /**
-         * \brief 注册运行时 UI 实现；传 nullptr 表示注销
-         * \param [in] system : UI 实现；已有其它实现时返回错误，不替换
-         * \return 成功返回 T3D_OK；重复注册返回 T3D_ERR_DUPLICATED_ITEM
-         * \remarks 插件 install 时调用。渲染器与窗口尚未就绪时只登记，由 init 在窗口创建后
-         *          调用 startup；引擎已经在跑时立即 startup。startup 失败则注销并继续运行。
+         * \brief 登记运行时 UI。传入空指针则清空 mUISystem 与启动标志
+         * \param [in] system : UI 实现。已有非空实现时不替换
+         * \return 传入空指针，或仅登记成功，返回 T3D_OK；已有实现返回 T3D_ERR_DUPLICATED_ITEM。mIsRunning 为 true 时立刻 startupUISystem，startup 失败导致实现被清空时返回 T3D_ERR_FAIL
+         * \remarks mIsRunning 为 false 时只登记。init 在创建窗口之后调用 startupUISystem
          */
         TResult setUISystem(UISystemPtr system);
 
@@ -308,9 +303,9 @@ namespace Tiny3D
         UISystem *getUISystem() const { return mUISystem.get(); }
 
         /**
-         * \brief 按名称从 mRenderers 移除渲染器（不 destroy 对象）
-         * \param [in] renderer : 渲染器
-         * \return 成功返回 T3D_OK；未找到返回 T3D_ERR_NOT_FOUND
+         * \brief 按 renderer->getName() 从 mRenderers 擦除，不调用 destroy
+         * \param [in] renderer : 渲染器。实现未判空。擦除的是同名项，不比较指针是否同一对象
+         * \return 找到并擦除返回 T3D_OK；名称不在表中返回 T3D_ERR_NOT_FOUND
          */
         TResult removeRHIRenderer(RHIRendererPtr renderer);
 
@@ -322,49 +317,41 @@ namespace Tiny3D
         RHIRendererPtr getRHIRenderer(const String &name) const;
 
         /**
-         * \brief 在启用 RHI 线程时 trigger mRHIEvent，用于唤醒/通知渲染线程
+         * \brief T3D_ENABLE_RHI_THREAD 开启时 trigger mRHIEvent
+         * \note 不调用 RHIThread::resume，因此不会 exchange 命令表
          */
         void resumeEngineThread();
 
         /**
-         * \brief 向 ImageCodec 注册指定文件类型的编解码器
+         * \brief 转发到 mImageCodec->addImageCodec
          * \param [in] type : 文件类型
-         * \param [in] codec : 编解码器实例
-         * \return 委托 mImageCodec->addImageCodec 的返回值
+         * \param [in] codec : 编解码器。是否接受空指针由 ImageCodec 决定，本函数不检查
+         * \return mImageCodec->addImageCodec 的返回值。mImageCodec 为空时会解引用
          */
         TResult addImageCodec(ImageCodecBase::FileType type, ImageCodecBase *codec);
 
         /**
-         * \brief 移除指定文件类型的编解码器
+         * \brief 转发到 mImageCodec->removeImageCodec
          * \param [in] type : 文件类型
-         * \return 委托 mImageCodec->removeImageCodec 的返回值
+         * \return mImageCodec->removeImageCodec 的返回值。mImageCodec 为空时会解引用
          */
         TResult removeImageCodec(ImageCodecBase::FileType type);
 
         /**
-         * \brief 同步刷新 RHI 命令队列（启用 RHI 线程时 resume + wait）
-         * \remarks 用于需确保已入队 RHI 命令执行完毕的场景（如编辑器初始化 ImGui 前）
-         * \remarks 只能在 RHI 线程空闲时调用（帧末 wait 之后，或帧循环之外）。
-         *          resume 内部的 exchange 会清空正在被 RHI 线程遍历的那条命令表，
-         *          帧中间调用等于边遍历边析构命令对象，还会打乱事件握手
+         * \brief 启用 RHI 线程且工作线程仍在运行时，resume 并等待 mRHIEvent
+         * \remarks T3D_ENABLE_RHI_THREAD 未定义时函数体为空。mRHIRunnable 为空或 isRunning 为 false 时直接返回。RHIThread::resume 会先 exchange 再 trigger 事件
          */
         void flushRHICommands();
 
         /**
-         * \brief 排空 RHI 命令队列，返回时两条命令表都为空
-         * \remarks flush 只保证命令执行完毕，命令对象要到下一次 exchange 才析构。
-         *          卸载动态库前必须排空，否则队列里由该模块实例化的命令对象会在
-         *          FreeLibrary 之后才析构，虚调用直接踩到已卸载的代码段
+         * \brief 连续调用两次 flushRHICommands
+         * \remarks 实现注释写明：一次 flush 只把入队表推去执行，执行完的表要等下一次 exchange 才清空，所以做两次。unloadPlugin 与 unloadPlugins 在卸载动态库前会调用本函数
          */
         void drainRHICommands();
 
         /**
-         * \brief 在帧中间把 RHI 线程拉到空闲并排空命令队列
-         * \remarks 与 drainRHICommands 的区别：本函数先等 beginFrame 那批命令自己跑完，
-         *          再 drain 本帧刚入队的命令。GPU 读回的 unmap 必须用它——
-         *          onPostRender 发生在 endFrame 的 wait 之前，本帧的 Copy 还躺在
-         *          入队表里没执行，直接 drain 等于在 RHI 线程遍历命令表的同时 exchange。
-         *          等过的那次会记账，endFrame 不会重复 wait。
+         * \brief 先 waitRHIBatch，再 drainRHICommands
+         * \remarks 仅在 T3D_ENABLE_RHI_THREAD 下有操作。工作线程未运行时直接返回。实现注释写明：不等 beginFrame 那一批就 flush，exchange 会在 RHI 线程遍历命令表时清表。waitRHIBatch 用 mRHIBatchInFlight 记账，endFrame 不会再等同一次
          */
         void syncRHIThread();
 
@@ -394,8 +381,9 @@ namespace Tiny3D
         TResult initApplication();
 
         /**
-         * \brief 创建 Logger 并 startup
-         * \return Logger 创建失败为 T3D_ERR_FAIL，否则为 startup 返回值
+         * \brief 创建 Logger，并以 startup(1000, "Agent", true, true) 启动
+         * \return mLogger 为空时返回 T3D_ERR_FAIL，否则返回 startup 的结果
+         * \note 不读取 Settings::logSettings
          */
         TResult initLogSystem();
 
@@ -413,15 +401,17 @@ namespace Tiny3D
         TResult initObjectTracer();
 
         /**
-         * \brief 创建资源 / 渲染 / 序列化等全部 Manager 与默认 ForwardRenderPipeline
-         * \return 恒返回 T3D_OK（实现不做失败检查）
+         * \brief 创建资源、渲染、序列化等管理器、ImageCodec、ForwardRenderPipeline 与 Input；Application 已存在时把 Input 登记为事件监听
+         * \return 恒返回 T3D_OK
+         * \note 不创建 ArchiveManager，也不检查各 create 的返回值
          */
         TResult initManagers();
 
         /**
-         * \brief 加载平台档案插件，读取配置文件反序列化到 mSettings
-         * \param [in] cfgPath : 配置文件路径
-         * \return 成功返回 T3D_OK；插件 / 档案 / 反序列化失败返回对应错误码
+         * \brief 创建 ArchiveManager，加载平台档案插件，并把 cfgPath 反序列化进 mSettings
+         * \param [in] cfgPath : 传给 archive->read 的文件名
+         * \return 插件加载或反序列化失败时返回该步错误码，否则返回 T3D_OK
+         * \note Android 加载 "AndroidAssetArchive"，档案名为空字符串、类型 "AndroidAsset"。其它平台加载 "FileSystemArchive"，档案名为 mAppPath、类型 "FileSystem"。loadArchive 的返回值未判空
          */
         TResult loadConfig(const String &cfgPath);
 
@@ -432,8 +422,8 @@ namespace Tiny3D
         TResult loadPlugins();
 
         /**
-         * \brief 对已加载 dylib 调用 dllStopPlugin 并 unload，最后 clear mDylibs
-         * \return 最后一次 dllStopPlugin 的结果（或 T3D_OK）
+         * \brief 先 drainRHICommands；对每个 dylib，若取到 dllStopPlugin 则调用，返回 T3D_OK 时才 unloadDylib；最后无条件 clear mDylibs
+         * \return 最后一次实际调用的 dllStopPlugin 结果；没有任何符号被调用时保持 T3D_OK
          */
         TResult unloadPlugins();
 
@@ -450,8 +440,9 @@ namespace Tiny3D
         void startupUISystem();
 
         /**
-         * \brief 场景管理器初始化（头文件声明；当前无对应 .cpp 实现）
-         * \return 待确认
+         * \brief 场景管理器初始化
+         * \return 没有函数体，无法判断成功或失败时的取值
+         * \note Core 内没有这个函数的定义
          */
         TResult initSceneManager();
 
@@ -461,42 +452,44 @@ namespace Tiny3D
         void initTime();
 
         /**
-         * \brief 创建 RHIThread runnable；启用 RHI 线程时启动工作线程
-         * \return 线程 start 的返回值（禁用 RHI 线程时为 T3D_OK）
+         * \brief 创建 RHIThread runnable；T3D_ENABLE_RHI_THREAD 开启时以名称 "RHIThread" 启动工作线程
+         * \return 未启用 RHI 线程时返回 T3D_OK，否则返回 mRHIThread.start 的结果
          */
         TResult initRenderThread();
 
         /**
-         * \brief 停止并 join RHI 线程（可选先 flush 已入队命令）
+         * \brief mRHIRunnable 非空时停止 RHI 线程：启用 RHI 线程则先 resume 并等待 mRHIEvent，然后 stop 并 wait
          */
         void stopRenderThread();
 
         /**
-         * \brief 执行单帧渲染：可选 pre/on/post 回调、管线 cull/render、swapBuffers、渲染资源 GC
-         * \param [in] preRender : beginRender 之前，可为空
-         * \param [in] onRender : pipeline.render 之后、endRender 之前，可为空
-         * \param [in] postRender : endRender 之后、swapBuffers 之前，可为空
+         * \brief 渲染一帧：preRender、beginRender、管线 cull/render、onRender、endRender、postRender、各窗口 swapBuffers，再 GC 渲染状态与渲染缓冲
+         * \param [in] preRender : beginRender 之前调用；空函数则跳过
+         * \param [in] onRender : pipeline->render 之后、endRender 之前调用；空函数则跳过
+         * \param [in] postRender : endRender 之后、swapBuffers 之前调用；空函数则跳过
+         * \note 直接调用 mActiveRHIRenderer->getContext()，活动渲染器为空时会解引用。管线非空时 cull(mSceneMgr->getCurrentScene()) 再 render
          */
         void renderOneFrame(const PreEngineRender &preRender, const OnEngineRender &onRender, const PostEngineRender &postRender);
 
         /**
-         * \brief 派发事件，并对当前 Scene 执行 FixedUpdate（最多 8 步）与 Update/LateUpdate
+         * \brief 派发事件；当前场景非空时 flushPendingStart，再按 Time::stepFixed 最多调用 8 次 Scene::fixedUpdate，然后 Scene::update。UISystem 非空时无论有无场景都 update
+         * \note Scene::update 先 GameObject::update 再 lateUpdate。单帧固定步上限是 Agent.cpp 里的 kMaxFixedStepsPerFrame
          */
         void update();
 
         /**
-         * \brief 帧开始：Time::tick，并在启用 RHI 线程时 resume
+         * \brief 帧开始：Time 单例存在时 tick；T3D_ENABLE_RHI_THREAD 开启时 resume RHI 线程并把 mRHIBatchInFlight 置为 true
          */
         void beginFrame();
 
         /**
-         * \brief 帧结束：等待 RHI、更新动画、AssignableObject 赋值、延迟销毁 Component/GameObject
+         * \brief 帧结束：Input 单例存在时 endFrame，然后 waitRHIBatch、动画 update、AssignableObject::assign、销毁待删组件与 GameObject，最后 runFrameEndTasks
          */
         void endFrame();
 
         /**
-         * \brief 在帧末安全点排空 RHI 命令队列并执行已投递的延迟任务
-         * \remarks 只能由 endFrame 在 mRHIEvent.wait() 之后调用
+         * \brief 队列为空则返回；否则先 flushRHICommands，再交换出当前任务列表并逐个执行
+         * \remarks endFrame 在 waitRHIBatch 和延迟销毁之后调用。执行期间新投递的任务留在 mFrameEndTasks，本次不跑
          */
         void runFrameEndTasks();
 

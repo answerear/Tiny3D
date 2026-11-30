@@ -34,17 +34,40 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief 本地编码、UTF-8 与宽字符串之间的转换
+     */
     class ILocale : public Allocator
     {
         T3D_DECLARE_INTERFACE(ILocale);
 
     public:
+        /**
+         * \brief 把本地 ANSI 文本转成 UTF-8
+         * \param [in] src : 源文本。Windows 按系统 ACP 解码；POSIX 实现原样返回
+         * \return 转换后的 UTF-8 文本
+         */
         virtual String ANSIToUTF8(const String &src) = 0;
 
+        /**
+         * \brief 把 UTF-8 文本转成本地 ANSI
+         * \param [in] src : UTF-8 文本。POSIX 实现原样返回
+         * \return 转换后的本地编码文本
+         */
         virtual String UTF8ToANSI(const String &src) = 0;
 
+        /**
+         * \brief 把宽字符串转成 UTF-8
+         * \param [in] src : 宽字符串。POSIX 实现遇到空串直接返回空串
+         * \return UTF-8 文本。Windows 在转换调用失败时返回空串
+         */
         virtual String UnicodeToUTF8(const WString &src) = 0;
 
+        /**
+         * \brief 把 UTF-8 文本转成宽字符串
+         * \param [in] src : UTF-8 文本。POSIX 实现遇到空串直接返回空串，并跳过非法字节
+         * \return 宽字符串
+         */
         virtual WString UTF8ToUnicode(const String &src) = 0;
     };
 }

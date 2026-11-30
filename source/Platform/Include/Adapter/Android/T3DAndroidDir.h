@@ -24,55 +24,83 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief Android 目录：用 stat 读当前目录项时间，并用 JNI / AAssetManager 访问 APK 与 assets
+     */
     class AndroidDir : public UnixDir
     {
     public:
+		/**
+		 * \brief 构造目录对象，APK 路径标记为未初始化
+		 */
 		AndroidDir();
+        /**
+         * \brief 析构，函数体为空
+         */
         virtual ~AndroidDir();
 		
+		/**
+		 * \brief 对当前枚举到的目录项调用 stat，成功时返回 st_ctime
+		 * \return stat 失败返回 0，成功返回 st_ctime
+		 */
 		virtual long_t getCreationTime() const override;
 		
+		/**
+		 * \brief 对当前枚举到的目录项调用 stat，成功时返回 st_atime
+		 * \return stat 失败返回 0，成功返回 st_atime
+		 */
 		virtual long_t getLastAccessTime() const override;
 		
+		/**
+		 * \brief 对当前枚举到的目录项调用 stat，成功时返回 st_mtime
+		 * \return stat 失败返回 0，成功返回 st_mtime
+		 */
 		virtual long_t getLastWriteTime() const override;
 		
 		/**
-		 * @brief 获取应用程序缓存数据存储路径，不同平台指定对应的路径
-		 * @return 返回应用程序缓存数据存储路径.
+		 * \brief 由内部存储路径去掉最后一级后拼接 "/cache"
+		 * \return SDL_AndroidGetInternalStoragePath() 的父路径加上 "/cache"
 		 */
 		virtual String getCachePath() const override;
 		
 		/**
-		 * @brief 获取应用程序路径
-		 * @return 返回应用程序路径
+		 * \brief 返回 APK 路径
+		 * \return ensureApkPath 之后的 mApkPath；JNI 未取到时为空串
 		 */
 		virtual String getAppPath() const override;
         
         /**
-         * @brief 获取应用程序可写路径，不同平台指定对应的路径
-         * @return 返回应用程序可写路径.
+         * \brief 返回应用可写目录
+         * \return SDL_AndroidGetInternalStoragePath() 的路径
          */
         virtual String getWritablePath() const override;
 
 		/**
-         * @brief 获取动态库路径
-         * @return 返回动态库路径
-         * @remarks 本接口在android上才有效，其他平台跟getAppPath()相同
-         */
+		 * \brief 由内部存储路径去掉最后一级后拼接 "/lib"
+		 * \return SDL_AndroidGetInternalStoragePath() 的父路径加上 "/lib"
+		 */
 		virtual String getLibraryPath() const override;
 
 		/**
-		 * @brief Android 下逻辑资源路径即 assets 相对路径
-		 * @return 归一化后的相对路径(去前导 './'、'/'，统一 '/')
+		 * \brief 把逻辑资源路径规范成 assets 相对路径
+		 * \param [in] logicalPath : 原始逻辑路径
+		 * \return 反斜杠换成 '/'，并去掉前导 "./" 与 '/' 之后的路径
 		 */
 		virtual String getResourcePath(const String &logicalPath) const override;
 
 		/**
-		 * @brief 经 AAssetManager 读取 APK 内 assets，拷贝到 MemoryDataStream
+		 * \brief 从 APK assets 读取文件并拷贝到 MemoryDataStream
+		 * \param [in] path : 传给 AAssetManager_open 的 assets 相对路径
+		 * \return 原生 AAssetManager 为空、打开失败或 AAsset_getBuffer 为空时返回 nullptr；否则返回已拷贝数据的 MemoryDataStream
+		 * \note 通过 T3D_ZIP_ASSET_MGR.getNativeHandle() 取 AAssetManager，以 AASSET_MODE_BUFFER 打开。拷贝完成后关闭 AAsset。
 		 */
 		virtual DataStream *openAsset(const String &path) const override;
 
 	protected:
+		/**
+		 * \brief 首次调用时通过 JNI Tiny3DGlobal.GetApkPath 填写 mApkPath
+		 * \note 尚未初始化时先把 mApkPathInitialized 置为 true 再调用 JNI。JNIEnv 为空、方法找不到、调用抛异常或字符串为空时 mApkPath 保持为空，之后不再重试。
+		 */
 		void ensureApkPath() const;
 
     	mutable String	mApkPath;

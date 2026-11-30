@@ -34,7 +34,7 @@
 namespace Tiny3D
 {
     /**
-     * \brief 着色器纹理采样器的反射描述，记录名称、纹理类型与纹理/采样器绑定点
+     * \brief 保存着色器采样器的名称、纹理类型、纹理绑定点和采样器绑定点。
      */
     TCLASS()
     class T3D_ENGINE_API ShaderSamplerParam
@@ -46,103 +46,98 @@ namespace Tiny3D
         
     public:
         /**
-         * \brief 创建采样器参数对象
-         * \param [in] name : 采样器名称
-         * \return 新建的 ShaderSamplerParam 智能指针
+         * \brief 创建并初始化采样器参数对象。
+         * \param [in] name : 采样器名称。
+         * \return 新建的 ShaderSamplerParam 智能指针。
          */
         static ShaderSamplerParamPtr create(const String &name);
 
-        /// 析构函数
+        /// 析构 ShaderSamplerParam 对象。
         ~ShaderSamplerParam() override;
 
         /**
-         * \brief 复制全部字段创建新对象
-         * \return 新建的 ShaderSamplerParam 副本
+         * \brief 复制当前对象的全部字段创建副本。
+         * \return 新建的 ShaderSamplerParam 智能指针。
          */
         ShaderSamplerParamPtr clone() const;
 
-        /// 获取采样器名称
+        /// 返回采样器名称。
         TPROPERTY(RTTRFuncName="Name", RTTRFuncType="getter")
         const String &getName() const { return mName; }
         
-        /// 获取纹理类型
+        /// 返回纹理类型。
         TPROPERTY(RTTRFuncName="TextureState", RTTRFuncType="getter")
         TEXTURE_TYPE getTextureType() const { return mTexType; }
 
-        /// 设置纹理类型
+        /// 设置纹理类型。
         TPROPERTY(RTTRFuncName="TextureState", RTTRFuncType="setter")
         void setTextureType(TEXTURE_TYPE texType) { mTexType = texType; }
         
-        /// 获取采样器绑定点
+        /// 返回采样器绑定点。
         TPROPERTY(RTTRFuncName="SamplerBinding", RTTRFuncType="getter")
         uint32_t getSamplerBinding() const { return mSamplerBinding; }
 
-        /// 设置采样器绑定点
+        /// 设置采样器绑定点。
         TPROPERTY(RTTRFuncName="SamplerBinding", RTTRFuncType="setter")
         void setSamplerBinding(uint32_t binding) { mSamplerBinding = binding; }
 
-        /// 获取纹理绑定点
+        /// 返回纹理绑定点。
         TPROPERTY(RTTRFuncName="TexBinding", RTTRFuncType="getter")
         uint32_t getTexBinding() const { return mTexBinding; }
 
-        /// 设置纹理绑定点
+        /// 设置纹理绑定点。
         TPROPERTY(RTTRFuncName="TexBinding", RTTRFuncType="setter")
         void setTexBinding(uint32_t binding) { mTexBinding = binding; }
 
-        /**
-         * \brief shader 是否声明了这个名字的纹理
-         * \remarks 只用 Load 的纹理没有采样器；独立采样器（不是 sampler<纹理名>）没有同名纹理。
-         *          由后端反射设置，不序列化，加载时 reflectSamplerBindings 会按当前后端重新设置；
-         *          不报告该信息的后端保持默认值 true
-         */
+        /// 返回 shader 是否声明了与该参数同名的纹理标志。
         bool hasTexture() const { return mHasTexture; }
 
-        /// shader 是否声明了这个名字的采样器（D3D11 约定为 sampler<名字>）
+        /// 返回 shader 是否声明了对应的采样器。
         bool hasSampler() const { return mHasSampler; }
 
-        /// 设置 shader 是否声明了同名纹理
+        /// 设置 shader 是否声明了与该参数同名的纹理。
         void setHasTexture(bool value) { mHasTexture = value; }
 
-        /// 设置 shader 是否声明了对应的采样器
+        /// 设置 shader 是否声明了对应的采样器。
         void setHasSampler(bool value) { mHasSampler = value; }
 
-        /// 反射开始前清除两个标志，由反射按实际找到的纹理与采样器重新设置
+        /// 将纹理和采样器声明标志都清为 false。
         void clearUsage() { mHasTexture = false; mHasSampler = false; }
         
     private:
-        /// 默认构造，供 clone 与 RTTR 使用
+        /// 默认构造函数，供 clone 和 RTTR 使用。
         ShaderSamplerParam() = default;
 
-        /// 设置采样器名称（RTTR setter）
+        /// 设置采样器名称，供 RTTR setter 使用。
         TPROPERTY(RTTRFuncName="Name", RTTRFuncType="setter")
         void setName(const String &name) { mName = name; }
         
     protected:
         /**
-         * \brief 构造采样器参数对象
-         * \param [in] name : 采样器名称
+         * \brief 构造采样器参数对象并保存名称。
+         * \param [in] name : 采样器名称。
          */
         ShaderSamplerParam(const String &name);
 
-        /// 反序列化后回调（当前无额外逻辑）
+        /// 反序列化完成后的回调；当前实现不执行额外处理。
         void onPostLoad() override;
 
-        /// 采样器名称
+        /// 采样器名称。
         String          mName {};
-        /// 纹理类型
+        /// 纹理类型，默认值为 TT_2D。
         TEXTURE_TYPE    mTexType {TEXTURE_TYPE::TT_2D};
-        /// 纹理绑定点
+        /// 纹理绑定点。
         uint32_t        mTexBinding {0};
-        /// 采样器绑定点
+        /// 采样器绑定点。
         uint32_t        mSamplerBinding {0};
-        /// shader 是否声明了同名纹理
+        /// shader 是否声明了与该参数同名的纹理，默认值为 true。
         bool            mHasTexture {true};
-        /// shader 是否声明了对应的采样器
+        /// shader 是否声明了对应的采样器，默认值为 true。
         bool            mHasSampler {true};
     };
 
     /**
-     * \brief 着色器采样器的运行时值，持有纹理 UUID 与 Texture 对象引用
+     * \brief 保存着色器采样器名称、纹理 UUID 和缓存的 Texture 对象引用。
      */
     TCLASS()
     class T3D_ENGINE_API ShaderSamplerValue
@@ -154,55 +149,55 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 创建采样器值对象
-         * \param [in] name : 采样器名称
-         * \return 新建的 ShaderSamplerValue 智能指针
+         * \brief 创建并初始化采样器值对象。
+         * \param [in] name : 采样器名称。
+         * \return 新建的 ShaderSamplerValue 智能指针。
          */
         static ShaderSamplerValuePtr create(const String &name);
 
-        /// 析构函数
+        /// 析构 ShaderSamplerValue 对象。
         ~ShaderSamplerValue() override;
 
         /**
-         * \brief 复制名称、UUID 与 Texture 引用创建新对象
-         * \return 新建的 ShaderSamplerValue 副本
+         * \brief 复制名称、纹理 UUID 和 Texture 对象引用创建副本。
+         * \return 新建的 ShaderSamplerValue 智能指针；创建失败时返回 nullptr。
          */
         ShaderSamplerValuePtr clone() const;
 
-        /// 获取采样器名称
+        /// 返回采样器名称。
         TPROPERTY(RTTRFuncName="Name", RTTRFuncType="getter")
         const String &getName() const { return mName; }
 
-        /// 获取纹理 UUID
+        /// 返回纹理 UUID。
         TPROPERTY(RTTRFuncName="TextureUUID", RTTRFuncType="getter")
         const UUID &getTextureUUID() const { return mTextureUUID; }
 
-        /// 设置纹理 UUID
+        /// 设置纹理 UUID。
         TPROPERTY(RTTRFuncName="TextureUUID", RTTRFuncType="setter")
         void setTextureUUID(const UUID &uuid) { mTextureUUID = uuid; }
 
-        /// 获取缓存的 Texture 对象指针
+        /// 返回缓存的 Texture 对象指针，未缓存对象时可为 nullptr。
         Texture *getTexture() const { return mTexture; }
         
     protected:
         /**
-         * \brief 构造采样器值对象
-         * \param [in] name : 采样器名称
+         * \brief 构造采样器值对象并保存名称。
+         * \param [in] name : 采样器名称。
          */
         ShaderSamplerValue(const String &name);
 
-        /// 默认构造，供 clone 与 RTTR 使用
+        /// 默认构造函数，供 clone 和 RTTR 使用。
         ShaderSamplerValue() = default;
 
-        /// 设置采样器名称（RTTR setter）
+        /// 设置采样器名称，供 RTTR setter 使用。
         TPROPERTY(RTTRFuncName="Name", RTTRFuncType="setter")
         void setName(const String &name) { mName = name; }
         
-        /// 采样器名称
+        /// 采样器名称。
         String mName {};
-        /// 纹理 UUID
+        /// 纹理资源的 UUID，默认值为 UUID::INVALID。
         UUID mTextureUUID {UUID::INVALID};
-        /// 纹理对象缓存
+        /// 缓存的 Texture 对象引用，默认值为 nullptr。
         TexturePtr mTexture {nullptr};
     };
 }

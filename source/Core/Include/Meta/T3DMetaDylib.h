@@ -34,7 +34,8 @@ namespace Tiny3D
 #if defined(T3D_OS_DESKTOP)
 
     /**
-     * \brief 动态库文件（.dylib / .dll）的 .meta 元数据
+     * \brief 动态库文件的旁路元数据
+     * \remarks Resource::EXT_DYLIB 在 Windows 上为 dll，在 macOS 与 iOS 上为 dylib，在 Linux 与 Android 上为 so
      */
     TCLASS()
     class T3D_ENGINE_API MetaDylib : public Meta
@@ -44,9 +45,9 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 创建 MetaDylib 实例
-         * \param [in] uuid : Meta 的 UUID
-         * \return 新建的 MetaDylibPtr
+         * \brief 以给定 UUID 构造 MetaDylib
+         * \param [in] uuid : 写入本对象的 UUID
+         * \return 新建的 MetaDylib
          */
         static MetaDylibPtr create(const UUID &uuid)
         {
@@ -54,18 +55,18 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 返回 kDylib 类型标识
+         * \brief 返回动态库元数据类型
          * \return Meta::kDylib
          */
         Type getType() const override { return kDylib; }
 
     protected:
-        /// 默认构造
+        /// 默认构造，UUID 为 UUID::INVALID
         MetaDylib() = default;
 
         /**
-         * \brief 以指定 UUID 构造
-         * \param [in] uuid : Meta 的 UUID
+         * \brief 以指定 UUID 构造，并交给基类 Meta 保存
+         * \param [in] uuid : 本元数据的 UUID
          */
         MetaDylib(const UUID &uuid)
             : Meta(uuid)

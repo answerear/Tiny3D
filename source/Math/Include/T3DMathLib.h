@@ -94,13 +94,21 @@
 
 namespace Tiny3D
 {
-    #define __T3D_LOW_PRECISION_FLOAT__         0       // 32位单精度浮点数
-    #define __T3D_HIGH_PRECISION_FLOAT__        1       // 64位双精度浮点数
-    #define __T3D_LOW_PRECISION_FIX__           2       // 32位定点数
-    #define __T3D_HIGH_PRECISION_FIX__          3       // 64位定点数
+    /// 值为 0。__T3D_REAL_TYPE__ 等于它时，Real 定义为 float32_t
+    #define __T3D_LOW_PRECISION_FLOAT__         0
+    /// 值为 1。__T3D_REAL_TYPE__ 等于它时，Real 定义为 float64_t
+    #define __T3D_HIGH_PRECISION_FLOAT__        1
+    /// 值为 2。__T3D_REAL_TYPE__ 等于它时，Real 定义为 fix32_t
+    #define __T3D_LOW_PRECISION_FIX__           2
+    /// 值为 3。__T3D_REAL_TYPE__ 等于它时，Real 定义为 fix64_t
+    #define __T3D_HIGH_PRECISION_FIX__          3
 
-    #define __T3D_REAL_TYPE__   __T3D_LOW_PRECISION_FLOAT__ // 实数的精度类型
+    /// 当前实数精度选择，展开为 __T3D_LOW_PRECISION_FLOAT__
+    #define __T3D_REAL_TYPE__   __T3D_LOW_PRECISION_FLOAT__
 
+    /**
+     * \brief 按 __T3D_REAL_TYPE__ 选定的实数类型：__T3D_LOW_PRECISION_FIX__ 时为 fix32_t，__T3D_HIGH_PRECISION_FIX__ 时为 fix64_t，__T3D_LOW_PRECISION_FLOAT__ 时为 float32_t，__T3D_HIGH_PRECISION_FLOAT__ 时为 float64_t
+     */
     #if __T3D_REAL_TYPE__ == __T3D_LOW_PRECISION_FIX__
         using Real = fix32_t;
     #elif __T3D_REAL_TYPE__ == __T3D_HIGH_PRECISION_FIX__
@@ -112,82 +120,145 @@ namespace Tiny3D
     #endif
 
 
+    /// TDegree<Real> 的别名
     using Degree = TDegree<Real>;
+    /// TRadian<Real> 的别名
     using Radian = TRadian<Real>;
+    /// TMath<Real> 的别名
     using Math = TMath<Real>;
 
+    /// TSize<size_t> 的别名
     using Size = TSize<size_t>;
+    /// TSize<Real> 的别名
     using RealSize = TSize<Real>;
 
+    /// TPoint<size_t> 的别名
     using Point = TPoint<size_t>;
+    /// TPoint<Real> 的别名
     using RealPoint = TPoint<Real>;
 
+    /// TRect<size_t> 的别名
     using Rect = TRect<size_t>;
+    /// TRect<Real> 的别名
     using RealRect = TRect<Real>;
 
+    /// TVector2<Real> 的别名
     using Vector2 = TVector2<Real>;
+    /// TVector3<Real> 的别名
     using Vector3 = TVector3<Real>;
+    /// TVector4<Real> 的别名
     using Vector4 = TVector4<Real>;
+    /// TVector4<float32_t> 的别名
     using Vector4f = TVector4<float32_t>;
+    /// TMatrix2<Real> 的别名
     using Matrix2 = TMatrix2<Real>;
+    /// TMatrix3<Real> 的别名
     using Matrix3 = TMatrix3<Real>;
+    /// TMatrix4<Real> 的别名
     using Matrix4 = TMatrix4<Real>;
+    /// TQuaternion<Real> 的别名
     using Quaternion = TQuaternion<Real>;
 
+    /// TRay<Real> 的别名
     using Ray = TRay<Real>;
+    /// TTriangle<Real> 的别名
     using Triangle = TTriangle<Real>;
+    /// TPlane<Real> 的别名
     using Plane = TPlane<Real>;
+    /// TSphere<Real> 的别名
     using Sphere = TSphere<Real>;
+    /// TCapsule<Real> 的别名
     using Capsule = TCapsule<Real>;
+    /// TAabb<Real> 的别名
     using Aabb = TAabb<Real>;
+    /// TObb<Real> 的别名
     using Obb = TObb<Real>;
+    /// TFrustum<Real> 的别名
     using Frustum = TFrustum<Real>;
 
+    /// TIntrRayTriangle<Real> 的别名
     using IntrRayTriangle = TIntrRayTriangle<Real>;
+    /// TIntrRayPlane<Real> 的别名
     using IntrRayPlane = TIntrRayPlane<Real>;
+    /// TIntrRaySphere<Real> 的别名
     using IntrRaySphere = TIntrRaySphere<Real>;
+    /// TIntrRayAabb<Real> 的别名
     using IntrRayAabb = TIntrRayAabb<Real>;
+    /// TIntrRayObb<Real> 的别名
     using IntrRayObb = TIntrRayObb<Real>;
+    /// TIntrRayCapsule<Real> 的别名
     using IntrRayCapsule = TIntrRayCapsule<Real>;
 
+    /// TIntrSphereTriangle<Real> 的别名
     using IntrSphereTriangle = TIntrSphereTriangle<Real>;
+    /// TIntrSpherePlane<Real> 的别名
     using IntrSpherePlane = TIntrSpherePlane<Real>;
+    /// TIntrSphereSphere<Real> 的别名
     using IntrSphereSphere = TIntrSphereSphere<Real>;
+    /// TIntrSphereAabb<Real> 的别名
     using IntrSphereAabb = TIntrSphereAabb<Real>;
+    /// TIntrSphereObb<Real> 的别名
     using IntrSphereObb = TIntrSphereObb<Real>;
 
+    /// TIntrCapsuleCapsule<Real> 的别名
     using IntrCapsuleCapsule = TIntrCapsuleCapsule<Real>;
+    /// TIntrCapsuleSphere<Real> 的别名
     using IntrCapsuleSphere = TIntrCapsuleSphere<Real>;
+    /// TIntrCapsuleAabb<Real> 的别名
     using IntrCapsuleAabb = TIntrCapsuleAabb<Real>;
+    /// TIntrCapsuleObb<Real> 的别名
     using IntrCapsuleObb = TIntrCapsuleObb<Real>;
+    /// TIntrCapsulePlane<Real> 的别名
     using IntrCapsulePlane = TIntrCapsulePlane<Real>;
+    /// TIntrCapsuleTriangle<Real> 的别名
     using IntrCapsuleTriangle = TIntrCapsuleTriangle<Real>;
 
+    /// TIntrAabbPlane<Real> 的别名
     using IntrAabbPlane = TIntrAabbPlane<Real>;
+    /// TIntrAabbAabb<Real> 的别名
     using IntrAabbAabb = TIntrAabbAabb<Real>;
+    /// TIntrAabbObb<Real> 的别名
     using IntrAabbObb = TIntrAabbObb<Real>;
 
+    /// TIntrObbPlane<Real> 的别名
     using IntrObbPlane = TIntrObbPlane<Real>;
+    /// TIntrObbObb<Real> 的别名
     using IntrObbObb = TIntrObbObb<Real>;
 
+    /// TIntrFrustumSphere<Real> 的别名
     using IntrFrustumSphere = TIntrFrustumSphere<Real>;
+    /// TIntrFrustumAabb<Real> 的别名
     using IntrFrustumAabb = TIntrFrustumAabb<Real>;
+    /// TIntrFrustumObb<Real> 的别名
     using IntrFrustumObb = TIntrFrustumObb<Real>;
+    /// TIntrFrustumCapsule<Real> 的别名
     using IntrFrustumCapsule = TIntrFrustumCapsule<Real>;
 
+    /// TIntrPointSphere<Real> 的别名
     using IntrPointSphere = TIntrPointSphere<Real>;
+    /// TIntrPointAabb<Real> 的别名
     using IntrPointAabb = TIntrPointAabb<Real>;
+    /// TIntrPointObb<Real> 的别名
     using IntrPointObb = TIntrPointObb<Real>;
+    /// TIntrPointFrustum<Real> 的别名
     using IntrPointFrustum = TIntrPointFrustum<Real>;
+    /// TIntrPointCapsule<Real> 的别名
     using IntrPointCapsule = TIntrPointCapsule<Real>;
 
 
+    /// 展开为 TReal<Real>::ZERO
     #define REAL_ZERO           TReal<Real>::ZERO
+    /// 展开为 TReal<Real>::HALF
     #define REAL_HALF           TReal<Real>::HALF
+    /// 展开为 TReal<Real>::ONE
     #define REAL_ONE            TReal<Real>::ONE
+    /// 展开为 TReal<Real>::MINUS_ONE
     #define REAL_MINUS_ONE      TReal<Real>::MINUS_ONE
+    /// 展开为 TReal<Real>::INF
     #define REAL_INF            TReal<Real>::INF
+    /// 展开为 TReal<Real>::MINUS_INF
     #define REAL_MINUS_INF      TReal<Real>::MINUS_INF
+    /// 展开为 TReal<Real>::EPSILON
     #define REAL_EPSILON        TReal<Real>::EPSILON
 }
 

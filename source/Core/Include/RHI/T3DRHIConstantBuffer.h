@@ -33,19 +33,22 @@
 namespace Tiny3D
 {
     /**
-     * \brief RHI 层常量缓冲对象，封装后端 constant/uniform buffer 资源
+     * \brief 常量缓冲的 RHI 资源基类。无数据成员，构造函数体为空
+     * \remarks 未覆盖 RHIResource::getNativeObject，本类仍是抽象类
      */
     class T3D_ENGINE_API RHIConstantBuffer : public RHIResource
     {
     public:
         /**
-         * \brief 返回资源类型 kConstantBuffer
+         * \brief 覆盖基类实现，固定返回常量缓冲类型
          * \return ResourceType::kConstantBuffer
          */
         ResourceType getResourceType() const override { return ResourceType::kConstantBuffer; }
 
     protected:
-        /// 受保护构造，由 RHIContext::createConstantBuffer 及后端派生类创建
+        /**
+         * \brief 空构造。访问级别为 protected，仅派生类可调用
+         */
         RHIConstantBuffer();
     };
 }

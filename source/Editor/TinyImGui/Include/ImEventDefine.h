@@ -31,39 +31,43 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief TinyImGui 事件 ID
+     */
     enum TinyImGuiEventID
     {
-        /// 无效事件
+        /// 无效事件，值为 0
         kEvtInvalid = 0,
 
-        /// 点击菜单项
+        /// 菜单项点击
         kEvtMenuItemClicked,
-        /// 点击按钮
+        /// 按钮点击
         kEvtButtonClicked,
-        /// 左键单击树形控件节点
+        /// 树节点左键单击
         kEvtTreeNodeClicked,
-        /// 右键单击树形控件节点
+        /// 树节点右键单击
         kEvtTreeNodeRClicked,
-        /// 左键单击列表控件列表项
+        /// 列表项左键单击
         kEvtListItemClicked,
-        /// 右键单击列表控件列表项
+        /// 列表项右键单击
         kEvtListItemRClicked,
-        /// 点击树形工具栏节点
+        /// 树形工具栏节点点击
         kEvtTreeBarNodeClicked,
 
+        /// 内置控件事件之后的事件 ID
         kEvtApp
     };
 
-    /// 按钮点击事件附带的参数
+    /// 按钮点击事件参数，arg1 为 ImWidget*
     using EventParamButtonClicked = EventParamT1<ImWidget*>;
-    /// 树节点左键单击事件附带的参数
+    /// 树节点左键单击事件参数，arg1 为 ImTreeNode*
     using EventParamTreeNodeClicked = EventParamT1<ImTreeNode*>;
-    /// 树节点右键单击事件附带参数
+    /// 树节点右键单击事件参数，arg1 为 ImTreeNode*
     using EventParamTreeNodeRClicked = EventParamT1<ImTreeNode*>;
-    /// 列表项左键单击事件附带参数
+    /// 列表项左键单击事件参数，arg1 为 ImListItem*
     using EventParamListItemClicked = EventParamT1<ImListItem*>;
-    /// 列表项右键单击事件附带参数
+    /// 列表项右键单击事件参数，arg1 为 ImListItem*
     using EventParamListItemRClicked = EventParamT1<ImListItem*>;
-    /// 树形工具栏点击节点事件附带的参数
+    /// 树形工具栏节点点击事件参数，arg1 为 ImTreeBarNode*
     using EventParamTreeBarNodeClicked = EventParamT1<ImTreeBarNode*>;
 }

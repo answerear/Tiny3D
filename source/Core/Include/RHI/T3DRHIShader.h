@@ -33,13 +33,14 @@
 namespace Tiny3D
 {
     /**
-     * \brief RHI 层着色器对象，封装后端已编译 shader 模块
+     * \brief 着色器的 RHI 资源基类。无数据成员，构造函数体为空
+     * \remarks 未覆盖 RHIResource::getNativeObject，本类仍是抽象类。本类不区分着色器阶段
      */
     class T3D_ENGINE_API RHIShader : public RHIResource
     {
     public:
         /**
-         * \brief 返回资源类型 kShader
+         * \brief 覆盖基类实现，固定返回着色器类型
          * \return ResourceType::kShader
          */
         ResourceType getResourceType() const override
@@ -48,7 +49,9 @@ namespace Tiny3D
         }
 
     protected:
-        /// 受保护构造，由 RHIContext::create*Shader 及后端派生类创建
+        /**
+         * \brief 空构造。访问级别为 protected，仅派生类可调用
+         */
         RHIShader();
     };
 }

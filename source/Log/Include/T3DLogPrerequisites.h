@@ -26,6 +26,7 @@
 #define __T3D_LOGGER_MACRO_H__
 
 
+/// 定义了 T3DLOG_EXPORT 时为 T3D_EXPORT_API，否则为 T3D_IMPORT_API
 #if defined T3DLOG_EXPORT
 #define T3D_LOG_API T3D_EXPORT_API
 #else

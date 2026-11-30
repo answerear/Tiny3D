@@ -34,14 +34,12 @@
 
 namespace Tiny3D
 {
-    /// 按目标着色语言索引的 shader 变体映射
+    /// 以着色语言为键的 ShaderVariant 映射
     using ShaderVariantMap = TMap<SHADER_LANGUAGE, ShaderVariantPtr>;
     using ShaderVariantMapValue = ShaderVariantMap::value_type;
 
     /**
-     * \brief 同一 (stage, keyword) 下、按目标语言索引的多份 shader 变体集合
-     * \remarks 运行时按 active renderer 推导出的着色语言选取对应 ShaderVariant，
-     *          是多后端变体打包进同一只读 bundle 的核心容器
+     * \brief 按着色语言存放 ShaderVariant，并按当前渲染器的语言取出
      */
     TCLASS()
     class T3D_ENGINE_API ShaderVariantSet
@@ -53,60 +51,61 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 创建空的 shader 变体集合
-         * \return 新建的 ShaderVariantSet 智能指针
+         * \brief 创建空的变体集合
+         * \return 新建的 ShaderVariantSet
          */
         static ShaderVariantSetPtr create();
 
-        /// 析构函数
+        /// 默认析构，映射随成员释放
         ~ShaderVariantSet() override;
 
         /**
-         * \brief 获取指定语言的变体
-         * \param [in] lang : 目标着色语言
-         * \return 命中返回对应变体，否则返回 nullptr
+         * \brief 按语言查找变体
+         * \param [in] lang : 着色语言
+         * \return 映射中没有该键时返回 nullptr；有该键时返回保存的指针，该指针本身可以为 nullptr
          */
         ShaderVariantPtr getVariant(SHADER_LANGUAGE lang) const;
 
         /**
-         * \brief 获取当前 active 渲染后端对应语言的变体
-         * \return 命中返回对应变体；无 active renderer 或语言缺失时返回 nullptr
+         * \brief 取 active 渲染器 getShadingLanguage() 对应的变体
+         * \return 没有 active 渲染器时返回 nullptr；否则与 getVariant 相同
          */
         ShaderVariantPtr getActiveVariant() const;
 
         /**
-         * \brief 放入或覆盖指定语言的变体
-         * \param [in] lang : 目标着色语言
-         * \param [in] variant : 变体对象
+         * \brief 按语言写入或覆盖变体
+         * \param [in] lang : 着色语言
+         * \param [in] variant : 要保存的变体，可以为 nullptr
          */
         void putVariant(SHADER_LANGUAGE lang, ShaderVariantPtr variant);
 
         /**
          * \brief 移除指定语言的变体
-         * \param [in] lang : 目标着色语言
+         * \param [in] lang : 着色语言
+         * \remarks 映射中没有该键时不做任何事
          */
         void removeVariant(SHADER_LANGUAGE lang);
 
-        /// 变体集合是否为空
+        /// 映射为空时返回 true
         bool empty() const { return mVariants.empty(); }
 
-        /// 变体数量
+        /// 返回映射中的键数量
         size_t size() const { return mVariants.size(); }
 
-        /// 获取全部语言变体映射
+        /// 返回全部语言到变体的映射
         TPROPERTY(RTTRFuncName="Variants", RTTRFuncType="getter")
         const ShaderVariantMap &getVariants() const { return mVariants; }
 
     protected:
-        /// 默认构造
+        /// 默认构造空映射
         ShaderVariantSet() = default;
 
-        /// 设置全部语言变体映射（RTTR setter）
+        /// 整体替换语言到变体的映射（RTTR setter）
         TPROPERTY(RTTRFuncName="Variants", RTTRFuncType="setter")
         void setVariants(const ShaderVariantMap &variants) { mVariants = variants; }
 
     protected:
-        /// 按目标语言索引的变体集合
+        /// 语言到变体的映射。putVariant 可以写入 nullptr
         ShaderVariantMap    mVariants {};
     };
 }

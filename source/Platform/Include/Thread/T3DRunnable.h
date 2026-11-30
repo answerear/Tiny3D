@@ -34,30 +34,40 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief 交给 RunnableThread 在线程里执行的对象
+     * \remarks RunnableThread::run 先调用 init。返回 true 时再调用 run 与 exit；返回 false 时两者都不调用，线程过程返回 T3D_ERR_THREAD_INIT。
+     *          stop 由平台 terminate 在传入的 Runnable 非空时调用。基类 init 固定返回 true，stop 与 exit 的函数体为空
+     */
     class T3D_PLATFORM_API Runnable : public Allocator
     {
         friend class RunnableThread;
 
     public:
         /**
-         * 初始化回调，在线程中执行
-         * @return 返回 true，初始化成功，线程继续执行，否则线程终止执行
+         * \brief 线程过程开始时的回调。基类直接返回 true
+         * \return 返回 true 时 RunnableThread::run 继续调用 run 与 exit；返回 false 时不调用二者，线程过程返回 T3D_ERR_THREAD_INIT
+         * \remarks 两条路径都会 trigger RunnableThread 的 init 同步事件。该返回值不是 RunnableThread::start 的返回值
          */
         virtual bool init();
 
         /**
-         * 线程执行函数，子类负责具体实现
-         * @return 返回线程执行返回值
+         * \brief 线程主体。仅当 init 返回 true 时由 RunnableThread::run 调用
+         * \return 作为 RunnableThread::run 的返回值。start 等待的是 init 结束事件，不会把这个返回值传回 start 的调用方
          */
         virtual TResult run() = 0;
 
         /**
-         * 其他线程中调用，用于停止线程执行，非暴力终止线程
+         * \brief 结束线程前的回调。基类函数体为空
+         * \remarks Win32Thread::terminate 与 PosixThread::terminate 在 runnable 非空时先调用它。
+         *          Win32 随后在 wait 为 true 时无限等待，无论 wait 取值都 CloseHandle。
+         *          Posix 随后先 resume；wait 为 true 时 pthread_join，否则 pthread_detach
          */
         virtual void stop();
 
         /**
-         * 线程执行结束回调
+         * \brief run 返回之后的回调。基类函数体为空
+         * \remarks 仅 init 返回 true 时由 RunnableThread::run 调用，且发生在把 mRunnable 置空之前
          */
         virtual void exit();
     };

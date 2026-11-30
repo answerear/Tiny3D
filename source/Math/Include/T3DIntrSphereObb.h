@@ -33,35 +33,67 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief 持有球与 OBB 的非拥有指针；test() 只检查指针是否为空
+     * \tparam T : 坐标与半径使用的标量类型
+     */
     TSTRUCT()
     template <typename T>
     struct TIntrSphereObb
     {
+        /**
+         * \brief 将球与 OBB 指针都置为 nullptr
+         */
         TIntrSphereObb();
+        /**
+         * \brief 保存球与 OBB 指针，不拷贝几何体
+         * \param [in] sphere : 球指针，允许 nullptr；原样保存，不拥有对象
+         * \param [in] box : OBB 指针，允许 nullptr；原样保存，不拥有对象
+         */
         TIntrSphereObb(const TSphere<T> *sphere, const TObb<T> *box);
+        /**
+         * \brief 保存球与 OBB 实参的地址，不拷贝几何体
+         * \param [in] sphere : 球；保存其地址，不拥有对象，实参须在本对象使用期间保持有效
+         * \param [in] box : OBB；保存其地址，不拥有对象，实参须在本对象使用期间保持有效
+         */
         TIntrSphereObb(const TSphere<T> &sphere, const TObb<T> &box);
 
+        /**
+         * \brief 只根据球与 OBB 指针是否为空给出结果，不比较几何体
+         * \return mSphere 或 mBox 为 nullptr 时返回 false；两者都非空时直接返回 true。
+         *         不读取球心或半径，也不读取 OBB 的中心、轴或 extent，不做分离轴判定，也不写入交点
+         */
         TFUNCTION()
         bool test();
 
+        /// 返回球指针；未设置时为 nullptr
         TPROPERTY(RTTRFuncName="sphere", RTTRFuncType="getter")
         const TSphere<T> *getSphere() const
         {
             return mSphere;
         }
 
+        /// 返回 OBB 指针；未设置时为 nullptr
         TPROPERTY(RTTRFuncName="obb", RTTRFuncType="getter")
         const TObb<T> *getBox() const
         {
             return mBox;
         }
 
+        /**
+         * \brief 保存球指针，不拷贝几何体
+         * \param [in] sphere : 球指针，允许 nullptr；原样保存，不拥有对象
+         */
         TPROPERTY(RTTRFuncName="sphere", RTTRFuncType="setter")
         void setSphere(const TSphere<T> *sphere)
         {
             mSphere = sphere;
         }
 
+        /**
+         * \brief 保存 OBB 指针，不拷贝几何体
+         * \param [in] box : OBB 指针，允许 nullptr；原样保存，不拥有对象
+         */
         TPROPERTY(RTTRFuncName="obb", RTTRFuncType="setter")
         void setBox(const TObb<T> *box)
         {

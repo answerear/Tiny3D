@@ -29,7 +29,14 @@
 #include "T3DMacro.h"
 
 
-/** \brief Core 符号导出/导入宏；T3D_CORE_STATIC 时为空，T3DCORE_EXPORT 时导出否则导入 */
+/**
+ * \brief Core 动态库符号的导出或导入宏
+ * \remarks 定义了 T3D_CORE_STATIC 时展开为空。
+ *          否则在定义了 T3DCORE_EXPORT 时展开为 T3D_EXPORT_API，未定义时展开为 T3D_IMPORT_API。
+ *          T3D_EXPORT_API / T3D_IMPORT_API 在 Windows 上分别是 dllexport / dllimport；
+ *          Android 上导出为 default visibility、导入为空；iOS、macOS 与 Linux 上两者都为空。
+ *          Core 的动态库工程通过 CMake 定义 T3DCORE_EXPORT。
+ */
 #if defined(T3D_CORE_STATIC)
     #define T3D_ENGINE_API
 #else
@@ -61,33 +68,40 @@
 
 namespace Tiny3D
 {
-    /** \brief 各子系统日志标签字符串，供 T3D_LOG_* 使用 */
-
+    /// 字符串字面量 "ConfigFile"
     #define LOG_TAG_CONFIG_FILE         "ConfigFile"
+    /// 传给 T3D_LOG_* 的标签，字面量为 "Agent"
     #define LOG_TAG_ENGINE              "Agent"
+    /// 字符串字面量 "Input"
     #define LOG_TAG_INPUT               "Input"
+    /// 字符串字面量 "Image"
     #define LOG_TAG_IMAGE               "Image"
+    /// 传给 T3D_LOG_* 的标签，字面量为 "Render"
     #define LOG_TAG_RENDER              "Render"
+    /// 传给 T3D_LOG_* 的标签，字面量为 "Plugin"
     #define LOG_TAG_PLUGIN              "Plugin"
+    /// 传给 T3D_LOG_* 的标签，字面量为 "ImageCodec"
     #define LOG_TAG_IMAGE_CODEC         "ImageCodec"
+    /// 字符串字面量 "Scene"
     #define LOG_TAG_SCENE               "Scene"
+    /// 传给 T3D_LOG_* 的标签，字面量为 "Resource"
     #define LOG_TAG_RESOURCE            "Resource"
+    /// 传给 T3D_LOG_* 的标签，字面量为 "Component"
     #define LOG_TAG_COMPONENT           "Component"
+    /// 传给 T3D_LOG_* 的标签，字面量为 "Serialize"
     #define LOG_TAG_SERIALIZE           "Serialize"
+    /// 传给 T3D_LOG_* 的标签，字面量为 "Animation"
     #define LOG_TAG_ANIMATION           "Animation"
 
+    /// 字符串字面量 "Description"
     #define TXT_DESCRIPTION             "Description"
 
-    /** \brief 后端声明某个 RHI 接口不受支持时的统一 stub 宏 */
-
     /**
-     * \brief 声明某个返回 TResult 的 RHI 接口在当前后端不受支持
-     * \remarks 三件事一次做完：
-     *          1) Debug 下断言对应能力位为 false，防止「能力位说支持但接口是 stub」
-     *          2) 打警告日志，让误用在日志里立刻可见
-     *          3) 返回 T3D_ERR_NOT_IMPLEMENT，而不是谎报 T3D_OK
-     *          只能在 RHIContext 派生类的成员函数内使用（依赖 getCapabilities()）
-     * \param capField : RHICapabilities 中对应的能力位字段名
+     * \brief 声明当前成员函数的 RHI 接口不受支持，并返回 T3D_ERR_NOT_IMPLEMENT
+     * \param [in] capField : getCapabilities() 所返回对象上的能力位成员名
+     * \remarks 展开后先 T3D_ASSERT(!getCapabilities().capField)。T3D_ASSERT 只在 T3D_DEBUG 下调用 assert。
+     *          然后用 LOG_TAG_RENDER 打一条警告，格式串里带 __FUNCTION__，最后 return T3D_ERR_NOT_IMPLEMENT。
+     *          调用处必须能访问 getCapabilities()。RHIContext 提供该函数。
      */
     #define T3D_RHI_UNSUPPORTED(capField)                                       \
         do {                                                                    \
@@ -98,8 +112,8 @@ namespace Tiny3D
         } while (false)
 
     /**
-     * \brief T3D_RHI_UNSUPPORTED 的指针返回版本，用于 createXXX 系列接口
-     * \param capField : RHICapabilities 中对应的能力位字段名
+     * \brief 与 T3D_RHI_UNSUPPORTED 相同的断言和警告，然后 return nullptr
+     * \param [in] capField : getCapabilities() 所返回对象上的能力位成员名
      */
     #define T3D_RHI_UNSUPPORTED_PTR(capField)                                   \
         do {                                                                    \
@@ -110,9 +124,9 @@ namespace Tiny3D
         } while (false)
 
     /**
-     * \brief T3D_RHI_UNSUPPORTED 的任意返回值版本，用于返回句柄 / 结构体的接口
-     * \param capField : RHICapabilities 中对应的能力位字段名
-     * \param value : 不受支持时返回的值
+     * \brief 与 T3D_RHI_UNSUPPORTED 相同的断言和警告，然后 return value
+     * \param [in] capField : getCapabilities() 所返回对象上的能力位成员名
+     * \param [in] value : 不受支持时返回的表达式
      */
     #define T3D_RHI_UNSUPPORTED_VALUE(capField, value)                          \
         do {                                                                    \
@@ -122,7 +136,7 @@ namespace Tiny3D
             return value;                                                       \
         } while (false)
 
-    /** \brief Core 类型前向声明，供头文件间解耦引用 */
+    // 以下为不完整类型，供其它头互相引用。各类职责写在各自的定义头里。
 
     class Object;
     class ObjectTracer;
@@ -331,7 +345,7 @@ namespace Tiny3D
     class RHICommand;
 
 #if defined(T3D_OS_DESKTOP)
-    /** \brief 桌面端 .meta 资源描述类型前向声明 */
+    // 桌面端 Meta 的不完整类型，仅在定义了 T3D_OS_DESKTOP 时可见。
     class Meta;
     class MetaFolder;
     class MetaFile;

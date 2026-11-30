@@ -33,19 +33,22 @@
 namespace Tiny3D
 {
     /**
-     * \brief RHI 层索引缓冲对象，封装后端 index buffer 资源
+     * \brief 索引缓冲的 RHI 资源基类。无数据成员，构造函数体为空
+     * \remarks 未覆盖 RHIResource::getNativeObject，本类仍是抽象类
      */
     class T3D_ENGINE_API RHIIndexBuffer : public RHIResource
     {
     public:
         /**
-         * \brief 返回资源类型 kIndexBuffer
+         * \brief 覆盖基类实现，固定返回索引缓冲类型
          * \return ResourceType::kIndexBuffer
          */
         ResourceType getResourceType() const override { return ResourceType::kIndexBuffer; }
 
     protected:
-        /// 受保护构造，由 RHIContext::createIndexBuffer 及后端派生类创建
+        /**
+         * \brief 空构造。访问级别为 protected，仅派生类可调用
+         */
         RHIIndexBuffer();
     };
 }

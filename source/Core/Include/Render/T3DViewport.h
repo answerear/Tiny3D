@@ -34,27 +34,27 @@
 namespace Tiny3D
 {
     /**
-     * \brief 归一化视口矩形，坐标与尺寸均为渲染目标上的比例值
+     * \brief 归一化视口矩形，坐标与尺寸均为相对于当前渲染目标宽高的比例值，并携带深度映射范围
      */
     TSTRUCT()
     struct T3D_ENGINE_API Viewport
     {
-        /// 左上角 X 坐标比例，取值范围 [0, 1]
+        /// 视口左上角 X 坐标比例，取值范围 [0, 1]
         TPROPERTY()
         Real    Left {0.0f};
-        /// 左上角 Y 坐标比例，取值范围 [0, 1]
+        /// 视口左上角 Y 坐标比例，取值范围 [0, 1]
         TPROPERTY()
         Real    Top {0.0f};
-        /// 宽度比例，取值范围 [0, 1]
+        /// 视口宽度比例，取值范围 [0, 1]
         TPROPERTY()
         Real    Width {1.0f};
-        /// 高度比例，取值范围 [0, 1]
+        /// 视口高度比例，取值范围 [0, 1]
         TPROPERTY()
         Real    Height {1.0f};
-        /// 最小深度值
+        /// 视口最小深度值（部分后端如 GL4 / Metal 用于设置深度范围，D3D11 固定写 0.0）
         TPROPERTY()
         Real    MinDepth {0.0f};
-        /// 最大深度值
+        /// 视口最大深度值（部分后端如 GL4 / Metal 用于设置深度范围，D3D11 固定写 1.0）
         TPROPERTY()
         Real    MaxDepth {1.0f};
     };

@@ -37,171 +37,177 @@
 namespace Tiny3D
 {
     /**
-     * \brief 渲染目标，绑定窗口或纹理（含 MRT）及可选深度/模板附件
+     * \brief 渲染目标。保存一个窗口，或若干颜色纹理，以及可选的深度/模板纹理
      */
     class T3D_ENGINE_API RenderTarget : public Object
     {
     public:
         /**
-         * \brief 渲染目标类型
+         * \brief 渲染目标种类。getType 只看 mRenderWindow 是否为空
          */
         enum class Type : uint32_t
         {
-            /// 渲染到窗口（mRenderWindow 非空）
+            /// mRenderWindow 非空时 getType 返回该值
             E_RT_WINDOW = 0,
-            /// 渲染到纹理（mRenderWindow 为空）
+            /// mRenderWindow 为空时 getType 返回该值，包括只有深度附件或没有任何附件
             E_RT_TEXTURE,
+            /// 枚举上界。getType 的实现不会返回该值
             E_RT_MAX
         };
 
         /**
-         * \brief 创建以窗口为颜色附件的渲染目标
-         * \param [in] renderWindow : 渲染窗口
-         * \param [in] depthStencil : 深度/模板纹理，可为 nullptr
-         * \return 新创建的 RenderTarget 指针
+         * \brief 创建窗口型渲染目标
+         * \param [in] renderWindow : 交给构造函数保存。可以为 nullptr
+         * \param [in] depthStencil : 深度/模板纹理。可以为 nullptr
+         * \return 新建的 RenderTarget。颜色附件数量保持 0
          */
         static RenderTargetPtr create(RenderWindow *renderWindow, RenderTexture *depthStencil = nullptr);
 
         /**
-         * \brief 创建以单张纹理为颜色附件的渲染目标
-         * \param [in] renderTexture : 颜色附件纹理；为 nullptr 时 mNumOfTextures 为 0
-         * \param [in] depthStencil : 深度/模板纹理，可为 nullptr
-         * \return 新创建的 RenderTarget 指针
+         * \brief 创建只带一张颜色纹理的渲染目标
+         * \param [in] renderTexture : 颜色附件。为 nullptr 时颜色附件数量为 0，且不写入 mRenderTextures[0]
+         * \param [in] depthStencil : 深度/模板纹理。可以为 nullptr
+         * \return 新建的 RenderTarget
          */
         static RenderTargetPtr create(RenderTexture *renderTexture, RenderTexture *depthStencil = nullptr);
 
         /**
-         * \brief 创建 MRT 渲染目标
-         * \param [in] renderTextures : 颜色附件纹理列表
-         * \param [in] depthStencil : 深度/模板纹理，可为 nullptr
-         * \return 新创建的 RenderTarget 指针
+         * \brief 按纹理列表创建带多张颜色附件的渲染目标
+         * \param [in] renderTextures : 按顺序写入 mRenderTextures。元素可以为 nullptr
+         * \param [in] depthStencil : 深度/模板纹理。可以为 nullptr
+         * \return 新建的 RenderTarget。颜色附件数量等于 renderTextures.size()
+         * \remarks 循环不把数量截断到 T3D_MAX_RENDER_TARGET
          */
         static RenderTargetPtr create(const RenderTextures &renderTextures, RenderTexture *depthStencil = nullptr);
 
         /**
-         * \brief 创建只渲染到纹理某个子资源的渲染目标，如 Cube 的一个面、数组的一层或某一级 mip
-         * \param [in] renderTexture : 颜色附件纹理，可为 nullptr（只有深度）
-         * \param [in] colorSubresource : 颜色附件的子资源
-         * \param [in] depthStencil : 深度/模板纹理，可为 nullptr
-         * \param [in] depthSubresource : 深度附件的子资源
-         * \return 新创建的 RenderTarget 指针
+         * \brief 创建单颜色纹理渲染目标，并写入颜色与深度的子资源
+         * \param [in] renderTexture : 颜色附件。可以为 nullptr
+         * \param [in] colorSubresource : 写入 mColorSubresources[0]，不看 renderTexture 是否为空
+         * \param [in] depthStencil : 深度/模板纹理。可以为 nullptr
+         * \param [in] depthSubresource : 写入 mDepthSubresource
+         * \return 新建的 RenderTarget。颜色附件数量与只传纹理的 create 相同
          */
         static RenderTargetPtr create(RenderTexture *renderTexture, const TextureSubresource &colorSubresource,
             RenderTexture *depthStencil, const TextureSubresource &depthSubresource);
 
+        /// 析构。函数体没有语句，不调用 releaseAllResources
         ~RenderTarget() override;
         
         /**
-         * \brief 返回渲染目标类型（mRenderWindow 非空则为 E_RT_WINDOW，否则 E_RT_TEXTURE）
-         * \return 类型枚举值
+         * \brief 按 mRenderWindow 是否为空区分窗口目标和纹理目标
+         * \return mRenderWindow 非空返回 Type::E_RT_WINDOW，否则返回 Type::E_RT_TEXTURE
          */
         Type getType() const;
 
-        /// 返回关联的渲染窗口；纹理目标时为 nullptr
+        /// 返回 mRenderWindow。窗口构造未传入或传入空指针时为 nullptr
         const RenderWindowPtr &getRenderWindow() const { return mRenderWindow; }
 
-        /// 返回指定索引的颜色附件纹理
+        /// 返回 mRenderTextures[index]。不检查 index 是否小于 T3D_MAX_RENDER_TARGET
         const RenderTexturePtr &getRenderTexture(uint32_t index) const { return mRenderTextures[index]; }
 
-        /// 返回首个颜色附件纹理（索引 0）
+        /// 返回 mRenderTextures[0]。槽位未写入时为 nullptr
         const RenderTexturePtr &getRenderTexture() const { return mRenderTextures[0];}
 
-        /// 返回深度/模板附件纹理
+        /// 返回 mDepthStencil。未设置时为 nullptr
         RenderTexturePtr getDepthStencil() const { return mDepthStencil; }
 
-        /// 返回实际使用的颜色附件数量
+        /// 返回已写入的颜色附件个数 mNumOfTextures
         uint32_t getNumOfRenderTextures() const { return mNumOfTextures; }
 
-        /// 返回颜色附件纹理数组首指针
+        /// 返回 mRenderTextures 数组首地址。指针指向成员数组，元素可以为 nullptr
         const RenderTexturePtr *getRenderTextures() const { return mRenderTextures; }
 
         /**
-         * \brief 设置颜色附件要渲染的子资源
-         * \param [in] index : 颜色附件索引
-         * \param [in] subresource : 渲染的 mip 与层范围，只用 mipLevel 一级；默认值是 mip 0 的全部层
-         * \remarks 选中多层时是分层渲染，要由 GS 输出 SV_RenderTargetArrayIndex，
-         *          且后端须有 RHICapabilities::supportsLayeredRendering。
-         *          后端在 RHIContext::setRenderTarget 时读取子资源，之后再修改要重新 setRenderTarget 才生效。
-         *          所有附件选中的 mip 尺寸与层数须一致。
+         * \brief 把颜色附件子资源写入 mColorSubresources
+         * \param [in] index : 数组下标。不检查是否小于 T3D_MAX_RENDER_TARGET
+         * \param [in] subresource : 要保存的子资源
+         * \remarks 本函数只赋值。D3D11 的纹理型 setRenderTarget 与 OpenGL 4 的 setRenderTarget 按颜色附件个数读取 getColorSubresource。Vulkan 的 getOrCreateFramebuffer 读取下标 0
          */
         void setColorSubresource(uint32_t index, const TextureSubresource &subresource) { mColorSubresources[index] = subresource; }
 
-        /// 返回颜色附件的子资源
+        /// 返回 mColorSubresources[index]。不检查 index 是否小于 T3D_MAX_RENDER_TARGET
         const TextureSubresource &getColorSubresource(uint32_t index) const { return mColorSubresources[index]; }
 
-        /// 设置深度/模板附件要渲染的子资源，规则同 setColorSubresource
+        /// 把 subresource 写入 mDepthSubresource，不检查是否已有深度纹理
         void setDepthStencilSubresource(const TextureSubresource &subresource) { mDepthSubresource = subresource; }
 
-        /// 返回深度/模板附件的子资源
+        /// 返回当前保存的 mDepthSubresource
         const TextureSubresource &getDepthStencilSubresource() const { return mDepthSubresource; }
 
         /**
-         * \brief 设置深度/模板附件的只读部分
-         * \param [in] flags : DepthStencilReadOnlyFlags 的组合，默认 kDepthStencilWritable
-         * \remarks 只读部分仍做深度 / 模板测试，但后端保证不写入：D3D11 绑定带
-         *          D3D11_DSV_READ_ONLY_* 的 DSV，GL 强制关闭深度 / 模板写掩码，
-         *          Vulkan 使用 DEPTH_STENCIL_READ_ONLY_OPTIMAL 布局。此时深度纹理可以同时
-         *          作为 SRV 绑定采样，纹理须以 shaderReadable 创建。
-         *          需要 RHICapabilities::supportsReadOnlyDepthStencil，且要有外挂的深度/模板纹理；
-         *          只读部分的 clearDepth / clearStencil 会被忽略并打 warning。
-         *          与子资源一样，在 RHIContext::setRenderTarget 时读取。
+         * \brief 把深度/模板只读标志写入 mDepthStencilReadOnly
+         * \param [in] flags : 直接保存。不检查是否为 DepthStencilReadOnlyFlags 的组合
+         * \remarks setRenderTarget 会调用 RHICapabilities::checkReadOnlyDepthStencil。
+         *          标志不是 kDepthStencilWritable 时，该检查要求 supportsReadOnlyDepthStencil，
+         *          并且外挂深度纹理已有像素缓冲、格式为深度格式。
+         *          filterDepthStencilClear 会去掉与这些标志重叠的清除部分并打 warning。
+         *          D3D11 使用 D3D11_DSV_READ_ONLY_DEPTH / STENCIL。OpenGLES3 在深度只读时关闭 glDepthMask。
+         *          Vulkan 按标志选择 DEPTH/STENCIL 的 READ_ONLY 布局
          */
         void setDepthStencilReadOnly(uint32_t flags) { mDepthStencilReadOnly = flags; }
 
-        /// 返回深度/模板附件的只读部分，DepthStencilReadOnlyFlags 的组合
+        /// 返回当前保存的 mDepthStencilReadOnly
         uint32_t getDepthStencilReadOnly() const { return mDepthStencilReadOnly; }
 
-        /// 是否有任一附件用了非默认子资源，后端据此决定能否走原有的默认视图
+        /**
+         * \brief 颜色子资源或深度子资源是否偏离 TextureSubresource 的默认值
+         * \return 下标 [0, mNumOfTextures) 内任一颜色子资源 isDefault() 为 false，或 mDepthSubresource.isDefault() 为 false 时返回 true；否则返回 false
+         * \remarks 不要求 mDepthStencil 非空，仍然检查 mDepthSubresource
+         */
         bool hasSubresources() const;
 
         /**
-         * \brief 获取实际渲染区域的大小，即首个颜色附件（没有时取深度附件）在所选 mip 的尺寸
-         * \param [out] width : 宽度
-         * \param [out] height : 高度
-         * \return 纹理型渲染目标且有附件时返回 true；窗口型返回 false
+         * \brief 取第一个可用附件在所选 mip 上的宽高
+         * \param [out] width : 成功时写入该 mip 的宽度。失败时不写
+         * \param [out] height : 成功时写入该 mip 的高度。失败时不写
+         * \return mNumOfTextures 大于 0 且 mRenderTextures[0] 非空时，用 mColorSubresources[0].mipLevel 计算并返回 true。否则若 mDepthStencil 非空，用 mDepthSubresource.mipLevel 计算并返回 true。两者都没有时返回 false
+         * \remarks 不读取 mRenderWindow。窗口目标没有颜色附件但挂了深度纹理时，按深度纹理的 mip 返回 true
          */
         bool getAttachmentSize(uint32_t &width, uint32_t &height) const;
 
         /**
-         * \brief 通过 TextureManager 卸载全部颜色附件与深度/模板纹理并置空
+         * \brief 卸载并清空全部颜色附件和深度/模板纹理
+         * \remarks 遍历整个 mRenderTextures。非空元素交给 TextureManager::unload 后置空，并把 mNumOfTextures 设为 0。mDepthStencil 非空时同样卸载并置空。不修改 mRenderWindow 和子资源
          */
         void releaseAllResources();
 
     protected:
         /**
-         * \brief 构造窗口型渲染目标
-         * \param [in] renderWindow : 渲染窗口
-         * \param [in] depthStencil : 深度/模板纹理，可为 nullptr
+         * \brief 保存窗口和深度纹理。颜色附件数量保持成员初值 0
+         * \param [in] renderWindow : 写入 mRenderWindow。可以为 nullptr
+         * \param [in] depthStencil : 写入 mDepthStencil。可以为 nullptr
          */
         RenderTarget(RenderWindow *renderWindow, RenderTexture *depthStencil);
 
         /**
-         * \brief 构造单纹理渲染目标
-         * \param [in] renderTexture : 颜色附件纹理
-         * \param [in] depthStencil : 深度/模板纹理，可为 nullptr
+         * \brief 保存一张颜色纹理和深度纹理
+         * \param [in] renderTexture : 非空时放入 mRenderTextures[0] 且 mNumOfTextures 为 1。为空时只把 mNumOfTextures 设为 0
+         * \param [in] depthStencil : 写入 mDepthStencil。可以为 nullptr
          */
         RenderTarget(RenderTexture *renderTexture, RenderTexture *depthStencil);
 
         /**
-         * \brief 构造 MRT 渲染目标
-         * \param [in] renderTextures : 颜色附件纹理列表
-         * \param [in] depthStencil : 深度/模板纹理，可为 nullptr
+         * \brief 按列表保存颜色纹理和深度纹理
+         * \param [in] renderTextures : 按下标写入 mRenderTextures，mNumOfTextures 设为 size()
+         * \param [in] depthStencil : 写入 mDepthStencil。可以为 nullptr
+         * \remarks 不把数量截断到 T3D_MAX_RENDER_TARGET
          */
         RenderTarget(const RenderTextures &renderTextures, RenderTexture *depthStencil);
 
-        /// 渲染窗口；与 mRenderTextures 互斥，窗口目标时非空
+        /// 窗口指针。getType 只根据它是否为空返回 E_RT_WINDOW 或 E_RT_TEXTURE
         RenderWindowPtr     mRenderWindow {nullptr};
-        /// 颜色附件纹理数组，最多 T3D_MAX_RENDER_TARGET 个
+        /// 颜色附件数组，长度为 T3D_MAX_RENDER_TARGET。mNumOfTextures 记录已写入个数
         RenderTexturePtr    mRenderTextures[T3D_MAX_RENDER_TARGET] {nullptr};
-        /// 深度/模板附件纹理
+        /// 深度/模板纹理。未设置时为 nullptr
         RenderTexturePtr    mDepthStencil {nullptr};
-        /// 颜色附件的子资源，与 mRenderTextures 一一对应
+        /// 颜色子资源数组，下标与 mRenderTextures 对应。默认构造表示整张纹理
         TextureSubresource  mColorSubresources[T3D_MAX_RENDER_TARGET] {};
-        /// 深度/模板附件的子资源
+        /// 深度/模板子资源。默认构造表示整张纹理
         TextureSubresource  mDepthSubresource {};
-        /// 深度/模板附件的只读部分，DepthStencilReadOnlyFlags 的组合
+        /// 深度/模板只读标志。默认 kDepthStencilWritable。setDepthStencilReadOnly 直接写入，不做校验
         uint32_t mDepthStencilReadOnly {kDepthStencilWritable};
-        /// 实际使用的颜色附件数量
+        /// 颜色附件个数。窗口构造保持 0；单纹理构造在纹理非空时为 1，否则为 0；列表构造为列表长度
         uint32_t mNumOfTextures {0};
     };
 }

@@ -34,7 +34,7 @@ namespace Tiny3D
 #if defined(T3D_OS_DESKTOP)
 
     /**
-     * \brief 二进制文件（.bin）的 .meta 元数据
+     * \brief .bin 二进制文件的旁路元数据
      */
     TCLASS()
     class T3D_ENGINE_API MetaBin : public Meta
@@ -44,9 +44,9 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 创建 MetaBin 实例
-         * \param [in] uuid : Meta 的 UUID
-         * \return 新建的 MetaBinPtr
+         * \brief 以给定 UUID 构造 MetaBin
+         * \param [in] uuid : 写入本对象的 UUID
+         * \return 新建的 MetaBin
          */
         static MetaBinPtr create(const UUID &uuid)
         {
@@ -54,18 +54,18 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 返回 kBin 类型标识
+         * \brief 返回二进制文件元数据类型
          * \return Meta::kBin
          */
         Type getType() const override { return kBin; }
 
     protected:
-        /// 默认构造
+        /// 默认构造，UUID 为 UUID::INVALID
         MetaBin() = default;
 
         /**
-         * \brief 以指定 UUID 构造
-         * \param [in] uuid : Meta 的 UUID
+         * \brief 以指定 UUID 构造，并交给基类 Meta 保存
+         * \param [in] uuid : 本元数据的 UUID
          */
         MetaBin(const UUID &uuid)
             : Meta(uuid)

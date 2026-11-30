@@ -35,8 +35,8 @@ namespace Tiny3D
 #if defined(T3D_OS_DESKTOP)
 
     /**
-     * \brief 桌面端资产旁路元数据（.meta）的抽象基类
-     * \remarks 仅在 T3D_OS_DESKTOP 下编译；子类标识资产类型并持有 UUID，经序列化写入 .meta 文件
+     * \brief 桌面端资产旁路 .meta 的公共基类，保存 UUID，具体种类由子类 getType 给出
+     * \remarks 声明位于 T3D_OS_DESKTOP 条件编译内
      */
     TCLASS()
     class T3D_ENGINE_API Meta : public Object
@@ -46,71 +46,71 @@ namespace Tiny3D
         
     public:
         /**
-         * \brief Meta 类型标识，与子类及资产扩展名对应
+         * \brief 元数据种类，由各子类 getType 返回
          */
         TENUM()
         enum Type
         {
-            /// 未知或未分类
+            /// 类型标识的零值
             kUnknown = 0,
-            /// 文件夹
+            /// 文件夹，对应 MetaFolder
             kFolder,
-            /// 未匹配专用类型的通用文件
+            /// 通用文件，对应 MetaFile
             kFile,
-            /// 文本文件（.txt）
+            /// 文本文件（.txt），对应 MetaTxt
             kTxt,
-            /// 二进制文件（.bin）
+            /// 二进制文件（.bin），对应 MetaBin
             kBin,
-            /// 动态库（.dylib / .dll）
+            /// 动态库，对应 MetaDylib；扩展名按平台为 dll、dylib 或 so
             kDylib,
-            /// 材质资源（.tmaterial）
+            /// 材质资源（.tmat），对应 MetaMaterial
             kMaterial,
-            /// 纹理资源（.ttexture）
+            /// 纹理资源（.ttex），对应 MetaTexture
             kTexture,
-            /// 着色器资源（.tshader）
+            /// 着色器资源（.tshader），对应 MetaShader
             kShader,
-            /// 网格资源（.tmesh）
+            /// 网格资源（.tmesh），对应 MetaMesh
             kMesh,
-            /// 预制体资源（.tprefab）
+            /// 预制体资源（.tprefab），对应 MetaPrefab
             kPrefab,
-            /// 场景资源（.tscene）
+            /// 场景资源（.tscene），对应 MetaScene
             kScene,
-            /// ShaderLab 源文件（.tshaderlab）
+            /// ShaderLab 源文件（.shader），对应 MetaShaderLab
             kShaderLab,
-            /// 骨骼动画资源（.tanimation）
+            /// 骨骼动画资源（.tani），对应 MetaAnimation
             kAnimation,
-            /// 骨骼资源（.tskeleton）
+            /// 骨骼资源（.tskel），对应 MetaSkeleton
             kSkeleton,
         };
 
         /**
-         * \brief 返回当前 Meta 实例的类型标识
-         * \return 对应 Type 枚举值
+         * \brief 返回本实例的元数据种类
+         * \return 子类实现中固定返回的 Type 值
          */
         virtual Type getType() const = 0;
 
-        /// 返回 Meta 自身的 UUID
+        /// 返回本元数据保存的 UUID
         TPROPERTY(RTTRFuncName="UUID", RTTRFuncType="getter")
         const UUID &getUUID() const { return mUUID; }
 
         /**
-         * \brief 设置 Meta 自身的 UUID
-         * \param [in] uuid : 要写入的 UUID
+         * \brief 覆盖本元数据的 UUID
+         * \param [in] uuid : 新的 UUID
          */
         TPROPERTY(RTTRFuncName="UUID", RTTRFuncType="setter")
         void setUUID(const UUID &uuid) { mUUID = uuid; }
         
     protected:
-        /// 默认构造；mUUID 初始为 UUID::INVALID
+        /// 默认构造，UUID 为 UUID::INVALID
         Meta() = default;
 
         /**
          * \brief 以指定 UUID 构造
-         * \param [in] uuid : Meta 的 UUID
+         * \param [in] uuid : 本元数据的 UUID
          */
         Meta(const UUID &uuid) : mUUID(uuid) {}
 
-        /// Meta 自身的 UUID；资源类 Meta 通常与对应 Resource 的 UUID 一致
+        /// 本元数据的 UUID，默认构造后为 UUID::INVALID
         UUID mUUID {UUID::INVALID};
     };
 

@@ -32,10 +32,8 @@
 namespace Tiny3D
 {
     /**
-     * \brief 像素 / 深度模板格式枚举
-     * \remarks 按格式族分组排列。序列化按枚举名存储，调整顺序或在组内插入新格式
-     *          不影响已有资源。判断格式属性（深度、模板、浮点、整数、字节数）
-     *          用 PixelFormatUtil，不要用枚举值区间。
+     * \brief 引擎使用的像素、块压缩与深度模板格式
+     * \remarks 字节数、通道数、数值类型、模板位和 sRGB 标记以 PixelFormatUtil 的属性表为准。
      */
     TENUM()
     enum class PixelFormat : uint32_t
@@ -58,7 +56,7 @@ namespace Tiny3D
         E_PF_R8G8B8X8,              ///< 32 位 R8G8B8X8（X 通道忽略）
         E_PF_B8G8R8X8,              ///< 32 位 B8G8R8X8（X 通道忽略）
 
-        // 8 位 sRGB（采样时硬件解码到线性空间，作为渲染目标时写入编码回 sRGB，alpha 始终线性）
+        // 8 位 sRGB（属性表 isSRGB 为 true，数值类型仍是 kUNorm）
         E_PF_R8G8B8A8_SRGB,         ///< 32 位 R8G8B8A8，RGB 为 sRGB 编码
         E_PF_B8G8R8A8_SRGB,         ///< 32 位 B8G8R8A8，RGB 为 sRGB 编码
 
@@ -72,18 +70,18 @@ namespace Tiny3D
         // 浮点
         E_PF_R16_FLOAT,             ///< 16 位半精度单通道
         E_PF_R16G16_FLOAT,          ///< 32 位半精度双通道
-        E_PF_R16G16B16A16_FLOAT,    ///< 64 位半精度四通道，HDR 场景缓冲
+        E_PF_R16G16B16A16_FLOAT,    ///< 64 位半精度四通道
         E_PF_R32_FLOAT,             ///< 32 位单精度单通道
         E_PF_R32G32_FLOAT,          ///< 64 位单精度双通道
         E_PF_R32G32B32A32_FLOAT,    ///< 128 位单精度四通道
         E_PF_R11G11B10_FLOAT,       ///< 32 位无符号打包浮点，无 alpha
 
-        // 无符号整数（着色器里按 uint 读写，不能线性过滤，不能混合）
+        // 无符号整数（属性表类型为 kUInt）
         E_PF_R8G8B8A8_UINT,         ///< 32 位四通道
         E_PF_R16G16_UINT,           ///< 32 位双通道
         E_PF_R32_UINT,              ///< 32 位单通道
 
-        // 块压缩（4x4 像素一块，只能作采样纹理，不能作渲染目标或 UAV）
+        // 块压缩（属性表 blockSize 为 4，bytesPerPixel 为 0）
         E_PF_BC1_UNORM,             ///< 每块 8 字节，RGB + 1 位 alpha
         E_PF_BC1_SRGB,              ///< BC1，RGB 为 sRGB 编码
         E_PF_BC2_UNORM,             ///< 每块 16 字节，RGB + 4 位显式 alpha
@@ -92,7 +90,7 @@ namespace Tiny3D
         E_PF_BC3_SRGB,              ///< BC3，RGB 为 sRGB 编码
         E_PF_BC4_UNORM,             ///< 每块 8 字节，单通道
         E_PF_BC4_SNORM,             ///< BC4，有符号归一化
-        E_PF_BC5_UNORM,             ///< 每块 16 字节，双通道（常用于切线空间法线）
+        E_PF_BC5_UNORM,             ///< 每块 16 字节，双通道
         E_PF_BC5_SNORM,             ///< BC5，有符号归一化
         E_PF_BC6H_UF16,             ///< 每块 16 字节，RGB 无符号半精度浮点（HDR）
         E_PF_BC6H_SF16,             ///< BC6H，有符号半精度浮点

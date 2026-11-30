@@ -32,9 +32,10 @@
 namespace Tiny3D
 {
     /**
-     * \brief 相机图像后处理组件，挂在 Camera 所在的 GameObject 上
-     * \remarks 与 CameraBehaviour 是兄弟类。链内顺序靠 getEffectOrder，不依赖
-     *          组件容器插入顺序。实现必须写满整个 dst。不要在 onRenderImage 里 map。
+     * \brief 挂在相机 GameObject 上、按排序键串成后处理链的 Behaviour
+     * \remarks 与 CameraBehaviour 并列继承 Behaviour。前向管线用 asCameraEffectBehaviour
+     *          从该相机自身的全部组件里收集 isActiveAndEnabled() 的实例，再按 getEffectOrder 升序调用。
+     *          仅当源颜色纹理非空，且与最终 RenderTarget 的颜色纹理不是同一张时才会进入效果链。
      */
     TCLASS()
     class T3D_ENGINE_API CameraEffectBehaviour : public Behaviour
@@ -43,32 +44,44 @@ namespace Tiny3D
         TRTTI_FRIEND
 
     public:
+        /// 析构
         ~CameraEffectBehaviour() override;
 
+        /**
+         * \brief 供效果链识别本组件
+         * \return 恒返回 this
+         */
         CameraEffectBehaviour *asCameraEffectBehaviour() override { return this; }
 
         /**
-         * \brief 链内执行顺序，小的先执行
-         * \return 当前顺序值，默认 0
+         * \brief 返回效果链排序键，默认实现读 mEffectOrder
+         * \return mEffectOrder，成员缺省为 0；越小越先执行
+         * \remarks 相等时保留收集顺序。收集遍历的是 TUnorderedMultimap，该次序不稳定
          */
         TPROPERTY(RTTRFuncName="EffectOrder", RTTRFuncType="getter", "TOOLTIP"="Smaller values run first in the camera effect chain.")
         virtual int32_t getEffectOrder() const { return mEffectOrder; }
 
         /**
-         * \brief 设置链内执行顺序
-         * \param [in] order : 新的顺序值
+         * \brief 把 mEffectOrder 设为 order
+         * \param [in] order : 新的排序键，无范围校验
+         * \remarks 派生类若重写 getEffectOrder 且不读 mEffectOrder，本函数不影响链内顺序
          */
         TPROPERTY(RTTRFuncName="EffectOrder", RTTRFuncType="setter")
         void setEffectOrder(int32_t order) { mEffectOrder = order; }
 
         /**
-         * \brief 把 src 处理后写入 dst
-         * \param [in] ctx : RHI 上下文，进入时未绑定任何 RT
-         * \param [in] src : 上一环节的结果（只读，已 resolve 成非 MSAA）
-         * \param [in] dst : 本环节输出目标，尺寸格式与 src 一致
-         * \param [in] depth : 相机深度纹理，可为 nullptr
-         * \remarks 必须写满整个 dst。进入时不要假设当前 RT / viewport / shader
-         *          还在。自己绑，用完 reset。src 只读。
+         * \brief 效果链中的一环：读取 src，把本环节结果写入 dst
+         * \param [in] ctx : 前向管线传入的 RHI 上下文；调用前不会 reset
+         * \param [in] src : 上一环节的颜色纹理。链首是场景绘制结果；MSAA 或不可作为着色器资源采样时，
+         *                   管线会先 blit 到同尺寸同格式的临时 RT，申请失败则仍传入原纹理
+         * \param [in] dst : 本环节输出。管线按 src 的宽、高、像素格式从临时 RT 池取出，调用前不清屏；
+         *                   申请失败时不会调用本函数
+         * \param [in] depth : 相机源 RenderTarget 的深度/模板纹理。没有源 RenderTarget，
+         *                     或该目标没有深度附件时为 nullptr
+         * \remarks 返回后管线把 dst 整张交给下一环节；链结束且结果与最终颜色纹理不同时，按相机 viewport
+         *          把结果 blit 到最终 RenderTarget。不检查 dst 是否写满，未覆盖的像素会留在 dst 中进入后续环节。
+         *          进入前若存在 UISystem，会先调用其 kBeforePostProcess；该接口约定自行 setRenderTarget 再绘制。
+         *          管线在调用前不 reset，不能假定当前 RT、viewport 或 shader 仍是场景 pass 的状态。
          */
         virtual void onRenderImage(RHIContext *ctx,
                                    RenderTexture *src,
@@ -76,18 +89,27 @@ namespace Tiny3D
                                    RenderTexture *depth) = 0;
 
     protected:
+        /// 默认构造
         CameraEffectBehaviour() = default;
+
+        /**
+         * \brief 以指定 UUID 构造，并交给 Behaviour
+         * \param [in] uuid : 组件唯一标识
+         */
         explicit CameraEffectBehaviour(const UUID &uuid);
 
         /**
-         * \brief 把 src 整张 blit 到 dst，供拷贝类效果复用
-         * \param [in] ctx : RHI 上下文
-         * \param [in] src : 源纹理，不可为 nullptr
-         * \param [in] dst : 目标纹理，不可为 nullptr
+         * \brief 把 src 整张 blit 到 dst，然后 reset 上下文
+         * \param [in] ctx : RHI 上下文；为 nullptr 时直接返回
+         * \param [in] src : 源纹理；为 nullptr 时直接返回
+         * \param [in] dst : 目标纹理；为 nullptr，或无法据此创建 RenderTarget 时直接返回
+         * \remarks 用 dst 创建仅含颜色附件的 RenderTarget，再以默认参数调用 ctx->blit。
+         *          D3D11、OpenGL4、OpenGLES3 与 Vulkan 窗口后端把 size 为零当作整张传输。
+         *          不检查 blit 的返回值；只要 RenderTarget 创建成功就会接着 ctx->reset()。
          */
         void blitCopy(RHIContext *ctx, RenderTexture *src, RenderTexture *dst);
 
-        /// 链内顺序，小的先执行
+        /// 效果链排序键，缺省 0；getEffectOrder 的默认实现返回它
         int32_t mEffectOrder {0};
     };
 }

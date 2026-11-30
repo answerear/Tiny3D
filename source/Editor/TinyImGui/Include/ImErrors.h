@@ -31,14 +31,25 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief TinyImGui 结果码
+     * \remarks IM_ERR_NONE、IM_OK、IM_SUCCESS 均等于 T3D_OK
+     */
     enum ImErrorCode
     {
+        /// 无错误，等于 T3D_OK
         IM_ERR_NONE             = T3D_OK,
+        /// 成功，等于 IM_ERR_NONE
         IM_OK                   = IM_ERR_NONE,
+        /// 成功，等于 IM_ERR_NONE
         IM_SUCCESS              = IM_ERR_NONE,
+        /// 失败，值为 0x00000001
         IM_ERR_FAIL             = 0x00000001,
+        /// 创建 widget 失败，值为 0x00000002
         IM_ERR_CREATE_WIDGET    = 0x00000002,
+        /// 非法参数，值为 0x00000003
         IM_ERR_INVALID_PARAM    = 0x00000003,
+        /// 非法父节点，值为 0x00000004
         IM_ERR_INVALID_PARENT   = 0x00000004,
     };
 }

@@ -35,7 +35,7 @@
 namespace Tiny3D
 {
     /**
-     * \brief 场景资源，管理 GameObject 层级、相机列表及 Behaviour 生命周期调度
+     * \brief 场景资源：持有根 GameObject、按 order 索引的相机，以及待 Start 的 Behaviour
      */
     TCLASS()
     class T3D_ENGINE_API Scene : public Resource
@@ -45,107 +45,112 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 创建 Scene 资源
-         * \param [in] name : 场景名称
-         * \return 新创建的 Scene 智能指针
+         * \brief 以给定名称构造一个未初始化的 Scene
+         * \param [in] name : 传入 Resource 的名称
+         * \return 新建的 Scene 智能指针；不调用 init，根节点为空
          */
         static ScenePtr create(const String &name);
         
-        /// 析构 Scene（默认）
+        /// 默认析构
         ~Scene() override = default;
 
         /**
-         * \brief 返回资源类型标识
+         * \brief 返回资源类型
          * \return Type::kScene
          */
         Type getType() const override;
 
-        /// 获取场景根 GameObject
+        /// 返回 mRootGameObject；未 init 或已卸载时为 nullptr
         virtual GameObject *getRootGameObject() const { return mRootGameObject; }
 
-        /// 获取场景根 Transform3D
+        /// 返回 mRootTransform；未 init 或已卸载时为 nullptr
         virtual Transform3D *getRootTransform() const { return mRootTransform; }
 
         /**
-         * \brief 每帧更新：对根节点执行 update 与 lateUpdate
-         * \remarks mRootGameObject 为 nullptr 时不执行
+         * \brief 驱动场景更新
+         * \remarks mRootGameObject 非空时先调用其 update，再调用 lateUpdate；为空则直接返回
          */
         virtual void update();
 
         /**
-         * \brief 固定步长更新入口，由 Agent 的 FixedUpdate 循环调用
-         * \remarks mRootGameObject 为 nullptr 时不执行
+         * \brief 驱动场景固定步长更新
+         * \remarks mRootGameObject 非空时调用其 fixedUpdate；为空则直接返回
          */
         virtual void fixedUpdate();
 
         /**
-         * \brief 将 Behaviour 加入 pending-start 队列，等待首帧 update 前 flush
-         * \param [in] b : 待延迟 Start 的 Behaviour；为 nullptr 时忽略
+         * \brief 把 Behaviour 追加到 mPendingStart
+         * \param [in] b : 为 nullptr 时忽略
          */
         void enqueuePendingStart(Behaviour *b);
 
         /**
-         * \brief 刷新 pending-start 队列：对已激活且未 Start 的 Behaviour 调用 invokeStart
-         * \remarks 交换队列避免 onStart 内再 addComponent 导致迭代失效；尚未激活的 Behaviour 保留到后续帧
+         * \brief 冲刷 mPendingStart，对符合条件的 Behaviour 调用 invokeStart
+         * \remarks 先与局部队列 swap，本帧 invokeStart 里新入队的项留到下次。
+         *          wasStarted 的跳过；isActiveAndEnabled 的调用 invokeStart；
+         *          否则仅当 getGameObject() 非空时放回队列
          */
         virtual void flushPendingStart();
 
         /**
-         * \brief 按渲染顺序将相机加入场景
-         * \param [in] camera : 待添加相机，不可为 nullptr
-         * \return 成功返回 T3D_OK；UUID 重复返回 T3D_ERR_DUPLICATED_ITEM
+         * \brief 按相机 order 插入 mCameras
+         * \param [in] camera : 实现未判空，直接读取 UUID 与 order
+         * \return UUID 已在列表中返回 T3D_ERR_DUPLICATED_ITEM；否则 emplace 后返回 T3D_OK
+         * \remarks CameraList 是 multimap，相同 order 可以并存
          */
         virtual TResult addCamera(Camera *camera);
 
         /**
-         * \brief 按 order 键移除相机
-         * \param [in] camera : 待移除相机
-         * \return 成功返回 T3D_OK；未找到返回 T3D_ERR_NOT_FOUND
+         * \brief 按相机 order 从 mCameras 删除
+         * \param [in] camera : 实现未判空，只用其 getOrder()，不比较指针
+         * \return 该 order 没有任何项时返回 T3D_ERR_NOT_FOUND，否则返回 T3D_OK
+         * \remarks multimap::erase(key) 会删掉该 order 下的全部相机
          */
         virtual TResult removeCamera(Camera *camera);
 
         /**
-         * \brief 按 UUID 移除相机
-         * \param [in] uuid : 相机 UUID
-         * \return 成功返回 T3D_OK；未找到返回 T3D_ERR_NOT_FOUND
+         * \brief 按相机 UUID 从 mCameras 删除首个匹配项
+         * \param [in] uuid : 与 Camera::getUUID() 比较
+         * \return 找到并删除返回 T3D_OK，否则返回 T3D_ERR_NOT_FOUND
          */
         virtual TResult removeCamera(const UUID &uuid);
 
         /**
-         * \brief 按 GameObject 名称移除相机
-         * \param [in] name : 相机所在 GameObject 名称
-         * \return 成功返回 T3D_OK；未找到返回 T3D_ERR_NOT_FOUND
+         * \brief 按相机所在 GameObject 的名称从 mCameras 删除首个匹配项
+         * \param [in] name : 与 getGameObject()->getName() 比较；实现未判空 getGameObject()
+         * \return 找到并删除返回 T3D_OK，否则返回 T3D_ERR_NOT_FOUND
          */
         virtual TResult removeCamera(const String &name);
 
-        /// 获取按 order 排序的场景相机列表
+        /// 返回 mCameras 的常量引用（按 order 排序的 multimap）
         virtual const CameraList &getCameras() const { return mCameras; }
 
         /**
-         * \brief 将 GameObject 注册到场景映射表
-         * \param [in] go : 待添加 GameObject；为 nullptr 返回 T3D_ERR_INVALID_PARAM
-         * \return 成功返回 T3D_OK
+         * \brief 按 UUID 把 GameObject 插入 mGameObjects
+         * \param [in] go : 为 nullptr 时打错误日志并返回 T3D_ERR_INVALID_PARAM
+         * \return go 非空时返回 T3D_OK
+         * \remarks UUID 已存在时 emplace 不覆盖，仍然返回 T3D_OK
          */
         virtual TResult addGameObject(GameObject *go);
 
         /**
-         * \brief 按 GameObject UUID 从场景映射表移除
-         * \param [in] go : 待移除 GameObject
-         * \return 始终返回 T3D_OK
+         * \brief 按 go 的 UUID 从 mGameObjects 擦除，不销毁对象
+         * \param [in] go : 实现未判空，直接调用 getUUID()
+         * \return 无论是否擦除到都返回 T3D_OK
          */
         virtual TResult removeGameObject(GameObject *go);
 
         /**
-         * \brief 按 UUID 从场景映射表移除 GameObject
-         * \param [in] uuid : GameObject UUID
-         * \return 始终返回 T3D_OK
+         * \brief 按 UUID 从 mGameObjects 擦除，不销毁对象
+         * \param [in] uuid : 映射表的键
+         * \return 无论是否擦除到都返回 T3D_OK
          */
         virtual TResult removeGameObject(const UUID &uuid);
 
         /**
-         * \brief 按 UUID 查找场景中的 GameObject
-         * \param [in] uuid : GameObject UUID
-         * \return 找到返回指针，否则返回 nullptr
+         * \brief 按 UUID 在 mGameObjects 中查找
+         * \param [in] uuid : 映射表的键
+         * \return 找到返回对象指针，否则返回 nullptr
          */
         virtual GameObject *getGameObject(const UUID &uuid) const
         {
@@ -154,177 +159,186 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 返回场景 GameObject 扁平表（只读）
+         * \brief 返回 mGameObjects 的常量引用
+         * \return 场景里登记过的 GameObject 表
          */
         const GameObjects &getAllGameObjects() const { return mGameObjects; }
 
         /**
-         * \brief 反序列化/实例化后，对整棵子树 Behaviour 同步 Awake + OnEnable 并投递 pending-start
-         * \param [in] root : 子树根 GameObject；为 nullptr 时不执行
+         * \brief 对子树上的 Behaviour 调用 awakeBehaviours(this)
+         * \param [in] root : 为 nullptr 时直接返回
+         * \remarks 有 TransformNode 时 visitAll 遍历整棵子树，否则只处理 root。
+         *          awakeBehaviours 在层级未激活时跳过；激活时 invokeAwake，
+         *          再 refreshActiveState 并 enqueuePendingStart
          */
         void awakeHierarchy(GameObject *root);
 
-        /// 判断 TransformNode 是否为场景根（无父节点）
+        /// 返回 node->getParent() == nullptr；实现未判空，也不与 mRootTransform 比较
         virtual bool isSceneRoot(TransformNode *node) const { return node->getParent() == nullptr; }
 
         /**
-         * \brief 输出完整场景树字符串（从根节点递归遍历）
-         * \param [in] verbose : 为 true 时输出各节点 Component 列表、[BONE] 标记及变换信息
-         * \return 场景树文本；mRootTransform 为 nullptr 时返回 "[EMPTY SCENE]"
+         * \brief 从 mRootTransform 生成层级文本并写调试日志
+         * \param [in] verbose : 为 true 时，每个节点附加组件类型名、含 Bone 时的 [BONE]，以及本地 T/E/S
+         * \return mRootTransform 为 nullptr 时返回 "[EMPTY SCENE]"，否则返回 printHierarchy(false, verbose) 的文本
          */
         virtual String printSceneHierarchy(bool verbose = false);
 
 #if defined(T3D_EDITOR)
-        /// 编辑器场景：获取编辑器相机（基类默认 nullptr）
+        /// 基类返回 nullptr
         virtual Camera *getEditorCamera() const { return nullptr; }
 
-        /// 编辑器场景：获取编辑器根 GameObject（基类默认 nullptr）
+        /// 基类返回 nullptr
         virtual GameObject *getEditorGameObject() const { return nullptr; }
 
-        /// 编辑器场景：获取编辑器根 Transform（基类默认 nullptr）
+        /// 基类返回 nullptr
         virtual Transform3D *getEditorRootTransform() const { return nullptr; }
 
-        /// 编辑器场景：绑定运行时场景（基类空实现）
+        /// 基类空实现，忽略 scene
         virtual void setRuntimeScene(Scene *scene) {}
 
-        /// 编辑器场景：获取绑定的运行时场景（基类默认 nullptr）
+        /// 基类返回 nullptr
         virtual Scene *getRuntimeScene() const { return nullptr; }
 #endif
 
         /**
-         * \brief 初始化场景：创建 SceneRoot GameObject 及根 Transform3D
-         * \return 成功返回 T3D_OK
+         * \brief 创建名为 SceneRoot 的根 GameObject，挂上 Transform3D，并记下其 UUID
+         * \return 调用成功返回 T3D_OK
+         * \remarks 不把根节点写入 mGameObjects
          */
         TResult init();
         
     protected:
         /**
-         * \brief 构造场景资源
-         * \param [in] name : 场景名称
+         * \brief 以名称构造场景，不创建根节点
+         * \param [in] name : 传入 Resource 的名称
          */
         Scene(const String &name);
 
         /**
-         * \brief 克隆场景（当前实现仅 create 同名新实例，不复制属性）
-         * \return 新 Scene 智能指针
+         * \brief 用相同名称新建一个 Scene
+         * \return create(getName()) 的结果
+         * \remarks 不调用 cloneProperties 或 init，不复制层级、相机和 GameObject
          */
         ResourcePtr clone() const override;
 
         /**
-         * \brief 克隆属性（当前实现为空）
-         * \param [in] src : 源 Scene 资源
+         * \brief 空实现，不调用基类
+         * \param [in] src : 未使用
          */
         void cloneProperties(const Resource * const src) override;
 
         /**
-         * \brief 从 Archive 加载场景资源
-         * \param [in] archive : 资源档案
-         * \return 基类 onLoad 的返回值
+         * \brief 转调 Resource::onLoad
+         * \param [in] archive : 原样传给基类
+         * \return 基类结果；基类将状态设为 kLoaded，并让已登记组件加载依赖后返回 T3D_OK
          */
         TResult onLoad(Archive *archive) override;
         
         /**
-         * \brief 卸载场景：销毁根 GameObject 并清空映射表与相机列表
-         * \return 基类 onUnload 的返回值
+         * \brief 销毁根 GameObject，并清空 mGameObjects 与 mCameras
+         * \return Resource::onUnload 的结果；基类将状态设为 kUnloaded 并返回 T3D_OK
+         * \remarks mRootGameObject 为空时跳过销毁，仍会清空两张表
          */
         TResult onUnload() override;
 
         /**
-         * \brief 加载后恢复层级关系，并对整树 Behaviour 执行 Awake → OnEnable 及 pending-start 投递
-         * \remarks 按 mRootGameObjectUUID 恢复 mRootGameObject 与 mRootTransform
+         * \brief 反序列化之后恢复根节点、层级、相机登记，并 awakeHierarchy
+         * \remarks mRootGameObjectUUID 不是 INVALID 且能在 mGameObjects 中找到时，
+         *          恢复 mRootGameObject，并把 getTransformNode() 静态转换为 Transform3D。
+         *          随后对全部 GameObject 调用 setupHierarchy；每个带 Camera 的对象 addCamera。
+         *          最后 awakeHierarchy(mRootGameObject)
          */
         void onPostLoad() override;
 
         /**
-         * \brief 初始化完成后在 T3D_EDITOR 下将本场景设为 EditorScene 的运行时场景
+         * \brief 创建完成后的回调
+         * \remarks 定义了 T3D_EDITOR 时调用 T3D_EDITOR_SCENE.setRuntimeScene(this)；否则函数体为空
          */
         void onPostInit() override;
 
         /**
-         * \brief 加载时登记需延迟加载资源的 Geometry 或 Skybox 组件
-         * \param [in] component : 待加载资源的组件
+         * \brief 把 Geometry（含派生）或 Skybox 登记到待加载组件集合
+         * \param [in] component : 实现未判空，直接 get_type()；其他类型忽略
          */
         void onAddComponentForLoadingResource(Component *component) override;
 
     private:
         using GameObjects = TUnorderedMap<UUID, GameObjectPtr, UUIDHash, UUIDEqual>;
 
-        /// 默认构造，委托 Scene("")
+        /// 委托 Scene("")
         Scene() : Scene("") {}
 
-        /// RTTR 序列化：获取根 GameObject UUID
+        /// 返回 mRootGameObjectUUID（RTTR RootGameObject）
         TPROPERTY(RTTRFuncName="RootGameObject", RTTRFuncType="getter")
         const UUID &getRootGameObjectUUID() const { return mRootGameObjectUUID; }
 
-        /// RTTR 序列化：设置根 GameObject UUID
+        /// 把 mRootGameObjectUUID 设为 uuid（RTTR RootGameObject）
         TPROPERTY(RTTRFuncName="RootGameObject", RTTRFuncType="setter")
         void setRootGameObjectUUID(const UUID &uuid) { mRootGameObjectUUID = uuid; }
 
-        /// RTTR 序列化：获取场景 GameObject 扁平表
+        /// 返回 mGameObjects 的常量引用（RTTR GameObjects）
         TPROPERTY(RTTRFuncName="GameObjects", RTTRFuncType="getter")
         const GameObjects &getGameObjects() const { return mGameObjects; }
 
-        /// RTTR 序列化：设置场景 GameObject 扁平表
+        /// 用 gameObjects 覆盖 mGameObjects（RTTR GameObjects）
         TPROPERTY(RTTRFuncName="GameObjects", RTTRFuncType="setter")
         void setGameObjects(const GameObjects &gameObjects) { mGameObjects = gameObjects; }
         
     protected:
-        /// 场景根 GameObject
+        /// 根 GameObject，未创建时为 nullptr
         GameObjectPtr   mRootGameObject { nullptr };
-        /// 场景根 Transform3D
+        /// 根 Transform3D，未创建时为 nullptr
         Transform3DPtr  mRootTransform {nullptr};
-        /// 按 order 排序的场景相机列表
+        /// 以 order 为键的相机 multimap
         CameraList      mCameras {};
-        /// 场景根 GameObject UUID（序列化用）
+        /// 根 GameObject 的 UUID
         UUID            mRootGameObjectUUID {};
-        /// 场景中所有 GameObject 的 UUID 映射表
+        /// UUID 到 GameObject 的表
         GameObjects     mGameObjects {};
-        /// 等待首帧调用 onStart 的 Behaviour 队列
+        /// 等待 flushPendingStart 调用 invokeStart 的 Behaviour
         TList<BehaviourPtr> mPendingStart {};
     };
 
 #if defined (T3D_EDITOR)
     /**
-     * \brief Scene 视图网格着色模式，只作用于编辑器相机
+     * \brief 编辑器相机的绘制方式；ForwardRenderPipeline 在 T3D_EDITOR 下读取
      */
     enum class SceneDrawMode : uint32_t
     {
-        /// 正常着色填充
+        /// 不覆盖光栅状态
         kShaded = 0,
-        /// 只画三角形边
+        /// 编辑器相机使用线框，并且不画天空盒
         kWireframe,
-        /// 先着色再叠线框
+        /// 编辑器相机先着色绘制，再追加一遍线框叠加
         kShadedWireframe,
     };
 
     /**
-     * \brief 编辑器场景，扩展 Scene 并提供编辑器相机与运行时场景绑定
+     * \brief 编辑器侧的 Scene 单例，可再绑一个运行时 Scene
      */
     class T3D_ENGINE_API EditorScene : public Scene, public Singleton<EditorScene>
     {
     public:
-        /// 获取编辑器场景相机
+        /// 返回 mSceneCamera；本类没有赋值，默认 nullptr
         Camera *getEditorCamera() const override { return mSceneCamera; }
 
-        /// 获取编辑器根 GameObject
+        /// 返回 Scene::mRootGameObject
         GameObject *getEditorGameObject() const override { return mRootGameObject; }
 
-        /// 获取编辑器根 Transform3D
+        /// 返回 Scene::mRootTransform
         Transform3D *getEditorRootTransform() const override { return mRootTransform; }
 
         /**
-         * \brief 绑定运行时游戏场景
-         * \param [in] scene : 运行时 Scene 指针
+         * \brief 把 mRuntimeScene 设为 scene
+         * \param [in] scene : 可为 nullptr
          */
         void setRuntimeScene(Scene *scene) override { mRuntimeScene = scene;}
 
-        /// 获取绑定的运行时场景
+        /// 返回 mRuntimeScene，未绑定时为 nullptr
         Scene *getRuntimeScene() const override { return mRuntimeScene; }
 
         /**
-         * \brief 同时 flush 编辑器场景与 runtime 场景的 pending-start
-         * \remarks Agent 只对 getCurrentScene()（编辑器里是 EditorScene）调用 flush。
-         *          场景加载 / 进 Play 的 Awake 把 Start 投到 runtime Scene，必须两边都冲。
+         * \brief 先 flush 本场景，再在 mRuntimeScene 非空时 flush 它
          */
         void flushPendingStart() override
         {
@@ -335,33 +349,36 @@ namespace Tiny3D
             }
         }
 
-        /// 获取 Scene 视图着色模式
+        /// 返回 mDrawMode
         SceneDrawMode getDrawMode() const { return mDrawMode; }
 
-        /**
-         * \brief 设置 Scene 视图着色模式
-         * \param [in] mode : Shaded / Wireframe / Shaded Wireframe
-         */
+        /// 把 mDrawMode 设为 mode，不做校验
         void setDrawMode(SceneDrawMode mode) { mDrawMode = mode; }
 
-        /// 获取运行时场景根 GameObject（纯虚，由派生类实现）
+        /**
+         * \brief 返回运行时根 GameObject
+         * \return 已知派生类 EditorSceneImpl 返回 mRuntimeRootGO；该成员只有默认 nullptr，没有写入
+         */
         virtual GameObject *getRuntimeRootGameObject() const = 0;
 
-        /// 获取运行时场景根 Transform（纯虚，由派生类实现）
+        /**
+         * \brief 返回运行时根 Transform3D
+         * \return 已知派生类 EditorSceneImpl 返回 mRuntimeRootXform；build() 之前为 nullptr，build() 里设为游戏根节点
+         */
         virtual Transform3D *getRuntimeRootTransform() const = 0;
 
     protected:
         /**
-         * \brief 构造编辑器场景
-         * \param [in] name : 场景名称
+         * \brief 以名称构造，转调 Scene(name)
+         * \param [in] name : 传入 Scene 的名称
          */
         EditorScene(const String &name) : Scene(name) {}
         
-        /// 绑定的运行时游戏场景
+        /// 绑定的运行时 Scene，默认 nullptr
         Scene           *mRuntimeScene {nullptr};
-        /// 编辑器场景相机
+        /// 编辑器相机，默认 nullptr
         CameraPtr       mSceneCamera {nullptr};
-        /// Scene 视图着色模式，不序列化
+        /// 绘制方式，默认 kShaded
         SceneDrawMode   mDrawMode {SceneDrawMode::kShaded};
     };
 

@@ -34,16 +34,16 @@
 namespace Tiny3D
 {
     /**
-     * \brief Pass 的运行时实例，持有当前各 shader stage 的 ShaderVariantInstance 并转发参数设置
+     * \brief Pass 的运行时实例：按当前关键字持有各 stage 的 ShaderVariantInstance，并转发常量与绑定
      */
     class T3D_ENGINE_API PassInstance : public Object
     {
     public:
         /**
-         * \brief 创建 PassInstance 并切换到 pass 的当前关键字
-         * \param [in] parent : 所属的 TechniqueInstance
-         * \param [in] pass : 对应的 Pass 定义
-         * \return 新建的 PassInstance 智能指针
+         * \brief 创建 PassInstance。pass 非空时复制其当前关键字并切换各 stage 变体
+         * \param [in] parent : 所属 TechniqueInstance，可为 nullptr
+         * \param [in] pass : 对应的 Pass。为 nullptr 时不切换关键字
+         * \return 新建的 PassInstance
          */
         static PassInstancePtr create(TechniqueInstance *parent, PassPtr pass);
 
@@ -51,154 +51,158 @@ namespace Tiny3D
         virtual ~PassInstance() = default;
 
         /**
-         * \brief 克隆本实例的属性到新的 PassInstance
-         * \param [in] parent : 新实例所属的 TechniqueInstance
-         * \return 克隆成功返回新实例；cloneProperties 失败时返回 nullptr
+         * \brief 默认构造新实例并调用 cloneProperties
+         * \param [in] parent : 传给 cloneProperties 的 TechniqueInstance
+         * \return cloneProperties 失败时返回 nullptr，否则返回新实例
+         * \note 新实例指针为空时不调用 cloneProperties，直接返回 nullptr。当前 cloneProperties 恒返回 T3D_OK
          */
         PassInstancePtr clone(TechniqueInstance *parent) const;
 
-        /// 获取所属的 TechniqueInstance
+        /// 获取所属 TechniqueInstance，未设置时为 nullptr
         TechniqueInstance *getTechInstance() const { return mTechInstance; }
 
-        /// 获取对应的 Pass 定义
+        /// 获取对应的 Pass，未设置时为 nullptr
         PassPtr getPass() const { return mPass; }
 
-        /// 获取当前生效的 shader 关键字
+        /// 获取当前关键字
         const ShaderKeyword &getCurrentKeyword() const { return mCurrentKeyword; }
 
         /**
-         * \brief 基于 enable/disable 列表修改关键字并切换变体；与当前关键字相同时不切换
-         * \param [in] enableKeys : 要启用的宏名称列表
-         * \param [in] disableKeys : 要禁用的宏名称列表
-         * \return 调用成功返回 T3D_OK
+         * \brief 在当前关键字上启用和禁用宏名；生成 hash 后若与当前不同则切换变体
+         * \param [in] enableKeys : 要加入当前关键字的宏名
+         * \param [in] disableKeys : 要从当前关键字移除的宏名
+         * \return 关键字未变化时返回 T3D_OK；否则返回 switchKeyword 的结果
+         * \note 先加入全部 enableKeys，再移除全部 disableKeys，然后 generate()。同名同时出现时以禁用为准。比较使用 generate 后的 hash。当前 switchKeyword 恒返回 T3D_OK
          */
         TResult switchKeywords(const StringArray &enableKeys, const StringArray &disableKeys);
 
         /**
-         * \brief 切换到指定关键字对应的各 stage 变体；全部 stage 成功后统一更新当前变体
-         * \param [in] keyword : 目标 shader 关键字
-         * \return 调用成功返回 T3D_OK
+         * \brief 按关键字为各 stage 准备变体实例，全部调用返回成功后再写回当前变体与当前关键字
+         * \param [in] keyword : 目标关键字
+         * \return 调用成功返回 T3D_OK。任一 stage 的 switchShaderVariants 失败时不写回，并返回该错误码
+         * \note 从 mPass 读取各 stage 集合，本函数不检查 mPass 是否为空。switchShaderVariants 当前恒返回 T3D_OK，因此总会写回。某 stage 集合为空时该 stage 变为 nullptr；集合非空但没有该关键字时保留该 stage 原实例
          */
         TResult switchKeyword(const ShaderKeyword &keyword);
 
-        /// 获取当前 Vertex Shader 变体实例，无匹配时为 nullptr
+        /// 获取当前 Vertex Shader 变体实例，无匹配或尚未切换时为 nullptr
         ShaderVariantInstance *getCurrentVertexShader() const { return mCurrentVS; }
 
-        /// 获取当前 Hull Shader 变体实例
+        /// 获取当前 Hull Shader 变体实例，无匹配或尚未切换时为 nullptr
         ShaderVariantInstance *getCurrentHullShader() const { return mCurrentHS; }
 
-        /// 获取当前 Domain Shader 变体实例
+        /// 获取当前 Domain Shader 变体实例，无匹配或尚未切换时为 nullptr
         ShaderVariantInstance *getCurrentDomainShader() const { return mCurrentDS; }
 
-        /// 获取当前 Geometry Shader 变体实例
+        /// 获取当前 Geometry Shader 变体实例，无匹配或尚未切换时为 nullptr
         ShaderVariantInstance *getCurrentGeometryShader() const { return mCurrentGS; }
 
-        /// 获取当前 Pixel Shader 变体实例
+        /// 获取当前 Pixel Shader 变体实例，无匹配或尚未切换时为 nullptr
         ShaderVariantInstance *getCurrentPixelShader() const { return mCurrentPS; }
 
         /**
-         * \brief 把本 Pass 各 stage 的 shader、常量缓冲、采样器和纹理绑到上下文
-         * \param [in] ctx : 目标 RHI 上下文
-         * \param [in] material : 常量已经写好的材质
-         * \return 上下文或材质为空时返回 T3D_ERR_INVALID_PARAM，否则返回 T3D_OK
+         * \brief 把当前各 stage 的常量缓冲、采样器、像素缓冲和 shader 绑到 RHI 上下文
+         * \param [in] ctx : 目标 RHI 上下文。为 nullptr 时返回 T3D_ERR_INVALID_PARAM
+         * \param [in] material : 仅作空指针校验。为 nullptr 时返回 T3D_ERR_INVALID_PARAM；本函数不读取材质成员
+         * \return ctx 或 material 为 nullptr 时返回 T3D_ERR_INVALID_PARAM，否则返回 T3D_OK
+         * \note 某 stage 当前变体为 nullptr 时跳过该 stage 的常量、采样器与像素缓冲。采样器与像素缓冲各自在非空时才绑定。Vertex Shader 仅在非空时设置；Hull、Domain、Geometry、Pixel 为空时向上下文写入 nullptr。各绑定调用的返回值被忽略
          */
         TResult bind(RHIContext *ctx, Material *material);
 
         /**
-         * \brief 向当前全部 stage 变体实例设置 bool 常量
+         * \brief 向当前各 stage 的非空变体实例设置 bool 常量
          * \param [in] name : 常量名称
          * \param [in] value : 常量值
          */
         void setBool(const String &name, bool value);
 
         /**
-         * \brief 向当前全部 stage 变体实例设置 bool 数组常量
+         * \brief 向当前各 stage 的非空变体实例设置 bool 数组常量
          * \param [in] name : 常量名称
          * \param [in] values : 常量值数组
          */
         void setBoolArray(const String &name, const BoolArray &values);
 
         /**
-         * \brief 向当前全部 stage 变体实例设置 float 常量
+         * \brief 向当前各 stage 的非空变体实例设置 float 常量
          * \param [in] name : 常量名称
          * \param [in] value : 常量值
          */
         void setFloat(const String &name, float32_t value);
 
         /**
-         * \brief 向当前全部 stage 变体实例设置 float 数组常量
+         * \brief 向当前各 stage 的非空变体实例设置 float 数组常量
          * \param [in] name : 常量名称
          * \param [in] values : 常量值数组
          */
         void setFloatArray(const String &name, const FloatArray &values);
 
         /**
-         * \brief 向当前全部 stage 变体实例设置 int 常量
+         * \brief 向当前各 stage 的非空变体实例设置 int 常量
          * \param [in] name : 常量名称
          * \param [in] value : 常量值
          */
         void setInteger(const String &name, int32_t value);
 
         /**
-         * \brief 向当前全部 stage 变体实例设置 int 数组常量
+         * \brief 向当前各 stage 的非空变体实例设置 int 数组常量
          * \param [in] name : 常量名称
          * \param [in] values : 常量值数组
          */
         void setIntArray(const String &name, const IntArray &values);
 
         /**
-         * \brief 向当前全部 stage 变体实例设置颜色常量
+         * \brief 向当前各 stage 的非空变体实例设置颜色常量
          * \param [in] name : 常量名称
          * \param [in] value : 颜色值
          */
         void setColor(const String &name, const ColorRGBA &value);
 
         /**
-         * \brief 向当前全部 stage 变体实例设置颜色数组常量
+         * \brief 向当前各 stage 的非空变体实例设置颜色数组常量
          * \param [in] name : 常量名称
          * \param [in] values : 颜色数组
          */
         void setColorArray(const String &name, const ColorArray &values);
         
         /**
-         * \brief 向当前全部 stage 变体实例设置 Vector4 常量
+         * \brief 向当前各 stage 的非空变体实例设置 Vector4 常量
          * \param [in] name : 常量名称
          * \param [in] value : 向量值
          */
         void setVector(const String &name, const Vector4 &value);
 
         /**
-         * \brief 向当前全部 stage 变体实例设置 Vector4 数组常量
+         * \brief 向当前各 stage 的非空变体实例设置 Vector4 数组常量
          * \param [in] name : 常量名称
          * \param [in] values : 向量数组
          */
         void setVectorArray(const String &name, const Vector4Array &values);
 
         /**
-         * \brief 向当前全部 stage 变体实例设置 Matrix4 常量
+         * \brief 向当前各 stage 的非空变体实例设置 Matrix4 常量
          * \param [in] name : 常量名称
          * \param [in] value : 矩阵值
          */
         void setMatrix(const String &name, const Matrix4 &value);
 
         /**
-         * \brief 向当前全部 stage 变体实例设置 Matrix4 数组常量
+         * \brief 向当前各 stage 的非空变体实例设置 Matrix4 数组常量
          * \param [in] name : 常量名称
          * \param [in] values : 矩阵数组
          */
         void setMatrixArray(const String &name, const Matrix4Array &values);
 
         /**
-         * \brief 向当前全部 stage 变体实例写入原始常量数据
+         * \brief 向当前各 stage 的非空变体实例写入原始常量数据
          * \param [in] name : 常量名称
-         * \param [in] data : 数据指针
+         * \param [in] data : 数据指针。本函数不检查是否为 nullptr
          * \param [in] dataSize : 数据字节数
          */
         void setData(const String &name, const void *data, uint32_t dataSize);
 
         /**
-         * \brief 向当前全部 stage 变体实例设置纹理
-         * \param [in] name : 采样器/纹理名称
+         * \brief 向当前各 stage 的非空变体实例设置纹理
+         * \param [in] name : 采样器或纹理名称
          * \param [in] uuid : 纹理资源 UUID
          */
         void setTexture(const String &name, const UUID &uuid);
@@ -208,33 +212,39 @@ namespace Tiny3D
         PassInstance() = default;
         
         /**
-         * \brief 构造 PassInstance 并按 pass 的当前关键字初始化各 stage 变体
-         * \param [in] parent : 所属的 TechniqueInstance
-         * \param [in] pass : 对应的 Pass 定义
+         * \brief 记录所属 TechniqueInstance 与 Pass。pass 非空时按 Pass 的当前关键字切换变体
+         * \param [in] parent : 所属 TechniqueInstance，可为 nullptr
+         * \param [in] pass : 对应的 Pass。为 nullptr 时不切换关键字
          */
         PassInstance(TechniqueInstance *parent, PassPtr pass);
 
         /**
-         * \brief 从源实例复制属性，包括各 stage 的 ShaderVariantInstance 克隆
-         * \param [in] parent : 新实例所属的 TechniqueInstance；为 nullptr 时使用源实例的 parent
+         * \brief 复制 Pass、当前关键字，并克隆各 stage 的 ShaderVariantInstance
+         * \param [in] parent : 非 nullptr 时作为所属 TechniqueInstance；为 nullptr 时改用 src 的所属实例
          * \param [in] src : 源 PassInstance
-         * \return 调用成功返回 T3D_OK
+         * \return 当前实现恒返回 T3D_OK
+         * \note 某 stage 源实例为 nullptr 时，对应成员为 nullptr；非空时调用其 clone(this)
          */
         TResult cloneProperties(TechniqueInstance *parent, const PassInstance * const src);
 
         /**
-         * \brief 在指定 stage 的变体集合中查找 keyword 并创建新的 ShaderVariantInstance
+         * \brief 在一个 stage 的变体集合中按关键字取当前着色语言变体，并创建 ShaderVariantInstance
          * \param [in] keyword : 目标关键字
          * \param [in] shaderVariants : 该 stage 的变体集合
-         * \param [in,out] currentVariant : 输出新的变体实例；集合为空或未找到 keyword 时设为 nullptr
-         * \return 调用成功返回 T3D_OK
+         * \param [in,out] currentVariant : 集合为空时设为 nullptr；找到关键字时先清空，再在当前语言变体非空时创建新实例；集合非空但没有该关键字时不修改
+         * \return 当前实现恒返回 T3D_OK
+         * \note 集合项为 nullptr，或当前语言变体缺失时，currentVariant 保持为已清空的 nullptr。没有该关键字或语言不匹配时会打警告日志
          */
         TResult switchShaderVariants(const ShaderKeyword &keyword, const ShaderVariantSets &shaderVariants, ShaderVariantInstancePtr &currentVariant);
 
         /**
-         * \brief 若 shader 非 nullptr，则调用其对应的 set 方法写入常量值
-         * \tparam Value_t : 常量值类型
-         * \tparam ShaderSetValue_t : ShaderVariantInstance 成员函数指针类型
+         * \brief shader 非空时调用其成员函数写入常量
+         * \tparam Value_t : 常量值类型，原样传给成员函数
+         * \tparam ShaderSetValue_t : ShaderVariantInstance 的成员函数指针类型
+         * \param [in] shader : 目标变体实例。为 nullptr 时直接返回
+         * \param [in] name : 常量名称
+         * \param [in] value : 常量值
+         * \param [in] shaderSetValue : 要调用的成员函数，形式为 (shader->*shaderSetValue)(name, value)
          */
         template <typename Value_t, typename ShaderSetValue_t>
         void setValue(ShaderVariantInstance *shader, const String &name, const Value_t &value, ShaderSetValue_t shaderSetValue)
@@ -246,8 +256,8 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 若 shader 非 nullptr，则向其写入原始常量数据
-         * \param [in] shader : 目标变体实例
+         * \brief shader 非空时向其写入原始常量数据
+         * \param [in] shader : 目标变体实例。为 nullptr 时直接返回
          * \param [in] name : 常量名称
          * \param [in] data : 数据指针
          * \param [in] size : 数据字节数
@@ -261,9 +271,9 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 若 shader 非 nullptr，则向其设置纹理
-         * \param [in] shader : 目标变体实例
-         * \param [in] name : 采样器/纹理名称
+         * \brief shader 非空时向其设置纹理
+         * \param [in] shader : 目标变体实例。为 nullptr 时直接返回
+         * \param [in] name : 采样器或纹理名称
          * \param [in] uuid : 纹理资源 UUID
          */
         void setTexture(ShaderVariantInstance *shader, const String &name, const UUID &uuid)
@@ -275,24 +285,24 @@ namespace Tiny3D
         }
         
     protected:
-        /// PassInstance 所属的 TechniqueInstance
+        /// 所属 TechniqueInstance，未设置时为 nullptr
         TechniqueInstance   *mTechInstance {nullptr};
         
-        /// 对应的 Pass 定义
+        /// 对应的 Pass，未设置时为 nullptr
         PassPtr             mPass {nullptr};
         
-        /// 当前生效的 shader 关键字
+        /// 当前关键字
         ShaderKeyword       mCurrentKeyword {};
         
-        /// 当前生效的 Vertex Shader 变体实例
+        /// 当前 Vertex Shader 变体实例，无匹配时为 nullptr
         ShaderVariantInstancePtr    mCurrentVS {nullptr};
-        /// 当前生效的 Pixel Shader 变体实例
+        /// 当前 Pixel Shader 变体实例，无匹配时为 nullptr
         ShaderVariantInstancePtr    mCurrentPS {nullptr};
-        /// 当前生效的 Geometry Shader 变体实例
+        /// 当前 Geometry Shader 变体实例，无匹配时为 nullptr
         ShaderVariantInstancePtr    mCurrentGS {nullptr};
-        /// 当前生效的 Hull Shader 变体实例
+        /// 当前 Hull Shader 变体实例，无匹配时为 nullptr
         ShaderVariantInstancePtr    mCurrentHS {nullptr};
-        /// 当前生效的 Domain Shader 变体实例
+        /// 当前 Domain Shader 变体实例，无匹配时为 nullptr
         ShaderVariantInstancePtr    mCurrentDS {nullptr};
     };
 

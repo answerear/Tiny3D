@@ -33,68 +33,68 @@
 namespace Tiny3D
 {
     /**
-     * \brief 顶点缓冲渲染资源，onLoad 时创建 RHI 顶点缓冲
+     * \brief 顶点缓冲。create 只构造对象，RHI 资源在 onLoad 时创建
      */
     class T3D_ENGINE_API VertexBuffer : public RenderBuffer
     {
     public:
         /**
-         * \brief 创建顶点缓冲对象（尚未创建底层 RHI 资源，需经 RenderResourceManager 加载）
-         * \param [in] vertexSize : 单个顶点字节数
-         * \param [in] vertexCount : 顶点数量
-         * \param [in] buffer : 初始 CPU 数据
-         * \param [in] memType : 内存类型
-         * \param [in] usage : 缓冲用途
+         * \brief 构造顶点缓冲，不创建 RHI 资源
+         * \param [in] vertexSize : 单个顶点字节数，原样保存
+         * \param [in] vertexCount : 顶点数量，原样保存
+         * \param [in] buffer : 初始 CPU 数据，所有权规则见 RenderBuffer 构造函数
+         * \param [in] memType : 内存驻留类型
+         * \param [in] usage : 缓冲区用途
          * \param [in] accMode : CPU 访问模式
-         * \param [in] gpuAccess : GPU 侧附加访问权限（GPUAccessFlags 组合）；
-         *                         带 kGPUUnorderedAccess 时后端会额外建 UAV，
-         *                         让 compute 能直接写这块顶点数据
-         * \return 新创建的 VertexBuffer 指针
+         * \param [in] gpuAccess : GPU 访问权限，默认 kGPUNone。与 usage 冲突的 kGPUUnorderedAccess 由基类清掉
+         * \return 新建的 VertexBuffer 智能指针
+         * \remarks RHI 资源由 RenderResourceManager::postLoad 调用 onLoad 创建
          */
         static VertexBufferPtr create(uint32_t vertexSize, uint32_t vertexCount, const Buffer &buffer, MemoryType memType, Usage usage, uint32_t accMode, uint32_t gpuAccess = kGPUNone);
 
         /**
-         * \brief 返回渲染资源类型标识
+         * \brief 返回资源类型
          * \return Type::kVertexBuffer
          */
         Type getType() const override;
 
-        /// 返回顶点数量
+        /// 返回构造时保存的顶点数量
         uint32_t getVertexCount() const { return mVertexCount; }
 
-        /// 返回单个顶点字节数
+        /// 返回构造时保存的单个顶点字节数
         uint32_t getVertexSize() const { return mVertexSize; }
         
     protected:
         /**
-         * \brief 构造顶点缓冲，保存顶点参数与 CPU 数据
-         * \param [in] vertexSize : 单个顶点字节数
-         * \param [in] vertexCount : 顶点数量
-         * \param [in] buffer : 初始 CPU 数据
-         * \param [in] memType : 内存类型
-         * \param [in] usage : 缓冲用途
+         * \brief 保存顶点大小与数量，其余参数转交给 RenderBuffer
+         * \param [in] vertexSize : 单个顶点字节数，原样保存
+         * \param [in] vertexCount : 顶点数量，原样保存
+         * \param [in] buffer : 初始 CPU 数据，所有权规则见 RenderBuffer 构造函数
+         * \param [in] memType : 内存驻留类型
+         * \param [in] usage : 缓冲区用途
          * \param [in] accMode : CPU 访问模式
-         * \param [in] gpuAccess : GPU 侧附加访问权限（GPUAccessFlags 组合）
+         * \param [in] gpuAccess : GPU 访问权限，默认 kGPUNone，由基类校验后保存
          */
         VertexBuffer(uint32_t vertexSize, uint32_t vertexCount, const Buffer &buffer, MemoryType memType, Usage usage, uint32_t accMode, uint32_t gpuAccess = kGPUNone);
 
+        /// 默认析构，基类会释放 CPU 镜像
         ~VertexBuffer() override = default;
         
         /**
-         * \brief 通过活动 RHI 上下文创建 RHIVertexBuffer
-         * \return 始终返回 true
+         * \brief 用活动 RHI 上下文的 createVertexBuffer 创建资源并写入 mRHIResource
+         * \return 返回 true。不检查上下文或创建结果是否为空；活动上下文为空时会解引用
          */
         bool onLoad() override;
 
         /**
-         * \brief 释放 RHI 顶点缓冲引用
-         * \return 始终返回 true
+         * \brief 把 mRHIResource 置为 nullptr。原先非空时 release 该 RHI 资源
+         * \return 返回 true
          */
         bool onUnload() override;
 
-        /// 单个顶点字节数
+        /// 单个顶点字节数，由构造函数写入
         uint32_t  mVertexSize {0};
-        /// 顶点数量
+        /// 顶点数量，由构造函数写入
         uint32_t  mVertexCount {0};
     };
 }

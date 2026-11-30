@@ -33,40 +33,39 @@
 namespace Tiny3D
 {
     /**
-     * \brief 引擎插件抽象接口；由 Agent::installPlugin / uninstallPlugin 按生命周期驱动
-     * \remarks 调用顺序：install → startup；卸载时：shutdown → uninstall。
-     *          动态库插件通常在 dllStartPlugin 内构造并 installPlugin，在 dllStopPlugin 内 uninstallPlugin。
+     * \brief 插件接口。Agent::installPlugin 先按 getName 入表，再 install，然后 startup
+     * \remarks uninstallPlugin 先 shutdown，成功后再 uninstall，两次都成功才从插件表 erase。四个函数的具体动作由派生类实现
      */
     class T3D_ENGINE_API Plugin : public Object
     {
     public:
         /**
-         * \brief 返回插件唯一名称（用作 Agent 插件表的 key）
-         * \return 插件名称的常量引用
+         * \brief 返回插件名称
+         * \return 名称常量引用。Agent 用它做 mPlugins 的键
          */
         virtual const String &getName() const = 0;
 
         /**
-         * \brief 安装插件：注册到引擎（如档案创建器、渲染器等），尚未进入可用态
-         * \return 调用成功返回 T3D_OK
+         * \brief 安装插件
+         * \return 由派生类定义。Agent 在失败时从插件表 erase 并返回该值
          */
         virtual TResult install() = 0;
 
         /**
-         * \brief 启动插件：在 install 成功后进入可用态
-         * \return 调用成功返回 T3D_OK
+         * \brief 启动插件
+         * \return 由派生类定义。Agent 在 install 返回 T3D_OK 之后调用；失败时从插件表 erase，不再调用 uninstall
          */
         virtual TResult startup() = 0;
 
         /**
-         * \brief 关闭插件：停止运行并准备卸载（与 startup 相对）
-         * \return 调用成功返回 T3D_OK
+         * \brief 关闭插件
+         * \return 由派生类定义。Agent::uninstallPlugin 第一个调用它，失败则不调用 uninstall，也不从插件表 erase
          */
         virtual TResult shutdown() = 0;
 
         /**
-         * \brief 卸载插件：撤销 install 时的注册（与 install 相对）
-         * \return 调用成功返回 T3D_OK
+         * \brief 卸载插件
+         * \return 由派生类定义。Agent 只在 shutdown 返回 T3D_OK 之后调用；失败则不从插件表 erase
          */
         virtual TResult uninstall() = 0;
     };

@@ -32,20 +32,21 @@
 namespace Tiny3D
 {
     /**
-     * \brief 引擎光源组件的类型标识，供 Light::getLightType 与渲染管线分支使用
+     * \brief 光源类型标识，由 Light::getLightType 返回
+     * \remarks ForwardRenderPipeline::buildLightBatches 按此值分支收集环境光、平行光、点光源和聚光灯
      */
     TENUM()
     enum class LightType : uint32_t
     {
-        /// 无效或未指定类型
+        /// 值为 0；buildLightBatches 的 default 分支不收集它
         kNone = 0,
-        /// 环境光（IndirectLight 分支）
+        /// AmbientLight::getLightType 的返回值
         kAmbient,
-        /// 平行光（LocalLight 分支）
+        /// DirectionalLight::getLightType 的返回值
         kDirectional,
-        /// 点光源（LocalLight 分支）
+        /// PointLight::getLightType 的返回值
         kPoint,
-        /// 聚光灯（LocalLight 分支）
+        /// SpotLight::getLightType 的返回值
         kSpot,
     };
 }

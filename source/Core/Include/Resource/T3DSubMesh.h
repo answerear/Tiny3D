@@ -34,7 +34,7 @@
 namespace Tiny3D
 {
     /**
-     * \brief 网格子段，持有索引缓冲、图元类型及关联材质 UUID
+     * \brief 网格的一段可绘制数据，保存图元类型、CPU 索引和材质 UUID；生成渲染资源后另有索引缓冲
      */
     TCLASS()
     class T3D_ENGINE_API SubMesh : public Object
@@ -44,103 +44,111 @@ namespace Tiny3D
         
     public:
         /**
-         * \brief 创建 SubMesh 对象
+         * \brief 移动索引数据并创建 SubMesh
          * \param [in] name : 子网格名称
-         * \param [in] materialUUID : 关联材质 UUID
+         * \param [in] materialUUID : 材质 UUID，原样保存
          * \param [in] priType : 图元类型
-         * \param [in] indices : 索引数据缓冲（移动语义）
-         * \param [in] is16Bits : 是否为 16 位索引
-         * \return 新建的 SubMesh 智能指针
+         * \param [in] indices : CPU 索引缓冲，被移动
+         * \param [in] is16Bits : 为 true 时按 16 位索引计算个数，否则按 32 位
+         * \return 新建的 SubMesh
          */
         static SubMeshPtr create(const String &name, const UUID &materialUUID, PrimitiveType priType, Buffer &&indices, bool is16Bits);
 
-        /// 析构；若索引数据未交给 IndexBuffer 则由本对象释放
+        /**
+         * \brief 释放尚未交给索引缓冲的 CPU 索引块
+         * \remarks mIB 非空且其 Buffer::Data 与 mIndices.Data 是同一指针时不 release
+         */
         ~SubMesh() override;
 
-        /// 获取子网格名称
+        /// 返回子网格名称 mName
         TPROPERTY(RTTRFuncName="Name", RTTRFuncType="getter")
         const String &getName() const { return mName; }
 
-        /// 获取关联材质 UUID
+        /// 返回材质 UUID mMaterialUUID
         TPROPERTY(RTTRFuncName="Material", RTTRFuncType="getter")
         const UUID &getMaterialUUID() const { return mMaterialUUID; }
 
-        /// 获取 CPU 端索引数据缓冲
+        /// 返回 CPU 索引缓冲 mIndices
         TPROPERTY(RTTRFuncName="Indices", RTTRFuncType="getter")
         const Buffer &getIndices() const { return mIndices; }
 
-        /// 是否为 16 位索引
+        /// 返回是否按 16 位索引解释 mIndices
         TPROPERTY(RTTRFuncName="Is16Bits", RTTRFuncType="getter")
         bool is16Bits() const { return mIs16Bits; }
 
-        /// 获取图元类型
+        /// 返回图元类型 mPriType
         TPROPERTY(RTTRFuncName="PrimitiveType", RTTRFuncType="getter")
         PrimitiveType getPrimitiveType() const { return mPriType; }
 
         // Material    *getMaterial() const { return mMaterial; }
         
-        /// 获取 GPU 索引缓冲；未 generateRenderResource 时为 nullptr
+        /**
+         * \brief 返回 GPU 索引缓冲
+         * \return mIB。generateRenderResource 尚未写入或 loadIndexBuffer 返回空时为 nullptr
+         */
         IndexBuffer *getIndexBuffer() const { return mIB; }
 
         /**
-         * \brief 创建 GPU 索引缓冲
-         * \param [in] archive : 档案对象（当前实现未使用）
-         * \return 调用成功返回 T3D_OK
+         * \brief 按索引位数创建 Immutable 的 GPU 索引缓冲
+         * \param [in] archive : 未使用
+         * \return 调用成功返回 T3D_OK。loadIndexBuffer 返回空时 mIB 仍为空，返回值同样是 T3D_OK
+         * \remarks mIs16Bits 为 true 时类型为 E_IT_16BITS，个数为 DataSize / sizeof(uint16_t)；否则为 E_IT_32BITS，个数为 DataSize / sizeof(uint32_t)。内存类型 kVRAM，Usage::kImmutable，CPU 访问 kCPUNone。mIB 非空时调试名设为名称加 " IB"
          */
         TResult generateRenderResource(Archive *archive);
 
     protected:
-        /// 默认构造
+        /// 默认构造，成员保持类内初值
         SubMesh() = default;
 
         /**
-         * \brief 构造 SubMesh
-         * \param [in] name : 子网格名称
-         * \param [in] materialUUID : 材质 UUID
-         * \param [in] priType : 图元类型
-         * \param [in] indices : 索引数据
-         * \param [in] is16Bits : 是否 16 位索引
+         * \brief 保存名称、材质、图元类型和索引
+         * \param [in] name : 写入 mName
+         * \param [in] materialUUID : 写入 mMaterialUUID
+         * \param [in] priType : 写入 mPriType
+         * \param [in] indices : 移动进 mIndices
+         * \param [in] is16Bits : 写入 mIs16Bits
          */
         SubMesh(const String &name, const UUID &materialUUID, PrimitiveType priType, Buffer &&indices, bool is16Bits);
 
-        /// 设置子网格名称
+        /// 把 mName 写成 name
         TPROPERTY(RTTRFuncName="Name", RTTRFuncType="setter")
         void setName(const String &name) { mName = name; }
 
-        /// 设置关联材质 UUID
+        /// 把 mMaterialUUID 写成 uuid
         TPROPERTY(RTTRFuncName="Material", RTTRFuncType="setter")
         void setMaterialUUID(const UUID &uuid) { mMaterialUUID = uuid; }
         
         /**
-         * \brief 设置索引数据（浅拷贝）
-         * \param [in] indices : 新索引缓冲；与旧 Data 不同时先 release 旧块
+         * \brief 用浅拷贝替换 CPU 索引缓冲
+         * \param [in] indices : 新缓冲。Data 指针与当前不同时先 release 旧块
+         * \remarks 不更新 mIB，也不判断旧块是否已由索引缓冲接管
          */
         TPROPERTY(RTTRFuncName="Indices", RTTRFuncType="setter")
         void setIndices(const Buffer &indices);
 
-        /// 设置是否使用 16 位索引
+        /// 把 mIs16Bits 写成 is16Bits，不改索引内容
         TPROPERTY(RTTRFuncName="Is16Bits", RTTRFuncType="setter")
         void enable16Bits(bool is16Bits) { mIs16Bits = is16Bits; }
         
-        /// 设置图元类型
+        /// 把 mPriType 写成 priType
         TPROPERTY(RTTRFuncName="PrimitiveType", RTTRFuncType="setter")
         void setPrimitiveType(PrimitiveType priType) { mPriType = priType; }
 
     protected:
-        /// GPU 索引缓冲
+        /// GPU 索引缓冲。generateRenderResource 写入前为 nullptr
         IndexBufferPtr  mIB {nullptr};
 
         /// 图元类型
         PrimitiveType   mPriType {PrimitiveType::kTriangleList};
-        /// CPU 索引数据
+        /// CPU 索引数据。析构时若未由 mIB 接管则 release
         Buffer  mIndices {};
-        /// 是否 16 位索引
+        /// 为 true 时按 16 位索引计算个数，否则按 32 位
         bool    mIs16Bits {true};
 
         /// 子网格名称
         String  mName {};
         
-        /// 关联材质 UUID
+        /// 材质 UUID。本类 generateRenderResource 不按它加载材质
         UUID    mMaterialUUID {UUID::INVALID};
     };
 }

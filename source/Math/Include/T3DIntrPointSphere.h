@@ -33,35 +33,67 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief 持有点与球的非拥有指针，比较点到球心的平方距离与半径平方
+     * \tparam T : 坐标与半径使用的标量类型
+     */
     TSTRUCT()
     template <typename T>
     struct TIntrPointSphere
     {
+        /**
+         * \brief 将点与球指针都置为 nullptr
+         */
         TIntrPointSphere();
+        /**
+         * \brief 保存点与球指针，不拷贝几何体
+         * \param [in] point : 点指针，允许 nullptr；原样保存，不拥有对象
+         * \param [in] sphere : 球指针，允许 nullptr；原样保存，不拥有对象
+         */
         TIntrPointSphere(const TVector3<T> *point, const TSphere<T> *sphere);
+        /**
+         * \brief 保存点与球实参的地址，不拷贝几何体
+         * \param [in] point : 点；保存其地址，不拥有对象，实参须在本对象使用期间保持有效
+         * \param [in] sphere : 球；保存其地址，不拥有对象，实参须在本对象使用期间保持有效
+         */
         TIntrPointSphere(const TVector3<T> &point, const TSphere<T> &sphere);
 
+        /**
+         * \brief 比较点到球心的平方距离与半径平方
+         * \return 任一指针为 nullptr 时返回 false。平方距离 <= 半径平方（含表面）时返回 false，大于时返回 true。
+         *         不写入交点或距离
+         */
         TFUNCTION()
         bool test();
 
+        /// 返回点指针；未设置时为 nullptr
         TPROPERTY(RTTRFuncName="point", RTTRFuncType="getter")
         const TVector3<T> *getPoint() const
         {
             return mPoint;
         }
 
+        /// 返回球指针；未设置时为 nullptr
         TPROPERTY(RTTRFuncName="sphere", RTTRFuncType="getter")
         const TSphere<T> *getSphere() const
         {
             return mSphere;
         }
 
+        /**
+         * \brief 保存点指针，不拷贝几何体
+         * \param [in] point : 点指针，允许 nullptr；原样保存，不拥有对象
+         */
         TPROPERTY(RTTRFuncName="point", RTTRFuncType="setter")
         void setPoint(const TVector3<T> *point)
         {
             mPoint = point;
         }
 
+        /**
+         * \brief 保存球指针，不拷贝几何体
+         * \param [in] sphere : 球指针，允许 nullptr；原样保存，不拥有对象
+         */
         TPROPERTY(RTTRFuncName="sphere", RTTRFuncType="setter")
         void setSphere(const TSphere<T> *sphere)
         {

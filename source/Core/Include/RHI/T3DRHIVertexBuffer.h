@@ -33,19 +33,22 @@
 namespace Tiny3D
 {
     /**
-     * \brief RHI 层顶点缓冲对象，封装后端 vertex buffer 资源
+     * \brief 顶点缓冲的 RHI 资源基类。无数据成员，构造函数体为空
+     * \remarks 未覆盖 RHIResource::getNativeObject，本类仍是抽象类
      */
     class T3D_ENGINE_API RHIVertexBuffer : public RHIResource
     {
     public:
         /**
-         * \brief 返回资源类型 kVertexBuffer
+         * \brief 覆盖基类实现，固定返回顶点缓冲类型
          * \return ResourceType::kVertexBuffer
          */
         ResourceType getResourceType() const override { return ResourceType::kVertexBuffer; }
 
     protected:
-        /// 受保护构造，由 RHIContext::createVertexBuffer 及后端派生类创建
+        /**
+         * \brief 空构造。访问级别为 protected，仅派生类可调用
+         */
         RHIVertexBuffer();
     };
 }

@@ -32,7 +32,7 @@
 namespace Tiny3D
 {
     /**
-     * \brief 单根骨骼的动画轨道，聚合平移、旋转、缩放三条关键帧序列
+     * \brief 一条轨道上的平移、旋转、缩放三组关键帧数组
      */
     TCLASS()
     class T3D_ENGINE_API AnimationTrack : public Object
@@ -42,57 +42,58 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 创建动画轨道
-         * \param [in] trackT : 平移关键帧序列
-         * \param [in] trackO : 旋转关键帧序列
-         * \param [in] trackS : 缩放关键帧序列
-         * \return 新建的 AnimationTrack 智能指针
+         * \brief 拷贝三组关键帧数组并构造 AnimationTrack
+         * \param [in] trackT : 拷贝到 mTranslationTrack
+         * \param [in] trackO : 拷贝到 mOrientationTrack
+         * \param [in] trackS : 拷贝到 mScalingTrack
+         * \return 新建对象的 AnimationTrackPtr
          */
         static AnimationTrackPtr create(const TranslationTrack &trackT,
             const OrientationTrack &trackO, const ScalingTrack &trackS);
 
-        /// 获取平移关键帧序列
+        /// 返回 mTranslationTrack 的常量引用
         TPROPERTY(RTTRFuncName="TranslationTrack", RTTRFuncType="getter")
         const TranslationTrack &getTranslationTrack() const { return mTranslationTrack; }
 
-        /// 获取旋转关键帧序列
+        /// 返回 mOrientationTrack 的常量引用
         TPROPERTY(RTTRFuncName="OrientationTrack", RTTRFuncType="getter")
         const OrientationTrack &getOrientationTrack() const { return mOrientationTrack; }
 
-        /// 获取缩放关键帧序列
+        /// 返回 mScalingTrack 的常量引用
         TPROPERTY(RTTRFuncName="ScalingTrack", RTTRFuncType="getter")
         const ScalingTrack &getScalingTrack() const { return mScalingTrack; }
 
     private:
-        /// 设置平移轨道，供 RTTR 反序列化使用
+        /// 用 track 拷贝赋值 mTranslationTrack。私有 setter，反射注册可通过 TRTTI_FRIEND 访问
         TPROPERTY(RTTRFuncName="TranslationTrack", RTTRFuncType="setter")
         void setTranslationTrack(const TranslationTrack &track) { mTranslationTrack = track; }
 
-        /// 设置旋转轨道，供 RTTR 反序列化使用
+        /// 用 track 拷贝赋值 mOrientationTrack。私有 setter，反射注册可通过 TRTTI_FRIEND 访问
         TPROPERTY(RTTRFuncName="OrientationTrack", RTTRFuncType="setter")
         void setOrientationTrack(const OrientationTrack &track) { mOrientationTrack = track; }
 
-        /// 设置缩放轨道，供 RTTR 反序列化使用
+        /// 用 track 拷贝赋值 mScalingTrack。私有 setter，反射注册可通过 TRTTI_FRIEND 访问
         TPROPERTY(RTTRFuncName="ScalingTrack", RTTRFuncType="setter")
         void setScalingTrack(const ScalingTrack &track) { mScalingTrack = track; }
         
     protected:
+        /// 默认构造，三组关键帧数组均为空
         AnimationTrack() = default;
 
         /**
-         * \brief 构造动画轨道
-         * \param [in] trackT : 平移关键帧序列
-         * \param [in] trackO : 旋转关键帧序列
-         * \param [in] trackS : 缩放关键帧序列
+         * \brief 用三组关键帧数组拷贝构造
+         * \param [in] trackT : 拷贝到 mTranslationTrack
+         * \param [in] trackO : 拷贝到 mOrientationTrack
+         * \param [in] trackS : 拷贝到 mScalingTrack
          */
         AnimationTrack(const TranslationTrack &trackT,
             const OrientationTrack &trackO, const ScalingTrack &trackS);
         
-        /// 平移关键帧序列
+        /// 平移关键帧数组
         TranslationTrack mTranslationTrack {};
-        /// 旋转关键帧序列
+        /// 旋转关键帧数组
         OrientationTrack mOrientationTrack {};
-        /// 缩放关键帧序列
+        /// 缩放关键帧数组
         ScalingTrack mScalingTrack {};
     };
 }

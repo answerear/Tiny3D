@@ -34,45 +34,54 @@
 namespace Tiny3D
 {
     /**
-     * \brief RHI 层渲染窗口，封装交换链及与系统窗口绑定的渲染目标
+     * \brief RHI 层渲染窗口抽象基类，封装系统窗口关联的交换链或默认帧缓冲及 MSAA 参数
      */
     class T3D_ENGINE_API RHIRenderWindow : public RHIRenderTarget
     {
     public:
         /**
-         * \brief 返回资源类型 kRenderWindow
-         * \return ResourceType::kRenderWindow
+         * \brief 返回本资源的 RHI 类型标识
+         * \return 固定返回 ResourceType::kRenderWindow
          */
         ResourceType getResourceType() const override { return ResourceType::kRenderWindow; }
 
         /**
-         * \brief 交换前后缓冲，将离屏内容呈现到屏幕
-         * \return 调用成功返回 T3D_OK；由具体后端实现（如 SwapBuffers、vkQueuePresent 等）
+         * \brief 交换或呈现窗口前后缓冲，将当前帧内容输出到窗口表面
+         * \return 调用成功（或呈现命令成功入队）返回 T3D_OK；失败时由具体后端返回对应错误码
+         * \remarks D3D11（含 MSAA resolve 与 DXGI Present）、OpenGL4（含代理 FBO 拷贝与 SwapBuffers/glXSwapBuffers）
+         *          及 OpenGLES3（eglSwapBuffers）均通过 ENQUEUE_UNIQUE_COMMAND 提交，开启 RHI 线程时返回入队结果，
+         *          OpenGLES3 在上下文为空时直接返回 T3D_ERR_GLES3_SWAP_BUFFERS；
+         *          Vulkan 直接在调用路径执行 vkQueuePresentKHR 并返回 T3D_OK
          */
         virtual TResult swapBuffers() = 0;
 
         /**
-         * \brief 调整渲染窗口/交换链尺寸
-         * \param [in] w : 新宽度（像素）
-         * \param [in] h : 新高度（像素）
-         * \return 调用成功返回 T3D_OK；由具体后端实现
+         * \brief 调整窗口关联的交换链、视口或附带深度/代理缓冲尺寸
+         * \param [in] w : 新的窗口宽度（像素）
+         * \param [in] h : 新的窗口高度（像素）
+         * \return 调用成功（或调整命令成功入队）返回 T3D_OK；失败时由具体后端返回对应错误码
+         * \remarks D3D11、OpenGL4 与 OpenGLES3 通过 ENQUEUE_UNIQUE_COMMAND 提交调整操作
+         *          （OpenGLES3 在上下文为空时返回 T3D_ERR_GLES3_RESIZE_BUFFERS；D3D11 解绑引用并 ResizeBuffers 后按 mMSAA 重建视图与缓冲；
+         *          OpenGL4 与 OpenGLES3 先更新内部宽高，再经队列更新代理颜色附件或 glViewport）；
+         *          Vulkan 同步等待设备空闲后销毁旧交换链与帧缓冲，再按新尺寸重建
          */
         virtual TResult resize(uint32_t w, uint32_t h) = 0;
 
         /**
-         * \brief 返回窗口实际使用的 MSAA 参数
-         * \return 后端在 createRenderWindow 返回前写入；Count 为 0 表示后端没有提供，应沿用请求值
+         * \brief 获取窗口实际生效的 MSAA 描述 mMSAA
+         * \return mMSAA 常引用；Count 为 0 表示后端未回填实际采样参数（构造函数默认值）
+         * \remarks D3D11 与 OpenGL4 在创建窗口时回填实际采样参数；OpenGLES3 与 Vulkan 当前未写入该字段
          */
         const MultisamplerDesc &getMSAADesc() const { return mMSAA; }
 
     protected:
-        /// 受保护构造，由 RHIContext::createRenderWindow 及后端派生类创建
+        /// 受保护构造，将 mMSAA.Count 初始化为 0，由后端派生类实例化
         RHIRenderWindow();
 
-        /// 析构
+        /// 受保护析构
         ~RHIRenderWindow() override;
 
-        /// 实际的 MSAA 参数，像素格式 / 交换链的采样数可能因不支持而低于请求值；Count 为 0 表示未知
+        /// 窗口实际使用的 MSAA 参数，构造时 Count 置 0；D3D11 与 OpenGL4 会在窗口创建时回填实际值
         MultisamplerDesc    mMSAA {};
     };
 }

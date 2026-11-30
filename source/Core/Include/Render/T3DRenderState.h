@@ -35,7 +35,7 @@
 namespace Tiny3D
 {
     /**
-     * \brief 渲染管线状态聚合体，持有混合/深度模板/光栅化描述及对应 RHI 状态
+     * \brief 同时保存混合、深度模板、光栅化三份描述。描述变化或当前状态指针为空时，向 RenderStateManager 取对应状态
      */
     TCLASS()
     class T3D_ENGINE_API RenderState : public Object
@@ -45,66 +45,72 @@ namespace Tiny3D
         
     public:
         /**
-         * \brief 创建 RenderState 实例
-         * \return 新创建的 RenderState 指针
+         * \brief 默认构造一个 RenderState
+         * \return 新建的 RenderState 智能指针。三份状态指针按成员初始值是 nullptr，三份描述按成员初始值做值初始化
          */
         static RenderStatePtr create();
         
-        /// 返回当前混合 RHI 状态；未设置描述时为 nullptr
+        /// 返回 mBlendState。构造后为 nullptr；setBlendDesc 写入 loadBlendState 的结果，postLoad 失败时该结果为 nullptr
         BlendStatePtr getBlendState() const { return mBlendState; }
 
-        /// 返回当前深度/模板 RHI 状态；未设置描述时为 nullptr
+        /// 返回 mDepthStencilState。构造后为 nullptr；setDepthStencilDesc 写入 loadDepthStencilState 的结果，postLoad 失败时该结果为 nullptr
         DepthStencilStatePtr getDepthStencilState() const { return mDepthStencilState; }
 
-        /// 返回当前光栅化 RHI 状态；未设置描述时为 nullptr
+        /// 返回 mRasterizerState。构造后为 nullptr；setRasterizerDesc 写入 loadRasterizerState 的结果，postLoad 失败时该结果为 nullptr
         RasterizerStatePtr getRasterizerState() const { return mRasterizerState; }
         
-        /// 返回混合状态描述
+        /// 返回当前保存的 mBlendDesc
         TPROPERTY(RTTRFuncName="BlendDesc", RTTRFuncType="getter")
         const BlendDesc &getBlendDesc() const { return mBlendDesc; }
 
         /**
-         * \brief 更新混合描述，描述变化时通过 RenderStateManager 加载新 RHI 状态
-         * \param [in] desc : 新的混合状态描述
+         * \brief 用 CRC32 比较混合描述，不同或 mBlendState 为空时更新描述并加载混合状态
+         * \param [in] desc : 新的混合描述
+         * \remarks CRC 按 sizeof 覆盖整个对象表示。与 mBlendDesc 的 CRC 相同且 mBlendState 非空时直接返回。
+         *          否则写入 mBlendDesc，再把 RenderStateManager::loadBlendState(mBlendDesc, 新描述的 CRC) 的结果赋给 mBlendState
          */
         TPROPERTY(RTTRFuncName="BlendDesc", RTTRFuncType="setter")
         void setBlendDesc(const BlendDesc &desc);
 
-        /// 返回深度/模板状态描述
+        /// 返回当前保存的 mDepthStencilDesc
         TPROPERTY(RTTRFuncName="DepthStencilDesc", RTTRFuncType="getter")
         const DepthStencilDesc &getDepthStencilDesc() const { return mDepthStencilDesc; }
 
         /**
-         * \brief 更新深度/模板描述，描述变化时通过 RenderStateManager 加载新 RHI 状态
-         * \param [in] desc : 新的深度/模板状态描述
+         * \brief 用 CRC32 比较深度模板描述，不同或 mDepthStencilState 为空时更新描述并加载深度模板状态
+         * \param [in] desc : 新的深度模板描述
+         * \remarks CRC 按 sizeof 覆盖整个对象表示。与 mDepthStencilDesc 的 CRC 相同且 mDepthStencilState 非空时直接返回。
+         *          否则写入描述，再把 loadDepthStencilState 的结果赋给 mDepthStencilState
          */
         TPROPERTY(RTTRFuncName="DepthStencilDesc", RTTRFuncType="setter")
         void setDepthStencilDesc(const DepthStencilDesc &desc);
 
-        /// 返回光栅化状态描述
+        /// 返回当前保存的 mRasterizerDesc
         TPROPERTY(RTTRFuncName="RasterizerDesc", RTTRFuncType="getter")
         const RasterizerDesc &getRasterizerDesc() const { return mRasterizerDesc; }
 
         /**
-         * \brief 更新光栅化描述，描述变化时通过 RenderStateManager 加载新 RHI 状态
-         * \param [in] desc : 新的光栅化状态描述
+         * \brief 用 CRC32 比较光栅化描述，不同或 mRasterizerState 为空时更新描述并加载光栅化状态
+         * \param [in] desc : 新的光栅化描述
+         * \remarks CRC 按 sizeof 覆盖整个对象表示。与 mRasterizerDesc 的 CRC 相同且 mRasterizerState 非空时直接返回。
+         *          否则写入描述，再把 loadRasterizerState 的结果赋给 mRasterizerState
          */
         TPROPERTY(RTTRFuncName="RasterizerDesc", RTTRFuncType="setter")
         void setRasterizerDesc(const RasterizerDesc &desc);
 
     protected:
-        /// 混合状态描述
+        /// 当前混合描述。仅 setBlendDesc 在 CRC 不同或 mBlendState 为空时写入
         BlendDesc           mBlendDesc {};
-        /// 深度/模板状态描述
+        /// 当前深度模板描述。仅 setDepthStencilDesc 在 CRC 不同或 mDepthStencilState 为空时写入
         DepthStencilDesc    mDepthStencilDesc {};
-        /// 光栅化状态描述
+        /// 当前光栅化描述。仅 setRasterizerDesc 在 CRC 不同或 mRasterizerState 为空时写入
         RasterizerDesc      mRasterizerDesc{};
 
-        /// 由 RenderStateManager 管理的混合 RHI 状态
+        /// loadBlendState 的结果。postLoad 失败时为 nullptr
         BlendStatePtr           mBlendState {nullptr};
-        /// 由 RenderStateManager 管理的深度/模板 RHI 状态
+        /// loadDepthStencilState 的结果。postLoad 失败时为 nullptr
         DepthStencilStatePtr    mDepthStencilState {nullptr};
-        /// 由 RenderStateManager 管理的光栅化 RHI 状态
+        /// loadRasterizerState 的结果。postLoad 失败时为 nullptr
         RasterizerStatePtr      mRasterizerState {nullptr};
     };
 }

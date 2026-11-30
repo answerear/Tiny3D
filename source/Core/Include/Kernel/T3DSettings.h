@@ -32,77 +32,79 @@
 namespace Tiny3D
 {
     /**
-     * \brief 渲染窗口与后端相关配置（由 Agent 读入后用于建窗 / 选渲染器）
+     * \brief 窗口、渲染器、Shader LOD 与动态合批的配置
+     * \remarks createDefaultRenderWindow 读取全屏、可调整大小、宽高、Left/Top、色深、标题、垂直同步和图标。MSAA 字段不参与建窗。renderer 交给 initRenderer。maxShaderLOD 交给 Material::computeEffectiveMaxLOD。enableDynamicBatch 在 Agent::init 里写入管线
      */
     TSTRUCT()
     struct RenderSettings
     {
         TPROPERTY()
-        bool    fullscreen = false;   ///< 是否全屏
+        bool    fullscreen = false;   ///< 写入建窗描述的 IsFullscreen
 
         TPROPERTY()
-        bool    resizable = false;    ///< 窗口是否可调整大小
+        bool    resizable = false;    ///< 写入建窗描述的 IsResizable
 
         TPROPERTY()
-        int32_t width = 1280;         ///< 窗口宽度（像素）
+        int32_t width = 1280;         ///< 写入建窗描述的 Width，默认 1280
 
         TPROPERTY()
-        int32_t height = 720;         ///< 窗口高度（像素）
+        int32_t height = 720;         ///< 写入建窗描述的 Height，默认 720
 
         TPROPERTY()
-        int32_t x = 100;              ///< 窗口左上角 X
+        int32_t x = 100;              ///< 写入建窗描述的 Left，默认 100
 
         TPROPERTY()
-        int32_t y = 100;              ///< 窗口左上角 Y
+        int32_t y = 100;              ///< 写入建窗描述的 Top，默认 100
 
         TPROPERTY()
-        int32_t colorDepth = 32;      ///< 色深（位）
+        int32_t colorDepth = 32;      ///< 写入建窗描述的 ColorDepth，默认 32
 
         TPROPERTY()
-        String  title = "Tiny3D Sample";  ///< 窗口标题（建窗时会再拼版本信息）
+        String  title = "Tiny3D Sample";  ///< 先写入标题，再改成带版本代号和版本号的字符串
 
         TPROPERTY()
-        int32_t MSAA = 16;            ///< MSAA 采样数配置项（建窗实现中当前硬编码 Count=4）
+        int32_t MSAA = 16;            ///< 默认 16。createDefaultRenderWindow 不读它，Count 写死为 4、Quality 写死为 0
 
         TPROPERTY()
-        bool    vsync = false;        ///< 是否垂直同步
+        bool    vsync = false;        ///< 写入建窗描述的 IsVsync
 
         TPROPERTY()
-        String  renderer = "Direct3D11";  ///< 活动 RHI 渲染器名称，须已通过插件注册
+        String  renderer = "Direct3D11";  ///< initRenderer 用这个名字查找 RHI；找不到返回 T3D_ERR_PLG_NOT_LOADED
 
         TPROPERTY()
-        String  iconPath = "";        ///< 窗口图标路径，空表示未指定
+        String  iconPath = "";        ///< 写入建窗描述的 IconPath，默认空字符串
 
         TPROPERTY()
-        uint32_t maxShaderLOD = UINT32_MAX; ///< 全局最大 Shader LOD 上限（UINT32_MAX 表示不限制）
+        uint32_t maxShaderLOD = UINT32_MAX; ///< Material::computeEffectiveMaxLOD 把它和着色器 maxLOD 取较小值
 
         TPROPERTY()
-        bool    enableDynamicBatch = false; ///< 是否开启前向管线动态合批
+        bool    enableDynamicBatch = false; ///< Agent::init 在管线非空时传给 RenderPipeline::enableDynamicBatch
     };
 
     /**
-     * \brief 日志系统配置
+     * \brief 可序列化的日志配置字段
+     * \remarks Agent::initLogSystem 不读取本结构，日志以 startup(1000, "Agent", true, true) 启动
      */
     TSTRUCT()
     struct LogSettings
     {
         TPROPERTY()
-        int32_t appID = 1000;         ///< 应用 ID
+        int32_t appID = 1000;         ///< 默认 1000
 
         TPROPERTY()
-        String  tag = "Tiny3D";       ///< 日志标签
+        String  tag = "Tiny3D";       ///< 默认 "Tiny3D"
 
         TPROPERTY()
-        String level = "DEBUG";       ///< 日志级别字符串
+        String level = "DEBUG";       ///< 默认 "DEBUG"
 
         TPROPERTY()
-        int32_t expired = 7;          ///< 日志过期天数
+        int32_t expired = 7;          ///< 默认 7
 
         TPROPERTY()
-        int32_t cacheSize = 50;       ///< 日志缓存条数
+        int32_t cacheSize = 50;       ///< 默认 50
 
         TPROPERTY()
-        int32_t cacheTime = 10000;    ///< 日志缓存时间（ms）
+        int32_t cacheTime = 10000;    ///< 默认 10000
     };
 
     /**
@@ -112,10 +114,10 @@ namespace Tiny3D
     struct PluginSettings
     {
         TPROPERTY()
-        String  pluginPath = ".";     ///< 相对应用路径的插件目录
+        String  pluginPath = ".";     ///< 插件目录。Agent::loadPlugins 对绝对路径原样使用，否则拼在应用目录后面
 
         TPROPERTY()
-        TList<String> plugins;        ///< 启动时按序 loadPlugin 的名称列表
+        TList<String> plugins;        ///< loadPlugins 按顺序传给 loadPlugin 的名称
     };
 
     /// 组件更新顺序表：类名列表，下标越小越先更新
@@ -130,8 +132,12 @@ namespace Tiny3D
     struct ComponentSettings
     {
         TPROPERTY()
+        /// 类名列表。GameObject 构造时按下标建更新槽；putUpdatingQueue 先按类名精确匹配
         ComponentUpdateOrders updateOrders;
 
+        /**
+         * \brief 依次写入 "Transform3D"、"Camera"、"Geometry"、"Behaviour"
+         */
         ComponentSettings()
         {
             updateOrders.emplace_back("Transform3D");
@@ -149,35 +155,35 @@ namespace Tiny3D
     TSTRUCT()
     struct TimeSettings
     {
-        /// 固定步长 (ms)，默认 20ms = 50Hz，供 Behaviour::onFixedUpdate
+        /// 默认 20。Agent::initTime 传给 Time::setFixedDeltaTime，0 会被写成 1
         TPROPERTY()
         uint64_t fixedDeltaTimeMS = 20;
 
-        /// 单帧真实 dt 上限 (ms)，用于断点 / 切回前台等墙钟跳变钳制
+        /// 默认 333。Agent::initTime 传给 Time::setMaximumDeltaTime；tick 把单帧墙钟差钳到不超过该值
         TPROPERTY()
         uint64_t maximumDeltaTimeMS = 333;
 
-        /// 初始时间缩放千分比，1000 = 1.0x
+        /// 默认 1000。Agent::initTime 传给 Time::setTimeScale，tick 按千分比缩放 mDeltaTime
         TPROPERTY()
         uint32_t timeScalePermille = 1000;
     };
 
     /**
-     * \brief 游戏启动配置。Player 读这份就能找到业务 DLL 和启动场景，
-     *        不必链编辑器、也不必解析 ProjectSettings.tasset。
+     * \brief 启动场景 UUID 字符串、业务插件名和 bundle 路径
+     * \remarks Player 的 --project 路径把 Game.tasset 反序列化进本结构：gamePluginName 传给 loadPluginFromPath，目录是工程下 Library/CppAssemblies/Runtime；startupSceneUUID 经 UUID::fromString 后 loadScene。该路径不读 bundlePath。没有 --project 时 Player 复制 Settings::gameSettings 后返回 T3D_ERR_NOT_IMPLEMENT
      */
     TSTRUCT()
     struct GameSettings
     {
-        /// 启动场景 UUID 的字符串形式
+        /// 启动场景 UUID 的字符串。Player 在为空时返回 T3D_ERR_INVALID_PARAM
         TPROPERTY()
         String startupSceneUUID {};
 
-        /// 业务插件逻辑名（不含平台前后缀），对应 Library/CppAssemblies/Runtime 下的 DLL
+        /// 业务插件名，不含平台前后缀。Player 在为空时返回 T3D_ERR_INVALID_PARAM
         TPROPERTY()
         String gamePluginName {};
 
-        /// 导出后的资源包路径，相对 Player 工作目录；开发期 --project 不用它
+        /// 默认 "Data/bundle"。Player 当前两条启动路径都不读取它
         TPROPERTY()
         String bundlePath {"Data/bundle"};
     };
@@ -189,22 +195,22 @@ namespace Tiny3D
     struct T3D_ENGINE_API Settings
     {
         TPROPERTY()
-        RenderSettings  renderSettings {};
+        RenderSettings  renderSettings {};   ///< 窗口、渲染器、Shader LOD 与动态合批
 
         TPROPERTY()
-        LogSettings     logSettings {};
+        LogSettings     logSettings {};      ///< 日志配置字段。Agent::initLogSystem 不读取
 
         TPROPERTY()
-        PluginSettings  pluginSettings {};
+        PluginSettings  pluginSettings {};   ///< 插件目录与 loadPlugin 名称列表
 
         TPROPERTY()
-        ComponentSettings   componentSettins {};
+        ComponentSettings   componentSettins {}; ///< 组件更新顺序。成员名拼写为 componentSettins
 
         TPROPERTY()
-        TimeSettings        timeSettings {};
+        TimeSettings        timeSettings {}; ///< 由 Agent::initTime 写入 Time
 
         TPROPERTY()
-        GameSettings        gameSettings {};
+        GameSettings        gameSettings {}; ///< 与 GameSettings 相同的一组字段。Player 的 --project 路径另从 Game.tasset 反序列化
     };
 }
 

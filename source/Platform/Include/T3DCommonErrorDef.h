@@ -31,48 +31,54 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief 跨模块共用的错误码。前三项都等于 0，其后没有显式赋值的项依次加 1
+     */
     enum CommonErrorCode
     {
-        /// 没有错误
+        /// 值为 0。T3D_OK 与 T3D_SUCCESS 都等于它
         T3D_ERR_NONE = 0,
-        /// 成功
+        /// 等于 T3D_ERR_NONE。T3D_SUCCEEDED 判断等于它，T3D_FAILED 判断不等于它
         T3D_OK = T3D_ERR_NONE,
-        /// 成功
+        /// 等于 T3D_ERR_NONE，与 T3D_OK 同一数值
         T3D_SUCCESS = T3D_ERR_NONE,
-        /// 通用错误
+        /// 值为 1。仓库内多处直接返回它，条件由各调用点决定
         T3D_ERR_FAIL,
-        /// 空指针或者非法指针
+        /// 仓库内多处直接返回它，条件由各调用点决定
         T3D_ERR_INVALID_POINTER,
-        /// 无效定时器ID
+        /// TimerService::stopTimer 在 timerID 等于 INVALID_TIMER_ID（即 T3D_INVALID_ID）时返回。该 ID 不在队列里时此函数仍返回 T3D_OK
         T3D_ERR_INVALID_TIMERID,
-        /// 文件不存在
+        /// 仓库内多处直接返回它，条件由各调用点决定
         T3D_ERR_FILE_NOT_EXIST,
-        /// 文件内容缺失
+        /// ImageCodec::decode(DataStream &) 在 stream.read 得到的长度为 0 时返回，并写错误日志
         T3D_ERR_FILE_DATA_MISSING,
-        /// 复制文件夹失败
+        /// ProjectManager::setupBuiltinAssets 在 Dir::copyDir 复制 builtin 子目录失败时返回。createGamePluginScaffold 在复制 GamePlugin 模板目录失败时返回
         T3D_ERR_COPY_DIR,
-        /// 复制文件失败
+        /// CppBuildSystem::shadowCopy 在程序集存在、但 Dir::copy 到影子文件失败时返回
         T3D_ERR_COPY_FILE,
-        /// 数组越界
+        /// 仓库内多处直接返回它，条件由各调用点决定
         T3D_ERR_OUT_OF_BOUND,
-        /// 没有找到
+        /// 仓库内多处直接返回它，条件由各调用点决定
         T3D_ERR_NOT_FOUND,
-        /// 重复元素
+        /// 仓库内多处直接返回它，条件由各调用点决定
         T3D_ERR_DUPLICATED_ITEM,
-        /// 系统没有初始化
+        /// Window::updateWindow 在 mWindow 为空时返回。Agent::addRenderWindow 与 removeRenderWindow 在 mActiveRHIRenderer 为空时返回。SDLDesktopWindow 的 create、createFrom 以及 SDLMobileWindow::createFrom 在 SDL 视频子系统未初始化时返回。ComputeKernel::dispatchThreads 在活动 RHI 上下文为空时返回。ParticleSystem::record 在活动 RHI 上下文或 mCamera 为空时返回
         T3D_ERR_SYS_NOT_INIT,
-        /// 无效ID
+        /// TransformNode::removeChild 在 nodeID 等于 UUID::INVALID 时写错误日志并返回
         T3D_ERR_INVALID_ID,
-        /// 错误参数
+        /// 仓库内多处直接返回它，条件由各调用点决定
         T3D_ERR_INVALID_PARAM,
-        /// 错误大小
+        /// 已定义。本次在仓库源码中没有找到返回它的语句
         T3D_ERR_INVALID_SIZE,
-        /// 超时
+        /// 仓库内多处直接返回它，条件由各调用点决定
         T3D_ERR_TIMEOUT,
+        /// 仓库内多处在未实现路径返回。RHIContext::resizeRenderTexture 与 resizeRenderTarget 的默认函数体返回它。T3D_RHI_UNSUPPORTED 展开后也返回它
         T3D_ERR_NOT_IMPLEMENT,
     };
 
+    /// 展开为 (ret != T3D_OK)。T3D_OK 的值是 0
     #define T3D_FAILED(ret)         (ret != T3D_OK)
+    /// 展开为 (ret == T3D_OK)。T3D_OK 的值是 0
     #define T3D_SUCCEEDED(ret)      (ret == T3D_OK)
 };
 

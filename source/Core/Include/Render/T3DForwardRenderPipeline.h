@@ -38,103 +38,121 @@
 namespace Tiny3D
 {
     /**
-     * \brief 前向渲染管线：阴影贴图 + 按队列/材质分组的前向光照绘制
+     * \brief 前向渲染管线实现：为重要方向光生成阴影贴图，并按队列与材质执行 ForwardBase / ForwardAdd 绘制、动态合批、透明排序、天空盒及后处理
      */
     class T3D_ENGINE_API ForwardRenderPipeline : public RenderPipeline
     {
     public:
         /**
-         * \brief 创建前向渲染管线实例
-         * \return 新建的 ForwardRenderPipeline 智能指针
+         * \brief 创建 ForwardRenderPipeline 实例
+         * \return 新建对象的智能指针
          */
         static ForwardRenderPipelinePtr create();
 
         /**
-         * \brief 创建 2048×2048 阴影深度 RenderTexture 及对应 RenderTarget，并配置比较采样器
-         * \return 调用成功返回 T3D_OK；阴影贴图创建失败时返回 T3D_ERR_RENDER_CRATE_SHADOWMAP
+         * \brief 创建 2048×2048、D24_UNORM_S8_UINT 格式的阴影 RenderTexture 与 RenderTarget，并配置比较采样器
+         * \return 调用成功返回 T3D_OK；createRenderTexture 返回 nullptr 时返回 T3D_ERR_RENDER_CRATE_SHADOWMAP
+         * \remarks 采样器配置为线性过滤、无 mipmap、Border 寻址、比较函数 LessEqual 且开启比较采样
          */
         TResult init() override;
         
         /**
-         * \brief 清空内部队列，收集场景相机/光源并对可见 Renderable 做视锥剔除
+         * \brief 清空本帧队列、光源与帧统计，收集启用相机和光源，并执行视锥剔除、光源分批及动态合批准备
          * \param [in] scene : 待渲染场景；为 nullptr 时返回 T3D_ERR_INVALID_PARAM
-         * \return 调用成功返回 T3D_OK；根 GameObject 为空时仍返回 T3D_OK
-         * \note 相机来自场景登记表并额外校验 isEnabled 与 activeInHierarchy；
-         *       光源与相机无关，整场景只收集一次
+         * \return 调用成功返回 T3D_OK；场景根 GameObject 为 nullptr 时同样直接返回 T3D_OK
+         * \remarks 仅当相机 isEnabled 且所属 GameObject 为空或 isActiveInHierarchy 时才收入 mCameras；
+         *          仅当相机 cullingMask 与根节点 cameraMask 按位与非零时才从根节点执行 frustumCulling。
+         *          光源通过根节点 setupLights 统一收集一次，与相机列表及掩码无关，随后执行 buildLightBatches 与 setupBatch。
+         *          在 T3D_EDITOR 宏下，会在检查根节点前将编辑器相机加入 mCameras 并对其编辑器对象执行 frustumCulling
          */
         TResult cull(Scene *scene) override;
         
         /**
-         * \brief 对 mCameras 中每台相机依次执行阴影 pass 与前向 pass
-         * \param [in] ctx : RHI 渲染上下文
-         * \return 最后一台相机的渲染结果；单台失败时跳过并继续
+         * \brief 遍历已收集相机，依次执行阴影贴图绘制与前向渲染绘制
+         * \param [in] ctx : RHI 渲染上下文；开启 GPU 计时会在渲染循环前后调用 beginFrame 与 endFrame
+         * \return 相机循环中最后一次写入的结果码；若某台相机的阴影或前向绘制失败，则跳过该相机后续步骤并继续下一台；无相机时返回 T3D_OK
+         * \remarks 在 T3D_EDITOR 宏下，当编辑器相机处于线框着色模式时会跳过阴影贴图阶段
          */
         TResult render(RHIContext *ctx) override;
 
         /**
-         * \brief 将 Renderable 按相机 → 渲染队列 → 材质三级结构归入 mRenderQueue
-         * \param [in] camera : 目标相机；首次出现时自动创建空队列
-         * \param [in] renderable : 待加入对象
-         * \return 调用成功返回 T3D_OK；材质或当前 Technique 为空时静默跳过
+         * \brief 按相机、Technique 渲染队列号与材质将 Renderable 加入 mRenderQueue
+         * \param [in] camera : 目标相机；首次出现时会在 mRenderQueue 中创建空队列映射
+         * \param [in] renderable : 待入队的可渲染对象（调用前需保证非 nullptr）。动态合批开启时取共享材质，否则取实例材质
+         * \return 调用成功返回 T3D_OK；材质或当前 Technique 为 nullptr 时不入队并仍返回 T3D_OK
+         * \remarks 动态合批开启条件为本管线开关为 true，或 Agent 存在且 renderSettings.enableDynamicBatch 为 true
          */
         TResult addRenderable(Camera *camera, Renderable *renderable) override;
 
         /**
-         * \brief 从渲染队列 mRenderQueue 中移除指定 Renderable，并清理变空的材质/队列分组
-         * \param [in] renderable : 待移除对象；为 nullptr 时返回 T3D_ERR_INVALID_PARAM
-         * \return 调用成功返回 T3D_OK；renderable 为空返回 T3D_ERR_INVALID_PARAM
+         * \brief 从所有相机队列中移除指定 Renderable，并删除因此变空的材质分组与队列映射
+         * \param [in] renderable : 待移除的可渲染对象；为 nullptr 时返回 T3D_ERR_INVALID_PARAM
+         * \return 调用成功返回 T3D_OK；各队列中不存在该对象时同样返回 T3D_OK
          */
         TResult removeRenderable(Renderable *renderable) override;
 
         /**
-         * \brief 登记光源；首个方向光设为 mImportantDirLight 用于阴影
-         * \param [in] light : 待登记光源
-         * \return 见 RenderPipeline::addLight
+         * \brief 按 UUID 将光源登记到 mLights 并追加到 mOrderedLights
+         * \param [in] light : 待登记光源；为 nullptr 时返回 T3D_ERR_INVALID_PARAM
+         * \return 调用成功返回 T3D_OK；同一 UUID 已存在于 mLights 中时返回 T3D_ERR_DUPLICATED_ITEM
+         * \remarks 当 mImportantDirLight 尚为空且该光源类型为方向光时，将其记录为阴影投射光源
          */
         TResult addLight(Light *light) override;
 
         /**
-         * \brief 从 mLights 移除光源
-         * \param [in] light : 待移除光源
-         * \return 见 RenderPipeline::removeLight
+         * \brief 按 UUID 从 mLights 与 mOrderedLights 中移除光源
+         * \param [in] light : 待移除光源；为 nullptr 时返回 T3D_ERR_INVALID_PARAM
+         * \return 调用成功返回 T3D_OK；mLights 中不存在该 UUID 时返回 T3D_ERR_NOT_FOUND
          */
         TResult removeLight(Light *light) override;
 
         /**
-         * \brief 释放阴影 RT、天空盒绘制缓存与临时 RT 池
+         * \brief 释放阴影 RenderTarget、全屏顶点缓冲与顶点声明、合批缓冲池及透明排序缓冲，并清理临时 RT 池
          */
         void destroy() override;
 
         /**
-         * \brief 用全屏三角形把 material 从 src 画到 dst
-         * \param [in] ctx : RHI 上下文
-         * \param [in] material : 后处理材质，须含 ForwardBase Pass
-         * \param [in] src : 源纹理，绑定为 _MainTex
-         * \param [in] dst : 输出目标
-         * \return 调用成功返回 T3D_OK
-         * \remarks 进入时不假设当前 RT / viewport / shader；用完 reset
+         * \brief 使用全屏三角形与材质的 ForwardBase Pass 将 src 纹理绘制到 dst
+         * \param [in] ctx : RHI 上下文；为 nullptr 时返回 T3D_ERR_INVALID_PARAM
+         * \param [in] material : 绘制材质；为 nullptr、无当前 Technique、无 ForwardBase Pass 或无顶点着色器时返回 T3D_ERR_INVALID_PARAM
+         * \param [in] src : 源纹理；为 nullptr 时返回 T3D_ERR_INVALID_PARAM。会将采样设为点过滤、无 mipmap、Clamp 寻址并绑定至 _MainTex
+         * \param [in] dst : 输出颜色纹理；为 nullptr 时返回 T3D_ERR_INVALID_PARAM。创建 RenderTarget 失败时返回 T3D_ERR_INVALID_POINTER
+         * \return 调用成功返回 T3D_OK；全屏顶点缓冲或顶点声明创建失败时返回 T3D_ERR_RES_LOAD_FAILED
+         * \remarks 绑定 dst 后使用默认 Viewport 将颜色清为黑色，绘制 3 个顶点后执行 endPass 与 reset（不计入 FrameStats DrawCall）
          */
         TResult drawFullscreen(RHIContext *ctx, Material *material, RenderTexture *src, RenderTexture *dst);
 
         /**
-         * \brief 开启或关闭 GPU 分段计时；开启后每帧按相机 / 阴影 / 不透明 / 天空盒 / 透明 / 后处理 / UI 打点
+         * \brief 设置 GPU 分段计时开关；开启且尚未创建分析器时惰性创建 GPUProfiler
+         * \param [in] enabled : 为 true 时开启 GPU 分段计时，为 false 时关闭
          */
         void enableGPUProfiling(bool enabled) override;
 
-        /// GPU 分段计时器；未开启时返回 nullptr
+        /// GPU 分段计时开启时返回分析器实例，否则返回 nullptr
         GPUProfiler *getGPUProfiler() const override;
 
     protected:
         /**
-         * \brief 同时打调试分组和 GPU 计时段的作用域对象
+         * \brief 作用域辅助类：构造时开启 RHI 调试分组与 GPU 计时段，析构时成对关闭
          */
         class Section
         {
         public:
+            /**
+             * \brief 开启 RHI 调试分组，并在 profiler 非空时启动同名 GPU 计时段
+             * \param [in] ctx : RHI 上下文
+             * \param [in] profiler : GPU 分段计时器；为 nullptr 时仅开启 RHI 调试分组
+             * \param [in] name : 调试分组名称及 GPU 计时段名称
+             */
             Section(RHIContext *ctx, GPUProfiler *profiler, const String &name);
+
+            /// profiler 非空时结束当前 GPU 计时段，并关闭 RHI 调试分组
             ~Section();
 
+            /// 禁止拷贝构造
             Section(const Section &) = delete;
+
+            /// 禁止拷贝赋值
             Section &operator=(const Section &) = delete;
 
         private:
@@ -142,265 +160,306 @@ namespace Tiny3D
             GPUProfiler *mProfiler {nullptr};
         };
 
-        /// 当前生效的分析器；未开启时为 nullptr
+        /// GPU 分段计时开关开启时返回 mGPUProfiler，否则返回 nullptr
         GPUProfiler *activeProfiler() const { return mGPUProfilingEnabled ? mGPUProfiler.get() : nullptr; }
 
+        /// 按 UUID 索引的光源映射表类型
         using Lights = TUnorderedMap<UUID, Light*, UUIDHash, UUIDEqual>;
+        /// 可渲染对象指针列表类型
         using Renderables = TList<Renderable*>;
+        /// 按材质分组的渲染列表类型
         using RenderGroup = TMap<Material*, Renderables>;
+        /// 按渲染队列号排序的渲染分组映射类型
         using RenderQueue = TMap<uint32_t, RenderGroup>;
+        /// 按相机索引的渲染队列映射类型
         using CameraRenderQueue = TMap<Camera*, RenderQueue>;
+        /// 相机指针列表类型
         using Cameras = TList<Camera*>;
         
-        /// 动态合批单批最大顶点数（控制在 65535 以内以使用 16 位索引）
+        /// 单个动态合批块允许的最大顶点数（合并后索引采用 uint16_t 存储）
         static constexpr uint32_t kMaxBatchVertices = 16384;
-        /// 动态合批单批最大索引数
+        /// 单个动态合批块允许的最大索引数
         static constexpr uint32_t kMaxBatchIndices = 49152;
-        /// 单个物体允许参与动态合批的最大顶点数
+        /// 当 mMaxNumOfVertexInMethForDynamicBatch 为 0 时，单个物体允许合批的最大顶点数
         static constexpr uint32_t kMaxBatchObjectVertices = 300;
 
         /**
-         * \brief 动态合批预处理：构建当前帧所有相机的动态合批顶点/索引缓冲并准备批次
+         * \brief 为本帧不透明队列的符合条件物体构建动态合批顶点与索引缓冲
+         * \return 调用成功返回 T3D_OK
+         * \remarks 合批开关关闭时所有对象直接计入 unbatchedObjects。
+         *          队列号大于等于 Transparent 或同材质不足 2 个对象的分组跳过合批并计入 unbatchedObjects。
+         *          通过 canDynamicBatch 的对象按顶点声明哈希、步长及世界矩阵 3×3 行列式正负分桶，并按顶点/索引上限切块。
+         *          块内顶点 POSITION 经世界矩阵变换，NORMAL/TANGENT/BINORMAL 经逆转置矩阵（零矩阵时回退为原 3×3 矩阵）变换并归一化，索引重基址后转为 uint16_t。
+         *          动态 VB/IB 从复用池获取，若创建失败则整块退回 unbatched
          */
         TResult setupBatch();
 
         /**
-         * \brief 判定单个 Renderable 是否满足 CPU 动态合批准入条件
-         * \param [in] renderable : 待检查的可渲染对象
-         * \return 满足条件返回 true，否则返回 false
+         * \brief 判断指定 Renderable 是否满足 CPU 动态合批条件
+         * \param [in] renderable : 待检查的可渲染对象；为 nullptr 时返回 false
+         * \return 满足全部合批条件时返回 true，否则返回 false
+         * \remarks 要求动态合批已开启；图元类型为 kTriangleList；属于 Geometry 且非 SkinnedGeometry；
+         *          Mesh 与 SubMesh 有效、仅有一套顶点流及有效索引缓冲；顶点数在单个物体上限与 kMaxBatchVertices 内，索引数不超过 kMaxBatchIndices；
+         *          所有顶点属性均位于 slot 0 且按顶点输入，无混合权重/索引语义，含 float3/float4 的 POSITION（semanticIndex 为 0），且存在的法线/切线/副法线亦为 float3/float4；
+         *          具有 Transform3D 且世界矩阵 3×3 行列式绝对值大于 1e-6
          */
         bool canDynamicBatch(const Renderable *renderable) const;
 
         /**
-         * \brief 提交同一材质分组下的可渲染对象列表（若存在已预处理的动态合批批次则合并提交）
+         * \brief 提交同一相机、队列号与材质下的渲染组：存在合批结果时先绘制合批块，再逐个提交未合批对象
          * \param [in] ctx : RHI 上下文
-         * \param [in] camera : 当前相机
+         * \param [in] camera : 当前相机，与 queue、material 共同检索 mPreparedGroups
          * \param [in] queue : 渲染队列号
-         * \param [in] material : 分组材质
-         * \param [in] renderables : 该材质下的 Renderable 列表
-         * \param [in] pass : Pass 实例
+         * \param [in] material : 分组材质；存在合批块时会将物体矩阵置为单位矩阵并刷新顶点着色器常量缓冲
+         * \param [in] renderables : 该材质对应的可渲染对象列表；无合批块时逐个调用 submitRenderable
+         * \param [in] pass : 当前绘制 Pass 实例
          */
         void submitRenderGroup(RHIContext *ctx, Camera *camera, uint32_t queue,
             Material *material, const Renderables &renderables, PassInstance *pass);
 
         /**
-         * \brief 为 ShadowCaster Pass 设置光空间 VP 矩阵到材质
-         * \param [in] ctx : RHI 上下文（读取当前 ProjView 矩阵）
+         * \brief 将当前光空间 ProjView 矩阵写入材质常量 tiny3d_MatrixLightSpaceVP
+         * \param [in] ctx : 提供 ProjView 矩阵的 RHI 上下文
          * \param [in] material : 目标材质
          * \return 调用成功返回 T3D_OK
          */
         TResult setupShadowPassMatrices(RHIContext *ctx, Material *material);
         
         /**
-         * \brief 为 ForwardBase Pass 设置 V/P/VP、光空间 VP 及投影翻转参数
-         * \param [in] ctx : RHI 上下文
+         * \brief 向材质写入视图、投影、光空间 VP 矩阵及投影与阴影贴图 Y 轴翻转参数
+         * \param [in] ctx : 提供各类矩阵及 isProjectionFlipped 标记的 RHI 上下文
          * \param [in] material : 目标材质
          * \return 调用成功返回 T3D_OK
+         * \remarks tiny3d_ProjectionParams.x 为前向投影翻转符号（翻转时 -1，否则 1），y 为 mShadowMapFlipped 符号，z 与 w 置 0
          */
         TResult setupForwardPassMatrices(RHIContext *ctx, Material *material);
 
         /**
-         * \brief 遍历 mLights，将第 0 批（ForwardBase）环境光/方向光/点光/聚光参数写入材质常量
-         * \param [in] ctx : RHI 上下文（当前未直接使用）
-         * \param [in] material : 目标材质
+         * \brief 将第 0 批光源常量（ForwardBase 用）写入目标材质
+         * \param [in] ctx : 未使用
+         * \param [in] material : 目标材质；为 nullptr 时返回 T3D_ERR_INVALID_POINTER
          * \return 调用成功返回 T3D_OK
          */
         TResult setupLights(RHIContext *ctx, Material *material);
 
         /**
-         * \brief 将 mLights 按单次 Pass 容量（1 方向光 + 4 点光 + 4 聚光）切分为 mLightBatches
+         * \brief 将 mOrderedLights 划分为若干 LightBatch，每批最多包含 1 盏方向光、kMaxPointLights 盏点光与 kMaxSpotLights 盏聚光
+         * \remarks 批次数至少为 1，取方向光数量、点光批数与聚光批数中的最大值。
+         *          环境光仅写入第 0 批；mImportantDirLight 排在方向光序列最前；聚光方向取局部变换矩阵的 Z 列。
+         *          划分完成后将第 0 批点光与聚光数组同步到成员变量缓存
          */
         void buildLightBatches();
 
         /**
-         * \brief 将指定批次的光源参数写入材质常量
-         * \param [in] material : 目标材质
-         * \param [in] batchIndex : 批次索引（0 为 ForwardBase，1..N-1 为 ForwardAdd）
+         * \brief 将指定批次的环境光、方向光、点光与聚光常量写入材质
+         * \param [in] material : 目标材质；为 nullptr 时返回 T3D_ERR_INVALID_POINTER
+         * \param [in] batchIndex : 光源批次下标；当 mLightBatches 为空时会先调用 buildLightBatches，下标越界返回 T3D_ERR_OUT_OF_BOUND
          * \return 调用成功返回 T3D_OK
          */
         TResult applyLightBatch(Material *material, size_t batchIndex);
 
         /**
-         * \brief 编辑器相机覆盖光栅化填充模式
+         * \brief 编辑器绘制模式下对光栅化及相关渲染状态的覆盖方式
          */
         enum class RasterizerOverride : uint32_t
         {
-            /// 使用材质自身的 RasterizerState
+            /// 不做覆盖，使用渲染状态原本的光栅化、深度与混合配置
             kNone = 0,
-            /// FillMode = Wireframe
+            /// FillMode 覆盖为线框，SlopeScaledDepthBias 与 DepthBias 均置 0
             kWireframe,
-            /// FillMode = Wireframe；深度 LessEqual、不写深度，并以黑色叠在着色表面上
+            /// FillMode 覆盖为线框且 DepthBias 置 -1；同时覆盖深度状态（禁写、LessEqual）与混合状态（Zero+Zero 叠加黑线）
             kWireframeOverlay,
         };
 
         /**
-         * \brief 将 RenderState 中的混合/深度模板/光栅化状态绑定到 RHI 上下文
+         * \brief 根据渲染状态及可选覆盖模式向 RHI 上下文绑定混合、深度模板与光栅化状态
          * \param [in] ctx : RHI 上下文
-         * \param [in] renderState : 渲染状态；为 nullptr 时不设置任何状态
-         * \param [in] rasterizerOverride : 编辑器线框模式时覆盖 FillMode；默认不覆盖
+         * \param [in] renderState : 源渲染状态；为 nullptr 时不修改任何状态并直接返回 T3D_OK
+         * \param [in] rasterizerOverride : 线框覆盖模式，默认为 kNone
          * \return 调用成功返回 T3D_OK
+         * \remarks 某类子状态指针为空时跳过该类绑定；kWireframeOverlay 模式会另行创建关闭深度写且 LessEqual 的深度状态以及 Zero+Zero 叠加黑线的混合状态
          */
         TResult setupRenderState(RHIContext *ctx, RenderState *renderState,
             RasterizerOverride rasterizerOverride = RasterizerOverride::kNone);
 
         /**
-         * \brief 为 ForwardAdd Pass 绑定渲染状态（默认兜底 One+One 加法混合、关闭深度写入、LessEqual 深度测试）
+         * \brief 为 ForwardAdd 多光源叠加 Pass 配置并绑定混合、深度模板与光栅化状态
          * \param [in] ctx : RHI 上下文
-         * \param [in] renderState : Pass 或 Technique 的渲染状态
-         * \param [in] rasterizerOverride : 编辑器线框模式覆盖
+         * \param [in] renderState : Pass 或 Technique 提供的源渲染状态；为 nullptr 时基于默认描述初始化
+         * \param [in] rasterizerOverride : 非 kNone 时将 FillMode 覆盖为线框，默认为 kNone
          * \return 调用成功返回 T3D_OK
+         * \remarks 若混合未启用则强制设为 RGB 与 Alpha 均为 One+One 加法混合；强制关闭深度写入，并将 Less 深度比较改为 LessEqual
          */
         TResult setupForwardAddRenderState(RHIContext *ctx, RenderState *renderState,
             RasterizerOverride rasterizerOverride = RasterizerOverride::kNone);
 
         /**
-         * \brief 按队列绘制一台相机的 ForwardBase 物体，可选插入天空盒
+         * \brief 按渲染队列顺序绘制指定相机的 ForwardBase 与 ForwardAdd，并在首个透明及以上队列前插入天空盒绘制
          * \param [in] ctx : RHI 上下文
          * \param [in] camera : 目标相机
-         * \param [in] cameraWorldPos : 相机世界坐标，写入材质常量
-         * \param [in] drawSkybox : 是否在透明队列前画天空盒
-         * \param [in] skyboxMaterial : 天空盒材质；drawSkybox 为 false 时忽略
-         * \param [in] rasterizerOverride : 覆盖光栅化填充模式
+         * \param [in] cameraWorldPos : 写入材质常量 tiny3d_CameraWorldPos 的相机世界坐标
+         * \param [in] drawSkybox : 为 true 时在首个队列号大于等于 Transparent 的队列前绘制天空盒，若不存在透明队列则在全部队列结束后绘制
+         * \param [in] skyboxMaterial : 传递给 renderSkybox 的天空盒材质
+         * \param [in] rasterizerOverride : 传递给渲染状态绑定的覆盖方式
          * \return 调用成功返回 T3D_OK
+         * \remarks 小于 Transparent 的队列按材质分组提交，若存在多个光源批次且覆盖模式为 kNone 则继续提交 ForwardAdd 批次。
+         *          大于等于 Transparent 的队列按到相机世界位置距离平方从远到近排序（距离相等时按入队顺序保序）后逐个提交；若触发 ForwardAdd 会重置材质状态缓存使下一物体重绑 ForwardBase
          */
         TResult drawCameraQueue(RHIContext *ctx, Camera *camera, const Vector4 &cameraWorldPos,
             bool drawSkybox, Material *skyboxMaterial, RasterizerOverride rasterizerOverride);
 
         /**
-         * \brief 绑定 Pass 各 stage 的 shader、常量缓冲、采样器与纹理
-         * \param [in] ctx : RHI 上下文
-         * \param [in] material : 目标材质
-         * \param [in] pass : Pass 实例
-         * \return 调用成功返回 T3D_OK
+         * \brief 绑定 Pass 各着色器阶段的着色器变体、常量缓冲、采样器与纹理资源
+         * \param [in] ctx : RHI 上下文；为 nullptr 时 PassInstance::bind 返回 T3D_ERR_INVALID_PARAM
+         * \param [in] material : 目标材质；为 nullptr 时 PassInstance::bind 返回 T3D_ERR_INVALID_PARAM
+         * \param [in] pass : Pass 实例；为 nullptr 时返回 T3D_ERR_INVALID_PARAM
+         * \return 调用成功返回 T3D_OK；任一参数无效时返回 T3D_ERR_INVALID_PARAM
          */
         TResult setupShaders(RHIContext *ctx, Material *material, PassInstance *pass);
 
         /**
-         * \brief 设置 Renderable 的世界/逆世界矩阵并刷新 VS 常量缓冲
-         * \param [in] ctx : RHI 上下文（当前未直接使用）
-         * \param [in] renderable : 可渲染对象
+         * \brief 将 Renderable 的世界变换矩阵及其逆矩阵写入材质并刷新顶点着色器常量缓冲
+         * \param [in] ctx : 用于更新非空顶点着色器常量缓冲的 RHI 上下文
+         * \param [in] renderable : 可渲染对象，从中获取所属 GameObject 的 Transform3D
          * \param [in] material : 目标材质
-         * \param [in] pass : Pass 实例（用于获取 VS 变体）
-         * \return 调用成功返回 T3D_OK；无 Transform3D 时不写矩阵
+         * \param [in] pass : 提供当前顶点着色器变体的 Pass 实例
+         * \return 调用成功返回 T3D_OK；缺少 Transform3D 时跳过矩阵写入与常量缓冲刷新
          */
         TResult setupWorldMatrix(RHIContext *ctx, Renderable *renderable, Material *material, PassInstance *pass);
 
         /**
-         * \brief 绑定单个 Renderable 的世界矩阵、图元拓扑与顶点/索引缓冲并提交绘制
+         * \brief 绑定单个对象的世界矩阵、图元类型、顶点声明及缓冲并提交绘制
          * \param [in] ctx : RHI 上下文
-         * \param [in] renderable : 可渲染对象
+         * \param [in] renderable : 待提交的可渲染对象；存在索引缓冲时按索引绘制，否则按首个顶点缓冲顶点数绘制
          * \param [in] material : 目标材质
-         * \param [in] pass : Pass 实例
+         * \param [in] pass : 当前绘制 Pass 实例
+         * \remarks 每次绘制提交均会使 mFrameStats.totalDrawCalls 加 1
          */
         void submitRenderable(RHIContext *ctx, Renderable *renderable, Material *material, PassInstance *pass);
 
         /**
-         * \brief 计算 Renderable 用于透明排序的世界空间中心点
-         * \param [in] renderable : 可渲染对象
-         * \return 优先返回关联 Bound 的世界空间中心点；无 Bound 时回退为 Transform3D 世界平移
+         * \brief 计算用于透明队列深度排序的 Renderable 世界空间中心位置
+         * \param [in] renderable : 可渲染对象；为 nullptr 时返回 Vector3::ZERO
+         * \return 优先取 getRenderBound，否则取所属 GameObject 上的 Bound；对球、AABB、OBB 与胶囊体在存在 Transform3D 时以世界矩阵变换原始包围体中心，否则返回当前包围体中心；无可用包围体时回退为世界平移或 Vector3::ZERO
          */
         Vector3 computeRenderableWorldCenter(Renderable *renderable) const;
 
         /**
-         * \brief 透明队列排序项（按到相机的距离平方从远到近排序；距离相等时按入队流水号保序）
+         * \brief 透明队列排序条目；按距离平方降序排列，相等时按入队顺序升序保序
          */
         struct TransparentSortItem
         {
-            Renderable *renderable {nullptr};
-            Material   *material   {nullptr};
-            Real        distanceSq {REAL_ZERO};
-            uint32_t    order      {0};
+            Renderable *renderable {nullptr};   ///< 待绘制的透明可渲染对象
+            Material   *material   {nullptr};   ///< 对象使用的材质
+            Real        distanceSq {REAL_ZERO}; ///< 对象世界中心到相机世界位置的距离平方
+            uint32_t    order      {0};         ///< 入队流水号，用于距离相等时保持先后顺序
         };
 
         /**
-         * \brief 对指定相机渲染方向光阴影贴图（ShadowCaster Pass）
+         * \brief 使用材质的 ShadowCaster Pass 将指定相机队列中的投射体绘制到阴影贴图
          * \param [in] ctx : RHI 上下文
-         * \param [in] camera : 使用该相机队列中的 Renderable 作为阴影投射体
-         * \return 调用成功返回 T3D_OK；无方向光时清空深度后直接返回 T3D_OK
+         * \param [in] camera : 提供阴影投射队列的相机
+         * \return 调用成功返回 T3D_OK
+         * \remarks 先绑定 mShadowMapRT 并清空深度为 1.0；若 mImportantDirLight 为空则 reset 后直接返回。
+         *          有重要方向光时按距光源 15.0 构造正交光空间视角与投影矩阵，将深度重映射矩阵与 ProjView 之积存入 mLightSpaceMatrix，记录 mShadowMapFlipped，并提交带 ShadowCaster Pass 的材质，绘制次数计入 shadowDrawCalls
          */
         TResult renderShadowMap(RHIContext *ctx, Camera *camera);
 
         /**
-         * \brief 对指定相机执行前向渲染（ForwardBase Pass），含清屏、天空盒与 blit
+         * \brief 对单台相机依次执行 PreRender 回调、清屏、前向队列与天空盒绘制、PostRender 回调、UI 绘制与后处理链
          * \param [in] ctx : RHI 上下文
          * \param [in] camera : 目标相机
          * \return 调用成功返回 T3D_OK
+         * \remarks 先调用已启用的 CameraBehaviour::onPreRender，再绑定相机 src RenderTarget（为空时回退至最终 RenderTarget）。
+         *          ClearFlags 为 kSkybox 但未解析到天空盒材质时退化为 kSolidColor；kSkybox/kSolidColor 清除颜色，非 kNothing 时清除深度与模板。
+         *          在 T3D_EDITOR 宏下，编辑器相机线框模式关闭天空盒并使用 kWireframe，着色加线框模式会追加一遍 kWireframeOverlay 绘制。
+         *          后处理仅在 src 颜色纹理与最终目标纹理不同时执行；若结果纹理仍不同于最终目标则执行 blit，并在 reset 后归还临时 RT
          */
         TResult renderForward(RHIContext *ctx, Camera *camera);
 
         /**
-         * \brief 解析本相机使用的天空盒材质
-         * \param [in] camera : 目标相机
-         * \return 相机 Skybox 组件材质；否则场景根 Skybox 材质；均无则 nullptr
-         * \remarks 相机 Skybox 优先于场景全局 Skybox；调用方在无材质时需回退为 SolidColor 清屏
+         * \brief 解析当前相机应使用的天空盒材质
+         * \param [in] camera : 目标相机，可以为 nullptr
+         * \return 若相机 GameObject 上存在已启用且材质非空的 Skybox 则返回其材质；否则若 mSceneSkybox 非空且已启用则返回其材质；均不满足时返回 nullptr
          */
         Material *resolveSkyboxMaterial(Camera *camera) const;
 
         /**
-         * \brief 用全屏三角形绘制天空盒（ForwardBase Pass）
+         * \brief 使用全屏三角形与天空盒材质的 ForwardBase Pass 绘制天空盒
          * \param [in] ctx : RHI 上下文
-         * \param [in] camera : 目标相机（提供相机世界位置）
-         * \param [in] skyboxMaterial : 天空盒材质；为 nullptr 时直接返回 T3D_OK
-         * \return 调用成功返回 T3D_OK；VB 或 VertexDeclaration 创建失败时返回 T3D_ERR_RES_LOAD_FAILED
-         * \remarks 在不透明队列之后、透明队列之前调用，被遮挡像素靠已有深度剔除
+         * \param [in] camera : 提供相机世界位置的相机对象
+         * \param [in] skyboxMaterial : 天空盒材质；为 nullptr、无当前 Technique、无 ForwardBase Pass 或无顶点着色器时直接返回 T3D_OK
+         * \return 绘制成功或被跳过时返回 T3D_OK；全屏顶点缓冲或顶点声明创建失败时返回 T3D_ERR_RES_LOAD_FAILED
+         * \remarks 会向材质写入 tiny3d_MatrixInvVP、tiny3d_CameraWorldPos 及 tiny3d_ProjectionParams，并将本次绘制计入 totalDrawCalls 与 forwardDrawCalls
          */
         TResult renderSkybox(RHIContext *ctx, Camera *camera, Material *skyboxMaterial);
 
         /**
-         * \brief 只遍历相机自己的 GameObject，分发 onPreRender / onPostRender
-         * \param [in] ctx : RHI 上下文
-         * \param [in] camera : 目标相机
-         * \param [in] preRender : true 调 onPreRender，false 调 onPostRender
+         * \brief 调用相机所属 GameObject 上所有已激活且启用的 CameraBehaviour 回调
+         * \param [in] ctx : 传递给回调的 RHI 上下文
+         * \param [in] camera : 目标相机；为 nullptr 或所属 GameObject 为 nullptr 时直接返回
+         * \param [in] preRender : 为 true 时调用 onPreRender，为 false 时调用 onPostRender
          */
         void invokeCameraBehaviours(RHIContext *ctx, Camera *camera, bool preRender);
 
         /**
-         * \brief 对一台「源 RT ≠ 最终目标」的相机跑效果链
+         * \brief 按 effectOrder 顺序对相机上已激活且启用的 CameraEffectBehaviour 依次执行 onRenderImage
          * \param [in] ctx : RHI 上下文
          * \param [in] camera : 目标相机
-         * \param [in] src : 本相机场景绘制结果
-         * \return 链的最后一张纹理；无 enabled 效果时原样返回 src
-         * \remarks 最后一张临时 RT 由调用方在 blit 上屏并 reset 之后 releaseTempRT
+         * \param [in] src : 场景前向绘制输出的颜色纹理
+         * \return 效果链最终输出的纹理；src、camera 或所属 GameObject 为空，或无启用效果时直接返回 src；中间临时 RT 分配失败时中断链并返回当前最新纹理
+         * \remarks 首个效果前会先经 resolveIfMultisampled 处理；每级输出创建同尺寸同格式的临时 RT，深度参数取自相机 src RenderTarget（无则传 nullptr）；非 src 的中间纹理在下一级结束后立即 releaseTempRT，最终输出纹理需由调用方负责归还
          */
         RenderTexture *runCameraPostprocessing(RHIContext *ctx, Camera *camera, RenderTexture *src);
 
         /**
-         * \brief MSAA 源先 resolve 成非 MSAA 临时 RT，否则原样返回
+         * \brief 若源纹理为多重采样或不具备 kGPUShaderResource 权限，则将其 blit 至非多重采样的临时 RT
+         * \param [in] ctx : RHI 上下文；为 nullptr 时直接返回 src
+         * \param [in] src : 源纹理；为 nullptr 时返回 nullptr
+         * \return 采样数不超过 1 且允许着色器采样时直接返回 src；否则返回 blit 后的临时 RT；临时 RT 创建失败时回退返回 src
          */
         RenderTexture *resolveIfMultisampled(RHIContext *ctx, RenderTexture *src);
 
         /**
-         * \brief 按 (width, height, format) 从池里取一张可采样临时 RT
+         * \brief 按宽、高与像素格式从临时 RT 池中获取纹理，池中无空闲项时新建
+         * \param [in] width : 纹理宽度
+         * \param [in] height : 纹理高度
+         * \param [in] format : 像素格式
+         * \return 成功借出的临时 RenderTexture 指针（已加入 mTempRTInUse）；createRenderTexture 失败时返回 nullptr
+         * \remarks 新建纹理名称形如 `"__\@$TempRT_" + mTempRTSerial + "$\@__"`，mipmaps 与 MSAACount 均为 1、shaderReadable 为 true 且 CPU 访问模式为 kCPUNone
          */
         RenderTexture *acquireTempRT(uint32_t width, uint32_t height, PixelFormat format);
 
         /**
-         * \brief 把临时 RT 从 in-use 还回对应桶
+         * \brief 将临时 RenderTexture 从 mTempRTInUse 归还至对应尺寸与格式的空闲池桶
+         * \param [in] rt : 待归还纹理指针；为 nullptr 或不在 mTempRTInUse 中时直接返回
          */
         void releaseTempRT(RenderTexture *rt);
 
         /**
-         * \brief 卸载池里全部纹理；destroy 时调用
+         * \brief 通过 TextureManager 卸载 mTempRTInUse 与 mTempRTPool 中的所有非空纹理并清空容器
          */
         void clearTempRTPool();
 
         /**
-         * \brief 确保全屏三角形 VB 已创建（与天空盒共用）
+         * \brief 惰性创建天空盒与全屏后处理共用的全屏三角形顶点缓冲
+         * \return 已存在或创建成功时返回 T3D_OK；顶点缓冲创建失败时返回 T3D_ERR_RES_LOAD_FAILED
+         * \remarks 顶点坐标为 (-1,-1,1)、(3,-1,1)、(-1,3,1)，存储于 VRAM、Usage 为 kImmutable 且 CPU 不可访问
          */
         TResult ensureFullscreenVB();
         
     protected:
         /**
-         * \brief 光照常量数组容量上限
+         * \brief 单次 LightBatch 支持的点光源与聚光灯最大数量上限
          */
         enum LightParam : uint32_t
         {
-            kMaxPointLights = 4,
-            kMaxSpotLights = 4,
+            kMaxPointLights = 4, ///< 每批最大点光源数量
+            kMaxSpotLights = 4,  ///< 每批最大聚光灯数量
         };
 
         /**
-         * \brief 单次 Pass（ForwardBase 或单次 ForwardAdd）可承载的光源批次
+         * \brief 单次 ForwardBase 或 ForwardAdd 绘制携带的光源常量集合
          */
         struct LightBatch
         {
@@ -418,48 +477,48 @@ namespace Tiny3D
             Vector4Array    spotLightAttenuation {kMaxSpotLights, Vector4f(1.0f, 0.0f, 0.0f, 0.0f)};
         };
 
-        /// 按容量切分后的每帧光源批次表（[0] 供 ForwardBase，[1..N-1] 供 ForwardAdd）
+        /// buildLightBatches 生成的光源批次数组，[0] 用于 ForwardBase，后续批次用于 ForwardAdd
         TArray<LightBatch> mLightBatches {};
 
-        /// 按相机 → 队列 → 材质分组的渲染队列
+        /// 按相机、渲染队列号与材质三级分组的渲染队列
         CameraRenderQueue mRenderQueue {};
-        /// 复用的透明队列排序缓冲区（仅 clear 不释放 capacity，避免每帧堆分配）
+        /// drawCameraQueue 复用的透明队列排序缓冲区，每帧 clear 而不缩容
         TArray<TransparentSortItem> mTransparentItems {};
-        /// cull 阶段收集的活跃相机列表
+        /// cull 阶段收集的相机列表，包含编辑器相机（T3D_EDITOR 下）与已启用且节点激活的场景相机
         Cameras mCameras {};
-        /// cull 阶段收集的场景光源表（UUID → Light*）
+        /// cull 阶段按 UUID 索引登记的光源映射表
         Lights mLights {};
-        /// cull 阶段按场景树遍历顺序收集的光源列表（保证批次划分顺序稳定）
+        /// 按 setupLights 遍历顺序记录的光源列表，供 buildLightBatches 划分批次
         TArray<Light *> mOrderedLights {};
 
-        /// 首个登记的方向光，用于阴影贴图投射
+        /// 最先登记的方向光，用于 renderShadowMap 生成阴影贴图
         DirectionalLight *mImportantDirLight {nullptr};
 
-        /// 2048×2048 阴影深度 RenderTarget
+        /// 阴影贴图 RenderTarget（无颜色附件，深度为 2048×2048 的 D24_UNORM_S8_UINT）
         RenderTargetPtr mShadowMapRT {nullptr};
         
-        /// 光空间 VP 矩阵（含深度重映射），供 forward pass 阴影采样
+        /// renderShadowMap 计算的深度重映射矩阵与光空间 ProjView 之积，供前向 Pass 阴影采样使用
         Matrix4 mLightSpaceMatrix { false};
 
-        /// 阴影贴图渲染时投影 Y 是否翻转（OpenGL RTT 路径）
+        /// 绘制阴影贴图时 RHI 投影是否发生 Y 轴翻转
         bool mShadowMapFlipped {false};
 
-        /// 场景根节点上的全局 Skybox 组件
+        /// cull 时从场景根 GameObject 获取的 Skybox 组件（resolveSkyboxMaterial 时再检查 isEnabled）
         Skybox *mSceneSkybox {nullptr};
-        /// 天空盒全屏三角形 VB，首次绘制时懒加载
+        /// ensureFullscreenVB 创建的全屏三角形顶点缓冲，供天空盒与 drawFullscreen 共用
         VertexBufferPtr mSkyboxVB {nullptr};
-        /// 天空盒顶点声明；InputLayout 依赖 VS 字节码，变体切换时需重建
+        /// 天空盒绘制使用的顶点声明，与顶点着色器变体绑定并在变体变化时重建
         VertexDeclarationPtr mSkyboxVertexDecl {nullptr};
-        /// 上一次生成 mSkyboxVertexDecl 所用的 VS 变体
+        /// 创建当前 mSkyboxVertexDecl 时对应的顶点着色器变体
         ShaderVariant *mSkyboxVertexDeclShader {nullptr};
 
-        /// 后处理全屏三角形的顶点声明；InputLayout 依赖 VS 字节码
+        /// drawFullscreen 使用的顶点声明，与顶点着色器变体绑定并在变体变化时重建
         VertexDeclarationPtr mPostProcessVertexDecl {nullptr};
-        /// 上一次生成 mPostProcessVertexDecl 所用的 VS 变体
+        /// 创建当前 mPostProcessVertexDecl 时对应的顶点着色器变体
         ShaderVariant *mPostProcessVertexDeclShader {nullptr};
 
         /**
-         * \brief 临时 RT 池分桶键
+         * \brief 临时 RT 复用池的分桶查找键（宽、高与像素格式）
          */
         struct TempRTKey
         {
@@ -467,6 +526,7 @@ namespace Tiny3D
             uint32_t    height {0};
             PixelFormat format {PixelFormat::E_PF_UNKNOWN};
 
+            /// 依次比较宽度、高度与像素格式的整型值
             bool operator<(const TempRTKey &rhs) const
             {
                 if (width != rhs.width)
@@ -481,38 +541,38 @@ namespace Tiny3D
             }
         };
 
-        /// 按尺寸/格式分桶的空闲临时 RT
+        /// 按尺寸与格式分桶缓存的空闲临时 RenderTexture 池
         TMap<TempRTKey, TArray<RenderTexturePtr>> mTempRTPool;
-        /// 本帧已借出、尚未归还的临时 RT
+        /// 当前已借出且尚未通过 releaseTempRT 归还的临时 RenderTexture 列表
         TArray<RenderTexturePtr>                  mTempRTInUse;
-        /// 临时 RT 名称序号，避免 TextureManager 重名
+        /// 临时 RenderTexture 命名递增序号，用于避免在 TextureManager 中重名
         uint32_t                                  mTempRTSerial {0};
 
 #if defined(T3D_EDITOR)
-        /// cull 阶段缓存的编辑器相机，render 时用来判断是否应用 Scene 着色模式
+        /// cull 阶段记录的编辑器相机指针，供 render 时判断阴影跳过与线框覆盖模式
         Camera *mEditorCamera {nullptr};
-        /// cull 阶段缓存的 Scene 着色模式
+        /// cull 阶段缓存的编辑器场景着色模式（SceneDrawMode 枚举值）
         uint32_t mEditorDrawMode {0};
 #endif
 
-        /// 点光源颜色 + 漫反射强度（alpha 通道）
+        /// 同步缓存第 0 批的点光源颜色（rgb）与漫反射强度（alpha）
         ColorArray mPointLightColor {kMaxPointLights, ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f)};
-        /// 点光源位置 + 镜面反射强度（w 通道）
+        /// 同步缓存第 0 批的点光源世界位置（xyz）与镜面反射强度（w）
         Vector4Array mPointLightPos {kMaxPointLights, Vector4f::ZERO};
-        /// 点光源衰减参数（constant, linear, quadratic, 0）
+        /// 同步缓存第 0 批的点光源衰减参数（constant, linear, quadratic, 0）
         Vector4Array mPointLightAttenuation {kMaxPointLights, Vector4f(1.0f, 0.0f, 0.0f, 0.0f)};
 
-        /// 聚光灯颜色 + 漫反射强度
+        /// 同步缓存第 0 批的聚光灯颜色（rgb）与漫反射强度（alpha）
         ColorArray mSpotLightColor {kMaxSpotLights, ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f)};
-        /// 聚光灯位置 + 镜面反射强度
+        /// 同步缓存第 0 批的聚光灯世界位置（xyz）与镜面反射强度（w）
         Vector4Array mSpotLightPos {kMaxSpotLights, Vector4f::ZERO};
-        /// 聚光灯方向 + 内切角 cos 值
+        /// 同步缓存第 0 批的聚光灯局部方向（xyz）与内切角半角余弦（w）
         Vector4Array mSpotLightDir {kMaxSpotLights, Vector4f::ZERO};
-        /// 聚光灯衰减参数 + 外切角 cos 值
+        /// 同步缓存第 0 批的聚光灯衰减参数（constant, linear, quadratic）与外切角半角余弦（w）
         Vector4Array mSpotLightAttenuation {kMaxSpotLights, Vector4f(1.0f, 0.0f, 0.0f, 0.0f)};
 
         /**
-         * \brief 动态合批批次记录
+         * \brief 单个动态合批批次的绘制参数记录
          */
         struct DynamicBatchDrawItem
         {
@@ -533,7 +593,7 @@ namespace Tiny3D
         };
 
         /**
-         * \brief 预设分组查找键
+         * \brief mPreparedGroups 的分组查找键
          */
         struct PreparedGroupKey
         {
@@ -541,6 +601,7 @@ namespace Tiny3D
             uint32_t  queue    {0};
             Material *material {nullptr};
 
+            /// 依次比较 camera 指针、渲染队列号与 material 指针
             bool operator<(const PreparedGroupKey &rhs) const
             {
                 if (camera != rhs.camera)
@@ -555,22 +616,22 @@ namespace Tiny3D
             }
         };
 
-        /// setupBatch 生成的当帧合批结果表
+        /// setupBatch 为本帧生成的 (Camera, Queue, Material) 合批预处理结果表
         TMap<PreparedGroupKey, PreparedRenderGroup> mPreparedGroups {};
-        /// 动态合批 VB 复用池
+        /// 动态合批动态顶点缓冲复用池
         TArray<VertexBufferPtr> mBatchVBPool {};
-        /// 动态合批 IB 复用池
+        /// 动态合批 16 位动态索引缓冲复用池
         TArray<IndexBufferPtr>  mBatchIBPool {};
-        /// 当帧已分配使用的动态合批 VB/IB 槽位计数
+        /// 本帧 setupBatch 已分配使用的动态合批 VB/IB 池槽位计数
         size_t                  mBatchPoolUsedCount {0};
-        /// CPU 侧合并顶点临时缓冲区
+        /// setupBatch 在 CPU 侧合并顶点数据的临时缓冲区
         TArray<uint8_t>         mBatchCPUertices {};
-        /// CPU 侧合并索引临时缓冲区
+        /// setupBatch 在 CPU 侧合并 16 位索引数据的临时缓冲区
         TArray<uint16_t>        mBatchCPUIndices {};
 
-        /// GPU 分段计时器，首次开启时创建
+        /// GPU 分段计时器，首次通过 enableGPUProfiling(true) 开启时创建
         GPUProfilerPtr          mGPUProfiler {nullptr};
-        /// 是否开启 GPU 分段计时
+        /// GPU 分段计时是否处于开启状态
         bool                    mGPUProfilingEnabled {false};
     };
 }

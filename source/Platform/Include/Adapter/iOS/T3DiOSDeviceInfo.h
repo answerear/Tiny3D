@@ -27,114 +27,109 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief 构造时用 UIKit、sysctl 与 Keychain 收集 iOS 设备信息
+     */
     class iOSDeviceInfo : public IDeviceInfo, public Noncopyable
     {
     public:
+        /**
+         * \brief 依次调用 collectOSInfo、collectCPUInfo、collectRAMInfo、collectDeviceInfo、collectScreenInfo
+         */
         iOSDeviceInfo();
+
+        /// 析构，函数体为空
         virtual ~iOSDeviceInfo();
 
         /**
-         * @brief 获取平台类型
+         * \brief 返回平台枚举
+         * \return 固定返回 E_PLATFORM_IOS
          */
         virtual uint32_t getPlatform() const override;
 
-        /**
-         * @brief 获取软件版本号字符串
-         */
+        /// 返回构造时收集的 CFBundleVersion
         virtual const String &getSoftwareVersion() const override;
-		
-		/**
-		 * @brief 设置软件版本号字符串
-		 */
+
+        /**
+         * \brief 空实现，不修改已收集的软件版本
+         * \param [in] version : 未使用
+         */
 		virtual void setSoftwareVersion(const char *version) override;
 
-        /**
-         * @brief 获取操作系统版本号字符串
-         */
+        /// 返回 systemName 与 systemVersion，中间有一个空格
         virtual const String &getOSVersion() const override;
 
-        /**
-         * @brief 获取设备机型版本信息字符串
-         */
+        /// 返回 uname machine 对照内置表得到的机型；未命中时为空串
         virtual const String &getDeviceVersion() const override;
 
-        /**
-         * @brief 获取屏幕宽度.
-         */
+        /// 返回主屏 bounds 乘 scale 后的宽度
         virtual int32_t getScreenWidth() const override;
 
-        /**
-         * @brief 获取屏幕高度.
-         */
+        /// 返回主屏 bounds 乘 scale 后的高度
         virtual int32_t getScreenHeight() const override;
 
-        /**
-         * @brief 获取屏幕像素密度.
-         */
+        /// 返回按界面 idiom 估算的 DPI：Pad 为 132*scale，Phone 为 163*scale，其他为 160*scale
         virtual float getScreenDPI() const override;
 
-        /**
-         * @brief 获取CPU类型信息.
-         */
+        /// 返回由 hw.cputype 与 hw.cpusubtype 拼出的字符串
         virtual const String &getCPUType() const override;
 
-        /**
-         * @brief 获取CPU架构.
-         */
+        /// 返回与 getCPUType() 相同的架构字符串
         virtual const String &getCPUArchitecture() const override;
 
-        /**
-         * @brief 获取CPU核数
-         */
+        /// 返回 NSProcessInfo 的 processorCount
         virtual int32_t getCPUCores() const override;
 
         /**
-         * @brief 获取内存信息.
+         * \brief 返回构造时收集的物理内存
+         * \return 单位为 MB（physicalMemory / (1024 * 1024) 截成 uint32_t 后再返回）
          */
         virtual uint64_t getSystemRAM() const override;
 
-        /**
-         * @brief 获取设备ID.
-         */
+        /// 返回 Keychain 中的 uuid；没有时为 identifierForVendor 的 UUID
         virtual const String &getDeviceID() const override;
 
     private:
         /**
-         * @brief 收集操作系统信息
+         * \brief 软件版本取 CFBundleVersion；系统版本取 systemName 与 systemVersion，中间加空格
+         * \remarks 仅在对应字符串为空时填充。未判断 CFBundleVersion 是否为 nil
          */
         void collectOSInfo();
-        
+
         /**
-         * @brief 收集CPU信息
+         * \brief 填充 CPU 类型、架构与核数
+         * \remarks mCPUType 与 mCPUArchitecture 写成同一段 cputype/cpusubtype 文本。未识别类型写成 "Unknown : " 加类型值，CPU_SUBTYPE_ARM64_ALL 不追加后缀，其他未识别子类型追加括号中的子类型值。核数为 processorCount。sysctlbyname 的返回值未检查
          */
         void collectCPUInfo();
-        
+
         /**
-         * @brief 收集内存信息
+         * \brief mSystemRAM 为 0 时把 physicalMemory 换算成 MB 写入
          */
         void collectRAMInfo();
-        
+
         /**
-         * @brief 收集设备硬件信息
+         * \brief 用 uname 的 machine 对照内置型号表，并从 Keychain 读取或生成设备 ID
+         * \remarks 型号未命中时 mHWVersion 保持空，且未检查 uname 返回值。设备 ID 读取 service 为 getAccessGroup()、键为 "uuid" 的项；为空则使用 identifierForVendor 的 UUID 并写回 Keychain
          */
         void collectDeviceInfo();
-        
+
         /**
-         * @brief 收集屏幕信息
+         * \brief 用主屏 bounds 乘 scale 得到宽高，并按 idiom 估算 DPI
+         * \remarks 响应 scale 选择子时使用 UIScreen.scale，否则 scale 为 1。Pad 的 DPI 为 132*scale，Phone 为 163*scale，其他为 160*scale
          */
         void collectScreenInfo();
-        
+
         String  mOSVersion;
         String  mSWVersion;
         String  mHWVersion;
-        
+
         String  mCPUType;
         String  mCPUArchitecture;
         String	mDeviceID;
 		
         int32_t		mCPUCores;
         uint32_t	mSystemRAM;
-        
+
         int32_t mScreenWidth;
         int32_t mScreenHeight;
         float   mScreenDPI;

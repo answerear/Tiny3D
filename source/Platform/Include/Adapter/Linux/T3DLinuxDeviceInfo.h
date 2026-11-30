@@ -27,93 +27,104 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief Linux 设备信息。构造时从 uname、/proc 与 X11 收集并缓存
+     */
     class LinuxDeviceInfo : public IDeviceInfo, public Noncopyable
     {
     public:
+        /**
+         * \brief 数值字段置 0、字符串置空后调用 collectSystemInfo
+         */
         LinuxDeviceInfo();
+
+        /// 析构，函数体为空
         virtual ~LinuxDeviceInfo();
 
-        /**
-         * @brief 获取平台类型
-         */
+        /// 返回 E_PLATFORM_LINUX
         virtual uint32_t getPlatform() const override;
 
-        /**
-         * @brief 获取软件版本号字符串
-         */
+        /// 返回 mSWVersion。未经 setSoftwareVersion 时为空串
         virtual const String &getSoftwareVersion() const override;
 
         /**
-         * @brief 设置软件版本号
+         * \brief 把 version 写入软件版本字符串
+         * \param [in] version : 版本文本。未判断是否为 nullptr，直接赋给 mSWVersion
          */
         virtual void setSoftwareVersion(const char *version) override;
 
-        /**
-         * @brief 获取操作系统版本号字符串
-         */
+        /// 返回 /proc/version 的第一行。fopen 失败时为空串，读到的内容可含换行
         virtual const String &getOSVersion() const override;
 
-        /**
-         * @brief 获取设备机型版本信息字符串
-         */
+        /// 返回 uname 的 release。uname 失败时为空串
         virtual const String &getDeviceVersion() const override;
 
-        /**
-         * @brief 获取屏幕宽度.
-         */
+        /// 返回构造时缓存的屏幕像素宽度
         virtual int32_t getScreenWidth() const override;
 
-        /**
-         * @brief 获取屏幕高度.
-         */
+        /// 返回构造时缓存的屏幕像素高度
         virtual int32_t getScreenHeight() const override;
 
-        /**
-         * @brief 获取屏幕像素密度.
-         */
+        /// 返回构造时按水平方向算出的 DPI。毫米宽度为 0 时保持初值 0
         virtual float getScreenDPI() const override;
 
-        /**
-         * @brief 获取CPU类型信息.
-         */
+        /// 返回 /proc/cpuinfo 中最后一次 "model name" 经 trim 后的文本。读不到时为空串
         virtual const String &getCPUType() const override;
 
-        /**
-         * @brief 获取CPU核数
-         */
+        /// 返回 /proc/cpuinfo 中最后一次 "cpu cores" 经 trim 后 atoi 的结果。读不到时为 0
         virtual int32_t getCPUCores() const override;
 
-        /**
-         * @brief 获取CPU架构
-         */
+        /// 返回 uname 的 machine。uname 失败时为空串
         virtual const String &getCPUArchitecture() const override;
 
-        /**
-         * @brief 获取内存信息.
-         */
+        /// 返回 MemTotal 的 KB 数值除以 1024 的结果。未能读取时为 0
         virtual uint64_t getSystemRAM() const override;
 
-        /**
-         * @brief 获取设备ID.
-         */
+        /// 返回 product_uuid 去掉末字符后的文本。文件打不开时为空串
         virtual const String &getDeviceID() const override;
 
     private:
         /**
-         * @brief 收集信息
+         * \brief 收集并缓存全部设备信息
+         * \remarks uname 成功时 mHWVersion 取 release，mCPUArchitecture 取 machine。随后依次调用 collectOSInfo、collectCPUInfo、collectRAMInfo、collectDeviceInfo、collectScreenInfo
          */
          void collectSystemInfo();
 
+        /**
+         * \brief 读取 /proc/version 的第一行到 mOSVersion
+         * \remarks fopen 失败则不修改。内容来自 fgets，可含换行
+         */
          void collectOSInfo();
 
+        /**
+         * \brief 扫描 /proc/cpuinfo，更新 CPU 型号和核数
+         * \remarks 含 "model name" 的行经 trim 写入 mCPUType；含 "cpu cores" 的行 trim 后 atoi 写入 mCPUCores。多次出现时保留最后一次。fopen 失败则不修改
+         */
          void collectCPUInfo();
 
+        /**
+         * \brief 从 /proc/meminfo 的 MemTotal 行计算内存并写入 mSystemRAM
+         * \remarks trim 后取 "KB" 之前的子串做 atoi，再除以 1024。找不到该行或 fopen 失败则不修改
+         */
          void collectRAMInfo();
 
+        /**
+         * \brief 从 /sys/class/dmi/id/product_uuid 读一行作为设备 ID
+         * \remarks 读到后按长度减一删除末字符，未判断字符串是否为空。fopen 失败则不修改 mDeviceID
+         */
          void collectDeviceInfo();
 
+        /**
+         * \brief 用 X11 默认显示的 screen 0 填写屏幕宽高和 DPI
+         * \remarks XOpenDisplay(nullptr) 的返回值未判空。宽高为像素。水平毫米宽度非 0 时 mScreenDPI 为像素宽 * 25.4 / 毫米宽。垂直毫米宽度被读出但未使用
+         */
          void collectScreenInfo();
 
+        /**
+         * \brief 取第一个 ':' 之后、去掉前导空格、直到换行符之前的文本
+         * \param [in] text : 源字符串。从第一个 ':' 之后复制，直到 '\n'；循环不看字符串长度
+         * \return 截取出的子串。没有 ':' 时 find 得到 npos，起始下标变成 0，不会走空结果分支
+         */
          String trim(const String &text);
 
     private:

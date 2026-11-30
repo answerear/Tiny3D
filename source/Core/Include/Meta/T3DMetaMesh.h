@@ -34,8 +34,8 @@ namespace Tiny3D
 #if defined(T3D_OS_DESKTOP)
 
     /**
-     * \brief Mesh 资源（.tmesh）的 .meta 元数据
-     * \remarks UUID 与对应 Mesh 资源的 UUID 一致
+     * \brief .tmesh 网格资源的旁路元数据
+     * \remarks 保存调用方传入的 UUID。MetaFSMonitor::generateFileMeta 传入对应 Mesh 的 UUID
      */
     TCLASS()
     class T3D_ENGINE_API MetaMesh : public Meta
@@ -45,9 +45,9 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 创建 MetaMesh 实例
-         * \param [in] uuid : 与 Mesh 资源相同的 UUID
-         * \return 新建的 MetaMeshPtr
+         * \brief 以给定 UUID 构造 MetaMesh
+         * \param [in] uuid : 写入本对象的 UUID
+         * \return 新建的 MetaMesh
          */
         static MetaMeshPtr create(const UUID &uuid)
         {
@@ -55,18 +55,18 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 返回 kMesh 类型标识
+         * \brief 返回网格元数据类型
          * \return Meta::kMesh
          */
         Type getType() const override { return kMesh; }
 
     protected:
-        /// 默认构造
+        /// 默认构造，UUID 为 UUID::INVALID
         MetaMesh() = default;
 
         /**
-         * \brief 以指定 UUID 构造
-         * \param [in] uuid : 与 Mesh 资源相同的 UUID
+         * \brief 以指定 UUID 构造，并交给基类 Meta 保存
+         * \param [in] uuid : 本元数据的 UUID
          */
         MetaMesh(const UUID &uuid)
             : Meta(uuid)

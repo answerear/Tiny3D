@@ -32,17 +32,32 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief 基于 Windows 系统时间的 ITime 适配实现
+     */
     class Win32Time : public ITime
     {
     public:
+        /// 默认构造
         Win32Time();
+
+        /// 默认析构
         virtual ~Win32Time();
 
+        /**
+         * \brief 获取自 Unix 纪元（1970-01-01 00:00:00 UTC）起的当前毫秒数
+         * \return 通过 GetSystemTime 与 SystemTimeToFileTime 计算得到的当前 UTC 毫秒时间戳
+         */
         virtual int64_t currentMSecsSinceEpoch() override;
 
+        /**
+         * \brief 获取自 Unix 纪元（1970-01-01 00:00:00 UTC）起的当前秒数
+         * \return 通过 GetSystemTime 与 SystemTimeToFileTime 计算得到的当前 UTC 秒时间戳
+         */
         virtual int64_t currentSecsSinceEpoch() override;
 
     protected:
+        /// Windows FILETIME 纪元（1601-01-01）与 Unix 纪元（1970-01-01）之间的 100 纳秒间隔数
         static const uint64_t EPOCH;
     };
 }

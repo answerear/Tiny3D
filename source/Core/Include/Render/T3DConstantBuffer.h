@@ -33,60 +33,63 @@
 namespace Tiny3D
 {
     /**
-     * \brief 着色器常量缓冲区，绑定 shader 寄存器槽并持有 uniform 数据
+     * \brief 常量缓冲。create 只保存名称与绑定槽，RHI 资源在 onLoad 时创建
      */
     class T3D_ENGINE_API ConstantBuffer : public RenderBuffer
     {
     public:
         /**
-         * \brief 创建常量缓冲区对象（尚未创建底层 RHI 资源，需经 RenderResourceManager 加载）
-         * \param [in] name : 常量缓冲区名称（对应 shader 绑定名）
-         * \param [in] binding : shader 寄存器绑定槽
-         * \param [in] buffer : 初始 CPU 数据；kBoth 时会拷贝一份，kVRAM 时直接接管 Data 指针
+         * \brief 构造常量缓冲，不创建 RHI 资源
+         * \param [in] name : 名称，原样保存到 mName
+         * \param [in] binding : 绑定槽，原样保存
+         * \param [in] buffer : 初始 CPU 数据，所有权规则见 RenderBuffer 构造函数
          * \param [in] memType : 内存驻留类型
          * \param [in] usage : 缓冲区用途
-         * \param [in] accMode : CPU 访问模式（CPUAccessMode 组合）
-         * \param [in] gpuAccess : GPU 侧附加访问权限（GPUAccessFlags 组合）
+         * \param [in] accMode : CPU 访问模式
+         * \param [in] gpuAccess : GPU 访问权限，默认 kGPUNone。与 usage 冲突的 kGPUUnorderedAccess 由基类清掉
          * \return 新建的 ConstantBuffer 智能指针
+         * \remarks RHI 资源由 RenderResourceManager::postLoad 调用 onLoad 创建。
+         *          GL4 按该名称绑定 cbuffer，GLES3 用它作为待绑定 UBO 的键
          */
         static ConstantBufferPtr create(const String &name, uint32_t binding, const Buffer &buffer, MemoryType memType, Usage usage, uint32_t accMode, uint32_t gpuAccess = kGPUNone);
         
+        /// 默认析构，基类会释放 CPU 镜像
         ~ConstantBuffer() override = default;
 
         /**
-         * \brief 返回渲染资源类型标识
+         * \brief 返回资源类型
          * \return Type::kConstantBuffer
          */
         Type getType() const override;
 
-        /// 常量缓冲区名称
+        /// 返回构造时保存的名称
         const String &getName() const { return mName; }
 
-        /// shader 寄存器绑定槽
+        /// 返回构造时保存的绑定槽
         uint32_t getBinding() const { return mBinding; }
         
     protected:
         /**
-         * \brief 构造常量缓冲区并保存名称与绑定槽
-         * \param [in] name : 常量缓冲区名称
-         * \param [in] binding : shader 寄存器绑定槽
-         * \param [in] buffer : 初始 CPU 数据
+         * \brief 保存名称与绑定槽，其余参数转交给 RenderBuffer
+         * \param [in] name : 名称，原样保存
+         * \param [in] binding : 绑定槽，原样保存
+         * \param [in] buffer : 初始 CPU 数据，所有权规则见 RenderBuffer 构造函数
          * \param [in] memType : 内存驻留类型
          * \param [in] usage : 缓冲区用途
          * \param [in] accMode : CPU 访问模式
-         * \param [in] gpuAccess : GPU 侧附加访问权限（GPUAccessFlags 组合）
+         * \param [in] gpuAccess : GPU 访问权限，默认 kGPUNone，由基类校验后保存
          */
         ConstantBuffer(const String &name, uint32_t binding, const Buffer &buffer, MemoryType memType, Usage usage, uint32_t accMode, uint32_t gpuAccess = kGPUNone);
 
         /**
-         * \brief 通过活动 RHI 上下文创建 RHIConstantBuffer
-         * \return 始终返回 true
+         * \brief 用活动 RHI 上下文的 createConstantBuffer 创建资源并写入 mRHIResource
+         * \return 返回 true。不检查上下文或创建结果是否为空；活动上下文为空时会解引用
          */
         bool onLoad() override;
 
         /**
-         * \brief 释放 RHI 常量缓冲区引用
-         * \return 始终返回 true
+         * \brief 把 mRHIResource 置为 nullptr。原先非空时 release 该 RHI 资源
+         * \return 返回 true
          */
         bool onUnload() override;
 

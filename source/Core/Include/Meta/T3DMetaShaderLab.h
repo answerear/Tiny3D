@@ -34,8 +34,8 @@ namespace Tiny3D
 #if defined(T3D_OS_DESKTOP)
 
     /**
-     * \brief ShaderLab 源文件（.tshaderlab）的 .meta 元数据
-     * \remarks 除自身 UUID 外还记录编译产物 Shader 资源的 UUID，供编译命令与路径查找使用
+     * \brief .shader 源文件的旁路元数据，并保存关联 Shader 资源的 UUID
+     * \remarks 编译命令把 getShaderUUID() 传给 -u。MetaFSMonitorManager 在类型为 kShaderLab 时用该 UUID 再查 Shader 路径。MetaFSMonitor 新建文件元数据时把 shaderUUID 传为 UUID::INVALID
      */
     TCLASS()
     class T3D_ENGINE_API MetaShaderLab : public Meta
@@ -45,10 +45,10 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 创建 MetaShaderLab 实例
-         * \param [in] uuid : ShaderLab 源文件 Meta 的 UUID
-         * \param [in] shaderUUID : 关联 Shader 资源的 UUID
-         * \return 新建的 MetaShaderLabPtr
+         * \brief 以源文件 UUID 和关联 Shader 的 UUID 构造 MetaShaderLab
+         * \param [in] uuid : 本元数据自身的 UUID
+         * \param [in] shaderUUID : 关联 Shader 资源的 UUID，可以传入 UUID::INVALID
+         * \return 新建的 MetaShaderLab
          */
         static MetaShaderLabPtr create(const UUID &uuid, const UUID &shaderUUID)
         {
@@ -56,30 +56,30 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 返回 kShaderLab 类型标识
+         * \brief 返回 ShaderLab 源文件元数据类型
          * \return Meta::kShaderLab
          */
         Type getType() const override { return kShaderLab; }
 
-        /// 返回关联 Shader 资源的 UUID
+        /// 返回关联 Shader 资源的 UUID；默认构造后为 UUID::INVALID
         TPROPERTY(RTTRFuncName="ShaderUUID", RTTRFuncType="getter")
         const UUID &getShaderUUID() const { return mShaderUUID; }
 
         /**
-         * \brief 设置关联 Shader 资源的 UUID
-         * \param [in] uuid : Shader 资源的 UUID
+         * \brief 覆盖关联 Shader 资源的 UUID
+         * \param [in] uuid : 要保存的 Shader UUID
          */
         TPROPERTY(RTTRFuncName="ShaderUUID", RTTRFuncType="setter")
         void setShaderUUID(const UUID &uuid) { mShaderUUID = uuid; }
 
     protected:
-        /// 默认构造
+        /// 默认构造。自身 UUID 与关联 Shader UUID 均为 UUID::INVALID
         MetaShaderLab() = default;
 
         /**
          * \brief 以指定 UUID 构造
-         * \param [in] uuid : ShaderLab 源文件 Meta 的 UUID
-         * \param [in] shaderUUID : 关联 Shader 资源的 UUID
+         * \param [in] uuid : 本元数据自身的 UUID，交给基类 Meta 保存
+         * \param [in] shaderUUID : 关联 Shader 资源的 UUID，写入 mShaderUUID
          */
         MetaShaderLab(const UUID &uuid, const UUID &shaderUUID)
             : Meta(uuid)
@@ -87,7 +87,7 @@ namespace Tiny3D
         {
         }
 
-        /// 关联 Shader 资源的 UUID，默认 UUID::INVALID
+        /// 关联 Shader 资源的 UUID，默认构造后为 UUID::INVALID
         UUID mShaderUUID {UUID::INVALID};
     };
 

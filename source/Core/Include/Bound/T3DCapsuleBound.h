@@ -33,8 +33,7 @@
 namespace Tiny3D
 {
     /**
-     * \brief 胶囊体碰撞体组件
-     * \remarks 局部空间原始胶囊体经 Transform 每帧变换端点并按最大缩放分量缩放半径，相交检测使用世界空间 mCapsule
+     * \brief 胶囊体碰撞体。局部胶囊保存在 mOriginalCapsule，世界胶囊由 update() 写入 mCapsule
      */
     TCLASS()
     class T3D_ENGINE_API CapsuleBound : public Bound
@@ -44,31 +43,32 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 创建默认 CapsuleBound 实例
-         * \return 新建的 CapsuleBound 智能指针
+         * \brief 用默认构造创建 CapsuleBound
+         * \return 新建实例的智能指针。未传入 UUID，保持 INVALID，构造时不注册到组件表
          */
         static CapsuleBoundPtr create();
 
+        /// 析构，函数体为空
         ~CapsuleBound() override;
 
         /**
-         * \brief 返回碰撞体类型
-         * \return Type::CAPSULE
+         * \brief 返回本组件的形状
+         * \return 固定为 Type::CAPSULE
          */
         TFUNCTION()
         Type getType() const override;
 
         /**
-         * \brief 克隆本组件
-         * \return 复制属性成功返回新 CapsuleBound；cloneProperties 失败返回 nullptr
+         * \brief 默认构造一个新 CapsuleBound，再调用 cloneProperties 复制属性
+         * \return T3D_FAILED(cloneProperties) 成立时返回 nullptr，否则返回新实例。新实例的 UUID 保持 INVALID
          */
         ComponentPtr clone() const override;
 
         /**
-         * \brief 以线段两端点与半径设置局部空间胶囊体
+         * \brief 用两端点和半径重建局部胶囊，并立刻把同一份数据写入 mCapsule
          * \param [in] p0 : 线段端点 0
          * \param [in] p1 : 线段端点 1
-         * \param [in] radius : 胶囊半径
+         * \param [in] radius : 半径，原样写入，不检查正负
          */
         TFUNCTION()
         void setParams(const Vector3 &p0, const Vector3 &p1, Real radius)
@@ -77,11 +77,11 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 以中心、圆柱半高、半径与轴向设置局部空间胶囊体
+         * \brief 用中心、圆柱半高、半径和轴重建局部胶囊，并立刻把同一份数据写入 mCapsule
          * \param [in] center : 胶囊中心
-         * \param [in] cylinderHalfHeight : 圆柱段半高
-         * \param [in] radius : 胶囊半径
-         * \param [in] axis : 胶囊轴向
+         * \param [in] cylinderHalfHeight : 圆柱段半高。端点为 center ± axis * cylinderHalfHeight
+         * \param [in] radius : 半径，原样写入
+         * \param [in] axis : 轴向。本函数不把它归一化
          */
         TFUNCTION()
         void setParams(const Vector3 &center, Real cylinderHalfHeight,
@@ -90,104 +90,104 @@ namespace Tiny3D
             setOriginalCapsule(Capsule(center, cylinderHalfHeight, radius, axis));
         }
 
-        /// 世界空间胶囊体，由 update() 每帧重算，不参与反射与序列化
+        /// 返回世界空间 mCapsule 的只读引用
         const Capsule &getCapsule() const { return mCapsule; }
 
-        /// 局部空间原始胶囊体，作为编辑与序列化数据源
+        /// 返回局部空间 mOriginalCapsule 的只读引用
         const Capsule &getOriginalCapsule() const { return mOriginalCapsule; }
 
         /**
-         * \brief 返回局部空间胶囊线段端点 0
-         * \return 只读引用，数据来自 mOriginalCapsule
-         * \remarks Capsule 类型未注册 RTTR，故拆分为 Vector3/Real 基础类型供 Inspector 使用
+         * \brief 返回局部胶囊的端点 0
+         * \return mOriginalCapsule.getPoint0() 的只读引用
          */
         TPROPERTY(RTTRFuncName="Point0", RTTRFuncType="getter", "Description"="Capsule segment endpoint 0 in local space")
         const Vector3 &getPoint0() const { return mOriginalCapsule.getPoint0(); }
 
         /**
-         * \brief 返回局部空间胶囊线段端点 1
-         * \return 只读引用，数据来自 mOriginalCapsule
+         * \brief 返回局部胶囊的端点 1
+         * \return mOriginalCapsule.getPoint1() 的只读引用
          */
         TPROPERTY(RTTRFuncName="Point1", RTTRFuncType="getter", "Description"="Capsule segment endpoint 1 in local space")
         const Vector3 &getPoint1() const { return mOriginalCapsule.getPoint1(); }
 
-        /// 返回局部空间胶囊半径
+        /// 返回 mOriginalCapsule 的半径
         TPROPERTY(RTTRFuncName="Radius", RTTRFuncType="getter", "Description"="Capsule radius in local space")
         Real getRadius() const { return mOriginalCapsule.getRadius(); }
 
         /**
-         * \brief 获取关联 Renderable
-         * \return 当前实现恒为 nullptr
+         * \brief 取得可视化用的 Renderable
+         * \return 固定返回 nullptr
          */
         Renderable *getRenderable() override;
 
     protected:
+        /// 默认构造。UUID 保持 INVALID，不注册到组件表
         CapsuleBound() = default;
 
         /**
-         * \brief 以指定 UUID 构造
-         * \param [in] uuid : 组件实例 UUID
+         * \brief 以指定 UUID 调用 Bound 构造
+         * \param [in] uuid : 传给 Bound 的 UUID，由 Component 注册到组件表
          */
         CapsuleBound(const UUID &uuid);
 
         /**
-         * \brief 检测世界空间胶囊体与球体是否相交
+         * \brief 用世界空间 mCapsule 与给定球体调用 IntrCapsuleSphere::test()
          * \param [in] sphere : 世界空间球体
-         * \return 使用 IntrCapsuleSphere 判定，相交返回 true
+         * \return 球心到胶囊线段的距离平方小于等于两半径之和的平方时返回 true
          */
         bool testSphere(const Sphere &sphere) const override;
 
         /**
-         * \brief 检测世界空间胶囊体与 AABB 是否相交
+         * \brief 用世界空间 mCapsule 与给定 AABB 调用 IntrCapsuleAabb::test()
          * \param [in] aabb : 世界空间 AABB
-         * \return 使用 IntrCapsuleAabb 判定，相交返回 true
+         * \return 胶囊线段到 AABB 的距离平方小于等于半径平方时返回 true
          */
         bool testAabb(const Aabb &aabb) const override;
 
         /**
-         * \brief 检测世界空间胶囊体与 OBB 是否相交
+         * \brief 用世界空间 mCapsule 与给定 OBB 调用 IntrCapsuleObb::test()
          * \param [in] obb : 世界空间 OBB
-         * \return 使用 IntrCapsuleObb 判定，相交返回 true
+         * \return 端点减去 OBB 中心后与三轴点积得到局部胶囊，再对半长构成的 AABB 做 IntrCapsuleAabb::test()：线段距离平方小于等于半径平方时返回 true
          */
         bool testObb(const Obb &obb) const override;
 
         /**
-         * \brief 检测两个世界空间胶囊体是否相交
-         * \param [in] capsule : 对方世界空间胶囊体
-         * \return 使用 IntrCapsuleCapsule 判定，相交返回 true
+         * \brief 用世界空间 mCapsule 与给定胶囊体调用 IntrCapsuleCapsule::test()
+         * \param [in] capsule : 世界空间胶囊体
+         * \return 两条线段的距离平方小于等于两半径之和的平方时返回 true
          */
         bool testCapsule(const Capsule &capsule) const override;
 
         /**
-         * \brief 检测世界空间胶囊体与视锥体是否相交
+         * \brief 用世界空间 mCapsule 与给定视锥体调用 IntrFrustumCapsule::test()
          * \param [in] frustum : 世界空间视锥体
-         * \return 使用 IntrFrustumCapsule 判定，相交返回 true
+         * \return 六个裁剪平面依次测试，任一平面判定胶囊体完全在背面（结果小于 0）则返回 false，否则返回 true
          */
         bool testFrustum(const Frustum &frustum) const override;
 
         /**
-         * \brief 复制 CapsuleBound 特有属性
-         * \param [in] src : 源 Component，须为 CapsuleBound
-         * \return 基类成功后复制 mOriginalCapsule 与 mCapsule
+         * \brief 基类复制成功后，复制 mOriginalCapsule 与 mCapsule
+         * \param [in] src : 源组件。基类返回 T3D_OK 后静态转为 CapsuleBound 并解引用；不检查空指针或动态类型
+         * \return 返回 Bound::cloneProperties 的结果；为 T3D_OK 时已复制这两个胶囊体
          */
         TResult cloneProperties(const Component * const src) override;
 
         /**
-         * \brief 根据局部到世界变换重算世界空间 mCapsule
-         * \remarks 端点经仿射矩阵变换；半径乘以缩放三轴分量的最大值
+         * \brief 用局部到世界变换重算 mCapsule 的端点和半径
+         * \note getGameObject() 为空时，定义了 T3D_DEBUG 会断言，否则断言宏为空并继续解引用。TransformNode 为空则不修改 mCapsule。否则两端点用仿射矩阵按点变换，半径乘以 getScaling() 三分量的最大值，不取绝对值。不回写 mOriginalCapsule
          */
         void update();
 
         /**
-         * \brief 每帧更新回调，调用 update()
+         * \brief 每帧回调，只调用 update()
          */
         void onUpdate() override;
 
     private:
         /**
-         * \brief 设置局部空间原始胶囊体并同步世界空间副本
-         * \param [in] capsule : 新的局部空间胶囊体
-         * \remarks 在下一帧 update() 运行前，先将 mCapsule 设为相同值，避免剔除逻辑读到未初始化的世界胶囊体
+         * \brief 把同一份胶囊体写入 mOriginalCapsule 和 mCapsule
+         * \param [in] capsule : 新的局部胶囊体，同时原样写入世界空间副本
+         * \remarks update() 要到下一帧才运行，这里先同步一份，避免剔除读到尚未写入的 mCapsule
          */
         void setOriginalCapsule(const Capsule &capsule)
         {
@@ -197,7 +197,7 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 设置局部空间线段端点 0，保留端点 1 与半径
+         * \brief 改局部端点 0，保留端点 1 和半径
          * \param [in] p0 : 新的端点 0
          */
         TPROPERTY(RTTRFuncName="Point0", RTTRFuncType="setter", "Description"="Capsule segment endpoint 0 in local space")
@@ -208,7 +208,7 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 设置局部空间线段端点 1，保留端点 0 与半径
+         * \brief 改局部端点 1，保留端点 0 和半径
          * \param [in] p1 : 新的端点 1
          */
         TPROPERTY(RTTRFuncName="Point1", RTTRFuncType="setter", "Description"="Capsule segment endpoint 1 in local space")
@@ -219,8 +219,8 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 设置局部空间胶囊半径，保留两端点
-         * \param [in] radius : 新的半径
+         * \brief 改局部半径，保留两端点
+         * \param [in] radius : 新的半径，原样写入
          */
         TPROPERTY(RTTRFuncName="Radius", RTTRFuncType="setter", "Description"="Capsule radius in local space")
         void setRadius(Real radius)
@@ -230,9 +230,9 @@ namespace Tiny3D
         }
 
     private:
-        /// 局部空间原始胶囊体，作为编辑与序列化数据源
+        /// 局部胶囊体。setParams 与各 setter 经 setOriginalCapsule 写入
         Capsule mOriginalCapsule {};
-        /// 世界空间胶囊体，由 update() 每帧重算，不参与序列化
+        /// 世界空间胶囊体。update() 在 Transform 存在时重写；setOriginalCapsule 也会写入同一份局部胶囊
         Capsule mCapsule {};
     };
 }

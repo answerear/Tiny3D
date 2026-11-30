@@ -33,7 +33,8 @@
 namespace Tiny3D
 {
     /**
-     * \brief 全局 AnimationPlayer 单例管理器，集中调度蒙皮与播放器生命周期
+     * \brief 登记 AnimationPlayer，并在 update 里对它们蒙皮、再执行延迟移除
+     * \remarks 构造时基类 Singleton 会把本对象记为当前实例。本类不调用 AnimationPlayer::updateAnimation
      */
     class T3D_ENGINE_API AnimationPlayerMgr final
         : public Singleton<AnimationPlayerMgr>
@@ -41,59 +42,73 @@ namespace Tiny3D
     {
     public:
         /**
-         * \brief 创建管理器实例
-         * \return AnimationPlayerMgr 智能指针
+         * \brief 新建 AnimationPlayerMgr
+         * \return 新建对象的 AnimationPlayerMgrPtr。构造过程中会登记为 Singleton 实例
          */
         static AnimationPlayerMgrPtr create();
 
-        /// 析构函数
+        /**
+         * \brief 析构。函数体为空，基类 Singleton 析构时清空实例指针
+         */
         ~AnimationPlayerMgr() override;
 
         /**
-         * \brief 注册播放器
-         * \param [in] player : 待加入的 AnimationPlayer 指针
-         * \return 成功返回 T3D_OK；已存在返回 T3D_ERR_DUPLICATED_ITEM；插入失败返回 T3D_ERR_FAIL
+         * \brief 按指针把播放器放入 mPlayers
+         * \param [in] player : 同时作为映射的键和值。不额外校验是否为 nullptr
+         * \return 新插入返回 T3D_OK；该键已在映射中返回 T3D_ERR_DUPLICATED_ITEM；emplace 未插入返回 T3D_ERR_FAIL
          */
         TResult addPlayer(AnimationPlayer *player);
 
         /**
-         * \brief 标记播放器待移除（延迟到 update 时从映射表删除）
-         * \param [in] player : 待移除的 AnimationPlayer 指针
-         * \return 成功返回 T3D_OK；不在表中返回 T3D_ERR_NOT_FOUND
+         * \brief 把仍在 mPlayers 中的播放器追加到待移除队列
+         * \param [in] player : 用作映射键的播放器指针。不额外校验是否为 nullptr
+         * \return 找到则返回 T3D_OK；映射中没有则返回 T3D_ERR_NOT_FOUND
+         * \note 不立刻从 mPlayers 删除。追加时构造 AnimationPlayerPtr 并增加引用。
+         *       只要映射里还有该键，重复调用会再追加一条
          */
         TResult removePlayer(AnimationPlayer *player);
 
         /**
-         * \brief 立即从映射表删除播放器
-         * \param [in] player : 待删除的 AnimationPlayer 指针
-         * \return 成功返回 T3D_OK；不在表中返回 T3D_ERR_NOT_FOUND
+         * \brief 立刻从 mPlayers 删除该键
+         * \param [in] player : 要删除的播放器指针
+         * \return 删除成功返回 T3D_OK；映射中没有则返回 T3D_ERR_NOT_FOUND
+         * \note 不修改待移除队列，也不改播放器自身的播放状态
          */
         TResult deletePlayer(AnimationPlayer *player);
 
-        /// 清空全部播放器映射，不处理待移除队列
+        /**
+         * \brief 清空 mPlayers
+         * \note 不清空 mWaitingRemovePlayers，也不改各个播放器的播放状态
+         */
         void removeAllPlayers();
         
         /**
-         * \brief 帧更新：对所有已注册播放器执行蒙皮，并处理待移除队列
+         * \brief 先对 mPlayers 里每个播放器调用 skinning，再处理待移除队列
+         * \note 不调用 AnimationPlayer::updateAnimation
          */
         void update();
         
     protected:
-        /// 受保护构造，供 create 与单例使用
+        /**
+         * \brief 构造管理器。函数体为空；基类 Singleton 把 this 记为当前实例，调试构建下若已有实例则断言
+         */
         AnimationPlayerMgr();
 
-        /// 遍历 mPlayers 调用各播放器的 skinning()
+        /// 对 mPlayers 的每个值调用 AnimationPlayer::skinning
         void skinning();
 
-        /// 将 mWaitingRemovePlayers 中的播放器从 mPlayers 移除
+        /**
+         * \brief 对待移除队列逐个调用 deletePlayer，然后清空该队列
+         * \note deletePlayer 返回未找到时仍继续处理其余项，最后照样清空队列
+         */
         void deleteAllPlayers();
 
     protected:
-        /// 已注册的 AnimationPlayer 映射（指针 → 智能指针）
+        /// 已登记播放器。键是 AnimationPlayer*，值是指向同一对象的 AnimationPlayerPtr
         AnimationPlayers    mPlayers {};
 
         using WaitingForRemoveAnimationPlayers = TArray<AnimationPlayerPtr>;
-        /// 待延迟删除的播放器队列
+        /// removePlayer 追加的延迟删除队列，由 update 里的 deleteAllPlayers 消化
         WaitingForRemoveAnimationPlayers mWaitingRemovePlayers {};
     };
 

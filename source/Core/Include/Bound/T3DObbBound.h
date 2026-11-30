@@ -33,8 +33,7 @@
 namespace Tiny3D
 {
     /**
-     * \brief 有向包围盒（OBB）碰撞体组件
-     * \remarks 局部空间原始 OBB 经 Transform 每帧重算为世界空间 mObb，相交检测使用世界空间数据
+     * \brief 有向包围盒碰撞体。局部 OBB 保存在 mOriginalObb，世界 OBB 由 update() 写入 mObb
      */
     TCLASS()
     class T3D_ENGINE_API ObbBound : public Bound
@@ -44,55 +43,55 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 创建带新生成 UUID 的 ObbBound 实例
-         * \return 新建的 ObbBound 智能指针
+         * \brief 用新生成的 UUID 构造 ObbBound
+         * \return 新建实例的智能指针。该构造会把 UUID 注册进组件表
          */
         static ObbBoundPtr create();
 
+        /// 析构，函数体为空
         ~ObbBound() override;
 
         /**
-         * \brief 返回碰撞体类型
-         * \return Type::OBB
+         * \brief 返回本组件的形状
+         * \return 固定为 Type::OBB
          */
         TFUNCTION("Description"="Bound Type")
         Type getType() const override;
 
         /**
-         * \brief 克隆本组件
-         * \return 复制属性成功返回新 ObbBound；cloneProperties 失败返回 nullptr
+         * \brief 默认构造一个新 ObbBound，再调用 cloneProperties 复制属性
+         * \return T3D_FAILED(cloneProperties) 成立时返回 nullptr，否则返回新实例。新实例的 UUID 保持 INVALID
          */
         ComponentPtr clone() const override;
 
-        /// 世界空间 OBB，由 update() 每帧从 mOriginalObb 与变换矩阵重算，不参与反射与序列化
+        /// 返回世界空间 mObb 的只读引用
         const Obb &getObb() const { return mObb; }
 
-        /// 局部空间原始 OBB，作为编辑与序列化数据源
+        /// 返回局部空间 mOriginalObb 的只读引用
         const Obb& getOriginalObb() const { return mOriginalObb; }
 
         /**
-         * \brief 返回局部空间 OBB 中心
-         * \return 只读引用，数据来自 mOriginalObb
-         * \remarks 拆分为 Center、三轴方向与 Extents 以匹配 Inspector 平铺展示，避免整体反射 Obb 产生可折叠子结构
+         * \brief 返回局部 OBB 的中心
+         * \return mOriginalObb.getCenter() 的只读引用
          */
         TPROPERTY(RTTRFuncName="Center", RTTRFuncType="getter", "Description"="Box center in local space")
         const Vector3 &getCenter() const { return mOriginalObb.getCenter(); }
 
-        /// 返回局部空间第一轴方向（单位向量）
+        /// 返回 mOriginalObb 第 0 轴的只读引用。getAxis 会断言下标在 [0, 3) 内
         TPROPERTY(RTTRFuncName="XAxis", RTTRFuncType="getter", "Description"="First axis direction in local space")
         const Vector3 &getXAxis() const { return mOriginalObb.getAxis(0); }
 
-        /// 返回局部空间第二轴方向（单位向量）
+        /// 返回 mOriginalObb 第 1 轴的只读引用
         TPROPERTY(RTTRFuncName="YAxis", RTTRFuncType="getter", "Description"="Second axis direction in local space")
         const Vector3 &getYAxis() const { return mOriginalObb.getAxis(1); }
 
-        /// 返回局部空间第三轴方向（单位向量）
+        /// 返回 mOriginalObb 第 2 轴的只读引用
         TPROPERTY(RTTRFuncName="ZAxis", RTTRFuncType="getter", "Description"="Third axis direction in local space")
         const Vector3 &getZAxis() const { return mOriginalObb.getAxis(2); }
 
         /**
-         * \brief 返回局部空间三轴半长
-         * \return 由 mOriginalObb 各轴 extent 组成的 Vector3
+         * \brief 返回局部 OBB 的三轴半长
+         * \return 由 getExtent(0/1/2) 组成的 Vector3，按值返回
          */
         TPROPERTY(RTTRFuncName="Extents", RTTRFuncType="getter", "Description"="Half extents along the three axes in local space")
         Vector3 getExtents() const
@@ -102,8 +101,8 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 设置局部空间 OBB 中心，同时写入 mObb 与 mOriginalObb
-         * \param [in] center : 新的中心点
+         * \brief 把同一中心写入 mObb 和 mOriginalObb
+         * \param [in] center : 新中心。轴和半长保持原值，这里也不做世界变换
          */
         TPROPERTY(RTTRFuncName="Center", RTTRFuncType="setter", "Description"="Box center in local space")
         void setCenter(const Vector3 &center)
@@ -113,10 +112,10 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 设置局部空间 OBB 三轴方向，同时写入 mObb 与 mOriginalObb
-         * \param [in] axis0 : 第一轴方向
-         * \param [in] axis1 : 第二轴方向
-         * \param [in] axis2 : 第三轴方向
+         * \brief 把同一组三轴方向写入 mObb 和 mOriginalObb
+         * \param [in] axis0 : 第 0 轴方向，原样写入，不归一化
+         * \param [in] axis1 : 第 1 轴方向，原样写入，不归一化
+         * \param [in] axis2 : 第 2 轴方向，原样写入，不归一化
          */
         TFUNCTION()
         void setAxis(const Vector3 &axis0, const Vector3 &axis1, const Vector3 &axis2)
@@ -126,10 +125,10 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 设置局部空间 OBB 三轴半长，同时写入 mObb 与 mOriginalObb
-         * \param [in] extent0 : 第一轴半长
-         * \param [in] extent1 : 第二轴半长
-         * \param [in] extent2 : 第三轴半长
+         * \brief 把同一组三轴半长写入 mObb 和 mOriginalObb
+         * \param [in] extent0 : 第 0 轴半长
+         * \param [in] extent1 : 第 1 轴半长
+         * \param [in] extent2 : 第 2 轴半长
          */
         TFUNCTION()
         void setExtent(Real extent0, Real extent1, Real extent2)
@@ -144,78 +143,79 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 获取关联 Renderable
-         * \return 当前实现恒为 nullptr
+         * \brief 取得可视化用的 Renderable
+         * \return 固定返回 nullptr
          */
         Renderable *getRenderable() override;
 
     protected:
+        /// 默认构造。UUID 保持 INVALID，不注册到组件表
         ObbBound() = default;
 
         /**
-         * \brief 以指定 UUID 构造
-         * \param [in] uuid : 组件实例 UUID
+         * \brief 以指定 UUID 调用 Bound 构造
+         * \param [in] uuid : 传给 Bound 的 UUID，由 Component 注册到组件表
          */
         ObbBound(const UUID &uuid);
 
         /**
-         * \brief 检测世界空间 OBB 与球体是否相交
+         * \brief 用世界空间 mObb 与给定球体调用 IntrSphereObb::test()
          * \param [in] sphere : 世界空间球体
-         * \return 使用 IntrSphereObb 判定，相交返回 true
+         * \return IntrSphereObb::test() 的结果。该实现在两个指针都非空时直接返回 true；此处传入的是对象地址，因此当前恒为 true
          */
         bool testSphere(const Sphere &sphere) const override;
 
         /**
-         * \brief 检测世界空间 OBB 与 AABB 是否相交
+         * \brief 用世界空间 mObb 与给定 AABB 调用 IntrAabbObb::test()
          * \param [in] aabb : 世界空间 AABB
-         * \return 使用 IntrAabbObb 判定，相交返回 true
+         * \return IntrAabbObb::test() 的结果。该实现在两个指针都非空时直接返回 true；此处传入的是对象地址，因此当前恒为 true
          */
         bool testAabb(const Aabb &aabb) const override;
 
         /**
-         * \brief 检测两个世界空间 OBB 是否相交
-         * \param [in] obb : 对方世界空间 OBB
-         * \return 使用 IntrObbObb 判定，相交返回 true
+         * \brief 用世界空间 mObb 与给定 OBB 调用 IntrObbObb::test()
+         * \param [in] obb : 世界空间 OBB
+         * \return IntrObbObb::test() 的结果。该实现在两个指针都非空时直接返回 true；此处传入的是对象地址，因此当前恒为 true
          */
         bool testObb(const Obb &obb) const override;
 
         /**
-         * \brief 检测世界空间 OBB 与胶囊体是否相交
+         * \brief 用世界空间 mObb 与给定胶囊体调用 IntrCapsuleObb::test()
          * \param [in] capsule : 世界空间胶囊体
-         * \return 使用 IntrCapsuleObb 判定，相交返回 true
+         * \return 端点减去 OBB 中心后与三轴点积得到局部胶囊，再对半长构成的 AABB 做 IntrCapsuleAabb::test()：线段距离平方小于等于半径平方时返回 true
          */
         bool testCapsule(const Capsule &capsule) const override;
 
         /**
-         * \brief 检测世界空间 OBB 与视锥体是否相交
+         * \brief 用世界空间 mObb 与给定视锥体调用 IntrFrustumObb::test()
          * \param [in] frustum : 世界空间视锥体
-         * \return 使用 IntrFrustumObb 判定，相交返回 true
+         * \return 六个裁剪平面依次测试，任一平面判定 OBB 完全在背面（结果小于 0）则返回 false，否则返回 true
          */
         bool testFrustum(const Frustum &frustum) const override;
 
         /**
-         * \brief 复制 ObbBound 特有属性
-         * \param [in] src : 源 Component，须为 ObbBound
-         * \return 基类成功后复制 mObb 与 mOriginalObb
+         * \brief 基类复制成功后，复制 mObb 与 mOriginalObb
+         * \param [in] src : 源组件。基类返回 T3D_OK 后静态转为 ObbBound 并解引用；不检查空指针或动态类型
+         * \return 返回 Bound::cloneProperties 的结果；为 T3D_OK 时已复制这两个 OBB
          */
         TResult cloneProperties(const Component * const src) override;
         
         /**
-         * \brief 根据局部到世界变换重算世界空间 mObb
-         * \remarks 中心经仿射矩阵变换；各轴方向与半长由变换后的轴向量归一化并取长度得到
+         * \brief 用局部到世界的仿射矩阵重算 mObb
+         * \note getGameObject() 为空时，定义了 T3D_DEBUG 会断言，否则断言宏为空并继续解引用。TransformNode 为空则不修改 mObb。否则中心按点变换；各轴先乘半长再按点变换，长度作为新半长，然后除以该长度得到方向。长度为 0 时没有保护。不回写 mOriginalObb
          */
         void update();
 
         /**
-         * \brief 每帧更新回调，调用 update()
+         * \brief 每帧回调，只调用 update()
          */
         void onUpdate() override;
 
     private:
         /**
-         * \brief 设置局部空间原始 OBB 并同步世界空间副本
-         * \param [in] obb : 新的局部空间 OBB
-         * \remarks 在下一帧 update() 运行前，先将 mObb 设为相同值，避免剔除逻辑读到未初始化的世界 OBB
+         * \brief 把同一份 OBB 写入 mOriginalObb 和 mObb
+         * \param [in] obb : 新的局部 OBB，同时原样写入世界空间副本
+         * \remarks update() 要到下一帧才运行，这里先同步一份，避免剔除读到尚未写入的 mObb
          */
         void setOriginalObb(const Obb &obb)
         {
@@ -225,9 +225,9 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 单独设置第一轴方向，保留其余两轴
-         * \param [in] axis : 新的第一轴方向
-         * \remarks 须先拷贝 Y/Z 轴再调用 setAxis，不可将 getXAxis() 等引用直接传回 setAxis
+         * \brief 替换第 0 轴，保留当前第 1、第 2 轴，并同时写入两个 OBB
+         * \param [in] axis : 新的第 0 轴方向
+         * \remarks getYAxis 与 getZAxis 返回 mOriginalObb 内部轴的引用，这里先按值拷贝再调用 setAxis
          */
         TPROPERTY(RTTRFuncName="XAxis", RTTRFuncType="setter", "Description"="First axis direction in local space")
         void setXAxis(const Vector3 &axis)
@@ -238,8 +238,9 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 单独设置第二轴方向，保留其余两轴
-         * \param [in] axis : 新的第二轴方向
+         * \brief 替换第 1 轴，保留当前第 0、第 2 轴，并同时写入两个 OBB
+         * \param [in] axis : 新的第 1 轴方向
+         * \remarks 另外两轴先按值拷贝，再调用 setAxis
          */
         TPROPERTY(RTTRFuncName="YAxis", RTTRFuncType="setter", "Description"="Second axis direction in local space")
         void setYAxis(const Vector3 &axis)
@@ -250,8 +251,9 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 单独设置第三轴方向，保留其余两轴
-         * \param [in] axis : 新的第三轴方向
+         * \brief 替换第 2 轴，保留当前第 0、第 1 轴，并同时写入两个 OBB
+         * \param [in] axis : 新的第 2 轴方向
+         * \remarks 另外两轴先按值拷贝，再调用 setAxis
          */
         TPROPERTY(RTTRFuncName="ZAxis", RTTRFuncType="setter", "Description"="Third axis direction in local space")
         void setZAxis(const Vector3 &axis)
@@ -262,9 +264,8 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 以 Vector3 同时设置三轴半长
-         * \param [in] extents : 三轴半长
-         * \remarks Extents getter 按值返回，setter 亦按值收参以满足 RTTR 类型一致要求
+         * \brief 用一个 Vector3 同时设置三轴半长
+         * \param [in] extents : 三轴半长，按值传入，再拆成 x、y、z 调用 setExtent
          */
         TPROPERTY(RTTRFuncName="Extents", RTTRFuncType="setter", "Description"="Half extents along the three axes in local space")
         void setExtents(Vector3 extents)
@@ -273,9 +274,9 @@ namespace Tiny3D
         }
         
     private:
-        /// 世界空间 OBB，由 update() 每帧重算
+        /// 世界空间 OBB。update() 在 Transform 存在时重写；setCenter、setAxis、setExtent、setOriginalObb 也会写入
         Obb mObb {};
-        /// 局部空间原始 OBB，作为编辑与序列化数据源
+        /// 局部 OBB。上述 setter 与 setOriginalObb 写入；轴的 getter 读这里
         Obb mOriginalObb {};
     };
 }

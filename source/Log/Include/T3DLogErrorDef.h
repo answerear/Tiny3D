@@ -31,6 +31,10 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief Log 模块的错误码
+     * \remarks 当前没有枚举项。CMake 将 T3D_ERR_LOG 定义为 0x00002000，作为本模块错误码基址。
+     */
     enum LogErrorCode
     {
         // Log模块错误码从 T3D_ERR_LOG 开始

@@ -34,106 +34,112 @@
 namespace Tiny3D
 {
     /**
-     * \brief 颜色混合状态描述，对应 RHI 混合管线配置
+     * \brief 混合状态描述。BlendState 保存它，onLoad 交给活动 RHI 的 createBlendState
+     * \remarks IndependentBlendEnable 为 false 时，RHICapabilities::checkBlendDesc 与 GLES3 的 createBlendState 只处理 RenderTargetStates[0]。D3D11 仍把该标志和全部槽位写入 D3D11_BLEND_DESC
      */
     TSTRUCT()
     struct T3D_ENGINE_API BlendDesc
     {
+        /**
+         * \brief 渲染目标槽位上限，等于 T3D_MAX_RENDER_TARGET
+         */
         enum
         {
             kMaxRenderTarget = T3D_MAX_RENDER_TARGET
         };
 
         /**
-         * \brief 单个渲染目标（MRT 槽位）的混合配置
+         * \brief 一个渲染目标槽位的混合参数。D3D11 写入对应 RenderTarget；GLES3 在独立混合关闭时只填充槽位 0
          */
         TSTRUCT()
         struct T3D_ENGINE_API RTBlendDesc
         {
-            /// 是否启用该 RT 的颜色混合
+            /// 为 true 时该槽位启用混合。checkBlendDesc 在其为 false 时不检查该槽位的混合因子
             TPROPERTY()
             bool            BlendEnable = false;
             
-            /// RGB 混合的源因子
+            /// RGB 源混合因子。D3D11 写入 SrcBlend，GLES3 写入 srcRGB
             TPROPERTY()
             BlendFactor     SrcBlend = BlendFactor::kSrcAlpha;
             
-            /// RGB 混合的目标因子
+            /// RGB 目标混合因子。D3D11 写入 DestBlend，GLES3 写入 dstRGB
             TPROPERTY()
             BlendFactor     DestBlend = BlendFactor::kOneMinusSrcAlpha;
             
-            /// RGB 混合运算
+            /// RGB 混合运算。D3D11 写入 BlendOp，GLES3 写入 opRGB
             TPROPERTY()
             BlendOperation  BlendOp = BlendOperation::kAdd;
             
-            /// Alpha 混合的源因子
+            /// Alpha 源混合因子。D3D11 经 getAlphaBlend 写入 SrcBlendAlpha，GLES3 写入 srcAlpha
             TPROPERTY()
             BlendFactor     SrcBlendAlpha = BlendFactor::kOne;
             
-            /// Alpha 混合的目标因子
+            /// Alpha 目标混合因子。D3D11 经 getAlphaBlend 写入 DestBlendAlpha，GLES3 写入 dstAlpha
             TPROPERTY()
             BlendFactor     DstBlendAlpha = BlendFactor::kZero;
             
-            /// Alpha 混合运算
+            /// Alpha 混合运算。D3D11 写入 BlendOpAlpha，GLES3 写入 opAlpha
             TPROPERTY()
             BlendOperation  BlendOpAlpha = BlendOperation::kAdd;
             
-            /// 颜色通道写掩码（BlendColorWriteMask 组合）
+            /// 颜色写掩码，按 BlendColorWriteMask 按位组合。D3D11 经映射写入 RenderTargetWriteMask；GLES3 用 kWriteMaskRed/Green/Blue/Alpha 拆成四通道
             TPROPERTY()
             uint8_t         ColorMask = kWriteMaskAll;
         };
 
-        /// 是否启用 Alpha-to-Coverage（MSAA 透明抗锯齿）
+        /// Alpha-to-Coverage 开关。D3D11 写入 AlphaToCoverageEnable，GLES3 写入 alphaToCoverage
         TPROPERTY()
         bool    AlphaToCoverageEnable = false;
         
-        /// 是否为各 RT 独立配置混合（否则所有 RT 共用 RenderTargetStates[0]）
+        /// 为 false 时 checkBlendDesc 与 GLES3 只使用 RenderTargetStates[0]。D3D11 仍把该标志写入 IndependentBlendEnable，并拷贝全部槽位
         TPROPERTY()
         bool    IndependentBlendEnable = false;
         
-        /// 各 MRT 槽位的混合配置，最多 kMaxRenderTarget 个
+        /// 各渲染目标槽位的混合参数，数组长度为 kMaxRenderTarget
         TPROPERTY()
         RTBlendDesc    RenderTargetStates[kMaxRenderTarget]{};
     };
     
     /**
-     * \brief 可加载的 RHI 颜色混合状态资源
+     * \brief 混合状态资源。构造只把哈希和描述交给基类，RHI 对象在 onLoad 里创建
      */
     class T3D_ENGINE_API BlendState : public RenderStateResource<BlendDesc, RHIBlendState>
     {
     public:
         /**
-         * \brief 创建混合状态对象（尚未创建底层 RHI 资源，需经 RenderResourceManager 加载）
-         * \param [in] desc : 混合状态描述
-         * \param [in] hash : 缓存哈希；为 0 时由 desc 的 CRC32 自动计算
+         * \brief 构造 BlendState 并返回，函数内不调用 onLoad
+         * \param [in] desc : 混合状态描述，交给构造函数保存
+         * \param [in] hash : 缓存哈希。为 0 时基类 RenderStateResource 对 desc 的对象表示做 CRC32
          * \return 新建的 BlendState 智能指针
+         * \remarks RHI 对象要等 RenderResourceManager::postLoad 调用 onLoad 才会创建
          */
         static BlendStatePtr create(const BlendDesc &desc, uint32_t hash = 0);
 
         /**
-         * \brief 返回渲染资源类型标识
+         * \brief 返回本资源的类型标识
          * \return Type::kBlendState
          */
         Type getType() const override;
         
     protected:
         /**
-         * \brief 构造混合状态，保存描述与哈希
-         * \param [in] hash : 缓存哈希；为 0 时由 desc 自动计算
-         * \param [in] desc : 混合状态描述
+         * \brief 把哈希与描述交给 RenderStateResource 构造
+         * \param [in] hash : 缓存哈希。为 0 时基类对 desc 的对象表示做 CRC32
+         * \param [in] desc : 混合状态描述，拷贝到基类 mDesc
          */
         BlendState(uint32_t hash, const BlendDesc &desc);
 
+        /// 默认析构
         ~BlendState() override = default;
         
         /**
-         * \brief 通过活动 RHI 上下文创建 RHIBlendState
-         * \return 始终返回 true
+         * \brief 调用活动 RHI 上下文的 createBlendState，把返回值写入 mRHIResource
+         * \return 不检查返回指针，始终返回 true。因此 createBlendState 得到 nullptr 时 postLoad 仍返回 true
          */
         bool onLoad() override;
 
         /**
-         * \brief 释放 RHI 混合状态引用
+         * \brief 把 mRHIResource 置为 nullptr
          * \return 始终返回 true
          */
         bool onUnload() override;

@@ -215,6 +215,8 @@ namespace Tiny3D
          * \return 成功返回 T3D_OK；magic 错误返回 T3D_ERR_MISSING_MAGIC；
          *         版本为 0 或大于 kVersion 返回 T3D_ERR_MISSING_VERSION；
          *         读不足 4 字节 magic 返回 T3D_ERR_PARSE_STREAM
+         * \remarks magic 通过后会读出 version、flags、reserved。flags 与 reserved 只消费，不检查。
+         *          版本非法时 version 出参仍是读到的值
          */
         T3D_ENGINE_API TResult readHeader(DataStream &s, uint16_t &version);
     }
@@ -239,68 +241,129 @@ namespace Tiny3D
         {
         }
 
-        /// 写 T3DB 文件头。
+        /// 调用 BinArchiveIO::writeHeader 写出 T3DB 文件头
         void beginDocument() override;
-        /// 空操作。
+        /// 不写任何字节
         void endDocument() override {}
 
-        /// 空操作（kind 字节在 write* 中写出）。
+        /// 不写任何字节。kind 由随后的 write* 写出
         void beginValue() override {}
-        /// 空操作。
+        /// 不写任何字节
         void endValue() override {}
 
-        /// 写 Null kind。
+        /// 写 Null 标签。typeName 不写入
         void writeNull(const rttr::string_view &typeName) override;
-        /// 写 Bool kind + 1 字节。
+
+        /**
+         * \brief 写 Bool 标签和 1 字节
+         * \param [in] typeName : 不写入
+         * \param [in] value : true 写 1，false 写 0
+         */
         void writeBool(const rttr::string_view &typeName, bool value) override;
-        /// 写整数 kind + 对应宽度 POD。
+
+        /**
+         * \brief 写 kind 标签，再按宽度写整数
+         * \param [in] typeName : 不写入
+         * \param [in] kind : I8 / I16 / I32 各写对应宽度；其它 kind 写 int64_t
+         * \param [in] value : I8 / I16 / I32 时先按该宽度截断；其它 kind 原样写入
+         */
         void writeInt(const rttr::string_view &typeName, ArchiveKind kind,
             int64_t value) override;
-        /// 写无符号整数 kind + 对应宽度 POD。
+
+        /**
+         * \brief 写 kind 标签，再按宽度写无符号整数
+         * \param [in] typeName : 不写入
+         * \param [in] kind : U8 / U16 / U32 各写对应宽度；其它 kind 写 uint64_t
+         * \param [in] value : U8 / U16 / U32 时先按该宽度截断；其它 kind 原样写入
+         */
         void writeUint(const rttr::string_view &typeName, ArchiveKind kind,
             uint64_t value) override;
-        /// 写浮点 kind + float/double POD。
+
+        /**
+         * \brief 写 kind 标签，再写 float 或 double
+         * \param [in] typeName : 不写入
+         * \param [in] kind : F32 时把 value 转成 float 再写；其它 kind 写 double
+         * \param [in] value : 待写浮点数
+         */
         void writeReal(const rttr::string_view &typeName, ArchiveKind kind,
             double value) override;
-        /// 写 String kind + varint 长度前缀字符串。
+
+        /**
+         * \brief 写 String 标签和长度前缀字符串
+         * \param [in] typeName : 不写入
+         * \param [in] value : 按 varint 长度加裸字节写入
+         */
         void writeString(const rttr::string_view &typeName,
             const String &value) override;
-        /// 写 Enum kind + 名称或数值的字符串表示。
+
+        /**
+         * \brief 写 Enum 标签和一段字符串
+         * \param [in] typeName : 不写入
+         * \param [in] name : nameValid 为真时写入的枚举名
+         * \param [in] nameValid : 为真写 name；为假写 value 的十进制字符串
+         * \param [in] value : nameValid 为假时转成十进制文本
+         * \param [in] valueValid : 不参与判断，name 不可用时仍写出 value 的文本
+         */
         void writeEnum(const rttr::string_view &typeName, const String &name,
             bool nameValid, uint64_t value, bool valueValid) override;
 
-        /// 写 Buffer kind + varint 长度 + 裸字节。
+        /**
+         * \brief 写 Buffer 标签、varint 长度和裸字节
+         * \param [in] data : 原始字节。size 为 0 时不读取
+         * \param [in] size : 字节数，同时作为 varint 长度
+         */
         void writeBuffer(const uint8_t *data, size_t size) override;
-        /// 写 Uuid kind + 16 字节。
+
+        /**
+         * \brief 写 Uuid 标签和 UUID::kDefaultLength 字节
+         * \param [in] uuid : 写入其 bytes 数组
+         */
         void writeUuid(const UUID &uuid) override;
 
-        /// 写 Object kind + 类型名 + 属性计数 varint。
+        /**
+         * \brief 写 Object 标签、类型名和属性个数
+         * \param [in] typeName : 长度前缀字符串
+         * \param [in] propertyCount : 以 varint 写入
+         */
         void beginObject(const rttr::string_view &typeName,
             size_t propertyCount) override;
-        /// 写属性名字符串。
+
+        /**
+         * \brief 写属性名的长度前缀字符串
+         * \param [in] name : 属性名，不另写 kind 标签
+         */
         void writePropertyName(const rttr::string_view &name) override;
-        /// 空操作。
+        /// 不写任何字节
         void endObject() override {}
 
-        /// 写 Seq kind + 元素计数 varint。
+        /**
+         * \brief 写 Seq 标签和元素个数
+         * \param [in] typeName : 不写入
+         * \param [in] count : 以 varint 写入
+         */
         void beginArray(const rttr::string_view &typeName,
             size_t count) override;
-        /// 空操作。
+        /// 不写任何字节
         void endArray() override {}
 
-        /// 写 Map kind + keyOnly 标志 + 元素计数 varint。
+        /**
+         * \brief 写 Map 标签、keyOnly 标志和元素个数
+         * \param [in] typeName : 不写入
+         * \param [in] keyOnly : true 写字节 1，false 写字节 0
+         * \param [in] count : 以 varint 写入
+         */
         void beginMap(const rttr::string_view &typeName, bool keyOnly,
             size_t count) override;
-        /// 空操作。
+        /// 不写任何字节
         void endMap() override {}
 
-        /// 空操作。
+        /// 不写任何字节
         void beginMapEntry() override {}
-        /// 空操作。
+        /// 不写任何字节
         void writeMapKeyTag() override {}
-        /// 空操作。
+        /// 不写任何字节
         void writeMapValueTag() override {}
-        /// 空操作。
+        /// 不写任何字节
         void endMapEntry() override {}
 
     private:
@@ -328,67 +391,138 @@ namespace Tiny3D
         {
         }
 
-        /// 校验并消费 T3DB 文件头，结果写入 mVersion。
+        /**
+         * \brief 把 BinArchiveIO::readHeader 的结果写入 mVersion
+         * \return 该函数的返回值。magic 读取失败时不改 mVersion；读出版本后即使版本非法也会先写入 mVersion
+         */
         TResult readHeader() override;
 
-        /// 读取并返回下一个值的 kind 字节。
+        /**
+         * \brief 读取下一个值的 kind 字节
+         * \return 该字节转成的 ArchiveKind。不读取载荷
+         */
         ArchiveKind readKind() override;
-        /// 空操作。
+
+        /// 不读任何字节
         void endValue() override {}
 
-        /// 读 kind 后按 kind 递归跳过整个值。
+        /**
+         * \brief 先读 kind，再按该 kind 跳过整个值
+         */
         void skipValue() override;
-        /// 按 kind 跳过载荷（kind 已由 readKind 消费）。
+
+        /**
+         * \brief 按已经消费过的 kind 跳过载荷
+         * \param [in] kind : Null 与未识别标签不读字节。Bool/I8/U8 跳 1 字节，I16/U16 跳 2，
+         *                    I32/U32/F32 跳 4，I64/U64/F64 跳 8。String、Enum、Buffer 先读
+         *                    varint 长度再跳过那么多字节。Uuid 跳过 UUID::kDefaultLength。
+         *                    Object 读类型名和属性个数后，逐个跳过属性名加一个值。
+         *                    Seq 按元素个数跳过值。Map 先读 keyOnly 字节，keyOnly 为 0 时每个元素跳两个值
+         */
         void skipPayload(ArchiveKind kind) override;
 
-        /// 读 1 字节布尔载荷。
+        /**
+         * \brief 读 1 字节布尔载荷
+         * \return 该字节非 0 时返回 true
+         */
         bool readBool() override;
-        /// 按 kind 宽度读有符号整数载荷。
+
+        /**
+         * \brief 按 kind 宽度读有符号整数并扩展为 int64
+         * \param [in] kind : I8 / I16 / I32 读对应宽度；其它 kind 读 int64_t
+         * \return 读到的整数值
+         */
         int64_t readInt(ArchiveKind kind) override;
-        /// 按 kind 宽度读无符号整数载荷。
+
+        /**
+         * \brief 按 kind 宽度读无符号整数并扩展为 uint64
+         * \param [in] kind : U8 / U16 / U32 读对应宽度；其它 kind 读 uint64_t
+         * \return 读到的整数值
+         */
         uint64_t readUint(ArchiveKind kind) override;
-        /// 按 kind 读 float 或 double 载荷。
+
+        /**
+         * \brief 按 kind 读浮点载荷
+         * \param [in] kind : F32 读 float 再转成 double；其它 kind 读 double
+         * \return 读到的浮点值
+         */
         double readReal(ArchiveKind kind) override;
-        /// 读 varint 长度前缀字符串。
+
+        /**
+         * \brief 读 varint 长度前缀字符串
+         * \return 长度为 0 时返回空字符串，且不再读载荷字节
+         */
         String readString() override;
 
-        /// 读 varint 长度 + 裸字节，重新分配 out.Data。
+        /**
+         * \brief 读 varint 长度和裸字节，替换 out 的缓冲区
+         * \param [out] out : 先释放 out.Data。长度为 0 时 Data 置为 nullptr、DataSize 为 0；
+         *                    否则按长度分配并读入
+         */
         void readBuffer(Buffer &out) override;
-        /// 读 16 字节 UUID。
+
+        /**
+         * \brief 读 UUID::kDefaultLength 字节到 out.bytes
+         * \param [out] out : 把读到的字节写入 out.bytes。bytes 与 values 是同一块 union，低 8 字节和高 8 字节会一起改变
+         */
         void readUuid(UUID &out) override;
 
-        /// 读类型名与属性计数，压入 mRemainProps。
+        /**
+         * \brief 读类型名和属性个数，并把个数压入 mRemainProps
+         * \param [out] typeName : 读到的类型名字符串
+         */
         void beginObject(String &typeName) override;
-        /// 递减剩余属性计数并读属性名。
+
+        /**
+         * \brief 若当前对象还有未读属性，则读出下一个属性名
+         * \param [out] name : 返回 true 时写入属性名；返回 false 时不修改
+         * \return mRemainProps 为空或栈顶为 0 时返回 false；否则把栈顶减 1 并返回 true
+         */
         bool nextProperty(String &name) override;
-        /// 补齐未读属性并保持流对齐。
+
+        /**
+         * \brief 丢掉当前对象剩余未读属性，并弹出这一层计数
+         * \remarks mRemainProps 为空时直接返回。否则先弹出计数，再对每个剩余属性读掉属性名并 skipValue
+         */
         void endObject() override;
 
-        /// 读元素计数 varint，压入 mRemainElems，返回计数作预分配提示。
+        /**
+         * \brief 读元素个数，压入 valuesPerElem 为 1 的栈帧
+         * \return 读到的元素个数，供调用方预分配
+         */
         uint64_t beginArray() override;
-        /// 补齐未读元素并保持流对齐。
+
+        /// 转调 endContainer，补齐当前数组未读元素
         void endArray() override;
 
-        /// 递减剩余元素计数。
+        /**
+         * \brief 若当前容器还有未读元素，则把剩余计数减 1
+         * \return mRemainElems 为空或栈顶剩余为 0 时返回 false；否则返回 true。不读取元素字节
+         */
         bool nextElement() override;
 
-        /// 读 keyOnly 标志与元素计数，压入 mRemainElems。
+        /**
+         * \brief 读 keyOnly 标志和元素个数，并压入栈帧
+         * \remarks keyOnly 非 0 时每个元素算 1 个值，否则算 2 个值。该标志不返回给调用方
+         */
         void beginMap() override;
-        /// 补齐未读元素并保持流对齐。
+
+        /// 转调 endContainer，补齐当前关联容器未读元素
         void endMap() override;
 
-        /// 空操作。
+        /// 不读任何字节
         void beginMapEntry() override {}
-        /// 空操作。
+        /// 不读任何字节
         void readMapKeyTag() override {}
-        /// 空操作。
+        /// 不读任何字节
         void readMapValueTag() override {}
-        /// 空操作。
+        /// 不读任何字节
         void endMapEntry() override {}
 
         /**
-         * \brief 获取文件头中读出的格式版本号。
-         * \return readHeader 成功后有效
+         * \brief 返回 mVersion
+         * \return readHeader 在 magic 通过后写入的版本。magic 失败时仍是先前的值，初始为 0。
+         *         版本不被支持时这里仍是读到的那个版本号
          */
         uint16_t getVersion() const { return mVersion; }
 
@@ -405,7 +539,8 @@ namespace Tiny3D
         };
 
         /**
-         * \brief 离开容器：补齐未读元素以保持流对齐。
+         * \brief 弹出栈顶容器帧，并跳过尚未读取的元素
+         * \remarks 栈空时直接返回。每个剩余元素按 valuesPerElem 次调用 skipValue
          */
         void endContainer();
 
@@ -415,7 +550,7 @@ namespace Tiny3D
         TArray<uint64_t> mRemainProps;
         /// 各嵌套层级容器中尚未读取的元素状态。
         TArray<ElemFrame> mRemainElems;
-        /// readHeader 读出的格式版本号。
+        /// readHeader 在 magic 通过后写入的版本。magic 失败时保持原值，初始为 0
         uint16_t mVersion{0};
     };
 }

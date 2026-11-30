@@ -26,6 +26,13 @@
 #define __T3D_EVENT_PREREQUISITES_H__
 
 
+/**
+ * \brief Framework 动态库符号的导出或导入宏
+ * \remarks 定义了 T3DFRAMEWORK_EXPORT 时展开为 T3D_EXPORT_API，否则展开为 T3D_IMPORT_API。
+ *          Windows 上二者分别是 dllexport 与 dllimport。
+ *          Android 上导出为 default visibility，导入为空。
+ *          iOS、macOS 与 Linux 上二者都为空。
+ */
 #if defined T3DFRAMEWORK_EXPORT
     #define T3D_FRAMEWORK_API        T3D_EXPORT_API
 #else
@@ -38,8 +45,10 @@
 
 namespace Tiny3D
 {
+    /// 事件实例句柄，指向内部 _TINSTANCE。EventManager::INVALID_INSTANCE 为 nullptr
     typedef struct _TINSTANCE* TINSTANCE;
 
+    /// 事件 ID，即 uint32_t。EventManager 用它做过滤表下标，越界时返回 T3D_ERR_FWK_INVALID_EVID
     typedef ID EventID;
 
     class EventHandler;

@@ -36,30 +36,31 @@
 namespace Tiny3D
 {
     /**
-     * \brief 通用纹理描述结构，用于序列化与纹理资源创建
+     * \brief 宽、高、色深、MSAA、mip 级数、名称和像素格式组成的数据
+     * \remarks 同名 cpp 为空。Core 里没有按这些字段名使用本结构的代码，默认值见各成员声明
      */
     TSTRUCT()
     struct T3D_ENGINE_API TextureDesc
     {
-        /// 纹理宽度（像素）
+        /// 宽度，默认 0
         TPROPERTY()
         int32_t             Width {0};
-        /// 纹理高度（像素）
+        /// 高度，默认 0
         TPROPERTY()
         int32_t             Height {0};
-        /// 纹理色深
+        /// 色深，默认 0。本结构没有把它映射到像素格式的实现
         TPROPERTY()
         int32_t             ColorDepth {0};
-        /// MSAA 采样参数
+        /// 多重采样描述。默认 Count 为 1、Quality 为 0
         TPROPERTY()
         MultisamplerDesc    MSAA {};
-        /// Mipmap 级数
+        /// mip 级数，默认 0
         TPROPERTY()
         int32_t             Mipmap {0};
-        /// 纹理名称
+        /// 名称，默认空字符串
         TPROPERTY()
         String              Name {};
-        /// 像素格式
+        /// 像素格式，默认 PixelFormat::E_PF_UNKNOWN
         TPROPERTY()
         PixelFormat         Format {PixelFormat::E_PF_UNKNOWN};
     };

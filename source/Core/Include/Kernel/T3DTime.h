@@ -47,7 +47,9 @@ namespace Tiny3D
         friend class Agent;
 
     public:
+        /// 默认构造，不调用 start，也不采样墙钟
         Time() = default;
+        /// 默认析构
         ~Time() override = default;
 
         // —— 实例只读访问（单位：毫秒 ms；帧内固定值）——
@@ -74,8 +76,8 @@ namespace Tiny3D
         uint32_t getTimeScale() const { return mTimeScale; }
 
         /**
-         * \brief 运行期设置时间缩放（慢放 / 暂停）
-         * \param [in] permille : 千分比，1000 = 1.0x，0 = 暂停
+         * \brief 把 mTimeScale 设为 permille，不检查范围
+         * \param [in] permille : 千分比。tick 用 raw * permille / 1000 计算本帧缩放间隔
          */
         void setTimeScale(uint32_t permille) { mTimeScale = permille; }
 
@@ -110,14 +112,14 @@ namespace Tiny3D
 
     private:
         /**
-         * \brief 采样启动基准时刻，清零累计时间与帧计数
-         * \note 由 Agent::initTime() 在创建单例后调用一次
+         * \brief 用当前墙钟毫秒记下起点，并把帧间隔、累计时间、帧计数和 FixedUpdate 累加器清零
+         * \note 不修改固定步长、dt 上限和 mTimeScale。Agent::initTime 在写入这三项之后调用
          */
         void start();
 
         /**
-         * \brief 推进一帧：采样墙钟、钳制 raw dt、按 timeScale 缩放并累加 FixedUpdate 累加器
-         * \note 由 Agent::beginFrame() 每帧调用一次；墙钟回退时 raw 钳为 0，超过 mMaxDeltaTime 时钳到上限
+         * \brief 用当前墙钟推进一帧：raw 限制在 0 到 mMaxDeltaTime，再按 mTimeScale 千分比得到 mDeltaTime，并累加到累计时间与 mFixedAccumulator，帧计数加一
+         * \note Agent::beginFrame 在 Time 单例存在时调用。now 不大于 mLastMSec 时 raw 为 0
          */
         void tick();
 

@@ -65,9 +65,10 @@ namespace Tiny3D
         ArchivePtr loadArchive(const String &name, const String &archiveType, Archive::AccessMode accessMode);
 
         /**
-         * \brief 从缓存移除指定档案（不销毁对象本身，仅 erase 缓存项）
-         * \param [in] archive : 要卸载的档案
-         * \return 恒返回 T3D_OK
+         * \brief 用档案的类型、名称与访问模式组 key，从 mArchives 擦除
+         * \param [in] archive : 要卸载的档案。实现未判空
+         * \return 恒返回 T3D_OK。键不存在时 erase 仍返回 T3D_OK
+         * \note 只删缓存项。调用方持有的 ArchivePtr 仍然有效
          */
         TResult unloadArchive(ArchivePtr archive);
 
@@ -85,7 +86,7 @@ namespace Tiny3D
         TResult unloadAllArchives();
 
         /**
-         * \brief 注册档案类型创建器
+         * \brief 把创建器 emplace 进 mCreators，不检查该类型是否已有创建器
          * \param [in] archiveType : 类型名
          * \param [in] creator : 创建回调
          * \return 恒返回 T3D_OK

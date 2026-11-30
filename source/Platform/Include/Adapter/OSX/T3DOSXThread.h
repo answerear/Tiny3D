@@ -31,13 +31,23 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief macOS 线程；在 POSIX 线程之上设置 Mach 亲和标签
+     */
     class OSXThread : public PosixThread
     {
     public:
+        /// 默认构造
         OSXThread() = default;
 
+        /// 默认析构
         ~OSXThread() override = default;
 
+        /**
+         * \brief 保存亲和性掩码；线程已创建时按最低置位设置 Mach 亲和标签
+         * \param [in] mask : 位掩码。为 0 时亲和标签为 0；非 0 时标签是最低置位的序号加 1
+         * \remarks mCreated 为 false 时只写入 mAffinityMask 并返回。已创建时对 pthread 对应的 mach 线程调用 thread_policy_set，返回值未检查
+         */
         void setAffinityMask(uint64_t mask) override;
     };
 }

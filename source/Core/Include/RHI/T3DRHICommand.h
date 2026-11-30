@@ -34,7 +34,7 @@
 namespace Tiny3D
 {
     /**
-     * \brief RHI 命令抽象基类，封装可在 RHI 线程上执行的 deferred 操作
+     * \brief RHI 命令抽象基类，由 RHIThread 入队并在渲染线程循环中执行
      */
     class T3D_ENGINE_API RHICommand : public Object
     {
@@ -43,27 +43,29 @@ namespace Tiny3D
         virtual ~RHICommand() = default;
 
         /**
-         * \brief 执行本命令绑定的 RHI 操作
-         * \return 操作返回值，由具体命令实现决定
+         * \brief 执行本命令封装的 RHI 操作
+         * \return 返回具体命令执行结果的 TResult
+         * \remarks RHIThread::run 依次调用命令队列中的 execute()，不检查其返回值
          */
         virtual TResult execute() = 0;
     };
 
     /**
      * \brief 将可调用对象及其参数打包为 RHICommand 的模板实现
-     * \tparam ACTION : 可调用对象类型，返回 TResult
-     * \tparam Args : 绑定到可调用对象的参数类型包
+     * \tparam [in] ACTION : 可调用对象类型，需支持通过 std::apply(mAction, mArgs) 调用并返回 TResult
+     * \tparam [in] Args : 绑定到可调用对象的参数类型包
      */
     template<typename ACTION, typename... Args>
     class RHICommandT : public RHICommand
     {
+        /// 可调用对象类型别名
         using TAction = ACTION;
 
     public:
         /**
-         * \brief 构造命令，保存参数元组与可调用对象
-         * \param [in] args : 转发给 action 的参数
-         * \param [in] action : 在 execute 时通过 std::apply 调用的可调用对象
+         * \brief 构造命令对象，转发保存调用参数并拷贝保存可调用对象
+         * \param [in] args : 转发并按去引用后值类型存入 mArgs 的参数包
+         * \param [in] action : 拷贝存入 mAction、在 execute 时调用的可调用对象
          */
         RHICommandT(Args&&... args, TAction action)
             : mArgs(std::forward<typename std::remove_reference<Args>::type>(args)...)
@@ -72,8 +74,8 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 以保存的参数调用 mAction
-         * \return std::apply(mAction, mArgs) 的返回值
+         * \brief 通过 std::apply(mAction, mArgs) 执行封装的可调用对象
+         * \return 返回 mAction 调用返回的 TResult
          */
         TResult execute() override
         { 
@@ -81,9 +83,9 @@ namespace Tiny3D
         }
         
     private:
-        /// 绑定参数元组
+        /// 按去引用后值类型存储的调用参数元组
         TTuple<typename std::remove_reference<Args>::type...> mArgs;
-        /// 待执行的可调用对象
+        /// 待执行的可调用对象副本
         TAction         mAction;
     };
 }

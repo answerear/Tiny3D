@@ -34,26 +34,20 @@
 namespace Tiny3D
 {
     /**
-     * \brief 档案读回调：打开目标文件后由派生类传入 DataStream 供读取
-     * \param DataStream & : 已定位到目标文件的数据流
-     * \param const String & : 目标文件名 / 路径
-     * \param void * : 调用方透传的用户数据
-     * \return 回调处理成功应返回 T3D_OK
+     * \brief 档案读回调，签名为 TResult(DataStream &, const String &, void *)
+     * \remarks 三个参数依次是派生类打开的数据流、条目名、read 传入的 userData。基类不调用它
      */
     using ArchiveReadCallback = TFunction<TResult(DataStream &, const String &, void *)>;
 
     /**
-     * \brief 档案写回调：打开目标文件后由派生类传入 DataStream 供写入
-     * \param DataStream & : 已定位到目标文件的数据流
-     * \param const String & : 目标文件名 / 路径
-     * \param void * : 调用方透传的用户数据
-     * \return 回调处理成功应返回 T3D_OK
+     * \brief 档案写回调，签名为 TResult(DataStream &, const String &, void *)
+     * \remarks 三个参数依次是派生类打开的数据流、条目名、write 传入的 userData。基类不调用它
      */
     using ArchiveWriteCallback = TFunction<TResult(DataStream &, const String &, void *)>;
 
     /**
-     * \brief 档案抽象基类，隔离文件系统、Zip 等具体存储实现
-     * \remarks 派生类通过 ArchiveManager 注册的创建器构造；基类仅保存名称与访问模式。
+     * \brief 档案基类，只保存名称与访问模式
+     * \remarks 打开、存在性与克隆都是纯虚函数，由派生类实现。ArchiveManager 按类型名查找创建器来构造派生对象
      */
     class T3D_ENGINE_API Archive : public Object, public Noncopyable
     {
@@ -76,6 +70,7 @@ namespace Tiny3D
             kReadTxtOnly = kRead | kText,           ///< 只读文本
         };
 
+        /// 默认析构
         ~Archive() override = default;
 
         /// 返回构造时指定的访问模式
@@ -85,14 +80,14 @@ namespace Tiny3D
         String getName() const { return mName; }
 
         /**
-         * \brief 返回档案类型字符串（如 "FileSystem"、"Zip"、"Composite"）
-         * \return 类型名，供 ArchiveManager 作缓存 key 的一部分
+         * \brief 返回派生类的类型名
+         * \return 类型字符串。ArchiveManager::makeKey 把它和档案名拼成缓存键
          */
         virtual String getArchiveType() const = 0;
 
         /**
-         * \brief 返回档案物理路径或等价定位信息
-         * \return 路径字符串，具体含义由派生类定义
+         * \brief 返回派生类定义的路径
+         * \return 路径字符串。基类没有存储路径，CompositeArchive 实现返回 getName()
          */
         virtual String getPath() const = 0;
 

@@ -32,7 +32,7 @@
 namespace Tiny3D
 {
     /**
-     * \brief Material 资源管理器，负责创建、加载与保存 Material
+     * \brief Material 资源管理器：按名称创建、按文件名或 UUID 加载，以及保存
      */
     class T3D_ENGINE_API MaterialManager
         : public Singleton<MaterialManager>
@@ -40,83 +40,83 @@ namespace Tiny3D
     {
     public:
         /**
-         * \brief 创建 MaterialManager 单例对象
+         * \brief 创建 MaterialManager 实例
          * \return 新建的 MaterialManager 智能指针
          */
         static MaterialManagerPtr create();
 
         /**
-         * \brief 创建绑定 Shader 的 Material 资源
-         * \param [in] name : 材质名称
-         * \param [in] shader : 关联 Shader 对象
-         * \param [in] uuid : 可选 UUID；编辑器下非 INVALID 时在创建时保留指定 guid
-         * \return 成功返回 Material 智能指针；createResource 失败时返回 nullptr
+         * \brief 创建绑定 Shader 的 Material，并交给 ResourceManager::createResource 登记
+         * \param [in] name : 材质名称；createResource 先按该名称查找缓存
+         * \param [in] shader : 关联 Shader，传入 newResource 后会被解引用，不可为 nullptr
+         * \param [in] uuid : 仅 T3D_EDITOR 下随创建传入。非 INVALID 时由 applyCreationUUID 写入新资源；非编辑器构建忽略此参数
+         * \return 名称已在查找表中时返回已有资源的 MaterialPtr。新建、缓存插入或 onCreate 失败时返回 nullptr
          */
         MaterialPtr createMaterial(const String &name, Shader *shader, const UUID &uuid = UUID::INVALID);
 
         /**
-         * \brief 按文件名从档案加载 Material
-         * \param [in] archive : 来源档案
-         * \param [in] filename : 材质文件名
-         * \return 成功返回 Material 智能指针；加载失败时返回 nullptr
+         * \brief 按文件名加载 Material
+         * \param [in] archive : 来源档案，传给 ResourceManager::load
+         * \param [in] filename : 材质文件名；已在查找表中时 load 直接返回已有实例
+         * \return load 结果的 MaterialPtr；load 返回 nullptr 时结果为 nullptr
          */
         MaterialPtr loadMaterial(Archive *archive, const String &filename);
 
         /**
-         * \brief 按 UUID 从档案加载 Material
-         * \param [in] archive : 来源档案
-         * \param [in] uuid : 资源 UUID
-         * \return 成功返回 Material 智能指针；加载失败时返回 nullptr
+         * \brief 按 UUID 加载 Material
+         * \param [in] archive : 来源档案，传给 ResourceManager::load
+         * \param [in] uuid : 资源 UUID；已在缓存中时 load 直接返回已有实例
+         * \return load 结果的 MaterialPtr；load 返回 nullptr 时结果为 nullptr
          */
         MaterialPtr loadMaterial(Archive *archive, const UUID &uuid);
 
         /**
-         * \brief 将 Material 保存到指定文件名
+         * \brief 把 Material 保存到指定文件名
          * \param [in] archive : 目标档案
          * \param [in] filename : 保存文件名
-         * \param [in] material : 要保存的 Material 对象
-         * \return 转调 ResourceManager::save 的返回值
+         * \param [in] material : 要保存的 Material
+         * \return ResourceManager::save 的结果。archive、material 为空或 filename 为空时该实现返回 T3D_ERR_INVALID_PARAM
          */
         TResult saveMaterial(Archive *archive, const String &filename, Material *material);
 
         /**
-         * \brief 将 Material 保存到以其 UUID 为键的路径
+         * \brief 按 Material 自身的 UUID 写入档案
          * \param [in] archive : 目标档案
-         * \param [in] material : 要保存的 Material 对象
-         * \return 转调 ResourceManager::save 的返回值
+         * \param [in] material : 要保存的 Material，其 UUID 作为写入键
+         * \return ResourceManager::save 的结果。archive 或 material 为空时该实现返回 T3D_ERR_INVALID_PARAM
          */
         TResult saveMaterial(Archive *archive, Material *material);
 
     protected:
         /**
-         * \brief 创建 Material 实例（argc 为 1 或 2：shader 及可选 uuid）
-         * \param [in] name : 资源名称
-         * \param [in] argc : 可变参数个数
-         * \param [in] args : 可变参数列表
-         * \return Material::create 的结果
+         * \brief 创建绑定 Shader 的 Material
+         * \param [in] name : 材质名称
+         * \param [in] argc : 可变参数个数，断言必须为 1 或 2
+         * \param [in] args : 第 1 个参数为 Shader*。T3D_EDITOR 且 argc 为 2 时，第 2 个参数为 const UUID*；指针非空且值非 INVALID 时写入新资源
+         * \return Material::create(name, shader) 的结果
          */
         ResourcePtr newResource(const String &name, int32_t argc, va_list args) override;
 
         /**
-         * \brief 从数据流反序列化 Material（忽略 filename 参数）
-         * \param [in] name : 资源名称（未使用）
-         * \param [in,out] stream : 输入数据流
-         * \return 转调 loadResource(stream)
+         * \brief 从数据流反序列化 Material
+         * \param [in] name : 未使用
+         * \param [in,out] stream : 输入数据流，转给 loadResource(DataStream &)
+         * \return loadResource(stream) 的结果
          */
         ResourcePtr loadResource(const String &name, DataStream &stream) override;
 
         /**
          * \brief 从数据流反序列化 Material
          * \param [in,out] stream : 输入数据流
-         * \return Serializer 反序列化结果
+         * \return T3D_SERIALIZER_MGR.deserialize<Material> 的返回值
          */
         ResourcePtr loadResource(DataStream &stream) override;
 
         /**
-         * \brief 将 Material 序列化到数据流
+         * \brief 把 Material 序列化到数据流
          * \param [in,out] stream : 输出数据流
-         * \param [in] res : 资源对象
-         * \return Serializer 序列化结果
+         * \param [in] res : 按 Material 静态转换后序列化，不可为 nullptr
+         * \return T3D_SERIALIZER_MGR.serialize 的返回值
          */
         TResult saveResource(DataStream &stream, Resource *res) override;
     };

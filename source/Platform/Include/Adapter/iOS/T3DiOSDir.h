@@ -24,40 +24,60 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief iOS 目录实现；时间取自 stat，路径来自 bundle 与系统目录
+     */
     class iOSDir : public UnixDir
     {
     public:
+        /// 默认构造，函数体为空
         iOSDir();
+
+        /// 析构，函数体为空
         virtual ~iOSDir();
-		
-		virtual long_t getCreationTime() const override;
-		
-		virtual long_t getLastAccessTime() const override;
-		
-		virtual long_t getLastWriteTime() const override;
-		
-		/**
-		 * @brief 获取应用程序缓存数据存储路径，不同平台指定对应的路径
-		 * @return 返回应用程序缓存数据存储路径.
-		 */
-		virtual String getCachePath() const override;
-		
-		/**
-		 * @brief 获取应用程序路径
-		 * @return 返回应用程序路径
-		 */
-		virtual String getAppPath() const override;
-        
+
         /**
-         * @brief 获取动态库路径
-         * @return 返回动态库路径
-         * @remarks 本接口在android上才有效，其他平台跟getAppPath()相同
+         * \brief 对当前目录项做 stat，返回 st_ctime
+         * \return stat 成功返回 st_ctime；失败返回 0
+         * \note 路径为 m_strRoot 与 m_pDirent->d_name 拼接。未判断 m_pDirent 是否为空
+         */
+		virtual long_t getCreationTime() const override;
+
+        /**
+         * \brief 对当前目录项做 stat，返回 st_atime
+         * \return stat 成功返回 st_atime；失败返回 0
+         * \note 路径为 m_strRoot 与 m_pDirent->d_name 拼接。未判断 m_pDirent 是否为空
+         */
+		virtual long_t getLastAccessTime() const override;
+
+        /**
+         * \brief 对当前目录项做 stat，返回 st_mtime
+         * \return stat 成功返回 st_mtime；失败返回 0
+         * \note 路径为 m_strRoot 与 m_pDirent->d_name 拼接。未判断 m_pDirent 是否为空
+         */
+		virtual long_t getLastWriteTime() const override;
+
+        /**
+         * \brief 返回用户域 Caches 目录
+         * \return NSCachesDirectory 结果非空时返回第一项；否则返回空串
+         */
+		virtual String getCachePath() const override;
+
+        /**
+         * \brief 返回 main bundle 的 resourcePath
+         * \return 由 resourcePath 的 UTF8String 构成。未判断 resourcePath 是否为 nil
+         */
+		virtual String getAppPath() const override;
+
+        /**
+         * \brief 返回 getAppPath()
+         * \return 与 getAppPath() 相同
          */
         virtual String getLibraryPath() const override;
-        
+
         /**
-         * @brief 获取应用程序可写路径，不同平台指定对应的路径
-         * @return 返回应用程序可写路径.
+         * \brief 返回用户域 Documents 目录
+         * \return NSDocumentDirectory 结果非空时返回第一项；否则返回空串
          */
         virtual String getWritablePath() const override;
     };

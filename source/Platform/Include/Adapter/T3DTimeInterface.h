@@ -34,13 +34,24 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief 读取自 1970-01-01 起的墙钟时间
+     */
     class ITime : public Allocator
     {
         T3D_DECLARE_INTERFACE(ITime);
 
     public:
+        /**
+         * \brief 当前墙钟时间的秒数（自 1970-01-01 起）
+         * \return 秒数
+         */
         virtual int64_t currentSecsSinceEpoch() = 0;
 
+        /**
+         * \brief 当前墙钟时间的毫秒数（自 1970-01-01 起）
+         * \return 毫秒数
+         */
         virtual int64_t currentMSecsSinceEpoch() = 0;
     };
 }

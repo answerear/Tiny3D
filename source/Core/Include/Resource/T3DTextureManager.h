@@ -34,7 +34,8 @@
 namespace Tiny3D
 {
     /**
-     * \brief 纹理资源单例管理器，负责各类型纹理的创建、加载与保存
+     * \brief 纹理的单例资源管理器
+     * \remarks 创建函数都进 createResource：同名命中缓存则返回缓存，否则 newResource、插入缓存并 onCreate。加载走序列化，保存走 SerializerManager::serialize。
      */
     class T3D_ENGINE_API TextureManager
         : public Singleton<TextureManager>
@@ -42,215 +43,220 @@ namespace Tiny3D
     {
     public:
         /**
-         * \brief 创建 TextureManager 实例
-         * \return 新创建的 TextureManager 智能指针
+         * \brief 分配一个 TextureManager
+         * \return T3D_NEW TextureManager() 的智能指针
          */
         static TextureManagerPtr create();
 
         /**
-         * \brief 创建渲染目标纹理
-         * \param [in] name : 纹理名称
-         * \param [in] width : 宽度（像素）
-         * \param [in] height : 高度（像素）
+         * \brief 创建二维渲染纹理并登记缓存
+         * \param [in] name : 资源名称。同名已缓存时返回缓存对象
+         * \param [in] width : 传给 RenderTexture::create 的宽度
+         * \param [in] height : 传给 RenderTexture::create 的高度
          * \param [in] format : 像素格式
-         * \param [in] mipmaps : mipmap 层数，默认 1
+         * \param [in] mipmaps : mip 级数，默认 1，原样下传
          * \param [in] MSAACount : MSAA 采样数，默认 1
-         * \param [in] MSAAQuality : MSAA 质量等级，默认 0
-         * \param [in] shaderReadable : 是否允许着色器读取，默认 false
-         * \param [in] accMode : CPU 访问许可，传 kCPURead 才允许 Texture::map 读回
-         * \param [in] gpuAccess : GPU 侧附加访问权限（GPUAccessFlags 组合），传 kGPUUnorderedAccess 才能绑定为 UAV
-         * \return 成功返回 RenderTexture 智能指针，失败返回 nullptr
-         * \note kGPUUnorderedAccess 只对非 MSAA 的颜色格式生效，MSAA 或深度格式后端打 warning 并忽略
+         * \param [in] MSAAQuality : MSAA 质量，默认 0
+         * \param [in] shaderReadable : 默认 false
+         * \param [in] accMode : 写入纹理的 CPU 访问许可，默认 kCPUNone
+         * \param [in] gpuAccess : 写入渲染纹理描述的 GPU 访问标志，默认 kGPUNone
+         * \return createResource 的结果，静态转换成 RenderTexturePtr。插入缓存失败或 onCreate 失败时为 nullptr
          */
         RenderTexturePtr createRenderTexture(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t mipmaps = 1, uint32_t MSAACount = 1, uint32_t MSAAQuality = 0, bool shaderReadable = false, uint32_t accMode = kCPUNone, uint32_t gpuAccess = kGPUNone);
 
         /**
-         * \brief 创建数组、立方体贴图或多 mip 的渲染目标纹理（不支持 MSAA）
-         * \param [in] name : 纹理名称
-         * \param [in] dimension : 维度，只接受 TT_2D、TT_2D_ARRAY、TT_CUBE、TT_CUBE_ARRAY
-         * \param [in] width : 宽度（像素），立方体贴图须与 height 相等
-         * \param [in] height : 高度（像素）
-         * \param [in] arraySize : TT_2D_ARRAY 为层数，TT_CUBE_ARRAY 为立方体个数，其它维度忽略
+         * \brief 按维度创建渲染纹理。本重载固定 MSAA 采样数为 1、质量为 0
+         * \param [in] name : 资源名称。同名已缓存时返回缓存对象
+         * \param [in] dimension : 传给 RenderTexture::create。只接受 TT_2D、TT_2D_ARRAY、TT_CUBE、TT_CUBE_ARRAY
+         * \param [in] width : 宽度。mipmaps 为 0 时由 RenderTexture::create 用来计算完整 mip 级数
+         * \param [in] height : 高度。mipmaps 为 0 时同样参与该计算。本函数不要求立方体宽高相等
+         * \param [in] arraySize : TT_2D_ARRAY 用作层数；TT_CUBE_ARRAY 用作立方体个数，RenderTexture::create 再乘 6。TT_2D 与 TT_CUBE 不读取
          * \param [in] format : 像素格式
-         * \param [in] mipmaps : mip 级数，0 表示完整 mip 链
-         * \param [in] shaderReadable : 是否允许着色器读取
-         * \param [in] accMode : CPU 访问许可
-         * \param [in] gpuAccess : GPU 侧附加访问权限，kGPUGenerateMips 才能调用 RenderTexture::generateMips
-         * \return 成功返回 RenderTexture 智能指针，失败返回 nullptr
+         * \param [in] mipmaps : 默认 1。为 0 时 RenderTexture::create 改成 TextureSubresource::getFullMipCount(width, height)
+         * \param [in] shaderReadable : 默认 true
+         * \param [in] accMode : CPU 访问许可，默认 kCPUNone
+         * \param [in] gpuAccess : 写入描述的 GPU 访问标志，默认 kGPUNone
+         * \return 维度不受支持或展开后层数为 0 时 RenderTexture::create 返回 nullptr，createResource 因此返回 nullptr。插入缓存失败或 onCreate 失败时同样为 nullptr
          */
         RenderTexturePtr createRenderTexture(const String &name, TEXTURE_TYPE dimension, uint32_t width, uint32_t height, uint32_t arraySize, PixelFormat format, uint32_t mipmaps = 1, bool shaderReadable = true, uint32_t accMode = kCPUNone, uint32_t gpuAccess = kGPUNone);
 
         /**
-         * \brief 创建 1D 纹理
-         * \param [in] name : 纹理名称
-         * \param [in] width : 宽度（像素）
+         * \brief 创建一维纹理并登记缓存
+         * \param [in] name : 资源名称。同名已缓存时返回缓存对象
+         * \param [in] width : 宽度
          * \param [in] format : 像素格式
-         * \param [in] data : 像素数据缓冲区
-         * \param [in] mipmaps : mipmap 层数，默认 1
-         * \return 成功返回 Texture1D 智能指针，失败返回 nullptr
+         * \param [in] data : 只把 Data 指针和 DataSize 传给 Texture1D，不在这里拷贝像素
+         * \param [in] mipmaps : mip 级数，默认 1
+         * \return createResource 的结果，静态转换成 Texture1DPtr。插入缓存失败或 onCreate 失败时为 nullptr
          */
         Texture1DPtr createTexture1D(const String &name, uint32_t width, PixelFormat format, const Buffer &data, uint32_t mipmaps = 1);
 
         /**
-         * \brief 用原始像素数据创建 2D 纹理
-         * \param [in] name : 纹理名称
-         * \param [in] width : 宽度（像素）
-         * \param [in] height : 高度（像素）
+         * \brief 用原始像素创建二维纹理并登记缓存
+         * \param [in] name : 资源名称。同名已缓存时返回缓存对象
+         * \param [in] width : 宽度
+         * \param [in] height : 高度
          * \param [in] format : 像素格式
-         * \param [in] data : 像素数据缓冲区
-         * \param [in] mipmaps : mipmap 层数，默认 1
+         * \param [in] data : 只传递 Data 指针和 DataSize
+         * \param [in] mipmaps : mip 级数，默认 1
          * \param [in] MSAACount : MSAA 采样数，默认 1
-         * \param [in] MSAAQuality : MSAA 质量等级，默认 0
-         * \param [in] uuid : 资源 UUID；T3D_EDITOR 下可指定以保留已有 guid，默认 UUID::INVALID
-         * \param [in] accMode : CPU 访问许可，传 kCPURead 才允许 Texture::map 读回
-         * \return 成功返回 Texture2D 智能指针，失败返回 nullptr
+         * \param [in] MSAAQuality : MSAA 质量，默认 0
+         * \param [in] uuid : 默认 UUID::INVALID。仅 T3D_EDITOR 且非 INVALID 时，创建后调用 applyCreationUUID
+         * \param [in] accMode : 写入纹理的 CPU 访问许可，默认 kCPUNone
+         * \return createResource 的结果，静态转换成 Texture2DPtr。插入缓存失败或 onCreate 失败时为 nullptr
+         * \remarks 未定义 T3D_EDITOR 时不读取 uuid
          */
         Texture2DPtr createTexture2D(const String &name, uint32_t width, uint32_t height, PixelFormat format, const Buffer &data, uint32_t mipmaps = 1, uint32_t MSAACount = 1, uint32_t MSAAQuality = 0, const UUID &uuid = UUID::INVALID, uint32_t accMode = kCPUNone);
 
         /**
-         * \brief 从 Image 创建 2D 纹理
-         * \param [in] name : 纹理名称
-         * \param [in] image : 源图像，不可为 nullptr
-         * \param [in] mipmaps : mipmap 层数，默认 1
+         * \brief 从 Image 创建二维纹理并登记缓存
+         * \param [in] name : 资源名称。同名已缓存时返回缓存对象
+         * \param [in] image : 传给 Texture2D::create。该构造断言 image 非空
+         * \param [in] mipmaps : mip 级数，默认 1
          * \param [in] MSAACount : MSAA 采样数，默认 1
-         * \param [in] MSAAQuality : MSAA 质量等级，默认 0
-         * \param [in] uuid : 资源 UUID；T3D_EDITOR 下可指定以保留已有 guid，默认 UUID::INVALID
-         * \param [in] accMode : CPU 访问许可，传 kCPURead 才允许 Texture::map 读回
-         * \return 成功返回 Texture2D 智能指针，失败返回 nullptr
+         * \param [in] MSAAQuality : MSAA 质量，默认 0
+         * \param [in] uuid : 默认 UUID::INVALID。仅 T3D_EDITOR 且非 INVALID 时调用 applyCreationUUID
+         * \param [in] accMode : CPU 访问许可，默认 kCPUNone
+         * \return createResource 的结果，静态转换成 Texture2DPtr。插入缓存失败或 onCreate 失败时为 nullptr
+         * \remarks 未定义 T3D_EDITOR 时不读取 uuid
          */
         Texture2DPtr createTexture2D(const String &name, Image *image, uint32_t mipmaps = 1, uint32_t MSAACount = 1, uint32_t MSAAQuality = 0, const UUID &uuid = UUID::INVALID, uint32_t accMode = kCPUNone);
 
         /**
-         * \brief 创建 2D 纹理数组
-         * \param [in] name : 纹理名称
-         * \param [in] width : 单层宽度（像素）
-         * \param [in] height : 单层高度（像素）
+         * \brief 创建二维纹理数组并登记缓存
+         * \param [in] name : 资源名称。同名已缓存时返回缓存对象
+         * \param [in] width : 单层宽度
+         * \param [in] height : 单层高度
          * \param [in] format : 像素格式
-         * \param [in] arraySize : 数组层数
-         * \param [in] data : 各层拼接的像素数据
-         * \param [in] mipmaps : mipmap 层数，默认 1
+         * \param [in] arraySize : 原样传给 Texture2DArray::create
+         * \param [in] data : 只传递 Data 指针和 DataSize
+         * \param [in] mipmaps : mip 级数，默认 1
          * \param [in] MSAACount : MSAA 采样数，默认 1
-         * \param [in] MSAAQuality : MSAA 质量等级，默认 0
-         * \return 成功返回 Texture2DArray 智能指针，失败返回 nullptr
+         * \param [in] MSAAQuality : MSAA 质量，默认 0
+         * \return createResource 的结果，静态转换成 Texture2DArrayPtr。插入缓存失败或 onCreate 失败时为 nullptr
          */
         Texture2DArrayPtr createTexture2DArray(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t arraySize, const Buffer &data, uint32_t mipmaps = 1, uint32_t MSAACount = 1, uint32_t MSAAQuality = 0);
         
         /**
-         * \brief 创建 3D 体积纹理
-         * \param [in] name : 纹理名称
-         * \param [in] width : 宽度（像素）
-         * \param [in] height : 高度（像素）
-         * \param [in] depth : 深度（像素）
+         * \brief 创建三维纹理并登记缓存
+         * \param [in] name : 资源名称。同名已缓存时返回缓存对象
+         * \param [in] width : 宽度
+         * \param [in] height : 高度
+         * \param [in] depth : 深度
          * \param [in] format : 像素格式
-         * \param [in] data : 体素数据缓冲区
-         * \param [in] mipmaps : mipmap 层数，默认 1
-         * \return 成功返回 Texture3D 智能指针，失败返回 nullptr
+         * \param [in] data : 只传递 Data 指针和 DataSize
+         * \param [in] mipmaps : mip 级数，默认 1
+         * \return createResource 的结果，静态转换成 Texture3DPtr。插入缓存失败或 onCreate 失败时为 nullptr
+         * \remarks Texture3D::onCreate 不创建 PixelBuffer，但基类 onCreate 返回 T3D_OK，因此这里仍会登记成功
          */
         Texture3DPtr createTexture3D(const String &name, uint32_t width, uint32_t height, uint32_t depth, PixelFormat format, const Buffer &data, uint32_t mipmaps = 1);
 
         /**
-         * \brief 用原始像素数据创建 Cubemap
-         * \param [in] name : 纹理名称
-         * \param [in] width : 单面宽度（像素）
-         * \param [in] height : 单面高度（像素）
+         * \brief 用连续像素创建 Cubemap 并登记缓存
+         * \param [in] name : 资源名称。同名已缓存时返回缓存对象
+         * \param [in] width : 单面宽度
+         * \param [in] height : 单面高度
          * \param [in] format : 像素格式
-         * \param [in] data : 六面拼接的像素数据，Cubemap 接管 data.Data 所有权
-         * \param [in] mipmaps : mipmap 层数，默认 1
+         * \param [in] data : 只传递 Data 指针和 DataSize。kVRAM 路径下 PixelBuffer 与描述共用该指针，并由 PixelBuffer 析构释放
+         * \param [in] mipmaps : mip 级数，默认 1
          * \param [in] MSAACount : MSAA 采样数，默认 1
-         * \param [in] MSAAQuality : MSAA 质量等级，默认 0
-         * \param [in] uuid : 资源 UUID；T3D_EDITOR 下可指定以保留已有 guid，默认 UUID::INVALID
-         * \return 成功返回 Cubemap 智能指针，失败返回 nullptr
+         * \param [in] MSAAQuality : MSAA 质量，默认 0
+         * \param [in] uuid : 默认 UUID::INVALID。仅 T3D_EDITOR 且非 INVALID 时调用 applyCreationUUID
+         * \return createResource 的结果，静态转换成 CubemapPtr。插入缓存失败或 onCreate 失败时为 nullptr
+         * \remarks 未定义 T3D_EDITOR 时不读取 uuid
          */
         CubemapPtr createCubemap(const String &name, uint32_t width, uint32_t height, PixelFormat format, const Buffer &data, uint32_t mipmaps = 1, uint32_t MSAACount = 1, uint32_t MSAAQuality = 0, const UUID &uuid = UUID::INVALID);
 
         /**
-         * \brief 用 6 张面贴图创建 Cubemap
-         * \param [in] name : 纹理名称
-         * \param [in] faces : 按 +X、-X、+Y、-Y、+Z、-Z 顺序排列的 6 张 Image；faces 或 faces[0] 为 nullptr，或任一面尺寸/格式不一致时返回 nullptr
-         * \param [in] mipmaps : mipmap 层数，默认 1
-         * \param [in] uuid : 资源 UUID；T3D_EDITOR 下可指定以保留已有 guid，默认 UUID::INVALID
-         * \return 成功返回 Cubemap 智能指针，校验失败返回 nullptr
+         * \brief 把 6 张 Image 拼成一块缓冲再创建 Cubemap
+         * \param [in] name : 资源名称，同时用于错误日志和 createCubemap
+         * \param [in] faces : 长度为 6 的 Image 指针数组，按下标 0 到 5 拷贝。faces 或 faces[0] 为 nullptr 时直接失败。引擎面序是 +X、-X、+Y、-Y、+Z、-Z，本函数不校验方向
+         * \param [in] mipmaps : 传给 createCubemap，默认 1
+         * \param [in] uuid : 传给 createCubemap，默认 UUID::INVALID
+         * \return faces 为空、任一面为空，或第 1 到 5 面与第 0 面的宽、高、像素格式、pitch 不一致时打错误日志并返回 nullptr。否则返回 createCubemap 的结果
+         * \remarks 按第 0 面的 getSize() 乘 6 分配缓冲并 memcpy 各面 getData()。MSAA 固定传 1 和 0。分配出的 Data 交给 createCubemap，本函数不再 release
          */
         CubemapPtr createCubemapFromImages(const String &name, Image * const faces[6], uint32_t mipmaps = 1, const UUID &uuid = UUID::INVALID);
 
         /**
-         * \brief 创建 Cubemap 数组
-         * \param [in] name : 纹理名称
-         * \param [in] width : 单面宽度（像素）
-         * \param [in] height : 单面高度（像素）
+         * \brief 创建立方体数组并登记缓存
+         * \param [in] name : 资源名称。同名已缓存时返回缓存对象
+         * \param [in] width : 单面宽度
+         * \param [in] height : 单面高度
          * \param [in] format : 像素格式
-         * \param [in] arraySize : 数组中 Cubemap 个数
-         * \param [in] data : 各 Cubemap 六面拼接的像素数据
-         * \param [in] mipmaps : mipmap 层数，默认 1
+         * \param [in] arraySize : 原样传给 CubemapArray::create。该构造不乘 6
+         * \param [in] data : 只传递 Data 指针和 DataSize
+         * \param [in] mipmaps : mip 级数，默认 1
          * \param [in] MSAACount : MSAA 采样数，默认 1
-         * \param [in] MSAAQuality : MSAA 质量等级，默认 0
-         * \return 成功返回 CubemapArray 智能指针，失败返回 nullptr
+         * \param [in] MSAAQuality : MSAA 质量，默认 0
+         * \return createResource 的结果，静态转换成 CubemapArrayPtr。插入缓存失败或 onCreate 失败时为 nullptr
          */
         CubemapArrayPtr createCubemapArray(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t arraySize, const Buffer &data, uint32_t mipmaps = 1, uint32_t MSAACount = 1, uint32_t MSAAQuality = 0);
 
         /**
-         * \brief 按文件名从 Archive 加载纹理
-         * \param [in] archive : 资源档案
-         * \param [in] filename : 纹理文件名
-         * \return 成功返回 Texture 智能指针，失败返回 nullptr
+         * \brief 按文件名从档案加载纹理
+         * \param [in] archive : 传给 ResourceManager::load
+         * \param [in] filename : 缓存键和档案中的文件名
+         * \return ResourceManager::load 的结果，静态转换成 TexturePtr。文件名已缓存时返回缓存对象。读取、反序列化、插入缓存或 onLoad 失败时为 nullptr
          */
         TexturePtr loadTexture(Archive *archive, const String &filename);
 
         /**
-         * \brief 按 UUID 从 Archive 加载纹理
-         * \param [in] archive : 资源档案
-         * \param [in] uuid : 资源 UUID
-         * \return 成功返回 Texture 智能指针，失败返回 nullptr
+         * \brief 按 UUID 从档案加载纹理
+         * \param [in] archive : 传给 ResourceManager::load
+         * \param [in] uuid : 缓存键，并交给档案按 UUID 读取
+         * \return ResourceManager::load 的结果，静态转换成 TexturePtr。该 UUID 已缓存时返回缓存对象。读取、反序列化、插入缓存或 onLoad 失败时为 nullptr
          */
         TexturePtr loadTexture(Archive *archive, const UUID &uuid);
 
         /**
-         * \brief 将纹理保存到 Archive 指定文件名
-         * \param [in] archive : 目标档案
-         * \param [in] filename : 保存文件名
-         * \param [in] texture : 待保存纹理，不可为 nullptr
-         * \return 成功返回 T3D_OK
+         * \brief 按文件名保存纹理
+         * \param [in] archive : 传给 ResourceManager::save。为 nullptr 时返回 T3D_ERR_INVALID_PARAM
+         * \param [in] filename : 空字符串时 ResourceManager::save 返回 T3D_ERR_INVALID_PARAM
+         * \param [in] texture : 为 nullptr 时 ResourceManager::save 返回 T3D_ERR_INVALID_PARAM
+         * \return ResourceManager::save 的返回值。参数合法且档案写入成功时，saveResource 返回 T3D_OK
          */
         TResult saveTexture(Archive *archive, const String &filename, Texture *texture);
 
         /**
-         * \brief 将纹理按自身 UUID 保存到 Archive
-         * \param [in] archive : 目标档案
-         * \param [in] texture : 待保存纹理，不可为 nullptr
-         * \return 成功返回 T3D_OK
+         * \brief 按纹理自身的 UUID 保存
+         * \param [in] archive : 传给 ResourceManager::save。为 nullptr 时返回 T3D_ERR_INVALID_PARAM
+         * \param [in] texture : 同时提供 UUID。为 nullptr 时返回 T3D_ERR_INVALID_PARAM
+         * \return ResourceManager::save 的返回值。参数合法且档案写入成功时，saveResource 返回 T3D_OK
          */
         TResult saveTexture(Archive *archive, Texture *texture);
 
     protected:
         /**
-         * \brief 按 TEXTURE_TYPE 分派，创建对应类型的 Texture 资源
-         * \param [in] name : 资源名称
-         * \param [in] argc : 可变参数个数
-         * \param [in] args : 可变参数列表，首参为 TEXTURE_TYPE
-         * \return 创建的 Texture 智能指针
+         * \brief 按变参里的 TEXTURE_TYPE 创建对应纹理
+         * \param [in] name : 传给各类 create 的名称
+         * \param [in] argc : 断言大于 1，各分支再断言自己的个数。断言关闭时仍按该分支的读取顺序取变参
+         * \param [in] args : 第一个变参是 TEXTURE_TYPE，其余顺序与对应 create 函数塞进 createResource 的顺序一致
+         * \return 未识别的 TEXTURE_TYPE 时返回空的 TexturePtr。TT_RENDER_TEXTURE 在维度非法或层数为 0 时，RenderTexture::create 返回 nullptr
+         * \remarks TT_1D 要求 argc 为 6。TT_2D 接受 10 或 11（Buffer）以及 6 或 7（Image）；argc 为 11 或 7 时仅在 T3D_EDITOR 下读取 UUID 并 applyCreationUUID。TT_2D_ARRAY 与 TT_CUBE_ARRAY 要求 10。TT_3D 要求 8。TT_CUBE 要求 9 或 10，10 时同样只在 T3D_EDITOR 下应用 UUID。TT_RENDER_TEXTURE 要求 10 或 12，12 时多读维度和 arraySize。
          */
         ResourcePtr newResource(const String &name, int32_t argc, va_list args) override;
 
         /**
-         * \brief 从数据流反序列化纹理（忽略 name，委托 loadResource(stream)）
-         * \param [in] name : 资源名称（未使用）
-         * \param [in,out] stream : 输入数据流
-         * \return 反序列化得到的 Texture 智能指针
+         * \brief 忽略名称，从数据流反序列化纹理
+         * \param [in] name : 未使用
+         * \param [in,out] stream : 传给 loadResource(DataStream &)
+         * \return loadResource(stream) 的结果
          */
         ResourcePtr loadResource(const String &name, DataStream &stream) override;
 
         /**
-         * \brief 从数据流反序列化纹理
-         * \param [in,out] stream : 输入数据流
-         * \return 反序列化得到的 Texture 智能指针
+         * \brief 从数据流反序列化出 Texture
+         * \param [in,out] stream : 传给 SerializerManager::deserialize<Texture>
+         * \return 反序列化失败或类型不能转换成 Texture 时为 nullptr，否则为堆上的 Texture。调用方用 ResourcePtr 接管
          */
         ResourcePtr loadResource(DataStream &stream) override;
         
         /**
-         * \brief 将 Texture 序列化写入数据流
-         * \param [in,out] stream : 输出数据流
-         * \param [in] res : 待保存的 Texture 资源
-         * \return 成功返回 T3D_OK
+         * \brief 把资源当作 Texture 序列化进数据流
+         * \param [in,out] stream : 传给 SerializerManager::serialize
+         * \param [in] res : 静态转换成 Texture* 后序列化。ResourceManager::save 在调用前已拒绝 nullptr
+         * \return 调用 serialize 后固定返回 T3D_OK，不检查 serialize 的返回值
          */
         TResult saveResource(DataStream &stream, Resource *res) override;
     };

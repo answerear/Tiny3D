@@ -37,19 +37,29 @@
 
     namespace Tiny3D
     {
+        /// 展开为 WSAGetLastError()
         #define T3DGetError()               WSAGetLastError()
+        /// 展开为 closesocket(s)
         #define T3DCloseSocket(s)           closesocket(s)
+        /// 展开为 ioctlsocket(s, c, a)
         #define T3DIOCtlSocket(s, c, a)     ioctlsocket(s, c, a)
 
-        #define T3D_EAGAIN                  WSAEWOULDBLOCK      // Resource temporarily unavailable. Nonblocking socket
-        #define T3D_EINPROGRESS             WSAEINPROGRESS      // Operation now in progress. Blocking socket
-        #define T3D_ENOBUFS                 WSAENOBUFS          // No buffer space available.
-        #define T3D_EINTR                   WSAEINTR            // Interrupted function call.   
-        #define T3D_ETIMEDOUT               WSAETIMEDOUT        // Connection timed out.
-        #define T3D_EHOSTNOTFOUND           WSAHOST_NOT_FOUND   // 
+        /// 展开为 WSAEWOULDBLOCK
+        #define T3D_EAGAIN                  WSAEWOULDBLOCK
+        /// 展开为 WSAEINPROGRESS
+        #define T3D_EINPROGRESS             WSAEINPROGRESS
+        /// 展开为 WSAENOBUFS
+        #define T3D_ENOBUFS                 WSAENOBUFS
+        /// 展开为 WSAEINTR
+        #define T3D_EINTR                   WSAEINTR
+        /// 展开为 WSAETIMEDOUT
+        #define T3D_ETIMEDOUT               WSAETIMEDOUT
+        /// 展开为 WSAHOST_NOT_FOUND
+        #define T3D_EHOSTNOTFOUND           WSAHOST_NOT_FOUND
         // #define INVALID_SOCKET           INVALID_SOCKET
         // #define SOCKET_ERROR         SOCKET_ERROR
         
+        /// 命名空间 Tiny3D 内的地址长度类型，定义为 int
         typedef int socklen_t; 
     }
     
@@ -66,22 +76,36 @@
     #include <sys/errno.h>
     #include <arpa/inet.h>
 
+    /// 全局命名空间中的套接字描述符类型，定义为 int
     typedef int             SOCKET;
+    /// 全局命名空间中的 IPv4 地址类型，定义为 sockaddr_in
     typedef sockaddr_in     SOCKADDR_IN;
+    /// 全局命名空间中的通用地址类型，定义为 sockaddr
     typedef sockaddr        SOCKADDR;
 
+    /// 展开为 errno
     #define T3DGetError()           errno
         
+    /// 展开为 ::close(s)
     #define T3DCloseSocket(s)       ::close(s)
+    /// 展开为 ioctl(s, c, a)
     #define T3DIOCtlSocket(s, c, a) ioctl(s, c, a)
 
+    /// 展开为 EAGAIN
     #define T3D_EAGAIN              EAGAIN
+    /// 展开为 EINPROGRESS
     #define T3D_EINPROGRESS         EINPROGRESS
+    /// 展开为 ENOBUFS
     #define T3D_ENOBUFS             ENOBUFS
+    /// 展开为 EINTR
     #define T3D_EINTR               EINTR
+    /// 展开为 ETIMEDOUT
     #define T3D_ETIMEDOUT           ETIMEDOUT
+    /// 定义为整数 133，不是 errno 宏
     #define T3D_EHOSTNOTFOUND       133
+    /// 定义为 (-1)
     #define INVALID_SOCKET      (-1)
+    /// 定义为 (-1)
     #define SOCKET_ERROR            (-1)
 #endif
  

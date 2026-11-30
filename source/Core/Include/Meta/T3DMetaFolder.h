@@ -34,7 +34,8 @@ namespace Tiny3D
 #if defined(T3D_OS_DESKTOP)
 
     /**
-     * \brief 文件夹的 .meta 元数据
+     * \brief 文件夹的旁路元数据
+     * \remarks MetaFSMonitor::generateFolderMeta 在目录旁没有 .meta 时调用 MetaFolder::create(UUID::generate())
      */
     TCLASS()
     class T3D_ENGINE_API MetaFolder : public Meta
@@ -44,9 +45,9 @@ namespace Tiny3D
         
     public:
         /**
-         * \brief 创建 MetaFolder 实例
-         * \param [in] uuid : Meta 的 UUID
-         * \return 新建的 MetaFolderPtr
+         * \brief 以给定 UUID 构造 MetaFolder
+         * \param [in] uuid : 写入本对象的 UUID
+         * \return 新建的 MetaFolder
          */
         static MetaFolderPtr create(const UUID &uuid)
         {
@@ -54,18 +55,18 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 返回 kFolder 类型标识
+         * \brief 返回文件夹元数据类型
          * \return Meta::kFolder
          */
         Type getType() const override { return kFolder; }
 
     protected:
-        /// 默认构造
+        /// 默认构造，UUID 为 UUID::INVALID
         MetaFolder() = default;
         
         /**
-         * \brief 以指定 UUID 构造
-         * \param [in] uuid : Meta 的 UUID
+         * \brief 以指定 UUID 构造，并交给基类 Meta 保存
+         * \param [in] uuid : 本元数据的 UUID
          */
         MetaFolder(const UUID &uuid)
             : Meta(uuid)

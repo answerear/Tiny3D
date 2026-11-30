@@ -33,9 +33,8 @@
 namespace Tiny3D
 {
     /**
-     * @brief 射线类
-     * @remarks 这里使用 f(t) = P + t * D 的形式来表示。 其中P表示射线原点，D表示
-     *      射线方向向量，|D|是射线长度，而 0 <= t <= 1。
+     * \brief 保存射线的原点与方向向量
+     * \tparam [in] T : 分量类型，默认构造使用 T(0)，并作为 TVector3 的类型参数
      */
     TSTRUCT()
     template <typename T>
@@ -44,58 +43,76 @@ namespace Tiny3D
         TRTTI_FRIEND
 
     public:
-        /// 默认构造函数
+        /**
+         * \brief 原点与方向都初始化为 TVector3<T>(T(0), T(0), T(0))
+         */
         TRay()
             : mOrigin(T(0), T(0), T(0))
             , mDirection(T(0), T(0), T(0))
         {
         }
 
-        /// 初始化射线起点和方向的构造函数
+        /**
+         * \brief 用给定原点与方向初始化
+         * \param [in] rkOrigin : 写入 mOrigin
+         * \param [in] rkDirection : 按值传入后写入 mDirection
+         */
         TRay(const TVector3<T> &rkOrigin, const TVector3<T> rkDirection)
             : mOrigin(rkOrigin)
             , mDirection(rkDirection)
         {
         }
 
-        /// 获取射线原点位置
+        /// 返回 mOrigin 的常引用
         TPROPERTY(RTTRFuncName="origin", RTTRFuncType="getter")
         const TVector3<T> &getOrigin() const
         {
             return mOrigin;
         }
         
+        /**
+         * \brief 返回 mOrigin 的可写引用
+         * \return mOrigin
+         */
         TVector3<T> &getOrigin()
         {
             return mOrigin;
         }
 
-        /// 获取射线方向
+        /// 返回 mDirection 的常引用
         TPROPERTY(RTTRFuncName="direction", RTTRFuncType="setter")
         const TVector3<T> &getDirection() const
         {
             return mDirection;
         }
 
+        /**
+         * \brief 返回 mDirection 的可写引用
+         * \return mDirection
+         */
         TVector3<T> &getDirection()
         {
             return mDirection;
         }
 
-        /// 设置射线原点
+        /// 把 origin 写入 mOrigin
         TPROPERTY(RTTRFuncName="origin", RTTRFuncTYpe="setter")
         void setOrigin(const TVector3<T> &origin)
         {
             mOrigin = origin;
         }
 
-        /// 设置射线方向
+        /// 把 direction 写入 mDirection
         TPROPERTY(RTTRFuncName="direction", RTTRFuncTYpe="setter")
         void setDirection(const TVector3<T> &direction)
         {
             mDirection = direction;
         }
 
+        /**
+         * \brief 拼出原点与方向的调试字符串
+         * \return "Origin : " 接 mOrigin.getDebugString()，再接 " Direction : " 与 mDirection.getDebugString()
+         */
         String getDebugString() const
         {
             std::stringstream ss;
@@ -104,8 +121,10 @@ namespace Tiny3D
         }
 
     private:
-        TVector3<T> mOrigin;        /// 原点
-        TVector3<T> mDirection;     /// 方向
+        /// 射线原点
+        TVector3<T> mOrigin;
+        /// 射线方向
+        TVector3<T> mDirection;
     };
 }
 

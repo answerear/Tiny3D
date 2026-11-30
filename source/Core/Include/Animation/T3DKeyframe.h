@@ -33,7 +33,7 @@
 namespace Tiny3D
 {
     /**
-     * \brief 骨骼动画关键帧抽象基类，携带时间戳与类型标识
+     * \brief 关键帧基类，只保存时间戳；通道类型由派生类 getType 返回
      */
     TCLASS()
     class T3D_ENGINE_API Keyframe : public Object
@@ -43,46 +43,46 @@ namespace Tiny3D
         
     public:
         /**
-         * \brief 关键帧所携带的变换通道类型
+         * \brief 关键帧通道种类
          */
         enum class Type : uint32_t
         {
-            Translation = 0,    ///< 平移
-            Orientation,        ///< 旋转
-            Scaling             ///< 缩放
+            Translation = 0,    ///< 平移通道
+            Orientation,        ///< 旋转通道
+            Scaling             ///< 缩放通道
         };
         
         /**
-         * \brief 获取关键帧类型
-         * \return 平移、旋转或缩放类型标识
+         * \brief 返回本关键帧的通道类型
+         * \return 派生类实现分别固定返回 Translation、Orientation 或 Scaling
          */
         virtual Type getType() const = 0;
 
-        /// 获取关键帧时间戳（毫秒）
+        /// 返回 mTime（毫秒）
         TPROPERTY(RTTRFuncName="Time", RTTRFuncType="getter")
         uint32_t getTime() const { return mTime; }
 
     private:
-        /// 设置关键帧时间戳（毫秒），供 RTTR 反序列化使用
+        /// 把 mTime 设为 time（毫秒）。私有 setter，反射注册可通过 TRTTI_FRIEND 访问
         TPROPERTY(RTTRFuncName="Time", RTTRFuncType="setter")
         void setTime(uint32_t time) { mTime = time; }
         
     protected:
-        /// 默认构造，时间戳为 0
+        /// 默认构造，mTime 保持成员初值 0
         Keyframe() = default;
 
         /**
-         * \brief 构造并设置时间戳
-         * \param [in] time : 关键帧时间（毫秒）
+         * \brief 用给定时间戳构造
+         * \param [in] time : 写入 mTime 的时间（毫秒）
          */
         Keyframe(uint32_t time);
         
-        /// 关键帧时间戳（毫秒）
+        /// 关键帧时间（毫秒），与播放器的 elapsed 直接比较
         uint32_t mTime {0};
     };
     
     /**
-     * \brief 平移关键帧，存储某一时刻的 Vector3 位移
+     * \brief 平移关键帧，在时间戳之外保存一个 Vector3
      */
     TCLASS()
     class T3D_ENGINE_API KfTranslation : public Keyframe
@@ -92,41 +92,42 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 创建平移关键帧
-         * \param [in] time : 关键帧时间（毫秒）
-         * \param [in] pos : 平移向量
-         * \return 新建的 KfTranslation 智能指针
+         * \brief 以时间和位移构造 KfTranslation 并返回智能指针
+         * \param [in] time : 传给基类的关键帧时间（毫秒）
+         * \param [in] pos : 拷贝到 mTranslation
+         * \return 新建对象的 KfTranslationPtr
          */
         static KfTranslationPtr create(uint32_t time, const Vector3 &pos);
         
-        /// 返回 Type::Translation
+        /// 固定返回 Type::Translation
         Type getType() const override { return Type::Translation; }
 
-        /// 获取平移向量
+        /// 返回 mTranslation 的常量引用
         TPROPERTY(RTTRFuncName="Translation", RTTRFuncType="getter")
         const Vector3 &getTranslation() const { return mTranslation; }
         
     private:
-        /// 设置平移向量，供 RTTR 反序列化使用
+        /// 把 mTranslation 设为 pos。私有 setter，反射注册可通过 TRTTI_FRIEND 访问
         TPROPERTY(RTTRFuncName="Translation", RTTRFuncType="setter")
         void setTranslation(const Vector3 &pos) { mTranslation = pos; }
         
     protected:
+        /// 默认构造，时间戳为 0，mTranslation 为 (0, 0, 0)
         KfTranslation() = default;
 
         /**
-         * \brief 构造平移关键帧
-         * \param [in] time : 关键帧时间（毫秒）
-         * \param [in] translation : 平移向量
+         * \brief 用时间和位移初始化
+         * \param [in] time : 传给 Keyframe 的时间戳（毫秒）
+         * \param [in] translation : 拷贝到 mTranslation
          */
         KfTranslation(uint32_t time, const Vector3 &translation);
         
-        /// 平移值
+        /// 平移值，默认 (0, 0, 0)
         Vector3 mTranslation {0, 0, 0};
     };
 
     /**
-     * \brief 旋转关键帧，存储某一时刻的 Quaternion 朝向
+     * \brief 旋转关键帧，在时间戳之外保存一个 Quaternion
      */
     TCLASS()
     class T3D_ENGINE_API KfOrientation : public Keyframe
@@ -136,41 +137,42 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 创建旋转关键帧
-         * \param [in] time : 关键帧时间（毫秒）
-         * \param [in] orientation : 旋转四元数
-         * \return 新建的 KfOrientation 智能指针
+         * \brief 以时间和朝向构造 KfOrientation 并返回智能指针
+         * \param [in] time : 传给基类的关键帧时间（毫秒）
+         * \param [in] orientation : 拷贝到 mOrientation
+         * \return 新建对象的 KfOrientationPtr
          */
         static KfOrientationPtr create(uint32_t time, const Quaternion &orientation);
 
-        /// 返回 Type::Orientation
+        /// 固定返回 Type::Orientation
         Type getType() const override { return Type::Orientation; }
 
-        /// 获取旋转四元数
+        /// 返回 mOrientation 的常量引用
         TPROPERTY(RTTRFuncName="Orientation", RTTRFuncType="getter")
         const Quaternion &getOrientation() const { return mOrientation; }
 
     private:
-        /// 设置旋转四元数，供 RTTR 反序列化使用
+        /// 把 mOrientation 设为 orientation。私有 setter，反射注册可通过 TRTTI_FRIEND 访问
         TPROPERTY(RTTRFuncName="Orientation", RTTRFuncType="setter")
         void setOrientation(const Quaternion &orientation) { mOrientation = orientation; }
 
     protected:
+        /// 默认构造，时间戳为 0，mOrientation 为成员初值 (w, x, y, z) = (1, 0, 0, 0)
         KfOrientation() = default;
 
         /**
-         * \brief 构造旋转关键帧
-         * \param [in] time : 关键帧时间（毫秒）
-         * \param [in] orientation : 旋转四元数
+         * \brief 用时间和朝向初始化
+         * \param [in] time : 传给 Keyframe 的时间戳（毫秒）
+         * \param [in] orientation : 拷贝到 mOrientation
          */
         KfOrientation(uint32_t time, const Quaternion &orientation);
         
-        /// 旋转值，默认单位四元数
+        /// 旋转值，默认 (w, x, y, z) = (1, 0, 0, 0)
         Quaternion mOrientation {1.0f, 0.0f, 0.0f, 0.0f};
     };
 
     /**
-     * \brief 缩放关键帧，存储某一时刻的 Vector3 缩放
+     * \brief 缩放关键帧，在时间戳之外保存一个 Vector3
      */
     TCLASS()
     class T3D_ENGINE_API KfScaling : public Keyframe
@@ -180,32 +182,33 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 创建缩放关键帧
-         * \param [in] time : 关键帧时间（毫秒）
-         * \param [in] scaling : 缩放向量
-         * \return 新建的 KfScaling 智能指针
+         * \brief 以时间和缩放构造 KfScaling 并返回智能指针
+         * \param [in] time : 传给基类的关键帧时间（毫秒）
+         * \param [in] scaling : 拷贝到 mScaling
+         * \return 新建对象的 KfScalingPtr
          */
         static KfScalingPtr create(uint32_t time, const Vector3 &scaling);
 
-        /// 返回 Type::Scaling
+        /// 固定返回 Type::Scaling
         Type getType() const override { return Type::Scaling; }
 
-        /// 获取缩放向量
+        /// 返回 mScaling 的常量引用
         TPROPERTY(RTTRFuncName="Scaling", RTTRFuncType="getter")
         const Vector3 &getScaling() const { return mScaling; }
 
     private:
-        /// 设置缩放向量，供 RTTR 反序列化使用
+        /// 把 mScaling 设为 scaling。私有 setter，反射注册可通过 TRTTI_FRIEND 访问
         TPROPERTY(RTTRFuncName="Scaling", RTTRFuncType="setter")
         void setScaling(const Vector3 &scaling) { mScaling = scaling; }
         
     protected:
+        /// 默认构造，时间戳为 0，mScaling 为 (1, 1, 1)
         KfScaling() = default;
 
         /**
-         * \brief 构造缩放关键帧
-         * \param [in] time : 关键帧时间（毫秒）
-         * \param [in] scaling : 缩放向量
+         * \brief 用时间和缩放初始化
+         * \param [in] time : 传给 Keyframe 的时间戳（毫秒）
+         * \param [in] scaling : 拷贝到 mScaling
          */
         KfScaling(uint32_t time, const Vector3 &scaling);
         

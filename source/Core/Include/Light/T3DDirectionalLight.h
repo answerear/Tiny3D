@@ -32,8 +32,8 @@
 namespace Tiny3D
 {
     /**
-     * \brief 平行光组件，光照方向取自挂载 GameObject Transform 的 local-to-world 矩阵 Z 列
-     * \remarks 继承 LocalLight 的颜色与漫/镜面强度属性，无额外专有字段
+     * \brief 平行光组件
+     * \remarks 前向管线把宿主 Transform3D 的 local-to-world 仿射矩阵列下标 2（元素 [0][2]、[1][2]、[2][2]，即局部 +Z）作为照射方向，并把 getSpecularIntensity() 写入该向量的 w。本类没有专有字段
      */
     TCLASS()
     class T3D_ENGINE_API DirectionalLight : public LocalLight
@@ -43,32 +43,34 @@ namespace Tiny3D
         
     public:
         /**
-         * \brief 创建带新生成 UUID 的平行光实例
-         * \return 新建的平行光智能指针
+         * \brief 创建 UUID 为新生成值的 DirectionalLight
+         * \return 新建实例的智能指针
          */
         static DirectionalLightPtr create();
         
+        /// 默认析构
         ~DirectionalLight() override = default;
 
         /**
-         * \brief 深拷贝本平行光组件（含 LocalLight 属性，UUID 独立）
-         * \return 拷贝成功返回新组件；cloneProperties 失败时返回 nullptr
+         * \brief 用 create() 生成带新 UUID 的实例，再调用 cloneProperties(this)
+         * \return cloneProperties 成功时返回新组件；失败或 create() 返回空时返回 nullptr
+         * \remarks 本类未覆写 cloneProperties，拷贝范围与 LocalLight 相同，不包括 mColor
          */
         ComponentPtr clone() const override;
 
         /**
-         * \brief 返回平行光类型标识
+         * \brief 返回本组件的光源类型
          * \return LightType::kDirectional
          */
         LightType getLightType() const override { return LightType::kDirectional; }
         
     protected:
-        /// 默认构造，供 RTTR 使用
+        /// 默认构造，转调 LocalLight 的默认构造
         DirectionalLight() = default;
 
         /**
-         * \brief 以指定 UUID 构造平行光
-         * \param [in] uuid : 组件唯一标识
+         * \brief 以指定 UUID 构造
+         * \param [in] uuid : 传给 LocalLight 的构造函数
          */
         DirectionalLight(const UUID &uuid);
     };

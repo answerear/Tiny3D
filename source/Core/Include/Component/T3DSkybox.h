@@ -32,8 +32,8 @@
 namespace Tiny3D
 {
     /**
-     * \brief 天空盒组件，提供背景渲染材质
-     * \remarks 挂在相机上时仅影响该相机；挂在场景根节点上作为全局天空盒。
+     * \brief 提供天空盒材质的组件
+     * \remarks 已启用且材质非空的相机 Skybox 优先；否则使用场景根节点上已启用的 Skybox，其材质仍可能为空。
      */
     TCLASS()
     class T3D_ENGINE_API Skybox : public Component
@@ -43,23 +43,24 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 创建带新生成 UUID 的 Skybox 实例
-         * \return 新建的 Skybox 智能指针
+         * \brief 创建 UUID 为新生成值的 Skybox
+         * \return 新建实例的智能指针
          */
         static SkyboxPtr create();
 
-        /// 析构
+        /// 析构函数体为空
         ~Skybox() override;
 
         /**
          * \brief enabled 开关对本组件有效
-         * \return 恒返回 true；关闭后不参与天空盒解析
+         * \return 恒返回 true
+         * \remarks 解析天空盒时会跳过未启用的 Skybox
          */
         bool supportsEnabled() const override { return true; }
 
         /**
-         * \brief 克隆当前 Skybox
-         * \return 克隆成功返回新组件；cloneProperties 失败返回 nullptr
+         * \brief 默认构造一个 Skybox，并拷贝当前实例的属性
+         * \return cloneProperties 成功返回新组件；失败返回 nullptr
          */
         ComponentPtr clone() const override;
 
@@ -68,18 +69,19 @@ namespace Tiny3D
         const UUID &getMaterialUUID() const { return mMaterialUUID; }
 
         /**
-         * \brief 设置天空盒材质 UUID 并清空已缓存的材质对象
-         * \param [in] uuid : 材质 UUID
+         * \brief 设置材质 UUID；与当前值不同时清空已缓存的材质
+         * \param [in] uuid : 新的材质 UUID
+         * \note UUID 未变化时不改动已缓存的材质。本函数不加载资源。
          */
         TPROPERTY(RTTRFuncName="MaterialUUID", RTTRFuncType="setter")
         void setMaterialUUID(const UUID &uuid);
 
-        /// 返回已加载的天空盒材质；未加载时为 nullptr
+        /// 返回已缓存的天空盒材质；未加载时为 nullptr
         Material *getMaterial() const { return mMaterial; }
 
         /**
-         * \brief 直接设置天空盒材质并同步 UUID
-         * \param [in] material : 材质对象，可为 nullptr（UUID 置为 INVALID）
+         * \brief 设置天空盒材质，并把它的 UUID 写入材质 UUID
+         * \param [in] material : 材质对象；为 nullptr 时把材质 UUID 设为 UUID::INVALID
          */
         void setMaterial(Material *material);
 
@@ -89,25 +91,26 @@ namespace Tiny3D
 
         /**
          * \brief 以指定 UUID 构造
-         * \param [in] uuid : 组件唯一标识
+         * \param [in] uuid : 转交给 Component 的组件标识
          */
         Skybox(const UUID &uuid);
 
         /**
-         * \brief 从源 Skybox 拷贝材质 UUID 与材质引用
-         * \param [in] src : 源组件
-         * \return 成功返回 T3D_OK
+         * \brief 拷贝材质 UUID 与材质指针
+         * \param [in] src : 源组件，按 Skybox 静态转换后读取
+         * \return 先调用 Component::cloneProperties，失败则返回其错误码，否则返回 T3D_OK
          */
         TResult cloneProperties(const Component * const src) override;
 
         /**
-         * \brief 从 Archive 按 mMaterialUUID 加载天空盒材质
-         * \param [in] archive : 资源包
+         * \brief 按材质 UUID 加载天空盒材质
+         * \param [in] archive : 先传给 Component::onLoadResource，再传给 MaterialManager::loadMaterial
+         * \remarks 已有材质但 UUID 与 mMaterialUUID 不一致时先清空。仅当材质为空且 UUID 不是 UUID::INVALID 时加载；失败则记错误日志并保持为空。
          */
         void onLoadResource(Archive *archive) override;
 
         /**
-         * \brief 销毁时清空材质引用
+         * \brief 清空材质引用后转调 Component::onDestroy
          */
         void onDestroy() override;
 

@@ -26,61 +26,75 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief iOS 平台适配对象的工厂
+     */
     class iOSFactory : public IFactory
     {
     public:
+        /// 默认构造，函数体为空
         iOSFactory();
+
+        /// 析构，函数体为空
         virtual ~iOSFactory();
 
         /**
-         * @brief 创建操作系统平台相关的应用程序对象
-         * @return 返回平台相关的应用程序对象，需要用户调用delete释放对象
+         * \brief 创建 SDL 应用程序对象
+         * \return 返回 new 出的 SDLApplication，所有权归调用方
          */
         virtual IApplication *createPlatformApplication() override;
-        
+
         /**
-         * @brief 创建操作系统平台相关的窗口.
-         * @return 返回平台相关的窗口操作对象，需要用户调用delete释放对象
+         * \brief 创建 SDL 移动端窗口对象
+         * \return 返回 new 出的 SDLMobileWindow，所有权归调用方
          */
         virtual IWindow *createPlatformWindow() override;
-        
+
         /**
-         * @brief 创建操作系统平台相关的时间对象.
-         * @return 返回平台相关的时间对象，需要用户调用delete释放对象
+         * \brief 创建 Unix 时间对象
+         * \return 返回 new 出的 UnixTime，所有权归调用方
          */
         virtual ITime *createPlatformTime() override;
-        
+
         /**
-         * @brief 创建操作系统平台相关的定时器服务对象.
-         * @return 返回平台相关的定时器服务对象，需要用户调用delete释放对象
+         * \brief 创建定时器服务对象
+         * \return 返回 new 出的 TimerService，所有权归调用方
          */
         virtual ITimerService *createPlatformTimerService() override;
-        
+
         /**
-         * @brief 创建操作系统平台相关的路径搜索对象.
-         * @return 返回平台相关的路径搜索对象，需要用户调用delete释放对象
+         * \brief 创建 iOS 目录对象
+         * \return 返回 new 出的 iOSDir，所有权归调用方
          */
         virtual IDir *createPlatformDir() override;
-        
+
         /**
-         * @brief 创建操作系统平台相关的设备信息对象.
-         * @return 返回平台相关的设备信息对象，需要用户调用delete释放对象
+         * \brief 创建 iOS 设备信息对象
+         * \return 返回 new 出的 iOSDeviceInfo，所有权归调用方
          */
         virtual IDeviceInfo *createPlatformDeviceInfo() override;
-        
+
         /**
-         * @brief 创建操作系统平台相关的控制台对象.
-         * @return 返回平台相关的控制台对象，需要用户调用delete释放对象
+         * \brief 创建 iOS 控制台对象
+         * \return 返回 new 出的 iOSConsole，所有权归调用方
          */
         virtual IConsole *createPlatformConsole() override;
 
+        /**
+         * \brief 本平台不创建打包资源管理器
+         * \return 固定返回 nullptr
+         */
         virtual IZipAssetManager *createPlatformZipAssetManager() override;
 
-        virtual ISharedLibrary *createPlatformSharedLibrary() override;
-        
         /**
-         * @brief 获取当前平台类型.
-         * @return 返回当前平台类型
+         * \brief 创建 Unix 动态库对象
+         * \return 返回 new 出的 UnixSharedLibrary，所有权归调用方
+         */
+        virtual ISharedLibrary *createPlatformSharedLibrary() override;
+
+        /**
+         * \brief 返回本工厂对应的平台枚举
+         * \return 固定返回 E_PLATFORM_IOS
          */
         virtual EPlatform getPlatform() override;
     };

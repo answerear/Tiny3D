@@ -26,74 +26,142 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief macOS 平台适配对象的工厂
+     */
     class OSXFactory : public IFactory
     {
     public:
+        /// 默认构造，函数体为空
         OSXFactory();
+
+        /// 析构，函数体为空
         virtual ~OSXFactory();
 
-		/**
-		 * @brief 创建操作系统平台相关的应用程序对象
-		 * @return 返回平台相关的应用程序对象，需要用户调用delete释放对象
-		 */
-		virtual IApplication *createPlatformApplication() override;
-		
-		/**
-		 * @brief 创建操作系统平台相关的窗口.
-		 * @return 返回平台相关的窗口操作对象，需要用户调用delete释放对象
-		 */
-		virtual IWindow *createPlatformWindow() override;
-		
-		/**
-		 * @brief 创建操作系统平台相关的时间对象.
-		 * @return 返回平台相关的时间对象，需要用户调用delete释放对象
-		 */
-		virtual ITime *createPlatformTime() override;
-		
         /**
-         * @brief 创建操作系统平台相关的定时器服务对象.
-         * @return 返回平台相关的定时器服务对象，需要用户调用delete释放对象
+         * \brief 创建 SDL 应用程序对象
+         * \return 返回 new 出的 SDLApplication，所有权归调用方
+         */
+		virtual IApplication *createPlatformApplication() override;
+
+        /**
+         * \brief 创建 SDL 桌面窗口对象
+         * \return 返回 new 出的 SDLDesktopWindow，所有权归调用方
+         */
+		virtual IWindow *createPlatformWindow() override;
+
+        /**
+         * \brief 创建 Unix 时间对象
+         * \return 返回 new 出的 UnixTime，所有权归调用方
+         */
+		virtual ITime *createPlatformTime() override;
+
+        /**
+         * \brief 创建定时器服务对象
+         * \return 返回 new 出的 TimerService，所有权归调用方
          */
         virtual ITimerService *createPlatformTimerService() override;
-        
-		/**
-		 * @brief 创建操作系统平台相关的路径搜索对象.
-		 * @return 返回平台相关的路径搜索对象，需要用户调用delete释放对象
-		 */
+
+        /**
+         * \brief 创建 macOS 目录对象
+         * \return 返回 new 出的 OSXDir，所有权归调用方
+         */
 		virtual IDir *createPlatformDir() override;
-		
-		/**
-		 * @brief 创建操作系统平台相关的设备信息对象.
-		 * @return 返回平台相关的设备信息对象，需要用户调用delete释放对象
-		 */
+
+        /**
+         * \brief 创建 macOS 设备信息对象
+         * \return 返回 new 出的 OSXDeviceInfo，所有权归调用方
+         */
 		virtual IDeviceInfo *createPlatformDeviceInfo() override;
-		
-		/**
-		 * @brief 创建操作系统平台相关的控制台对象.
-		 * @return 返回平台相关的控制台对象，需要用户调用delete释放对象
-		 */
+
+        /**
+         * \brief 创建 macOS 控制台对象
+         * \return 返回 new 出的 OSXConsole，所有权归调用方
+         */
 		virtual IConsole *createPlatformConsole() override;
 
+        /**
+         * \brief 创建 macOS 平台服务对象
+         * \return 返回 new 出的 OSXPlatform，所有权归调用方
+         */
         virtual IPlatform *createPlatform() override;
+
+        /**
+         * \brief 创建 macOS 线程对象
+         * \return 返回 new 出的 OSXThread，所有权归调用方
+         */
         virtual IThread *createPlatformThread() override;
+
+        /**
+         * \brief 创建 macOS 临界区对象
+         * \return 返回 new 出的 OSXCriticalSection，所有权归调用方
+         */
         virtual ICriticalSection *createPlatformCriticalSection() override;
+
+        /**
+         * \brief 创建 macOS 互斥量对象
+         * \return 返回 new 出的 OSXMutex，所有权归调用方
+         */
         virtual IMutex *createPlatformMutex() override;
+
+        /**
+         * \brief 创建 macOS 递归互斥量对象
+         * \return 返回 new 出的 OSXRecursiveMutex，所有权归调用方
+         */
         virtual IRecursiveMutex *createPlatformRecursiveMutex() override;
+
+        /**
+         * \brief 创建 macOS 信号量对象
+         * \return 返回 new 出的 OSXSemaphore，所有权归调用方
+         */
         virtual ISemaphore *createPlatformSemaphore() override;
+
+        /**
+         * \brief 创建 POSIX 事件对象
+         * \return 返回 new 出的 PosixEvent，所有权归调用方
+         */
         virtual IEvent *createPlatformEvent() override;
+
+        /**
+         * \brief 创建 POSIX 条件变量对象
+         * \return 返回 new 出的 PosixWaitCondition，所有权归调用方
+         */
         virtual IWaitCondition *createPlatformWaitCondition() override;
+
+        /**
+         * \brief 创建 POSIX 进程对象
+         * \return 返回 new 出的 PosixProcess，所有权归调用方
+         */
         virtual IProcess *createPlatformProcess() override;
+
+        /**
+         * \brief 创建 POSIX 本地化对象
+         * \return 返回 new 出的 PosixLocale，所有权归调用方
+         */
         virtual ILocale *createPlatformLocale() override;
+
+        /**
+         * \brief 创建 macOS 文件系统监视对象
+         * \return 返回 new 出的 OSXFSMonitor，所有权归调用方
+         */
         virtual IFSMonitor *createFileSystemMonitor() override;
 
+        /**
+         * \brief 创建 macOS 打包资源管理器
+         * \return 返回 new 出的 OSXAssetManager，所有权归调用方
+         */
 		virtual IZipAssetManager *createPlatformZipAssetManager() override;
 
+        /**
+         * \brief 创建 Unix 动态库对象
+         * \return 返回 new 出的 UnixSharedLibrary，所有权归调用方
+         */
         virtual ISharedLibrary *createPlatformSharedLibrary() override;
-		
-		/**
-		 * @brief 获取当前平台类型.
-		 * @return 返回当前平台类型
-		 */
+
+        /**
+         * \brief 返回本工厂对应的平台枚举
+         * \return 固定返回 E_PLATFORM_OSX
+         */
 		virtual EPlatform getPlatform() override;
 
     };

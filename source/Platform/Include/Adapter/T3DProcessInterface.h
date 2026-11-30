@@ -34,21 +34,52 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief 启动外部进程，并等待、终止或读取其退出码
+     */
     class IProcess : public Allocator
     {
         T3D_DECLARE_INTERFACE(IProcess);
 
     public:
+        /**
+         * \brief 已启动进程的 ID
+         * \return 进程 ID
+         */
         virtual ulong_t getID() const = 0;
 
+        /**
+         * \brief start 时记下的进程名
+         * \return 名称引用。尚未 start 时为空串
+         */
         virtual const String &getName() const = 0;
         
+        /**
+         * \brief 启动可执行文件
+         * \param [in] exePath : 可执行文件路径
+         * \param [in] cmdLine : 附加的命令行参数。可以为空串
+         * \return 启动成功返回 T3D_OK，失败返回错误码
+         */
         virtual TResult start(const String &exePath, const String &cmdLine) = 0;
 
+        /**
+         * \brief 等待进程结束
+         * \param [in] timeout : 超时时间，单位毫秒。默认 (uint32_t)-1，表示一直等待
+         * \return 进程结束返回 T3D_OK；超时返回 T3D_ERR_TIMEOUT；进程未启动时返回错误码
+         */
         virtual TResult wait(uint32_t timeout = -1) = 0;
 
+        /**
+         * \brief 终止进程，并把 exitCode 作为退出码
+         * \param [in] exitCode : 退出码。Windows 传给 TerminateProcess；POSIX 在杀死进程后记入 getExitCode
+         * \return 调用成功返回 T3D_OK，失败返回错误码
+         */
         virtual TResult terminate(int32_t exitCode) = 0;
 
+        /**
+         * \brief 进程退出码
+         * \return 已结束进程的退出码
+         */
         virtual uint32_t getExitCode() const = 0;
     };
 }

@@ -37,187 +37,188 @@
 namespace Tiny3D
 {
     /**
-     * \brief 顶点缓冲区创建描述
+     * \brief 顶点大小、顶点数量和初始 CPU 数据
      */
     TSTRUCT()
     struct T3D_ENGINE_API VertexBufferDesc
     {
-        /// 单个顶点的字节大小
+        /// 单个顶点的字节数
         TPROPERTY()
         uint32_t  verteSize {0};
         /// 顶点个数
         TPROPERTY()
         uint32_t  vertexCount {0};
-        /// 初始 CPU 顶点数据
-        TPROPERTY()
-        Buffer  buffer {};
-    };
-
-    /**
-     * \brief 索引缓冲区创建描述
-     */
-    TSTRUCT()
-    struct T3D_ENGINE_API IndexBufferDesc
-    {
-        /// 单个索引的字节大小
-        TPROPERTY()
-        uint32_t  indexSize {0};
-        /// 索引个数
-        TPROPERTY()
-        uint32_t  indexCount {0};
-        /// 初始 CPU 索引数据
-        TPROPERTY()
-        Buffer  buffer {};
-    };
-
-    /**
-     * \brief 结构化缓冲的形态
-     * \remarks 形态决定了后端能否让这块内存同时充当 IA 阶段的顶点/索引缓冲：
-     *          kStructured 与顶点/索引/常量缓冲绑定互斥，需要 compute 直接写
-     *          顶点数据时必须选 kByteAddress 或 kTyped。
-     */
-    TENUM()
-    enum class StructuredBufferKind : uint32_t
-    {
-        /// StructuredBuffer<T> / RWStructuredBuffer<T>，按 elementSize 步进
-        kStructured = 0,
-        /// ByteAddressBuffer / RWByteAddressBuffer，4 字节寻址；可与顶点/索引缓冲共存
-        kByteAddress,
-        /// Buffer<T> / RWBuffer<T>，按 format 做格式化取值；可与顶点缓冲共存
-        kTyped,
-    };
-
-    /**
-     * \brief 结构化缓冲创建描述
-     */
-    TSTRUCT()
-    struct T3D_ENGINE_API StructuredBufferDesc
-    {
-        /// 缓冲形态
-        TPROPERTY()
-        StructuredBufferKind    kind {StructuredBufferKind::kStructured};
-        /// 单个元素字节数；kStructured 必填且须为 4 的倍数，kByteAddress 固定按 4 处理
-        TPROPERTY()
-        uint32_t    elementSize {0};
-        /// 元素个数
-        TPROPERTY()
-        uint32_t    elementCount {0};
-        /// kTyped 时的元素格式，其余形态忽略
-        TPROPERTY()
-        PixelFormat format {PixelFormat::E_PF_UNKNOWN};
-        /// 是否为 UAV 附加隐藏计数器（对应 D3D11_BUFFER_UAV_FLAG_COUNTER）
-        TPROPERTY()
-        bool    hasCounter {false};
-        /// 是否为 Append/Consume 缓冲（对应 D3D11_BUFFER_UAV_FLAG_APPEND）
-        TPROPERTY()
-        bool    isAppendConsume {false};
         /// 初始 CPU 数据
         TPROPERTY()
         Buffer  buffer {};
     };
 
+    /**
+     * \brief 索引大小、索引数量和初始 CPU 数据
+     */
+    TSTRUCT()
+    struct T3D_ENGINE_API IndexBufferDesc
+    {
+        /// 单个索引的字节数
+        TPROPERTY()
+        uint32_t  indexSize {0};
+        /// 索引个数
+        TPROPERTY()
+        uint32_t  indexCount {0};
+        /// 初始 CPU 数据
+        TPROPERTY()
+        Buffer  buffer {};
+    };
 
     /**
-     * \brief 一维像素缓冲区（1D 纹理）创建描述
+     * \brief 结构化缓冲形态。validateDescriptor 按它校验，D3D11 按它选择 MiscFlags
+     * \remarks kStructured 映射为 D3D11_RESOURCE_MISC_BUFFER_STRUCTURED，kByteAddress 映射为 ALLOW_RAW_VIEWS，kTyped 不加这两类标志。
+     *          顶点缓冲与索引缓冲在 gpuAccess 含 kGPUShaderResource 或 kGPUUnorderedAccess 时按 kByteAddress 取 MiscFlags，否则按 kTyped。
+     *          顶点缓冲的创建处注明 BUFFER_STRUCTURED 与 D3D11_BIND_VERTEX_BUFFER 互斥
+     */
+    TENUM()
+    enum class StructuredBufferKind : uint32_t
+    {
+        /// elementSize 必须非 0 且为 4 的倍数。D3D11 使用 BUFFER_STRUCTURED，并按 elementSize 设置 StructureByteStride
+        kStructured = 0,
+        /// validateDescriptor 把 elementSize 改成 4。D3D11 使用 ALLOW_RAW_VIEWS，视图按 4 字节寻址
+        kByteAddress,
+        /// format 不能为 E_PF_UNKNOWN，且 elementSize 必须非 0。D3D11 用 format 做视图格式
+        kTyped,
+    };
+
+    /**
+     * \brief 结构化缓冲描述。StructuredBuffer::create 先经 validateDescriptor 校验并改写，失败则返回 nullptr
+     */
+    TSTRUCT()
+    struct T3D_ENGINE_API StructuredBufferDesc
+    {
+        /// 缓冲形态，决定 validateDescriptor 的分支和 D3D11 MiscFlags
+        TPROPERTY()
+        StructuredBufferKind    kind {StructuredBufferKind::kStructured};
+        /// kStructured 时必须非 0 且为 4 的倍数。kByteAddress 在校验时被改成 4。kTyped 时必须非 0
+        TPROPERTY()
+        uint32_t    elementSize {0};
+        /// 元素个数。validateDescriptor 要求非 0；gpuAccess 含 kGPUIndirectArgs 时 elementSize * elementCount 必须是 4 的倍数
+        TPROPERTY()
+        uint32_t    elementCount {0};
+        /// kTyped 时不能为 E_PF_UNKNOWN，D3D11 用它做视图格式。另外两种形态的校验不读该字段
+        TPROPERTY()
+        PixelFormat format {PixelFormat::E_PF_UNKNOWN};
+        /// 为 true 时 D3D11 UAV 加上 BUFFER_UAV_FLAG_COUNTER。不能与 isAppendConsume 同时为 true，且创建时的 gpuAccess 须含 kGPUUnorderedAccess
+        TPROPERTY()
+        bool    hasCounter {false};
+        /// 为 true 时 D3D11 UAV 加上 BUFFER_UAV_FLAG_APPEND。校验规则与 hasCounter 相同，且二者不能同时为 true
+        TPROPERTY()
+        bool    isAppendConsume {false};
+        /// 初始 CPU 数据。StructuredBuffer 构造后把描述里的这份别名清成空 Buffer，数据改由基类持有
+        TPROPERTY()
+        Buffer  buffer {};
+    };
+
+
+    /**
+     * \brief 一维像素缓冲描述。D3D11Mapping 把 width、mipmaps、arraySize、format 写入 TEXTURE1D_DESC
      */
     TSTRUCT()
     struct T3D_ENGINE_API PixelBuffer1DDesc
     {
-        /// 纹理宽度（像素）
+        /// 宽度，写入 D3D11 Width
         TPROPERTY()
         uint32_t    width {0};
-        /// mipmap 层数
+        /// mip 层数，写入 D3D11 MipLevels
         TPROPERTY()
         uint32_t    mipmaps {0};
-        /// 数组层数
+        /// 数组层数，写入 D3D11 ArraySize
         TPROPERTY()
         uint32_t    arraySize {0};
-        /// 像素格式
+        /// 像素格式，经 D3D11Mapping::get 写入 Format
         TPROPERTY()
         PixelFormat format {PixelFormat::E_PF_UNKNOWN};
-        /// 初始 CPU 像素数据
+        /// 初始 CPU 数据，PixelBufferT 把它传给 PixelBuffer 基类
         TPROPERTY()
         Buffer  buffer {};
-        /// 是否允许 shader 采样读取
-        /// \deprecated 已被 gpuAccess 的 kGPUShaderResource 位取代，
-        ///             构造时会折叠进 gpuAccess，待全部调用点迁移后删除
+        /// 旧的着色器可读标志。PixelBufferT 构造时为 true 则把 kGPUShaderResource 并进传给基类的 gpuAccess
+        /// \deprecated 与 gpuAccess 合并，后端读 getGPUAccess()
         TPROPERTY()
         bool    shaderReadable {false};
-        /// GPU 侧附加访问权限（GPUAccessFlags 组合）
+        /// GPUAccessFlags 组合。PixelBufferT 在其上再按 shaderReadable 并入 kGPUShaderResource 后传给基类
         TPROPERTY()
         uint32_t    gpuAccess {kGPUNone};
     };
 
     /**
-     * \brief 二维像素缓冲区（2D 纹理 / RenderTexture）创建描述
+     * \brief 二维像素缓冲描述，纹理与渲染纹理创建都会填写它
+     * \remarks checkRenderTextureLayout 把 arraySize、mipmaps 的 0 当成 1。
+     *          sampleDesc.Count 大于 1 时不允许数组、立方体贴图或多 mip。
+     *          cubemap 为 true 时要求 arraySize 为 6 的倍数且宽高相等。
+     *          GLES3 的 createRenderTexture 在 arraySize 大于 1、cubemap 为 true 或 mipmaps 大于 1 时直接失败
      */
     TSTRUCT()
     struct T3D_ENGINE_API PixelBuffer2DDesc
     {
-        /// 纹理宽度（像素）
+        /// 宽度。立方体贴图校验要求与 height 相等
         TPROPERTY()
         uint32_t    width {0};
-        /// 纹理高度（像素）
+        /// 高度。立方体贴图校验要求与 width 相等
         TPROPERTY()
         uint32_t    height {0};
-        /// mipmap 层数
+        /// mip 层数。checkRenderTextureLayout 把 0 当成 1，并拒绝超过完整 mip 链长度的值
         TPROPERTY()
         uint32_t    mipmaps {1};
-        /// 数组层数（立方体贴图为 6 * 立方体个数）
+        /// 数组层数。校验把 0 当成 1；cubemap 为 true 时必须是 6 的倍数
         TPROPERTY()
         uint32_t    arraySize {1};
-        /// 是否为立方体贴图，此时 arraySize 是 6 的倍数。只有渲染纹理靠它区分 Cube 与 2D 数组，
-        /// 普通纹理的维度由 PixelBuffer 类型决定
+        /// 为 true 时按立方体贴图校验。RenderTexture::getRenderTextureType 用它区分 Cube 与 2D 数组；GL4 据此选择 CUBE_MAP 或 CUBE_MAP_ARRAY
         TPROPERTY()
         bool        cubemap {false};
-        /// 像素格式
+        /// 像素格式。D3D11 经映射写入 Format，默认 E_PF_B8G8R8A8
         TPROPERTY()
         PixelFormat format {PixelFormat::E_PF_B8G8R8A8};
-        /// MSAA 多重采样配置
+        /// 多重采样。D3D11 的 createPixelBuffer2D 把 Count 的 0 提升为 1，Quality 仍按描述原值写入。渲染纹理路径在 Count 为 0 时把 Quality 写成 0；Count 非 0 且质量查询成功时写成等级数减 1
         TPROPERTY()
         MultisamplerDesc    sampleDesc {};
-        /// 初始 CPU 像素数据
+        /// 初始 CPU 数据，PixelBufferT 把它传给 PixelBuffer 基类
         TPROPERTY()
         Buffer  buffer {};
-        /// 是否允许 shader 采样读取
-        /// \deprecated 已被 gpuAccess 的 kGPUShaderResource 位取代，
-        ///             构造时会折叠进 gpuAccess，待全部调用点迁移后删除
+        /// 旧的着色器可读标志。PixelBufferT 构造时为 true 则把 kGPUShaderResource 并进传给基类的 gpuAccess
+        /// \deprecated 与 gpuAccess 合并，后端读 getGPUAccess()
         TPROPERTY()
         bool    shaderReadable {false};
-        /// GPU 侧附加访问权限（GPUAccessFlags 组合）
+        /// GPUAccessFlags 组合。PixelBufferT 在其上再按 shaderReadable 并入 kGPUShaderResource 后传给基类
         TPROPERTY()
         uint32_t    gpuAccess {kGPUNone};
     };
 
     /**
-     * \brief 三维像素缓冲区（3D 纹理）创建描述
+     * \brief 三维像素缓冲描述。D3D11Mapping 写入 Width、Height、Depth、MipLevels、Format
+     * \remarks 该映射注明 D3D11 的 3D 纹理没有 ArraySize 和 SampleDesc
      */
     TSTRUCT()
     struct T3D_ENGINE_API PixelBuffer3DDesc
     {
-        /// 纹理宽度（像素）
+        /// 宽度，写入 D3D11 Width
         uint32_t    width {0};
-        /// 纹理高度（像素）
+        /// 高度，写入 D3D11 Height
         TPROPERTY()
         uint32_t    height {0};
-        /// 纹理深度（像素）
+        /// 深度，写入 D3D11 Depth
         TPROPERTY()
         uint32_t    depth {0};
-        /// mipmap 层数
+        /// mip 层数，写入 D3D11 MipLevels
         TPROPERTY()
         uint32_t    mipmaps {1};
-        /// 像素格式
+        /// 像素格式，经 D3D11Mapping::get 写入 Format
         TPROPERTY()
         PixelFormat format {PixelFormat::E_PF_UNKNOWN};
-        /// 初始 CPU 像素数据
+        /// 初始 CPU 数据，PixelBufferT 把它传给 PixelBuffer 基类
         TPROPERTY()
         Buffer  buffer {};
-        /// 是否允许 shader 采样读取
-        /// \deprecated 已被 gpuAccess 的 kGPUShaderResource 位取代，
-        ///             构造时会折叠进 gpuAccess，待全部调用点迁移后删除
+        /// 旧的着色器可读标志。PixelBufferT 构造时为 true 则把 kGPUShaderResource 并进传给基类的 gpuAccess
+        /// \deprecated 与 gpuAccess 合并，后端读 getGPUAccess()
         TPROPERTY()
         bool    shaderReadable {false};
-        /// GPU 侧附加访问权限（GPUAccessFlags 组合）
+        /// GPUAccessFlags 组合。PixelBufferT 在其上再按 shaderReadable 并入 kGPUShaderResource 后传给基类
         TPROPERTY()
         uint32_t    gpuAccess {kGPUNone};
     };

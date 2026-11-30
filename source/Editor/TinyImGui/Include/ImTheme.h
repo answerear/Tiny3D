@@ -32,91 +32,126 @@
 namespace Tiny3D
 {
     /**
-     * @brief 编辑器 / UI 主题枚举
+     * \brief 编辑器主题标识。applyTheme 据此选择配色
      */
     enum class ImThemeId : int32_t
     {
-        kUnityDark = 0,         ///< Unity Professional 深色主题（默认）
-        kUnityLight = 1,        ///< Unity Personal 浅色主题（预留）
-        kImGuiDark = 2          ///< ImGui 原生深色主题（回退/对比用）
+        kUnityDark = 0,         ///< 默认。applyTheme 与首次 ensureInitialized 都走 setupUnityDarkColors
+        kUnityLight = 1,        ///< 与 kUnityDark 落入同一分支，当前也调用 setupUnityDarkColors
+        kImGuiDark = 2          ///< 调用 setupImGuiDarkColors，基于 StyleColorsDark
     };
 
     /**
-     * @brief 扩展语义色板（覆盖 ImGuiCol_ 未直接区分的编辑器视觉角色）
+     * \brief 编辑器语义色。染色激活时，refreshActiveColors 只乘其中一部分背景色
      */
     struct ImSemanticPalette
     {
-        ImVec4 toolbarBg;               ///< 面板顶部工具栏背景色
-        ImVec4 statusBarBg;             ///< 路径栏与底部状态栏背景色
-        ImVec4 sectionHeaderBg;         ///< Inspector 组件 CollapsingHeader 常态背景色
-        ImVec4 sectionHeaderHovered;    ///< Inspector 组件头悬停背景色
-        ImVec4 sectionHeaderActive;     ///< Inspector 组件头按下背景色
-        ImVec4 selectionFocused;        ///< 树/列表节点在当前面板拥有焦点时的选中背景色
-        ImVec4 selectionUnfocused;      ///< 树/列表节点在当前面板失去焦点时的选中背景色
-        ImVec4 searchBoxBg;             ///< 搜索框内凹背景色
-        ImVec4 searchBoxBorder;         ///< 搜索框常态 1px 边框色
-        ImVec4 searchBoxBorderFocused;  ///< 搜索框聚焦/激活时 1px 亮蓝边框色
-        ImVec4 prefabText;              ///< Prefab 实例名称文字颜色
-        ImVec4 axisColors[4];           ///< Vector / Euler 分量前缀色 (X, Y, Z, W)
-        ImVec4 logInfo;                 ///< 普通日志与消息颜色
-        ImVec4 logWarning;              ///< 警告日志与消息框提示颜色
-        ImVec4 logError;                ///< 错误日志颜色
-        ImVec4 globalTint;              ///< 全局色彩乘算因子（供 Play Mode 染色使用）
+        ImVec4 toolbarBg;               ///< 工具栏背景。ImToolBar 用作 ChildBg，染色时参与乘算
+        ImVec4 statusBarBg;             ///< 状态栏背景。染色时参与乘算
+        ImVec4 sectionHeaderBg;         ///< 分区头常态背景。染色时参与乘算
+        ImVec4 sectionHeaderHovered;    ///< 分区头悬停背景。染色时参与乘算
+        ImVec4 sectionHeaderActive;     ///< 分区头按下背景。染色时参与乘算
+        ImVec4 selectionFocused;        ///< 语义选中色。染色时参与乘算
+        ImVec4 selectionUnfocused;      ///< 失焦选中背景。ImTreeNode 在窗口失焦时用作 Header，染色时参与乘算
+        ImVec4 searchBoxBg;             ///< 搜索框背景。染色时参与乘算
+        ImVec4 searchBoxBorder;         ///< 搜索框边框。染色时参与乘算
+        ImVec4 searchBoxBorderFocused;  ///< 搜索框聚焦边框。染色时参与乘算
+        ImVec4 prefabText;              ///< Prefab 名称颜色。染色时不乘算
+        ImVec4 axisColors[4];           ///< 分量前缀色，下标 0 到 3 对应 X、Y、Z、W。染色时不乘算
+        ImVec4 logInfo;                 ///< 普通日志色。染色时不乘算
+        ImVec4 logWarning;              ///< 警告色。染色时不乘算
+        ImVec4 logError;                ///< 错误色。染色时不乘算
+        ImVec4 globalTint;              ///< 染色乘算因子。RGB 乘到颜色上，alpha 不参与 multiplyColor
     };
 
     /**
-     * @brief 全局 ImGui 样式与主题管理器
+     * \brief 全局 ImGui 样式与语义色板。配色保存在静态表里，有 ImGui 上下文时才写入 Style
      */
     class TINYIMGUI_API ImTheme
     {
     public:
         /**
-         * @brief 初始化并应用指定主题
-         * @param [in] theme : 目标主题 ID
+         * \brief 切换主题，并在已有 ImGui 上下文时刷新几何度量与颜色
+         * \param [in] theme : 目标主题。kImGuiDark 使用 ImGui 深色；kUnityLight、kUnityDark 以及其它值都使用 Unity 深色。默认 kUnityDark
+         * \remarks 已初始化时保留调用前的 globalTint，否则保留 getDefaultGlobalTint，配色函数写完后再写回。
+         *          没有当前 ImGui 上下文时跳过几何度量；refreshActiveColors 同样不会改 Style
          */
         static void applyTheme(ImThemeId theme = ImThemeId::kUnityDark);
 
-        /**
-         * @brief 获取当前主题 ID
-         */
+        /// 返回 msCurrentTheme，不触发初始化。静态初值是 kUnityDark
         static ImThemeId getCurrentTheme() { return msCurrentTheme; }
 
         /**
-         * @brief 获取当前生效的语义色板（若全局染色处于激活态，返回的 UI 背景/控件色已含染色）
+         * \brief 返回当前生效的语义色板引用
+         * \return msActivePalette。首次调用会先 ensureInitialized
+         * \remarks 染色激活时，工具栏、状态栏、分区头、选中色与搜索框相关字段已乘过 globalTint
          */
         static const ImSemanticPalette &getPalette();
 
         /**
-         * @brief 设置或更新全局染色乘算因子（例如 Playmode Tint）
+         * \brief 写入基准色板与生效色板的 globalTint
+         * \param [in] tint : 新的乘算因子。不校验分量范围
+         * \remarks 尚未初始化时先按 Unity 深色填表。仅当染色已激活时才 refreshActiveColors
          */
         static void setGlobalTint(const ImVec4 &tint);
 
-        /**
-         * @brief 获取当前配置的全局染色乘算因子（未染色基准值）
-         */
+        /// 返回基准色板的 globalTint，不触发初始化。填表之前该值是零初始化结果
         static const ImVec4 &getGlobalTint() { return msBasePalette.globalTint; }
 
-        /**
-         * @brief 获取默认的全局染色乘算因子
-         */
+        /// 返回 (0.8, 0.8, 0.8, 1)，不读也不写当前主题状态
         static ImVec4 getDefaultGlobalTint() { return ImVec4(0.800f, 0.800f, 0.800f, 1.00f); }
 
         /**
-         * @brief 切换全局染色激活状态（例如进入/退出 Play 模式时调用）
+         * \brief 切换染色是否作用于生效色与 ImGui Style
+         * \param [in] active : 为 true 时后续刷新按 globalTint 乘色，为 false 时恢复未乘色
+         * \remarks 尚未初始化时先按 Unity 深色填表。与当前状态相同时直接返回
          */
         static void setTintActive(bool active);
 
-        /**
-         * @brief 当前是否处于全局染色激活态
-         */
+        /// 返回染色开关，不触发初始化。静态初值是 false
         static bool isTintActive() { return msTintActive; }
 
     private:
+        /**
+         * \brief 尚未初始化时用 Unity 深色填基准色与生效色板，并置已初始化
+         * \remarks 不修改 msCurrentTheme，也不写入 ImGui Style
+         */
         static void ensureInitialized();
+
+        /**
+         * \brief 设置边距、间距、边框、圆角与对齐
+         * \param [in,out] style : 要改写的 ImGui 样式。不修改 Colors
+         */
         static void setupGeometryMetrics(ImGuiStyle &style);
+
+        /**
+         * \brief 写入 Unity 深色的 ImGui 颜色与语义色板
+         * \param [out] colors : 长度至少为 ImGuiCol_COUNT 的颜色表
+         * \param [out] palette : 语义色板。globalTint 设为 getDefaultGlobalTint
+         */
         static void setupUnityDarkColors(ImVec4 *colors, ImSemanticPalette &palette);
+
+        /**
+         * \brief 以 StyleColorsDark 为底写入颜色表，并把 WindowBg 的 alpha 设为 1
+         * \param [out] colors : 长度至少为 ImGuiCol_COUNT 的颜色表
+         * \param [out] palette : 由该 Style 映射出的语义色。globalTint 设为 getDefaultGlobalTint
+         */
         static void setupImGuiDarkColors(ImVec4 *colors, ImSemanticPalette &palette);
+
+        /**
+         * \brief 由基准色生成生效色板；存在 ImGui 上下文时同步 Style 颜色
+         * \remarks 染色激活时乘工具栏、状态栏、分区头、选中色与搜索框字段，以及全部 ImGuiCol；alpha 保持原值。
+         *          Prefab 文字、轴颜色和日志颜色不乘。没有上下文时只更新色板后返回。
+         *          开启 Viewports 时把 WindowRounding 置 0，并把 WindowBg 的 alpha 置 1
+         */
         static void refreshActiveColors();
+
+        /**
+         * \brief 按通道相乘 RGB，并把结果限制在 [0, 1]
+         * \param [in] color : 原颜色。alpha 原样返回
+         * \param [in] tint : 乘算因子。其 alpha 不使用
+         * \return 乘算后的颜色
+         */
         static ImVec4 multiplyColor(const ImVec4 &color, const ImVec4 &tint);
 
     private:

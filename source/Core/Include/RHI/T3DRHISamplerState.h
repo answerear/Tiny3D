@@ -33,13 +33,14 @@
 namespace Tiny3D
 {
     /**
-     * \brief RHI 层纹理采样状态对象，封装后端 sampler state 资源
+     * \brief 纹理采样状态的 RHI 资源基类。无数据成员，构造函数体为空
+     * \remarks 未覆盖 RHIResource::getNativeObject，本类仍是抽象类
      */
     class T3D_ENGINE_API RHISamplerState : public RHIResource
     {
     public:
         /**
-         * \brief 返回资源类型 kSamplerState
+         * \brief 覆盖基类实现，固定返回纹理采样状态类型
          * \return ResourceType::kSamplerState
          */
         ResourceType getResourceType() const override
@@ -48,7 +49,9 @@ namespace Tiny3D
         }
 
     protected:
-        /// 受保护构造，由 RHIContext::createSamplerState 及后端派生类创建
+        /**
+         * \brief 空构造。访问级别为 protected，仅派生类可调用
+         */
         RHISamplerState();
     };
 }

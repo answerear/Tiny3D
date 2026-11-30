@@ -31,23 +31,46 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief ImGui 窗口控件。onGUIBegin 调用 ImGui::Begin，并把自身记入 msFocusedWindow
+     */
     class TINYIMGUI_API ImWindow : public ImWidget
     {
     public:
+        /**
+         * \brief 返回最近一次 checkFocused 记下的窗口
+         * \return msFocusedWindow；尚无窗口走过该路径时为 nullptr
+         */
         static ImWindow *getFocusedWindow();
-        
+
+        /**
+         * \brief 析构，函数体为空
+         * \note 不修改 msFocusedWindow
+         */
         ~ImWindow() override;
 
+        /// 返回 WidgetType::kWindow
         WidgetType getWidgetType() const override { return WidgetType::kWindow; }
         
     protected:
+        /**
+         * \brief 以控件名调用 ImGui::Begin，并把 mVisible 的地址交给 ImGui
+         * \return Begin 返回 false 时先 End 并 PopWidgetID，再返回 false；否则调用 checkFocused 并返回 true
+         * \note Begin 可通过该指针改写 mVisible，此路径不经过 setVisible
+         */
         bool onGUIBegin() override;
+
+        /// 窗口内容钩子，函数体为空
         void onGUI() override;
+
+        /// 调用 ImGui::End 并 PopWidgetID
         void onGUIEnd() override;
 
+        /// 把 msFocusedWindow 设为 this
         void checkFocused();
         
     protected:
+        /// 最近一次 checkFocused 记录的窗口，初始为 nullptr
         static ImWindow *msFocusedWindow;
     };
 }

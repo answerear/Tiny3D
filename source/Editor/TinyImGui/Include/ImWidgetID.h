@@ -31,9 +31,14 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief 内置控件使用的用户 ID
+     */
     enum TinyWidgetID : uint32_t
     {
+        /// 菜单分隔条的用户 ID。ImMenuSeparator::create 与菜单分隔宏传入该值
         ID_MENU_SEPARATOR = 0x80000000U,
+        /// 消息框的用户 ID。ImMessageBox::show 创建实例时传入该值
         ID_MESSAGE_BOX = 0x80000010U,
     };
 }

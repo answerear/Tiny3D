@@ -32,18 +32,45 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief 基于 Windows API 的字符编码转换实现
+     */
     class Win32Locale : public ILocale
     {
     public:
+        /// 默认构造
         Win32Locale();
+        /// 默认析构
         virtual ~Win32Locale();
 
+        /**
+         * \brief 将 ANSI（CP_ACP）编码字符串转换为 UTF-8 编码字符串
+         * \param [in] src : ANSI 编码的源字符串
+         * \return 转换后的 UTF-8 编码字符串
+         * \remarks 内部通过 MultiByteToWideChar（CP_ACP）与 WideCharToMultiByte（CP_UTF8）两步中转，临时缓冲区通过 T3D_POD_NEW_ARRAY 分配
+         */
         String ANSIToUTF8(const String &src) override;
 
+        /**
+         * \brief 将 UTF-8 编码字符串转换为 ANSI（CP_ACP）编码字符串
+         * \param [in] src : UTF-8 编码的源字符串
+         * \return 转换后的 ANSI 编码字符串
+         * \remarks 内部通过 MultiByteToWideChar（CP_UTF8）与 WideCharToMultiByte（CP_ACP）两步中转，临时缓冲区通过 T3D_POD_NEW_ARRAY 分配
+         */
         String UTF8ToANSI(const String &src) override;
 
+        /**
+         * \brief 将 UTF-16 宽字符串（WString）转换为 UTF-8 编码字符串
+         * \param [in] src : UTF-16 宽字符串
+         * \return WideCharToMultiByte（CP_UTF8）返回值大于 0 时返回转换后的 UTF-8 字符串，否则返回空串 ""
+         */
         String UnicodeToUTF8(const WString &src) override;
 
+        /**
+         * \brief 将 UTF-8 编码字符串转换为 UTF-16 宽字符串（WString）
+         * \param [in] src : UTF-8 编码的源字符串
+         * \return 通过 MultiByteToWideChar（CP_UTF8）转换得到的 UTF-16 宽字符串
+         */
         WString UTF8ToUnicode(const String &src) override;
     };
 }

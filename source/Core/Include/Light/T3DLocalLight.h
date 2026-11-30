@@ -32,8 +32,10 @@
 namespace Tiny3D
 {
     /**
-     * \brief 具有颜色与漫/镜面强度的局部光源基类
-     * \remarks 世界空间位置与照射方向由挂载 GameObject 的 Transform 决定
+     * \brief 带颜色、漫反射强度和镜面反射强度的 Light 中间基类
+     * \remarks 未实现 getLightType，仍是抽象类。派生类为 DirectionalLight、PointLight 与 SpotLight。
+     *          前向管线把 getColor() 的 RGB 与 getDiffuseIntensity()（写入 alpha）作为光源颜色，把 getSpecularIntensity() 写入平行光方向或点光、聚光位置的 w。
+     *          cloneProperties 不写 mColor
      */
     TCLASS()
     class T3D_ENGINE_API LocalLight : public Light
@@ -42,61 +44,52 @@ namespace Tiny3D
         TRTTI_FRIEND
         
     public:        
+        /// 默认析构
         ~LocalLight() override = default;
 
-        /// 返回漫反射光照颜色
+        /// 返回 mColor
         TPROPERTY(RTTRFuncName="Color", RTTRFuncType="getter")
         const ColorRGB& getColor() const { return mColor; }
 
-        /**
-         * \brief 设置漫反射光照颜色
-         * \param [in] color : 新的 RGB 颜色
-         */
+        /// 把 mColor 设为 color
         TPROPERTY(RTTRFuncName="Color", RTTRFuncType="setter")
         void setColor(const ColorRGB &color) { mColor = color; }
         
-        /// 返回漫反射强度
+        /// 返回 mDiffuseIntensity
         TPROPERTY(RTTRFuncName="DiffuseIntensity", RTTRFuncType="getter")
         float getDiffuseIntensity() const { return mDiffuseIntensity; }
 
-        /**
-         * \brief 设置漫反射强度
-         * \param [in] intensity : 强度系数
-         */
+        /// 把 mDiffuseIntensity 设为 intensity
         TPROPERTY(RTTRFuncName="DiffuseIntensity", RTTRFuncType="setter")
         void setDiffuseIntensity(float intensity) { mDiffuseIntensity = intensity; }
 
-        /// 返回镜面反射强度
+        /// 返回 mSpecularIntensity
         TPROPERTY(RTTRFuncName="SpecularIntensity", RTTRFuncType="getter")
         float getSpecularIntensity() const { return mSpecularIntensity; }
 
-        /**
-         * \brief 设置镜面反射强度
-         * \param [in] intensity : 强度系数
-         */
+        /// 把 mSpecularIntensity 设为 intensity
         TPROPERTY(RTTRFuncName="SpecularIntensity", RTTRFuncType="setter")
         void setSpecularIntensity(float intensity) { mSpecularIntensity = intensity; }
         
     protected:
-        /// 默认构造，供子类与 RTTR 使用
+        /// 默认构造，转调 Light 的默认构造
         LocalLight() = default;
 
         /**
-         * \brief 以指定 UUID 构造局部光源
-         * \param [in] uuid : 组件唯一标识
+         * \brief 以指定 UUID 构造
+         * \param [in] uuid : 传给 Light 的构造函数
          */
         LocalLight(const UUID &uuid);
 
         /**
-         * \brief 从源组件拷贝 LocalLight 属性（漫反射与镜面反射强度）
-         * \param [in] src : 源组件，须为 LocalLight 或其派生类
-         * \return 调用成功返回 T3D_OK；基类 cloneProperties 失败时原样返回其错误码
-         * \note 当前实现未拷贝 mColor
+         * \brief 拷贝漫反射强度与镜面反射强度，不写 mColor
+         * \param [in] src : 源组件。先交给 Light::cloneProperties；成功后按 LocalLight 静态转换并读取两种强度。为 nullptr 时会在转型后解引用
+         * \return Light::cloneProperties 失败时返回其结果，否则返回 T3D_OK
          */
         TResult cloneProperties(const Component * const src) override;
 
     protected:
-        /// 漫反射光照颜色，默认白色
+        /// 光照颜色，默认 ColorRGB::WHITE
         ColorRGB mColor { ColorRGB::WHITE };
         /// 漫反射强度，默认 1.0
         float mDiffuseIntensity { 1.0f };

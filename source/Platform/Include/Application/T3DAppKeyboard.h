@@ -34,7 +34,8 @@
 namespace Tiny3D
 {
     /**
-     * 以使用美国 keyboard 为准，也即 Usage page 0x07
+     * \brief 键盘扫描码，数值与 SDL_Scancode 同名项一致
+     * \remarks 以美国键盘、USB HID usage page 0x07 为基准。Input::isScanCodeValid 要求值小于 APP_NUM_SCANCODES。未单独注释的项没有额外约定
      */
     enum ScanCode
     {
@@ -87,51 +88,14 @@ namespace Tiny3D
         APP_SCANCODE_EQUALS = 46,
         APP_SCANCODE_LEFTBRACKET = 47,
         APP_SCANCODE_RIGHTBRACKET = 48,
-        APP_SCANCODE_BACKSLASH = 49, /**< Located at the lower left of the return
-                                      *   key on ISO keyboards and at the right end
-                                      *   of the QWERTY row on ANSI keyboards.
-                                      *   Produces REVERSE SOLIDUS (backslash) and
-                                      *   VERTICAL LINE in a US layout, REVERSE
-                                      *   SOLIDUS and VERTICAL LINE in a UK Mac
-                                      *   layout, NUMBER SIGN and TILDE in a UK
-                                      *   Windows layout, DOLLAR SIGN and POUND SIGN
-                                      *   in a Swiss German layout, NUMBER SIGN and
-                                      *   APOSTROPHE in a German layout, GRAVE
-                                      *   ACCENT and POUND SIGN in a French Mac
-                                      *   layout, and ASTERISK and MICRO SIGN in a
-                                      *   French Windows layout.
-                                      */
-        APP_SCANCODE_NONUSHASH = 50, /**< ISO USB keyboards actually use this code
-                                      *   instead of 49 for the same key, but all
-                                      *   OSes I've seen treat the two codes
-                                      *   identically. So, as an implementor, unless
-                                      *   your keyboard generates both of those
-                                      *   codes and your OS treats them differently,
-                                      *   you should generate SDL_SCANCODE_BACKSLASH
-                                      *   instead of this code. As a user, you
-                                      *   should not rely on this code because SDL
-                                      *   will never generate it with most (all?)
-                                      *   keyboards.
-                                      */
+        /// ISO 键盘在回车键左下，ANSI 键盘在 QWERTY 行右端。数值 49，与 SDL_SCANCODE_BACKSLASH 相同
+        APP_SCANCODE_BACKSLASH = 49,
+        /// 数值 50。SDL 说明 ISO 键盘用它代替 49，但常见系统把两者同等对待，且多数键盘不会产生此码
+        APP_SCANCODE_NONUSHASH = 50,
         APP_SCANCODE_SEMICOLON = 51,
         APP_SCANCODE_APOSTROPHE = 52,
-        APP_SCANCODE_GRAVE = 53, /**< Located in the top left corner (on both ANSI
-                                  *   and ISO keyboards). Produces GRAVE ACCENT and
-                                  *   TILDE in a US Windows layout and in US and UK
-                                  *   Mac layouts on ANSI keyboards, GRAVE ACCENT
-                                  *   and NOT SIGN in a UK Windows layout, SECTION
-                                  *   SIGN and PLUS-MINUS SIGN in US and UK Mac
-                                  *   layouts on ISO keyboards, SECTION SIGN and
-                                  *   DEGREE SIGN in a Swiss German layout (Mac:
-                                  *   only on ISO keyboards), CIRCUMFLEX ACCENT and
-                                  *   DEGREE SIGN in a German layout (Mac: only on
-                                  *   ISO keyboards), SUPERSCRIPT TWO and TILDE in a
-                                  *   French Windows layout, COMMERCIAL AT and
-                                  *   NUMBER SIGN in a French Mac layout on ISO
-                                  *   keyboards, and LESS-THAN SIGN and GREATER-THAN
-                                  *   SIGN in a Swiss German, German, or French Mac
-                                  *   layout on ANSI keyboards.
-                                  */
+        /// 键盘左上角。数值 53，与 SDL_SCANCODE_GRAVE 相同
+        APP_SCANCODE_GRAVE = 53,
         APP_SCANCODE_COMMA = 54,
         APP_SCANCODE_PERIOD = 55,
         APP_SCANCODE_SLASH = 56,
@@ -154,8 +118,8 @@ namespace Tiny3D
         APP_SCANCODE_PRINTSCREEN = 70,
         APP_SCANCODE_SCROLLLOCK = 71,
         APP_SCANCODE_PAUSE = 72,
-        APP_SCANCODE_INSERT = 73, /**< insert on PC, help on some Mac keyboards (but
-                                       does send code 73, not 117) */
+        /// PC 为 Insert。部分 Mac 键盘标成 Help，但仍发送 73，而不是 117
+        APP_SCANCODE_INSERT = 73,
         APP_SCANCODE_HOME = 74,
         APP_SCANCODE_PAGEUP = 75,
         APP_SCANCODE_DELETE = 76,
@@ -166,8 +130,8 @@ namespace Tiny3D
         APP_SCANCODE_DOWN = 81,
         APP_SCANCODE_UP = 82,
 
-        APP_SCANCODE_NUMLOCKCLEAR = 83, /**< num lock on PC, clear on Mac keyboards
-                                         */
+        /// PC 为 Num Lock，Mac 为 Clear
+        APP_SCANCODE_NUMLOCKCLEAR = 83,
         APP_SCANCODE_KP_DIVIDE = 84,
         APP_SCANCODE_KP_MULTIPLY = 85,
         APP_SCANCODE_KP_MINUS = 86,
@@ -185,20 +149,12 @@ namespace Tiny3D
         APP_SCANCODE_KP_0 = 98,
         APP_SCANCODE_KP_PERIOD = 99,
 
-        APP_SCANCODE_NONUSBACKSLASH = 100, /**< This is the additional key that ISO
-                                            *   keyboards have over ANSI ones,
-                                            *   located between left shift and Y.
-                                            *   Produces GRAVE ACCENT and TILDE in a
-                                            *   US or UK Mac layout, REVERSE SOLIDUS
-                                            *   (backslash) and VERTICAL LINE in a
-                                            *   US or UK Windows layout, and
-                                            *   LESS-THAN SIGN and GREATER-THAN SIGN
-                                            *   in a Swiss German, German, or French
-                                            *   layout. */
-        APP_SCANCODE_APPLICATION = 101, /**< windows contextual menu, compose */
-        APP_SCANCODE_POWER = 102, /**< The USB document says this is a status flag,
-                                   *   not a physical key - but some Mac keyboards
-                                   *   do have a power key. */
+        /// ISO 比 ANSI 多出的键，位于左 Shift 与 Y 之间
+        APP_SCANCODE_NONUSBACKSLASH = 100,
+        /// Windows 上下文菜单键，也用作 Compose
+        APP_SCANCODE_APPLICATION = 101,
+        /// USB 文档把它标成状态位。部分 Mac 键盘有对应的电源键
+        APP_SCANCODE_POWER = 102,
         APP_SCANCODE_KP_EQUALS = 103,
         APP_SCANCODE_F13 = 104,
         APP_SCANCODE_F14 = 105,
@@ -217,7 +173,8 @@ namespace Tiny3D
         APP_SCANCODE_MENU = 118,
         APP_SCANCODE_SELECT = 119,
         APP_SCANCODE_STOP = 120,
-        APP_SCANCODE_AGAIN = 121,   /**< redo */
+        /// Redo
+        APP_SCANCODE_AGAIN = 121,
         APP_SCANCODE_UNDO = 122,
         APP_SCANCODE_CUT = 123,
         APP_SCANCODE_COPY = 124,
@@ -233,27 +190,38 @@ namespace Tiny3D
         APP_SCANCODE_KP_COMMA = 133,
         APP_SCANCODE_KP_EQUALSAS400 = 134,
 
-        APP_SCANCODE_INTERNATIONAL1 = 135, /**< used on Asian keyboards, see
-                                                footnotes in USB doc */
+        /// 亚洲键盘使用，见 USB 文档脚注
+        APP_SCANCODE_INTERNATIONAL1 = 135,
         APP_SCANCODE_INTERNATIONAL2 = 136,
-        APP_SCANCODE_INTERNATIONAL3 = 137, /**< Yen */
+        /// Yen
+        APP_SCANCODE_INTERNATIONAL3 = 137,
         APP_SCANCODE_INTERNATIONAL4 = 138,
         APP_SCANCODE_INTERNATIONAL5 = 139,
         APP_SCANCODE_INTERNATIONAL6 = 140,
         APP_SCANCODE_INTERNATIONAL7 = 141,
         APP_SCANCODE_INTERNATIONAL8 = 142,
         APP_SCANCODE_INTERNATIONAL9 = 143,
-        APP_SCANCODE_LANG1 = 144, /**< Hangul/English toggle */
-        APP_SCANCODE_LANG2 = 145, /**< Hanja conversion */
-        APP_SCANCODE_LANG3 = 146, /**< Katakana */
-        APP_SCANCODE_LANG4 = 147, /**< Hiragana */
-        APP_SCANCODE_LANG5 = 148, /**< Zenkaku/Hankaku */
-        APP_SCANCODE_LANG6 = 149, /**< reserved */
-        APP_SCANCODE_LANG7 = 150, /**< reserved */
-        APP_SCANCODE_LANG8 = 151, /**< reserved */
-        APP_SCANCODE_LANG9 = 152, /**< reserved */
+        /// Hangul/English 切换
+        APP_SCANCODE_LANG1 = 144,
+        /// Hanja 转换
+        APP_SCANCODE_LANG2 = 145,
+        /// Katakana
+        APP_SCANCODE_LANG3 = 146,
+        /// Hiragana
+        APP_SCANCODE_LANG4 = 147,
+        /// Zenkaku/Hankaku
+        APP_SCANCODE_LANG5 = 148,
+        /// 保留
+        APP_SCANCODE_LANG6 = 149,
+        /// 保留
+        APP_SCANCODE_LANG7 = 150,
+        /// 保留
+        APP_SCANCODE_LANG8 = 151,
+        /// 保留
+        APP_SCANCODE_LANG9 = 152,
 
-        APP_SCANCODE_ALTERASE = 153, /**< Erase-Eaze */
+        /// Erase-Eaze
+        APP_SCANCODE_ALTERASE = 153,
         APP_SCANCODE_SYSREQ = 154,
         APP_SCANCODE_CANCEL = 155,
         APP_SCANCODE_CLEAR = 156,
@@ -315,24 +283,25 @@ namespace Tiny3D
 
         APP_SCANCODE_LCTRL = 224,
         APP_SCANCODE_LSHIFT = 225,
-        APP_SCANCODE_LALT = 226, /**< alt, option */
-        APP_SCANCODE_LGUI = 227, /**< windows, command (apple), meta */
+        /// Alt，Mac 上为 Option
+        APP_SCANCODE_LALT = 226,
+        /// Windows 键、Mac Command、Meta
+        APP_SCANCODE_LGUI = 227,
         APP_SCANCODE_RCTRL = 228,
         APP_SCANCODE_RSHIFT = 229,
-        APP_SCANCODE_RALT = 230, /**< alt gr, option */
-        APP_SCANCODE_RGUI = 231, /**< windows, command (apple), meta */
+        /// AltGr，Mac 上为 Option
+        APP_SCANCODE_RALT = 230,
+        /// Windows 键、Mac Command、Meta
+        APP_SCANCODE_RGUI = 231,
 
-        APP_SCANCODE_MODE = 257,    /**< I'm not sure if this is really not covered
-                                     *   by any of the above, but since there's a
-                                     *   special KMOD_MODE for it I'm adding it here
-                                     */
+        /// 数值 257。SDL 注释称因存在 KMOD_MODE 而单独列出，本仓库没有读取这个修饰位
+        APP_SCANCODE_MODE = 257,
 
         /* @} *//* Usage page 0x07 */
 
         /**
-         *  \name Usage page 0x0C
-         *
-         *  These values are mapped from usage page 0x0C (USB consumer page).
+         * \name Usage page 0x0C
+         * \brief 来自 USB consumer page 0x0C，数值与 SDL 同名项一致
          */
         /* @{ */
 
@@ -357,16 +326,15 @@ namespace Tiny3D
         /* @} *//* Usage page 0x0C */
 
         /**
-         *  \name Walther keys
-         *
-         *  These are values that Christian Walther added (for mac keyboard?).
+         * \name Walther keys
+         * \brief SDL 将从 275 起的若干项标为 Walther 添加的键。本仓库没有单独处理
          */
         /* @{ */
 
         APP_SCANCODE_BRIGHTNESSDOWN = 275,
         APP_SCANCODE_BRIGHTNESSUP = 276,
-        APP_SCANCODE_DISPLAYSWITCH = 277, /**< display mirroring/dual display
-                                               switch, video mode switch */
+        /// 显示镜像、双显示器或视频模式切换
+        APP_SCANCODE_DISPLAYSWITCH = 277,
         APP_SCANCODE_KBDILLUMTOGGLE = 278,
         APP_SCANCODE_KBDILLUMDOWN = 279,
         APP_SCANCODE_KBDILLUMUP = 280,
@@ -379,9 +347,8 @@ namespace Tiny3D
         /* @} *//* Walther keys */
 
         /**
-         *  \name Usage page 0x0C (additional media keys)
-         *
-         *  These values are mapped from usage page 0x0C (USB consumer page).
+         * \name Usage page 0x0C (additional media keys)
+         * \brief 仍来自 USB consumer page 0x0C 的媒体键，数值与 SDL 同名项一致
          */
         /* @{ */
 
@@ -392,13 +359,19 @@ namespace Tiny3D
 
         /* Add any other keys here. */
 
-        APP_NUM_SCANCODES = 512 /**< not a key, just marks the number of scancodes
-                                     for array bounds */
+        /// 不是按键。Input 用它做扫描码数组上界，isScanCodeValid 要求扫描码小于它
+        APP_NUM_SCANCODES = 512
     };
 
+    /// 扫描码转键码时或上的位，值为 1<<30，与 SDLK_SCANCODE_MASK 相同
     #define TKEY_SCANCODE_MASK (1<<30)
+    /// 把扫描码 X 或上 TKEY_SCANCODE_MASK。KeyCode 里非字符键用它赋值
     #define T3D_SCANCODE_TO_KEYCODE(X)  ((X) | TKEY_SCANCODE_MASK)
-    
+
+    /**
+     * \brief 虚拟键码。可打印键用字符值，其余由 T3D_SCANCODE_TO_KEYCODE 转换
+     * \remarks 与 SDL_KeyCode 的对应项数值一致。Input::processKey 用 keysym.sym 索引键码表。大写字母没有单独的枚举项
+     */
     enum KeyCode
     {
         TKEY_UNKNOWN = 0,
@@ -440,9 +413,6 @@ namespace Tiny3D
         TKEY_GREATER = '>',
         TKEY_QUESTION = '?',
         TKEY_AT = '@',
-        /*
-           Skip uppercase letters
-         */
         TKEY_LEFTBRACKET = '[',
         TKEY_BACKSLASH = '\\',
         TKEY_RIGHTBRACKET = ']',

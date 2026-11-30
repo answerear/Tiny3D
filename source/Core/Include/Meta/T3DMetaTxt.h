@@ -34,7 +34,7 @@ namespace Tiny3D
 #if defined(T3D_OS_DESKTOP)
 
     /**
-     * \brief 文本文件（.txt）的 .meta 元数据
+     * \brief .txt 文本文件的旁路元数据
      */
     TCLASS()
     class T3D_ENGINE_API MetaTxt : public Meta
@@ -44,9 +44,9 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 创建 MetaTxt 实例
-         * \param [in] uuid : Meta 的 UUID
-         * \return 新建的 MetaTxtPtr
+         * \brief 以给定 UUID 构造 MetaTxt
+         * \param [in] uuid : 写入本对象的 UUID
+         * \return 新建的 MetaTxt
          */
         static MetaTxtPtr create(const UUID &uuid)
         {
@@ -54,18 +54,18 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 返回 kTxt 类型标识
+         * \brief 返回文本文件元数据类型
          * \return Meta::kTxt
          */
         Type getType() const override { return kTxt; }
 
     protected:
-        /// 默认构造
+        /// 默认构造，UUID 为 UUID::INVALID
         MetaTxt() = default;
 
         /**
-         * \brief 以指定 UUID 构造
-         * \param [in] uuid : Meta 的 UUID
+         * \brief 以指定 UUID 构造，并交给基类 Meta 保存
+         * \param [in] uuid : 本元数据的 UUID
          */
         MetaTxt(const UUID &uuid)
             : Meta(uuid)

@@ -35,9 +35,9 @@ namespace Tiny3D
     /**
      * \brief 聚合档案：将多个子档案按优先级组成搜索链，对上层呈单一 Archive 接口
      * \remarks
-     *   - exists / read 按优先级升序（数值越小越先）依次委托子档案，命中即返回。
-     *   - write 只写入优先级最高（列表首项）且可写的子档案；空链或首项只读时返回
-     *     T3D_ERR_NOT_WRAITABLE_FILE 并断言。
+     *   - exists / read 按 mEntries 顺序委托。mount 按 priority 升序插入，数值越小越靠前。
+     *   - read 跳过空子档案，遇到 T3D_OK 立即返回；都没成功时返回最后一次实际调用的错误码，没有调用过则返回 T3D_ERR_FILE_NOT_EXIST。
+     *   - write 只写 mEntries 首项。空链、首项为空或 isWritable 为 false 时断言并返回 T3D_ERR_NOT_WRAITABLE_FILE。
      */
     class T3D_ENGINE_API CompositeArchive : public Archive
     {
@@ -60,15 +60,15 @@ namespace Tiny3D
         ~CompositeArchive() override;
 
         /**
-         * \brief 按优先级插入子档案到搜索链
-         * \param [in] archive : 子档案；为 nullptr 时打错误日志并忽略
-         * \param [in] priority : 优先级，数值越小越先被搜索；同优先级时后挂载者排在后
+         * \brief 按 priority 升序插入子档案。不检查是否已经挂过同一指针
+         * \param [in] archive : 子档案。为 nullptr 时打错误日志并返回
+         * \param [in] priority : 插入位置按数值升序；已有项的 priority 小于等于本次值时排在本次之前
          */
         void mount(Archive *archive, int32_t priority);
 
         /**
-         * \brief 从搜索链移除指定子档案（按指针相等，只移除第一个匹配项）
-         * \param [in] archive : 要卸载的子档案
+         * \brief 按指针相等移除第一个匹配的子档案
+         * \param [in] archive : 要卸载的子档案。没有匹配项时不修改列表
          */
         void unmount(Archive *archive);
 
@@ -94,54 +94,54 @@ namespace Tiny3D
         String getPath() const override;
 
         /**
-         * \brief 克隆自身并按原优先级逐个克隆、挂载子档案
-         * \return 新聚合档案
+         * \brief 用当前名称和访问模式 create 一份新对象，再按原 priority 克隆并 mount 非空子档案
+         * \return 新的 CompositeArchive。子档案 clone 得到空指针时，mount 会打日志并忽略该项
          */
         ArchivePtr clone() const override;
 
         /**
-         * \brief 按优先级依次查询子档案，任一存在即返回 true
-         * \param [in] name : 文件名称
-         * \return 命中返回 true，否则返回 false
+         * \brief 按列表顺序查询子档案，跳过空指针，任一 exists 为 true 即返回
+         * \param [in] name : 传给子档案 exists 的名称
+         * \return 有子档案报告存在返回 true，否则返回 false
          */
         bool exists(const String &name) const override;
 
         /**
-         * \brief 按优先级依次尝试读；首个返回 T3D_OK 的子档案即成功
-         * \param [in] name : 文件名称
-         * \param [in] callback : 读回调
-         * \param [in] userData : 透传用户数据
-         * \return 成功返回 T3D_OK；全部失败时返回最后一个子档案的错误码（默认 T3D_ERR_FILE_NOT_EXIST）
+         * \brief 按列表顺序把 name 交给子档案 read，跳过空指针，得到 T3D_OK 即返回
+         * \param [in] name : 传给子档案的条目名
+         * \param [in] callback : 原样传给子档案
+         * \param [in] userData : 原样传给子档案
+         * \return 某个子档案返回 T3D_OK 时返回 T3D_OK。否则返回最后一次实际调用的错误码；列表为空或全是空指针时返回 T3D_ERR_FILE_NOT_EXIST
          */
         TResult read(const String &name, const ArchiveReadCallback &callback,
             void *userData) override;
 
         /**
-         * \brief 写入优先级最高（首项）且可写的子档案
-         * \param [in] name : 文件名称
-         * \param [in] callback : 写回调
-         * \param [in] userData : 透传用户数据
-         * \return 成功返回 T3D_OK；空链或首项只读返回 T3D_ERR_NOT_WRAITABLE_FILE
+         * \brief 写入列表首项
+         * \param [in] name : 传给首项 write 的条目名；空链时只用于错误日志
+         * \param [in] callback : 原样传给首项
+         * \param [in] userData : 原样传给首项
+         * \return 首项可写时返回其 write 的结果。列表为空、首项为空或未带 kAppend / kTruncate 时断言并返回 T3D_ERR_NOT_WRAITABLE_FILE
          */
         TResult write(const String &name, const ArchiveWriteCallback &callback,
             void *userData) override;
 
         /**
-         * \brief 按 UUID、优先级依次尝试读
-         * \param [in] uuid : 资源 UUID
-         * \param [in] callback : 读回调
-         * \param [in] userData : 透传用户数据
-         * \return 成功返回 T3D_OK；全部失败时返回最后一个错误码（默认 T3D_ERR_FILE_NOT_EXIST）
+         * \brief 按列表顺序把 uuid 交给子档案 read，跳过空指针，得到 T3D_OK 即返回
+         * \param [in] uuid : 传给子档案的 UUID
+         * \param [in] callback : 原样传给子档案
+         * \param [in] userData : 原样传给子档案
+         * \return 某个子档案返回 T3D_OK 时返回 T3D_OK。否则返回最后一次实际调用的错误码；列表为空或全是空指针时返回 T3D_ERR_FILE_NOT_EXIST
          */
         TResult read(const UUID &uuid, const ArchiveReadCallback &callback,
             void *userData) override;
 
         /**
-         * \brief 按 UUID 写入优先级最高且可写的子档案
-         * \param [in] uuid : 资源 UUID
-         * \param [in] callback : 写回调
-         * \param [in] userData : 透传用户数据
-         * \return 成功返回 T3D_OK；空链或首项只读返回 T3D_ERR_NOT_WRAITABLE_FILE
+         * \brief 按 UUID 写入列表首项
+         * \param [in] uuid : 传给首项 write 的 UUID
+         * \param [in] callback : 原样传给首项
+         * \param [in] userData : 原样传给首项
+         * \return 首项可写时返回其 write 的结果。列表为空、首项为空或未带 kAppend / kTruncate 时断言并返回 T3D_ERR_NOT_WRAITABLE_FILE
          */
         TResult write(const UUID &uuid, const ArchiveWriteCallback &callback,
             void *userData) override;

@@ -33,8 +33,7 @@
 namespace Tiny3D
 {
     /**
-     * \brief 着色器绑定相关类型占位头文件
-     * \remarks 当前无活跃 API；下方注释掉的 struct 为历史绑定信息设计，尚未启用
+     * \brief 着色器绑定相关类型的预留头文件；当前未定义可用的绑定 API。
      */
 
     // struct ShaderVariableBinding

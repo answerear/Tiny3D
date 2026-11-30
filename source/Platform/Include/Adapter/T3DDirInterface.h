@@ -37,9 +37,7 @@ namespace Tiny3D
     class DataStream;
 
     /**
-     * @class IDirAdapter
-     * @brief 操作系统相关平台层的目录树搜索接口类.
-     * @note 相关操作系统平台需要继承该接口类实现具体平台相关功能.
+     * \brief 目录枚举、单级目录操作以及平台路径与只读资源的接口
      */
     class IDir : public Allocator
     {
@@ -47,185 +45,200 @@ namespace Tiny3D
 
     public:
         /**
-         * @brief 开始枚举搜索指定目录下的文件.
-         * @param [in] strPath : 指定目录文件格式字符串
-         * @return 调用成功返回true，失败返回false.
+         * \brief 按路径模式开始枚举，并定位到第一项
+         * \param [in] strPath : 目录与匹配模式。空串时返回 false
+         * \return 成功定位到一项返回 true；路径为空或无法开始枚举返回 false
          */
         virtual bool findFile(const String &strPath) = 0;
 
         /**
-         * @brief 搜索下一个文件.
-         * @return 枚举没结束返回true，否则返回false表示枚举结束.
+         * \brief 推进到下一项
+         * \return 仍有当前项返回 true；没有进行中的枚举或已到末尾返回 false
          */
         virtual bool findNextFile() = 0;
 
         /**
-         * @brief 结束当前枚举搜索.
-         * @return void
+         * \brief 结束当前枚举。没有进行中的枚举时不做事
          */
         virtual void close() = 0;
 
         /**
-         * @brief 获取枚举目录的完整路径.
-         * @return 返回枚举目录的路径，返回类型std::string.
+         * \brief 当前枚举的目录
+         * \return 未在枚举时返回空串
          */
         virtual String getRoot() const = 0;
 
         /**
-         * @brief 获取当前枚举到的完整文件名.
-         * @return 返回当前枚举到的完整文件名，类型std::string.
+         * \brief 当前项的文件名（含扩展名）
+         * \return 没有当前项时返回空串
          */
         virtual String getFileName() const = 0;
 
         /**
-         * @brief 获取当前枚举到的文件的全路径名，包括完整文件名.
-         * @return 返回当前枚举到的文件的全路径名，类型std::string.
+         * \brief 当前项的完整路径
+         * \return 没有当前项时返回空串
          */
         virtual String getFilePath() const = 0;
 
         /**
-         * @brief 获取当前枚举到的文件文件名，不包括扩展名.
-         * @return 返回当前枚举到的文件文件名，类型std::string.
+         * \brief 当前项去掉扩展名后的文件名
+         * \return 没有当前项时返回空串
          */
         virtual String getFileTitle() const = 0;
 
         /**
-         * @brief 获取当前枚举到的文件大小.
-         * @return 返回当前枚举到的文件大小.
+         * \brief 当前项的大小（字节）
+         * \return 没有当前项或无法取得大小时返回 0
          */
         virtual uint32_t getLength() const = 0;
 
         /**
-         * @brief 判断当前枚举到的文件是否点目录，包括'.'和'..' .
-         * @return 点目录返回true，否则返回false.
+         * \brief 当前项是否为 "." 或 ".."
+         * \return 是这两种目录项时返回 true；没有当前项时返回 false
          */
         virtual bool isDots() const = 0;
 
         /**
-         * @brief 判断当前枚举到的文件是否文件夹.
-         * @return 文件返回true，否则返回false.
+         * \brief 当前项是否为目录
+         * \return 是目录返回 true；不是目录或没有当前项返回 false
          */
         virtual bool isDirectory() const = 0;
 
         /**
-         * @brief 获取当前枚举到的文件的创建时间戳.
-         * @return 返回文件创建时间戳，该时间是从1970年1月1日到当前的秒数
+         * \brief 当前枚举项的时间戳（自 1970-01-01 起的秒数）。Windows 取 _stat64 的 st_ctime；Linux 与 Android 取 stat 的 st_ctime
+         * \return 无法取得时返回 0
          */
         virtual long_t getCreationTime() const = 0;
 
         /**
-         * @brief 获取当前枚举到的文件的最后访问时间戳.
-         * @return 返回文件最后访问时间戳，该时间是从1970年1月1日到当前的秒数
+         * \brief 当前枚举项的最后访问时间戳（自 1970-01-01 起的秒数）
+         * \return 无法取得时返回 0
          */
         virtual long_t getLastAccessTime() const = 0;
 
         /**
-         * @brief 获取当前枚举到的文件的最后修改时间戳.
-         * @return 返回文件最后修改时间戳，该时间是从1970年1月1日到当前的秒数
+         * \brief 当前枚举项的最后修改时间戳（自 1970-01-01 起的秒数）
+         * \return 无法取得时返回 0
          */
         virtual long_t getLastWriteTime() const = 0;
 
+        /**
+         * \brief 查询指定路径的时间戳（自 1970-01-01 起的秒数），不依赖当前枚举。Windows 取 _stat64 的 st_ctime；Unix 取 stat 的 st_ctime
+         * \param [in] filename : 文件或目录路径
+         * \return 无法取得时返回 0
+         */
         virtual long_t getCreationTime(const String &filename) const = 0;
 
+        /**
+         * \brief 查询指定路径的最后访问时间戳（自 1970-01-01 起的秒数），不依赖当前枚举
+         * \param [in] filename : 文件或目录路径
+         * \return 无法取得时返回 0
+         */
         virtual long_t getLastAccessTime(const String &filename) const = 0;
 
+        /**
+         * \brief 查询指定路径的最后修改时间戳（自 1970-01-01 起的秒数），不依赖当前枚举
+         * \param [in] filename : 文件或目录路径
+         * \return 无法取得时返回 0
+         */
         virtual long_t getLastWriteTime(const String &filename) const = 0;
 
         /**
-         * @brief 创建文件夹.
-         * @note 该接口不能创建多级文件夹.
-         * @param [in] strDir : 文件夹路径名称
-         * @return 调用成功返回true，否则返回false.
+         * \brief 创建单级目录
+         * \param [in] strDir : 目录路径。空串返回 false
+         * \return 创建成功返回 true，路径为空或创建失败返回 false
+         * \note 只创建路径本身这一级，不会逐级创建父目录
          */
         virtual bool makeDir(const String &strDir) = 0;
 
         /**
-         * @brief 删除文件夹.
-         * @note 该接口不能删除多级文件夹.
-         * @param [in] strDir : 文件夹路径名称
-         * @return 调用成功返回true，否则返回false.
+         * \brief 删除单级目录
+         * \param [in] strDir : 目录路径。空串返回 false
+         * \return 删除成功返回 true，路径为空或删除失败返回 false
+         * \note 对应 rmdir，非空目录会失败，也不会递归删除子目录
          */
         virtual bool removeDir(const String &strDir) = 0;
 
         /**
-         * @brief 删除文件.
-         * @param [in] strFileName : 需要删除文件的名称.
-         * @return 调用成功返回true，否则返回false.
+         * \brief 删除文件
+         * \param [in] strFileName : 文件路径。空串返回 false
+         * \return 删除成功返回 true，路径为空或删除失败返回 false
          */
         virtual bool remove(const String &strFileName) = 0;
 
         /**
-         * @brief 重命名或移动文件（同目录原子替换）.
-         * @param [in] srcPath : 源文件路径
-         * @param [in] dstPath : 目标文件路径
-         * @param [in] overwriteExisting : 若目标文件已存在是否允许覆盖，默认 true
-         * @return 调用成功返回true，否则返回false.
+         * \brief 将 srcPath 重命名或移动到 dstPath
+         * \param [in] srcPath : 源路径。空串返回 false
+         * \param [in] dstPath : 目标路径。空串返回 false
+         * \param [in] overwriteExisting : 目标已存在时是否仍执行。默认 true；为 false 且目标已存在时返回 false
+         * \return 成功返回 true，路径为空、不允许覆盖或系统调用失败返回 false
          */
         virtual bool rename(const String &srcPath, const String &dstPath, bool overwriteExisting = true) = 0;
 
         /**
-         * @brief 判断路径对应的文件是否存在.
-         * @param [in] strPath : 完整路径名
-         * @return 文件存在返回true，否则返回false.
+         * \brief 路径是否存在（文件或目录）
+         * \param [in] strPath : 完整路径
+         * \return 存在返回 true，否则返回 false
          */
         virtual bool exists(const String &strPath) const = 0;
 
         /**
-         * @brief 判断是否文件夹
-         * @param [in] path : 完整路径名
-         * @return 返回 true 表示文件夹，否则表示文件
+         * \brief 给定路径是否为目录
+         * \param [in] path : 完整路径
+         * \return 是目录返回 true；路径无效或不是目录返回 false
          */
         virtual bool isDirectory(const String &path) const = 0;
 
         /**
-         * @brief 获取应用程序缓存数据存储路径，不同平台指定对应的路径
-         * @return 返回应用程序缓存数据存储路径.
+         * \brief 平台约定的缓存目录
+         * \return 缓存目录路径。查询失败时可能为空串
          */
         virtual String getCachePath() const = 0;
 
         /**
-         * @brief 获取应用程序路径
-         * @return 返回应用程序路径
+         * \brief 平台约定的应用程序路径
+         * \return 应用程序路径。查询失败时可能为空串
          */
         virtual String getAppPath() const = 0;
 
         /**
-         * @brief 获取程序当前工作路径
-         * @return 返回程序当前工作路径
+         * \brief 进程当前工作目录
+         * \return 当前工作目录。查询失败时可能为空串
          */
         virtual String getCurrentPath() const = 0;
 
         /**
-         * @brief 获取动态库路径
-         * @return 返回动态库路径
-         * @remarks 本接口在android上才有效，其他平台跟getAppPath()相同
+         * \brief 动态库所在目录
+         * \return 动态库目录
+         * \remarks Windows、Linux、macOS 与 iOS 的实现返回 getAppPath()；Android 返回应用的 lib 目录
          */
         virtual String getLibraryPath() const = 0;
 
         /**
-         * @brief 获取应用程序可写路径，不同平台指定对应的路径
-         * @return 返回应用程序可写路径.
+         * \brief 平台约定的可写目录
+         * \return 可写目录路径
          */
         virtual String getWritablePath() const = 0;
 
+        /**
+         * \brief 本平台路径分隔符
+         * \return Windows 返回 '\\'，Unix 系返回 '/'
+         */
         virtual char getNativeSeparator() const = 0;
 
         /**
-         * @brief 将逻辑资源路径解析为平台物理路径
-         * @param [in] logicalPath : 逻辑资源路径(小写、'/' 分隔、以只读资源根为根)
-         * @return 桌面返回 getAppPath() + 分隔符 + logicalPath；
-         *         Android 返回归一化后的 assets 相对路径
-         * @remarks 业务层/插件层只需使用本接口产出的物理路径，无需平台分支
+         * \brief 把逻辑资源路径解析成平台上的物理路径
+         * \param [in] logicalPath : 逻辑资源路径
+         * \return Windows 与 Unix 基类返回 getAppPath()、原生分隔符与 logicalPath 的拼接；
+         *         Android 返回去掉前导 "./"、"/" 并把 '\\' 换成 '/' 之后的相对路径
          */
         virtual String getResourcePath(const String &logicalPath) const = 0;
 
         /**
-         * @brief 打开只读资源流
-         * @param [in] path : getResourcePath() 产出的物理路径
-         * @return 成功返回堆分配的 DataStream(所有权归调用方，用毕需释放)，
-         *         失败返回 nullptr
-         * @remarks 桌面用 FileDataStream 打开文件；Android 经 AAssetManager
-         *          读取 APK 内 assets 并拷贝到 MemoryDataStream
+         * \brief 按物理路径打开只读资源流
+         * \param [in] path : 传给打开操作的路径
+         * \return 成功返回堆上分配的 DataStream，调用方负责释放；分配或打开失败返回 nullptr
+         * \remarks Windows 与 Unix 打开 FileDataStream；Android 从 assets 拷贝到 MemoryDataStream
          */
         virtual DataStream *openAsset(const String &path) const = 0;
     };

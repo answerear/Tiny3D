@@ -39,68 +39,71 @@
 namespace Tiny3D
 {
     /**
-     * \brief 静态性能采样工具，基于 DateTime::currentMicroSeconds() 记录代码段耗时
+     * \brief 按名称累计代码段耗时的静态采样工具，时间戳来自 DateTime::currentMicroSeconds()
      */
     class T3D_ENGINE_API Performance
     {
     public:
         /**
-         * \brief 开始采样，记录起始微秒时间戳
-         * \param [in] name : 采样名称；若不存在则创建条目
+         * \brief 记录该名称的起始微秒时间；表中无此名称时插入默认条目
+         * \param [in] name : 采样名称，作为 mSamples 的键；本函数不检查空指针
+         * \note 只更新 startTime。同名再次调用会覆盖起始时间，lastDuration、totalDuration 与 count 保持原值
          */
         static void beginSample(const char *name);
 
         /**
-         * \brief 结束采样，累加本次耗时
-         * \param [in] name : 与 beginSample 配对的采样名称
-         * \note 仅当 name 已存在于 mSamples 时才更新统计；须先调用 beginSample
+         * \brief 名称已在采样表中时，用当前微秒时间减去 startTime，写入最近耗时并累加总耗时与次数
+         * \param [in] name : 采样名称，作为查找键；本函数不检查空指针
+         * \note 名称不在 mSamples 中时直接返回，不插入条目。条目已存在时，每次调用都按当前 startTime 再统计一次
          */
         static void endSample(const char *name);
 
         /**
-         * \brief 获取指定采样最近一次耗时
-         * \param [in] name : 采样名称
-         * \return 最近一次微秒数；无记录时返回 0
+         * \brief 读取指定名称最近一次 endSample 写入的耗时
+         * \param [in] name : 采样名称，作为查找键；本函数不检查空指针
+         * \return 找到条目时返回 lastDuration（微秒）；名称不在表中时返回 0
+         * \note 仅调用过 beginSample、尚未 endSample 时，lastDuration 仍为 0
          */
         static int64_t getLastSampleMicroseconds(const char *name);
 
         /**
-         * \brief 获取指定采样累计耗时
-         * \param [in] name : 采样名称
-         * \return 累计微秒数；无记录时返回 0
+         * \brief 读取指定名称已累加的总耗时
+         * \param [in] name : 采样名称，作为查找键；本函数不检查空指针
+         * \return 找到条目时返回 totalDuration（微秒）；名称不在表中时返回 0
          */
         static int64_t getTotalSampleMicroseconds(const char *name);
 
         /**
-         * \brief 获取指定采样调用次数
-         * \param [in] name : 采样名称
-         * \return 调用次数；无记录时返回 0
+         * \brief 读取指定名称上 endSample 已完成的次数
+         * \param [in] name : 采样名称，作为查找键；本函数不检查空指针
+         * \return 找到条目时返回 count；名称不在表中时返回 0
          */
         static uint32_t getSampleCount(const char *name);
 
         /**
-         * \brief 通过 T3D_LOG_INFO 输出全部采样的 count、last、total、avg
+         * \brief 通过 T3D_LOG_INFO（标签 Performance）输出全部采样的次数、最近耗时、总耗时与平均耗时
+         * \note 平均值为 totalDuration / count 的整数商；count 为 0 时平均值为 0。采样表为空时仍输出首尾分隔行
          */
         static void logAllSamples();
 
         /**
-         * \brief 清空全部采样数据
+         * \brief 清空静态采样表 mSamples
          */
         static void reset();
 
     private:
         /**
-         * \brief 单个采样点的运行时统计
+         * \brief 单个采样名称的起始时间与累计统计
          */
         struct SampleData
         {
-            int64_t     startTime {0};      ///< beginSample 记录的起始时间（微秒）
-            int64_t     lastDuration {0};   ///< 最近一次耗时（微秒）
-            int64_t     totalDuration {0};  ///< 累计耗时（微秒）
-            uint32_t    count {0};          ///< 完成次数
+            int64_t     startTime {0};      ///< beginSample 写入的起始时间（微秒）
+            int64_t     lastDuration {0};   ///< 最近一次 endSample 得到的耗时（微秒）
+            int64_t     totalDuration {0};  ///< endSample 累加的总耗时（微秒）
+            uint32_t    count {0};          ///< endSample 完成的次数
         };
 
-        /// 采样名称 → 统计数据
+        /// 采样名称到 SampleData 的静态表；beginSample 按名插入，reset 时清空
         static TMap<String, SampleData> mSamples;
     };
 }

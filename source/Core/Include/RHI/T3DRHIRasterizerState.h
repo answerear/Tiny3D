@@ -33,13 +33,14 @@
 namespace Tiny3D
 {
     /**
-     * \brief RHI 层光栅化状态对象，封装后端 rasterizer state 资源
+     * \brief 光栅化状态的 RHI 资源基类。无数据成员，构造函数体为空
+     * \remarks 未覆盖 RHIResource::getNativeObject，本类仍是抽象类
      */
     class T3D_ENGINE_API RHIRasterizerState : public RHIResource
     {
     public:
         /**
-         * \brief 返回资源类型 kRasterizerState
+         * \brief 覆盖基类实现，固定返回光栅化状态类型
          * \return ResourceType::kRasterizerState
          */
         ResourceType getResourceType() const override
@@ -48,7 +49,9 @@ namespace Tiny3D
         }
 
     protected:
-        /// 受保护构造，由 RHIContext::createRasterizerState 及后端派生类创建
+        /**
+         * \brief 空构造。访问级别为 protected，仅派生类可调用
+         */
         RHIRasterizerState();
     };
 }

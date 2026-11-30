@@ -35,9 +35,7 @@
 namespace Tiny3D
 {
     /**
-     * @class IZipAssetManager
-     * @brief 平台打包资源管理器接口
-     * @note 不同操作系统平台需要继承该接口实现具体平台相关功能
+     * \brief 打包资源的平台接口：取出原生句柄，或把包内子目录提取到文件系统
      */
     class IZipAssetManager : public Allocator
     {
@@ -45,16 +43,17 @@ namespace Tiny3D
 
     public:
         /**
-         * @brief 获取平台原生资源管理器句柄
-         * @return Android 返回 AAssetManager*，其他平台返回 nullptr
+         * \brief 平台原生资源管理器句柄
+         * \return Android 返回已设置的 AAssetManager*，未设置时为 nullptr；Windows 与 macOS 的实现返回 nullptr
          */
         virtual void* getNativeHandle() const = 0;
 
         /**
-         * @brief 将打包资源中指定子目录下的文件提取到目标文件系统路径
-         * @param[in] assetSubDir  包内资源子目录（如 "plugins"）
-         * @param[in] destDir      目标绝对路径
-         * @return 成功返回 true
+         * \brief 把包内 assetSubDir 下的文件提取到 destDir
+         * \param [in] assetSubDir : 包内子目录
+         * \param [in] destDir : 目标目录
+         * \return Android 在原生句柄为空或无法打开该子目录时返回 false，否则返回 true（单个文件打不开或写失败会跳过）；
+         *         Windows 与 macOS 的实现不复制文件，直接返回 true
          */
         virtual bool extractToPath(const String &assetSubDir, const String &destDir) = 0;
     };

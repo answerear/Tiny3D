@@ -26,12 +26,23 @@
 #ifndef __TINY3D_H__
 #define __TINY3D_H__
 
+/**
+ * \brief Core 公开头的聚合入口
+ * \remarks 本文件由下面的 #include 组成。
+ *          先包含全局基础（Prerequisites、ErrorDef、Typedef、Config），
+ *          再按 Kernel（含 Input、UI）、Resource（含 Scene）、骨骼动画、Material、
+ *          Component、Light、Bound、Performance、Serialize、ImageCodec、Render、RHI 引入对应头。
+ *          定义了 T3D_OS_DESKTOP 时再包含 Meta 头。
+ */
+
+/** \brief 全局基础头：Prerequisites、ErrorDef、Typedef、Config */
 // Global
 #include <T3DPrerequisites.h>
 #include <T3DErrorDef.h>
 #include <T3DTypedef.h>
 #include <T3DConfig.h>
 
+/** \brief Kernel，以及 Input、UI */
 // Kernel
 #include <Kernel/T3DAgent.h>
 #include <Kernel/T3DArchive.h>
@@ -46,6 +57,7 @@
 #include <Input/T3DInput.h>
 #include <UI/T3DUISystem.h>
 
+/** \brief Resource，其中包含 Scene 与 SceneManager */
 // Resource
 #include <Resource/T3DResource.h>
 #include <Resource/T3DResourceManager.h>
@@ -73,11 +85,13 @@
 #include <Resource/T3DAnimationManager.h>
 
 
+/** \brief 骨骼动画的关键帧、轨道与剪辑 */
 // Skeletal Animation
 #include <Animation/T3DKeyframe.h>
 #include <Animation/T3DAnimationTrack.h>
 #include <Animation/T3DAnimationClip.h>
 
+/** \brief Material：Pass、Technique、着色器参数、关键字、变体与绑定 */
 // Material
 #include <Material/T3DPass.h>
 #include <Material/T3DTechnique.h>
@@ -88,6 +102,7 @@
 #include <Material/T3DShaderVariant.h>
 #include <Material/T3DShaderBinding.h>
 
+/** \brief Component，含 Prefab 实例、相机、变换、可渲染体与天空盒 */
 // Component
 #include <Component/T3DComponent.h>
 #include <Component/T3DBehaviour.h>
@@ -103,6 +118,7 @@
 #include <Component/T3DSkinnedGeometry.h>
 #include <Component/T3DSkybox.h>
 
+/** \brief Light：间接光、环境光、局部光、方向光、点光与聚光 */
 // Light
 #include <Light/T3DLight.h>
 #include <Light/T3DIndirectLight.h>
@@ -112,6 +128,7 @@
 #include <Light/T3DPointLight.h>
 #include <Light/T3DSpotLight.h>
 
+/** \brief Bound：球体、AABB、OBB、胶囊与视锥 */
 // Bound
 #include <Bound/T3DBound.h>
 #include <Bound/T3DSphereBound.h>
@@ -120,19 +137,23 @@
 #include <Bound/T3DCapsuleBound.h>
 #include <Bound/T3DFrustumBound.h>
 
+/** \brief Performance */
 // Performance
 #include <Performance/T3DPerformance.h>
 
+/** \brief 序列化：公共接口、二进制、JSON 与管理器 */
 // Serialize
 #include <Serializer/T3DSerializer.h>
 #include <Serializer/T3DBinSerializer.h>
 #include <Serializer/T3DJsonSerializer.h>
 #include <Serializer/T3DSerializerManager.h>
 
+/** \brief 图像编解码接口与基类 */
 // ImageCodec
 #include <ImageCodec/T3DImageCodec.h>
 #include <ImageCodec/T3DImageCodecBase.h>
 
+/** \brief Render：状态、缓冲、渲染目标、视口与 GPU 性能计数 */
 // Render
 #include <Render/T3DRenderConstant.h>
 #include <Render/T3DVertexAttribute.h>
@@ -155,6 +176,7 @@
 #include <Render/T3DViewport.h>
 #include <Render/T3DGPUProfiler.h>
 
+/** \brief RHI：上下文、资源、缓冲、渲染目标、着色器、线程与命令 */
 // RHI
 #include <RHI/T3DRHIRenderer.h>
 #include <RHI/T3DRHIContext.h>
@@ -179,6 +201,7 @@
 #include <RHI/T3DRHICommand.h>
 
 #if defined(T3D_OS_DESKTOP)
+/** \brief 桌面端 Meta 资源描述头，仅在定义了 T3D_OS_DESKTOP 时包含 */
 #include <Meta/T3DMeta.h>
 #include <Meta/T3DMetaBin.h>
 #include <Meta/T3DMetaDylib.h>

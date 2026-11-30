@@ -36,178 +36,181 @@
 namespace Tiny3D
 {
     /**
-     * \brief 图像编解码抽象基类，具体格式由派生类实现
-     * \remarks 派生类须实现 isSupportedType、getFileType、encode、decode 及图像处理虚函数
+     * \brief 图像编解码与像素操作的抽象基类
+     * \remarks isSupportedType、getFileType、encode、decode、flip、mirror、fill、copy 与两个 convert 均为纯虚。派生类可用 setImageData、setImageDimension、setImageInfo 写入 Image 的私有像素字段（Image 将本类声明为 friend）
      */
     class T3D_ENGINE_API ImageCodecBase : public Object
     {
     public:
         /**
-         * \brief 支持的图像文件格式枚举，与 FreeImage 格式 ID 对齐
+         * \brief 图像文件格式标识
+         * \remarks BMP(0) 到 JXR(36) 与依赖库 FreeImage.h 里 FIF_BMP 到 FIF_JXR 的数值一致。UNKNOWN 为 0xFFFFFFFF，与 FIF_UNKNOWN（-1）转到 uint32_t 后的位模式相同。FreeImageCodec 用 C 风格转换在 FileType 与 FREE_IMAGE_FORMAT 之间互转。IMG 及其后的取值不在这份 FREE_IMAGE_FORMAT 里
          */
         enum class FileType : uint32_t
         {
-            UNKNOWN = 0xFFFFFFFF,   ///< 未知或未指定
-            BMP = 0,                ///< Bitmap
-            ICO = 1,                ///< Windows 图标
+            UNKNOWN = 0xFFFFFFFF,   ///< 未知格式，数值 0xFFFFFFFF
+            BMP = 0,                ///< BMP
+            ICO = 1,                ///< ICO
             JPEG = 2,               ///< JPEG
-            JNG = 3,                ///< JPEG Network Graphics
-            KOALA = 4,              ///< Koala 格式
-            LBM = 5,                ///< Deluxe Paint LBM
-            IFF = LBM,              ///< IFF（同 LBM）
-            MNG = 6,                ///< Multiple-image Network Graphics
-            PBM = 7,                ///< Portable Bitmap
-            PBMRAW = 8,             ///< PBM 原始格式
-            PCD = 9,                ///< Kodak Photo CD
-            PCX = 10,               ///< PC Paintbrush
-            PGM = 11,               ///< Portable Graymap
-            PGMRAW = 12,            ///< PGM 原始格式
+            JNG = 3,                ///< JNG
+            KOALA = 4,              ///< KOALA
+            LBM = 5,                ///< LBM
+            IFF = LBM,              ///< 与 LBM 同一数值
+            MNG = 6,                ///< MNG
+            PBM = 7,                ///< PBM
+            PBMRAW = 8,             ///< PBMRAW
+            PCD = 9,                ///< PCD
+            PCX = 10,               ///< PCX
+            PGM = 11,               ///< PGM
+            PGMRAW = 12,            ///< PGMRAW
             PNG = 13,               ///< PNG
-            PPM = 14,               ///< Portable Pixmap
-            PPMRAW = 15,            ///< PPM 原始格式
-            RAS = 16,               ///< Sun Raster
-            TARGA = 17,             ///< Targa
+            PPM = 14,               ///< PPM
+            PPMRAW = 15,            ///< PPMRAW
+            RAS = 16,               ///< RAS
+            TARGA = 17,             ///< TARGA
             TIFF = 18,              ///< TIFF
-            WBMP = 19,              ///< Wireless Bitmap
-            PSD = 20,               ///< Photoshop
-            CUT = 21,               ///< Dr. Halo CUT
-            XBM = 22,               ///< X Bitmap
-            XPM = 23,               ///< X Pixmap
-            DDS = 24,               ///< DirectDraw Surface
+            WBMP = 19,              ///< WBMP
+            PSD = 20,               ///< PSD
+            CUT = 21,               ///< CUT
+            XBM = 22,               ///< XBM
+            XPM = 23,               ///< XPM
+            DDS = 24,               ///< DDS
             GIF = 25,               ///< GIF
-            HDR = 26,               ///< Radiance HDR
-            FAXG3 = 27,             ///< CCITT Group 3 Fax
-            SGI = 28,               ///< SGI Image
-            EXR = 29,               ///< OpenEXR
-            J2K = 30,               ///< JPEG-2000
-            JP2 = 31,               ///< JPEG-2000 JP2
-            PFM = 32,               ///< Portable Float Map
-            PICT = 33,              ///< Mac PICT
-            RAW = 34,               ///< 相机 RAW
-            WEBP = 35,              ///< WebP
-            JXR = 36,               ///< JPEG XR
-            IMG = 37,               ///< GEM Image
-            PVRTC = 38,             ///< PowerVR 压缩纹理
-            ASTC = 39,              ///< ASTC 压缩纹理
-            ETC1 = 40,              ///< ETC1 压缩纹理
-            ETC2 = 41,              ///< ETC2 压缩纹理
-            MAX_TYPE_SUPPORTED,     ///< 枚举上界（非有效格式）
+            HDR = 26,               ///< HDR
+            FAXG3 = 27,             ///< FAXG3
+            SGI = 28,               ///< SGI
+            EXR = 29,               ///< EXR
+            J2K = 30,               ///< J2K
+            JP2 = 31,               ///< JP2
+            PFM = 32,               ///< PFM
+            PICT = 33,              ///< PICT
+            RAW = 34,               ///< RAW
+            WEBP = 35,              ///< WEBP
+            JXR = 36,               ///< JXR
+            IMG = 37,               ///< 数值 37，不在当前 FREE_IMAGE_FORMAT 中
+            PVRTC = 38,             ///< PVRTC
+            ASTC = 39,              ///< ASTC
+            ETC1 = 40,              ///< ETC1
+            ETC2 = 41,              ///< ETC2
+            MAX_TYPE_SUPPORTED,     ///< 紧接 ETC2 的上界值，源码中没有当作格式使用
         };
 
-        /// 虚析构
+        /// 虚析构，函数体为空
         virtual ~ImageCodecBase();
 
         /**
-         * \brief 检测缓冲区是否为本编解码器支持的格式
-         * \param [in] data : 图像数据缓冲区
-         * \param [in] size : 数据字节数
-         * \param [in,out] type : 输入可为 UNKNOWN 以自动识别；识别成功时写回具体 FileType
-         * \return 支持返回 true，否则 false
+         * \brief 纯虚：判断 data/size 是否由本编解码器处理
+         * \param [in] data : 图像数据
+         * \param [in] size : 字节数
+         * \param [in,out] type : 交给派生类读写的文件类型
+         * \return 派生类判定支持时返回 true，否则返回 false
+         * \remarks ImageCodec::getImageCodec 只在进入时 type 为 UNKNOWN 的分支里调用本函数
          */
         virtual bool isSupportedType(uint8_t *data, size_t size, FileType &type) const = 0;
 
         /**
-         * \brief 获取本编解码器对应的文件类型
-         * \return FileType 枚举值
+         * \brief 纯虚：返回一个 FileType
+         * \return 由派生类返回
          */
         virtual FileType getFileType() const = 0;
 
         /**
-         * \brief 将 Image 编码到内存缓冲区
-         * \param [out] data : 编码输出缓冲区，由派生类分配
-         * \param [out] size : 编码输出字节数
+         * \brief 纯虚：把 image 编码到派生类写入的缓冲区
+         * \param [out] data : 输出缓冲指针，由派生类写入
+         * \param [out] size : 输出字节数，由派生类写入
          * \param [in] image : 源图像
          * \param [in] type : 目标文件格式
-         * \return 调用成功返回 T3D_OK
+         * \return 由派生类返回
+         * \remarks ImageCodec::encode(DataStream &) 在这次调用成功后用 T3D_SAFE_DELETE_ARRAY 释放 data
          */
         virtual TResult encode(uint8_t *&data, size_t &size, const Image &image, FileType type) = 0;
 
         /**
-         * \brief 将内存缓冲区解码到 Image
+         * \brief 纯虚：把缓冲区解码进 image
          * \param [in] data : 待解码数据
-         * \param [in] size : 数据字节数
-         * \param [out] image : 解码结果写入此对象
-         * \param [in] type : 文件格式；UNKNOWN 时由派生类自动识别
-         * \return 调用成功返回 T3D_OK
+         * \param [in] size : 字节数
+         * \param [out] image : 解码目标，由派生类写入
+         * \param [in] type : 文件格式
+         * \return 由派生类返回
          */
         virtual TResult decode(uint8_t *data, size_t size, Image &image, FileType type) = 0;
 
         /**
-         * \brief 垂直翻转图像
-         * \param [in,out] image : 待翻转的图像，结果写回同一对象
-         * \return 调用成功返回 T3D_OK
+         * \brief 纯虚接口，由 ImageCodec::flip 在查到编解码器后转调
+         * \param [in,out] image : 原样传给派生类
+         * \return 由派生类返回
          */
         virtual TResult flip(Image &image) = 0;
 
         /**
-         * \brief 水平镜像图像
-         * \param [in,out] image : 待镜像的图像，结果写回同一对象
-         * \return 调用成功返回 T3D_OK
+         * \brief 纯虚接口，由 ImageCodec::mirror 在查到编解码器后转调
+         * \param [in,out] image : 原样传给派生类
+         * \return 由派生类返回
          */
         virtual TResult mirror(Image &image) = 0;
 
         /**
-         * \brief 用指定颜色填充图像
-         * \param [in,out] image : 待填充的图像
-         * \param [in] color : 填充颜色
-         * \return 调用成功返回 T3D_OK
+         * \brief 纯虚接口，由 ImageCodec::fill 在查到编解码器后转调
+         * \param [in,out] image : 原样传给派生类
+         * \param [in] color : 原样传给派生类
+         * \return 由派生类返回
          */
         virtual TResult fill(Image &image, const Color4 &color) = 0;
 
         /**
-         * \brief 将源图像指定区域复制到目标图像指定区域
+         * \brief 纯虚接口，由 ImageCodec::copy 在查到编解码器后转调
          * \param [in] srcImage : 源图像
-         * \param [in] srcRect : 源区域，可为 nullptr 表示整图
-         * \param [in,out] dstImage : 目标图像
-         * \param [in] dstRect : 目标区域，可为 nullptr 表示整图
-         * \param [in] filter : 缩放时使用的滤波算法
-         * \return 调用成功返回 T3D_OK
+         * \param [in] srcRect : 原样传给派生类
+         * \param [in,out] dstImage : 原样传给派生类
+         * \param [in] dstRect : 原样传给派生类
+         * \param [in] filter : 原样传给派生类
+         * \return 由派生类返回
          */
         virtual TResult copy(const Image &srcImage, const Rect *srcRect, Image &dstImage, const Rect *dstRect, uint32_t filter) = 0;
 
         /**
-         * \brief 就地转换 Image 像素格式
-         * \param [in,out] image : 待转换图像
-         * \param [in] format : 目标 PixelFormat
-         * \return 调用成功返回 T3D_OK
+         * \brief 纯虚接口，由 ImageCodec::convert(Image &, PixelFormat) 在查到编解码器后转调
+         * \param [in,out] image : 原样传给派生类
+         * \param [in] format : 原样传给派生类
+         * \return 由派生类返回
          */
         virtual TResult convert(Image &image, PixelFormat format) = 0;
 
         /**
-         * \brief 将源图像转换像素格式并写入目标图像
+         * \brief 纯虚接口，由 ImageCodec::convert(const Image &, Image &, PixelFormat) 在查到编解码器后转调
          * \param [in] srcImage : 源图像
-         * \param [out] dstImage : 转换结果
-         * \param [in] format : 目标 PixelFormat
-         * \return 调用成功返回 T3D_OK
+         * \param [out] dstImage : 原样传给派生类
+         * \param [in] format : 原样传给派生类
+         * \return 由派生类返回
          */
         virtual TResult convert(const Image &srcImage, Image &dstImage, PixelFormat format) = 0;
 
     protected:
         /**
-         * \brief 设置 Image 原始像素数据指针与大小
-         * \param [in,out] image : 目标 Image
-         * \param [in] data : 像素数据缓冲区
-         * \param [in] size : 数据字节数
+         * \brief 把像素缓冲指针和字节数写入 Image
+         * \param [in,out] image : 目标图像
+         * \param [in] data : 赋给 image.mData
+         * \param [in] size : 赋给 image.mDataSize
          */
         void setImageData(Image &image, uint8_t *data, size_t size);
 
         /**
-         * \brief 设置 Image 宽高与 pitch
-         * \param [in,out] image : 目标 Image
-         * \param [in] width : 宽度（像素）
-         * \param [in] height : 高度（像素）
-         * \param [in] pitch : 行跨度（字节）
+         * \brief 把宽、高和 pitch 写入 Image
+         * \param [in,out] image : 目标图像
+         * \param [in] width : 赋给 image.mWidth
+         * \param [in] height : 赋给 image.mHeight
+         * \param [in] pitch : 赋给 image.mPitch
          */
         void setImageDimension(Image &image, int32_t width, int32_t height, int32_t pitch);
 
         /**
-         * \brief 设置 Image 格式元信息
-         * \param [in,out] image : 目标 Image
-         * \param [in] fileFormat : 源文件格式（Image::FileFormat）
-         * \param [in] bpp : 色深（bits per pixel）
-         * \param [in] hasAlpha : 是否含 alpha 通道
-         * \param [in] isPreMulti : 是否预乘 alpha
-         * \param [in] pixelFormat : 像素格式
+         * \brief 把文件格式、色深、alpha 标志和像素格式写入 Image
+         * \param [in,out] image : 目标图像
+         * \param [in] fileFormat : 赋给 image.mFileFormat
+         * \param [in] bpp : 赋给 image.mBPP
+         * \param [in] hasAlpha : 赋给 image.mHasAlpha
+         * \param [in] isPreMulti : 赋给 image.mIsPreMulti
+         * \param [in] pixelFormat : 赋给 image.mPixelFormat
          */
         void setImageInfo(Image &image, Image::FileFormat fileFormat, int32_t bpp, bool hasAlpha, bool isPreMulti, PixelFormat pixelFormat);
     };

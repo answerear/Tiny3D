@@ -34,8 +34,8 @@ namespace Tiny3D
 #if defined(T3D_OS_DESKTOP)
 
     /**
-     * \brief Shader 资源（.tshader）的 .meta 元数据
-     * \remarks UUID 与对应 Shader 资源的 UUID 一致
+     * \brief .tshader 着色器资源的旁路元数据
+     * \remarks 保存调用方传入的 UUID。MetaFSMonitor::generateFileMeta 传入对应 Shader 的 UUID
      */
     TCLASS()
     class T3D_ENGINE_API MetaShader : public Meta
@@ -45,9 +45,9 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 创建 MetaShader 实例
-         * \param [in] uuid : 与 Shader 资源相同的 UUID
-         * \return 新建的 MetaShaderPtr
+         * \brief 以给定 UUID 构造 MetaShader
+         * \param [in] uuid : 写入本对象的 UUID
+         * \return 新建的 MetaShader
          */
         static MetaShaderPtr create(const UUID &uuid)
         {
@@ -55,18 +55,18 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 返回 kShader 类型标识
+         * \brief 返回着色器元数据类型
          * \return Meta::kShader
          */
         Type getType() const override { return kShader; }
 
     protected:
-        /// 默认构造
+        /// 默认构造，UUID 为 UUID::INVALID
         MetaShader() = default;
 
         /**
-         * \brief 以指定 UUID 构造
-         * \param [in] uuid : 与 Shader 资源相同的 UUID
+         * \brief 以指定 UUID 构造，并交给基类 Meta 保存
+         * \param [in] uuid : 本元数据的 UUID
          */
         MetaShader(const UUID &uuid)
             : Meta(uuid)

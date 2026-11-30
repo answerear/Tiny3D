@@ -31,16 +31,35 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief 标签栏容器。可见时开启 ImGui TabBar，子项由 ImTabItem 绘制
+     */
     class TINYIMGUI_API ImTabBar : public ImChildView
     {
     public:
+        /**
+         * \brief 析构。函数体为空
+         */
         ~ImTabBar() override;
 
+        /// 返回 WidgetType::kTabBar
         WidgetType getWidgetType() const override { return WidgetType::kTabBar; }
         
     protected:
+        /**
+         * \brief 可见时先调用 ImChildView::onGUIBegin，再以控件名 BeginTabBar
+         * \return 返回 mVisible。BeginTabBar 的返回值被丢弃
+         * \remarks TabBar 标志固定为 ImGuiTabBarFlags_None。不可见时两个调用都不执行
+         */
         bool onGUIBegin() override;
+
+        /// 不绘制额外内容
         void onGUI() override;
+
+        /**
+         * \brief 结束 TabBar，再调用 ImChildView::onGUIEnd
+         * \remarks 不检查 mVisible
+         */
         void onGUIEnd() override;
     };
 }

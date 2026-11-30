@@ -33,7 +33,7 @@
 namespace Tiny3D
 {
     /**
-     * \brief 渲染上下文占位基类（当前无成员 API，具体渲染接口见 RHIContext）
+     * \brief 继承自 Object 的空类型，当前未定义成员函数与成员变量
      */
     class T3D_ENGINE_API RenderContext : public Object
     {

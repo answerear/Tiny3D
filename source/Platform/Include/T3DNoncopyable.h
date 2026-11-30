@@ -32,17 +32,26 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief 禁止拷贝和移动的基类。构造与析构使用默认实现，析构为虚函数
+     */
     class T3D_PLATFORM_API Noncopyable
     {
     protected:
+        /// 默认构造，访问级别为 protected
         Noncopyable() = default;
+        /// 虚析构，默认实现
         virtual ~Noncopyable() = default;
 
     public:
+        /// 禁止拷贝构造
         Noncopyable(const Noncopyable&) = delete;
+        /// 禁止拷贝赋值
         Noncopyable& operator =(const Noncopyable&) = delete;
 
+        /// 禁止移动构造
         Noncopyable(Noncopyable &&) = delete;
+        /// 禁止移动赋值
         Noncopyable& operator =(Noncopyable &&) = delete;
     };
 }

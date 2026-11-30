@@ -41,34 +41,34 @@ namespace Tiny3D
     {
     public:
         /**
-         * \brief 创建 JsonSerializer 实例。
-         * \return 新建的 JsonSerializer 智能指针
+         * \brief 在堆上新建 JsonSerializer
+         * \return 新建实例的智能指针
          */
         static JsonSerializerPtr create();
 
         /**
-         * \brief 把可反射对象序列化为 JSON 文本流。
-         * \param [in,out] stream : 输出数据流
-         * \param [in] obj        : 待序列化的可反射对象
-         * \return 成功返回 T3D_OK
+         * \brief 用 JsonArchiveWriter 把对象交给 RttrArchive::write
+         * \param [in,out] stream : 交给 JsonArchiveWriter 的输出流，生命周期须覆盖本次调用
+         * \param [in] obj : 待序列化的可反射对象
+         * \return RttrArchive::write 的返回值；当前实现恒为 T3D_OK
          */
         TResult serialize(DataStream &stream, const RTTRObject &obj) override;
 
         /**
-         * \brief 从 JSON 文本流反序列化出对象。
-         * \param [in,out] stream : 输入数据流
-         * \param [out] obj       : 还原出的对象变体
-         * \return 文件头或 RttrArchive 读入失败时返回对应错误码；
-         *         读入成功但 obj 无效时返回 T3D_ERR_DESERIALIZE_OBJECT
+         * \brief 用 JsonArchiveReader 把流交给 RttrArchive::read
+         * \param [in,out] stream : 交给 JsonArchiveReader 的输入流
+         * \param [out] obj : 还原出的对象变体
+         * \return read 失败时原样返回其错误码；read 成功但 obj 无效时返回
+         *         T3D_ERR_DESERIALIZE_OBJECT；否则返回 T3D_OK
          */
         TResult deserialize(DataStream& stream, RTTRVariant& obj) override;
 
         /**
-         * \brief 序列化指定类型对象到数据流（模板便捷入口）。
-         * \tparam [in] T : 可反射类型
+         * \brief 把 obj 交给 serialize
+         * \tparam [in] T : 传给 RTTRObject 的类型；本函数不额外检查能否反射
          * \param [in,out] stream : 输出数据流
-         * \param [in] obj        : 待序列化的对象
-         * \return 成功返回 T3D_OK
+         * \param [in] obj : 待序列化对象
+         * \return serialize 的返回值；当前实现恒为 T3D_OK
          */
         template<typename T>
         TResult serializeObject(DataStream &stream, const T &obj)
@@ -77,12 +77,11 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 从数据流反序列化并返回裸指针（堆上新建，调用方须 SmartPtr 接管）。
-         * \tparam [in] T : 目标类型
-         * \param [in,out] stream : 输入数据流
-         * \return 成功且类型匹配时返回堆上对象指针；失败或类型不匹配时返回 nullptr
-         * \remarks 类型不匹配时调用 discardUnclaimed 回收已建对象；var 须活到
-         *          try_convert 之后，不可拆分语句。
+         * \brief 从流还原对象，并按 T 取出堆上裸指针
+         * \tparam [in] T : try_convert 的目标类型
+         * \param [in,out] stream : 输入数据流，转交给 deserialize
+         * \return try_convert 成功时返回该指针；deserialize 失败，或转换结果为 nullptr 时返回 nullptr
+         * \remarks 转换失败时调用 discardUnclaimed。局部 var 必须活到 try_convert 之后
          */
         template<typename T>
         T *deserializeObject(DataStream &stream)
@@ -106,13 +105,12 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 从数据流反序列化到已有对象（值语义）。
-         * \tparam [in] T : 目标类型
-         * \param [in,out] stream : 输入数据流
-         * \param [out] obj       : 接收还原结果的目标对象
-         * \return deserialize 的返回值
-         * \remarks 无论 deserialize 是否成功都会执行 get_value<T>，且不校验 variant
-         *          能否转换为目标类型。
+         * \brief 把流还原成 T，并赋给已有对象
+         * \tparam [in] T : get_value 的目标类型
+         * \param [in,out] stream : 输入数据流，转交给 deserialize
+         * \param [out] obj : 无论 deserialize 是否成功，都被赋值为 var.get_value<T>
+         * \return deserialize 的返回值，包括失败码
+         * \remarks 不检查 ret，也不检查 variant 能否转换为 T，失败时仍执行 get_value<T>
          */
         template<typename T>
         TResult deserializeObject(DataStream& stream, T& obj)

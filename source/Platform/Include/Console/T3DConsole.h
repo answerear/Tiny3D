@@ -35,21 +35,41 @@ namespace Tiny3D
 {
     class IConsole;
 
+    /**
+     * \brief 单例控制台，把 printf 风格文本格式化后交给平台 IConsole 输出
+     */
     class T3D_PLATFORM_API Console : public Allocator, public Singleton<Console>
     {
     public:
+        /// 单次 print 格式化缓冲区的字节数，定义为 4096
         static const uint32_t MAX_CONTENT_SIZE;
 
+        /**
+         * \brief 调用 T3D_PLATFORM_FACTORY.createPlatformConsole()，把返回的 IConsole 保存到 mConsole
+         * \remarks 不检查工厂返回值是否为 nullptr
+         */
         Console();
+
+        /**
+         * \brief 释放 mConsole 指向的平台控制台
+         * \remarks mConsole 非空时 delete 并置为 nullptr；为空则不做事
+         */
         virtual ~Console();
 
+        /**
+         * \brief 用 pText 与变参做 printf 格式化，再交给 mConsole 输出
+         * \param [in] pText : printf 风格格式串。不检查是否为 nullptr，直接传给 vsnprintf
+         * \remarks mConsole 为 nullptr 时直接返回。否则写入 MAX_CONTENT_SIZE 字节的缓冲区，超长内容由 vsnprintf 截断，且不检查其返回值
+         */
         void print(const char *pText, ...);
 
     protected:
+        /// 平台控制台实现。构造时赋值，析构时释放
         IConsole    *mConsole;
     };
 
 
+    /// 展开为 Console::getInstance()。getInstance 对实例指针解引用
     #define T3D_CONSOLE     Console::getInstance()
 
     T3D_EXTERN_SINGLETON(Console)

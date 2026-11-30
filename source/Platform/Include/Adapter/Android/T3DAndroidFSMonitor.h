@@ -33,19 +33,45 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief Android 文件系统监视占位实现，只记录路径，不产生变更回调
+     */
     class AndroidFSMonitor : public IFSMonitor, public Noncopyable
     {
     public:
+        /**
+         * \brief 默认构造，mPath 为空
+         */
         AndroidFSMonitor() = default;
 
+        /**
+         * \brief 默认析构
+         */
         ~AndroidFSMonitor() override = default;
 
+        /**
+         * \brief 记下要监视的路径
+         * \param [in] path : 写入 mPath
+         * \param [in] excludeExts : 未读取
+         * \param [in] excludeFolders : 未读取
+         * \param [in] onChanged : 未读取
+         * \return T3D_OK
+         */
         TResult startWatching(const String &path, const FSMonitorExts &excludeExts, const FSMonitorExcludes &excludeFolders, const FSMonitorOnChanged &onChanged) override;
 
+        /**
+         * \brief 轮询监视
+         * \return T3D_OK，不投递变更
+         */
         TResult poll() override;
 
+        /**
+         * \brief 清空已记录的路径
+         * \return 清空 mPath 后返回 T3D_OK
+         */
         TResult stopWatching() override;
 
+        /// 返回 startWatching 记下的路径；stopWatching 之后为空串
         const String &getPath() const override;
 
     protected:

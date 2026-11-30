@@ -33,12 +33,21 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief 基于 Windows 控制台与调试输出器的 IConsole 实现
+     */
     class Win32Console : public IConsole, public Noncopyable
     {
     public:
+        /// 默认构造
         Win32Console();
 
     protected:
+        /**
+         * \brief 向标准输出和 Windows 调试器窗口打印文本
+         * \param [in] pText : 以 '\0' 结尾的 UTF-8 文本字符串，同时作为格式化串直接传入 printf
+         * \remarks 先调用 printf(pText)，再通过 T3D_LOCALE.UTF8ToUnicode 转为宽字符后调用 OutputDebugStringW
+         */
         virtual void print(const char *pText);
     };
 }

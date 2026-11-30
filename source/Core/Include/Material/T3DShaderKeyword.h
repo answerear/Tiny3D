@@ -31,12 +31,12 @@
 
 namespace Tiny3D
 {
-    /// shader 关键字集合中使用的字符串集合类型
+    /// ShaderKeyword 的宏名集合，元素为 String
     using Keys = TSet<String>;
-    
+
     /**
-     * \brief 着色器宏关键字组合，由多个宏名构成并生成唯一 hash 用于快速比较
-     * \remarks 例如 #multi_compile A1 B1 C1 与 #multi_compile A2 B2 产生 A1_A2、A1_B2 等六个组合
+     * \brief 一组着色器宏名，以及 generate() 据此写出的名称与 hash
+     * \remarks 比较运算符只看 hash。addKeyword / removeKeyword 不更新 hash 与名称
      */
     TSTRUCT()
     struct T3D_ENGINE_API ShaderKeyword
@@ -44,105 +44,135 @@ namespace Tiny3D
         TRTTI_FRIEND
 
     public:
-        /// 无效/空关键字常量
+        /// 默认构造的静态空关键字，hash 为 0，宏集合与名称为空
         static ShaderKeyword INVALID;
-     
-        /// 默认构造空关键字
+
+        /// 构造空关键字，hash 为 0，宏集合与名称为空
         ShaderKeyword();
 
-        /// 拷贝构造
+        /**
+         * \brief 拷贝构造
+         * \param [in] other : 源对象
+         * \remarks 只复制宏集合与 hash，不复制名称
+         */
         ShaderKeyword(const ShaderKeyword &other);
 
-        /// 移动构造
+        /**
+         * \brief 移动构造
+         * \param [in] other : 源对象
+         * \remarks 移动宏集合并复制 hash。不移动名称，源对象的 hash 与名称保持原值
+         */
         ShaderKeyword(ShaderKeyword &&other) noexcept;
 
-        /// 析构函数
+        /// 默认析构
         virtual ~ShaderKeyword() = default;
 
-        /// 获取由 generate() 生成的可读名称字符串
+        /// 返回 mName。该字段只由 generate() 写入，拷贝与移动不会带上它
         const String &getName() const { return mName; }
 
         /**
-         * \brief 判断关键字集合中是否包含指定宏名
-         * \param [in] keyword : 宏名称
-         * \return 包含时返回 true
+         * \brief 宏集合中是否有该名称
+         * \param [in] keyword : 宏名
+         * \return 集合中存在时返回 true
          */
         bool hasKey(const String &keyword) const;
 
-        /// 获取 hash 码（须先调用 generate()）
+        /// 返回 hash。未调用 generate() 时为 0；比较运算符使用该值
         TPROPERTY(RTTRFuncName = "HashCode", RTTRFuncType = "getter")
         uint32_t getHashCode() const { return mHashCode; }
 
-        /// 获取宏名集合
+        /// 返回宏名集合
         TPROPERTY(RTTRFuncName = "Keys", RTTRFuncType = "getter")
         const Keys &getKeys() const { return mKeys; }
 
         /**
-         * \brief 向集合插入宏名
-         * \param [in] keyword : 宏名称
+         * \brief 向宏集合插入一个名称
+         * \param [in] keyword : 宏名。已存在时集合不变
          * \return 调用成功返回 T3D_OK
+         * \remarks 不更新名称与 hash
          */
         TResult addKeyword(const String &keyword);
 
         /**
-         * \brief 从集合移除宏名
-         * \param [in] keyword : 宏名称
+         * \brief 从宏集合移除一个名称
+         * \param [in] keyword : 宏名。不存在时集合不变
          * \return 调用成功返回 T3D_OK
+         * \remarks 不更新名称与 hash
          */
         TResult removeKeyword(const String &keyword);
 
         /**
-         * \brief 根据当前宏集合生成可读名称与 hash 码
+         * \brief 按当前宏集合生成名称与 hash
          * \return 调用成功返回 T3D_OK
-         * \note 宏集合变更后须调用本方法才能正确比较
+         * \remarks 集合按 std::set 的顺序遍历。只有一个宏且它不是 "_" 时，名称就是该宏；
+         *          否则每个不是 "_" 的宏都拼成 "-" 加宏名，多个宏时名称以 "-" 开头。
+         *          "_" 会被跳过。hash 为 Hash::hash(名称)。空集合或只含 "_" 时名称为空串
          */
         TResult generate();
 
-        /// 按 hash 码比较不等
+        /// hash 不同则返回 true
         bool operator !=(const ShaderKeyword &other) const;
-     
-        /// 按 hash 码比较相等
+
+        /// hash 相同则返回 true
         bool operator ==(const ShaderKeyword &other) const;
-        
-        /// 按 hash 码小于比较
+
+        /// 只比较 hash 是否更小
         bool operator <(const ShaderKeyword &other) const;
-        
-        /// 按 hash 码大于比较
+
+        /// 只比较 hash 是否更大
         bool operator >(const ShaderKeyword &other) const;
 
-        /// 拷贝赋值
+        /**
+         * \brief 拷贝赋值宏集合与 hash
+         * \param [in] other : 源对象
+         * \return 自身引用
+         * \remarks 不复制名称
+         */
         ShaderKeyword &operator =(const ShaderKeyword &other);
 
-        /// 移动赋值
+        /**
+         * \brief 移动赋值宏集合并复制 hash
+         * \param [in] other : 源对象
+         * \return 自身引用
+         * \remarks 不移动名称，也不清除源对象的 hash 与名称
+         */
         ShaderKeyword &operator =(ShaderKeyword &&other) noexcept;
 
     private:
-        /// 设置 hash 码（RTTR setter）
+        /// 直接写入 hash（RTTR setter），不重算名称
         TPROPERTY(RTTRFuncName="HashCode", RTTRFuncType="setter")
         void setHashCode(uint32_t hash)
         {
             mHashCode = hash;
         }
 
-        /// 设置宏名集合（RTTR setter）
+        /// 整体替换宏集合（RTTR setter），不重算名称与 hash
         TPROPERTY(RTTRFuncName="Keys", RTTRFuncType="setter")
         void setKeys(const Keys &keys)
         {
             mKeys = keys;
         }
-        
+
     protected:
-        /// 从 other 拷贝宏集合与 hash
+        /**
+         * \brief 复制宏集合与 hash
+         * \param [in] other : 源对象
+         * \remarks 不复制 mName
+         */
         void copy(const ShaderKeyword &other);
-        
-        /// 从 other 移动宏集合与 hash
+
+        /**
+         * \brief 移动宏集合并复制 hash
+         * \param [in] other : 源对象
+         * \remarks 不移动 mName。源对象的 mHashCode 与 mName 保持原值
+         */
         void move(ShaderKeyword &&other);
-        
-        /// 由 generate() 生成的 hash 码
+
+        /// generate() 或 setHashCode() 写入的 hash，默认 0。比较运算符只看它
         uint32_t    mHashCode {0};
-        /// 宏名集合
+        /// 宏名集合。addKeyword / removeKeyword 只改这里，不更新 hash 与名称
         Keys        mKeys {};
-        /// 由 generate() 生成的可读名称
+        /// generate() 写入的名称。拷贝与移动不复制该字段
         String      mName {};
     };
 }

@@ -34,7 +34,7 @@ namespace Tiny3D
     class Bound;
 
     /**
-     * \brief 可渲染组件抽象基类，向渲染管线暴露顶点/索引/材质等绘制数据
+     * \brief 可渲染组件基类，向渲染管线提供材质、图元和顶点/索引数据，并记录视锥剔除用的 Bound
      */
     TCLASS()
     class T3D_ENGINE_API Renderable : public Component
@@ -43,82 +43,84 @@ namespace Tiny3D
         TRTTI_FRIEND
         
     public:
-        /// 析构
+        /// 默认析构
         ~Renderable() override = default;
 
         /**
          * \brief enabled 开关对本组件有效
-         * \return 恒返回 true；关闭后不再提交渲染
+         * \return 恒返回 true
+         * \remarks 视锥剔除只把 isEnabled() 为 true 的 Renderable 提交给渲染管线
          */
         bool supportsEnabled() const override { return true; }
 
         /**
-         * \brief 返回渲染使用的材质（非合批路径或单物体独立绘制用）
-         * \return 材质指针；子类未就绪时可能为 nullptr
+         * \brief 返回非合批绘制使用的材质
+         * \return 材质指针；派生类尚未准备好时可能为 nullptr
          */
         virtual Material *getMaterial() = 0;
 
         /**
-         * \brief 返回共享源材质（供渲染管线按共享材质合批分组）
-         * \return 默认返回 getMaterial()；子类可返回未克隆的共享材质
+         * \brief 返回合批分组使用的材质
+         * \return 本实现直接返回 getMaterial()，因而同样可能为 nullptr
          */
         virtual Material *getSharedMaterial() { return getMaterial(); }
 
         /**
-         * \brief 返回图元类型
-         * \return 子类据 mesh/submesh 决定；未就绪时子类可返回默认值
+         * \brief 返回提交绘制时使用的图元类型
+         * \return 由派生类给出具体取值
          */
         virtual PrimitiveType getPrimitiveType() const = 0;
 
         /**
-         * \brief 返回顶点声明
-         * \return 顶点声明指针；mesh 未加载时可能为 nullptr
+         * \brief 返回提交绘制时使用的顶点声明
+         * \return 顶点声明指针；派生类没有可用数据时可能为 nullptr
          */
         virtual VertexDeclaration *getVertexDeclaration() const = 0;
 
         /**
-         * \brief 返回顶点缓冲集合
-         * \return 顶点缓冲引用；mesh 未加载时子类可返回空静态容器
+         * \brief 返回提交绘制时使用的顶点缓冲
+         * \return 顶点缓冲集合；派生类没有可用数据时可能返回空容器
          */
         virtual const VertexBuffers &getVertexBuffers() const = 0;
 
         /**
-         * \brief 返回索引缓冲
-         * \return 索引缓冲指针；mesh/submesh 未就绪时可能为 nullptr
+         * \brief 返回提交绘制时使用的索引缓冲
+         * \return 索引缓冲指针；派生类没有可用数据时可能为 nullptr
          */
         virtual IndexBuffer *getIndexBuffer() const = 0;
 
         /**
-         * \brief 返回各顶点流 stride
-         * \return stride 集合；mesh 未加载时子类可返回空静态容器
+         * \brief 返回各顶点流的 stride
+         * \return stride 集合；派生类没有可用数据时可能返回空容器
          */
         virtual const VertexStrides &getVertexStrides() const = 0;
 
         /**
-         * \brief 返回各顶点流 offset
-         * \return offset 集合；mesh 未加载时子类可返回空静态容器
+         * \brief 返回各顶点流的 offset
+         * \return offset 集合；派生类没有可用数据时可能返回空容器
          */
         virtual const VertexOffsets &getVertexOffsets() const = 0;
 
         /**
-         * \brief 获取视锥剔除用包围体
-         * \return 剔除用 Bound 指针；未设置时返回 nullptr
+         * \brief 返回视锥剔除使用的 Bound
+         * \return 已设置的 Bound；未设置时为 nullptr
+         * \remarks 此指针为空时，视锥剔除改用宿主 GameObject 上的任一 Bound；仍为空则不剔除，直接提交渲染
          */
         Bound *getRenderBound() const { return mRenderBound; }
 
         /**
-         * \brief 设置视锥剔除用包围体
-         * \param [in] bound : 与 Renderable 同属一个 GameObject 的 Bound，不持有所有权
+         * \brief 记录视锥剔除使用的 Bound
+         * \param [in] bound : Bound 指针，可为 nullptr；本函数不取得所有权
          */
         void setRenderBound(Bound *bound) { mRenderBound = bound; }
         
     protected:
-        /// 默认构造
+        /// 默认构造，剔除包围体指针为空
         Renderable() = default;
 
         /**
          * \brief 以指定 UUID 构造
-         * \param [in] uuid : 组件唯一标识
+         * \param [in] uuid : 转交给 Component 的组件标识
          */
         Renderable(const UUID &uuid);
 

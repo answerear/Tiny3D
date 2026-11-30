@@ -31,42 +31,60 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief ImGui 纹理缓存。按图像路径复用 Texture2D，并用引用计数决定何时卸载
+     */
     class TINYIMGUI_API ImTextureManager : public Singleton<ImTextureManager>
     {
     public:
+        /**
+         * \brief 析构。函数体为空，不卸载缓存
+         */
         ~ImTextureManager() override;
 
         /**
-         * 加载纹理
-         * @param name : 图像文件相对路径和名称
-         * @return : 调用成功返回 imgui 使用的纹理对象
+         * \brief 按路径取得 ImTextureID。已缓存则引用计数加一，否则从应用目录加载并写入缓存
+         * \param [in] name : 相对应用目录的图像路径，同时作为缓存键与 Texture2D 名称
+         * \return 命中或新建成功时返回 ImTextureID。函数不返回错误码；archive 或 image 为空时触发 T3D_ASSERT，此前 texID 仍为 nullptr
+         * \remarks DX 后端取 RHI 原生对象，其它后端把 PixelBuffer 转成 ImTextureID。
+         *          新建项的引用计数从 1 开始，并同时写入路径缓存与 texID 反查表
          */
         ImTextureID loadTexture(const String &name);
 
         /**
-         * 卸载纹理，纹理用完后需要卸载
-         * @param texID : imgui 使用的纹理对象
-         * @return : 调用成功返回 IM_OK
+         * \brief 按 ImTextureID 将引用计数减一，归零时卸载纹理并删掉路径缓存项
+         * \param [in] texID : loadTexture 返回的 ImTextureID
+         * \return 找到纹理且处理完成返回 IM_OK。反查表或路径缓存中找不到时返回 T3D_ERR_NOT_FOUND
+         * \note 引用归零时不从 texID 反查表删除该项
          */
         TResult unloadTexture(ImTextureID texID);
 
         /**
-         * 获取纹理大小
-         * @param texID : 纹理 ID 
-         * @return 返回纹理大小
+         * \brief 查询已缓存纹理的像素宽高
+         * \param [in] texID : loadTexture 返回的 ImTextureID
+         * \return 找到时返回宽高。反查表或路径缓存中找不到时返回 (0, 0)
          */
         ImVec2 getTextureSize(ImTextureID texID);
 
         /**
-         * 卸载所有纹理
+         * \brief 卸载并删除全部缓存纹理，然后清空路径缓存与 texID 反查表
+         * \remarks 不看引用计数
          */
         void unloadAllTextures();
 
     protected:
+        /**
+         * \brief 一条路径缓存：纹理对象及其引用计数
+         */
         struct TextureData
         {
+            /// 纹理指针为空，引用计数为 0
             TextureData() = default;
 
+            /**
+             * \brief 保存纹理指针。引用计数保持 0，由调用方再递增
+             * \param [in] tex : 纹理对象，可以为 nullptr
+             */
             TextureData(Texture2D *tex)
                 : texture(tex)
             {
@@ -79,9 +97,9 @@ namespace Tiny3D
         using TextureCache = TUnorderedMap<String, TextureData*>;
         using TextureToNames = TUnorderedMap<ImTextureID, String>;
 
-        /// 所有加载的纹理缓存，方便复用
+        /// 以图像路径为键的纹理缓存。值为本类 new 出来的 TextureData
         TextureCache    mTextures {};
-        /// 用于卸载时候，根据 imgui 纹理对象，查找到对应的纹理名称
+        /// texID 到图像路径的反查表。unloadTexture 归零时不删除对应项
         TextureToNames  mTexToNames {};
     };
 

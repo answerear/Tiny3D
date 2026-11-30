@@ -34,7 +34,7 @@
 namespace Tiny3D
 {
     /**
-     * \brief 动态库资源管理器，负责 Dylib 的加载与卸载
+     * \brief Dylib 的单例资源管理器；加载走 ResourceManager::load，打开文件发生在 Dylib::onLoad
      */
     class T3D_ENGINE_API DylibManager 
         : public Singleton<DylibManager>
@@ -42,27 +42,30 @@ namespace Tiny3D
     {
     public:
         /**
-         * \brief 创建 DylibManager 单例对象
+         * \brief 构造 DylibManager
          * \return 新建的 DylibManager 智能指针
          */
         static DylibManagerPtr create();
 
-        /// 析构函数
+        /// 默认析构
         ~DylibManager() override = default;
 
         /**
-         * \brief 按名称加载动态库
-         * \param [in] name : 动态库逻辑名称
-         * \param [in] searchPath : 可选的加载目录；为空时使用 Agent::getPluginsPath()
-         * \return 成功返回 Dylib 智能指针；加载失败时返回 nullptr
-         * \remarks 内部 archive 传 nullptr，实际加载由 Dylib::onLoad 完成
+         * \brief 按名称加载动态库，返回前清空 mPendingSearchPath
+         * \param [in] name : 传给 ResourceManager::load 的名称缓存键
+         * \param [in] searchPath : 先写入 mPendingSearchPath，供本次新建 Dylib 使用
+         * \return load(nullptr, name) 转成的 DylibPtr
+         * \remarks 名称已缓存时直接返回已有实例，不再使用本次 searchPath。
+         *          未命中时由 loadResource 构造 Dylib，再由 ResourceManager::load 调用 onLoad；
+         *          打开失败时 load 返回 nullptr
          */
         DylibPtr loadDylib(const String &name, const String &searchPath = "");
 
         /**
-         * \brief 卸载动态库
-         * \param [in] dylib : 要卸载的 Dylib 对象
-         * \return 转调 ResourceManager::unload 的返回值
+         * \brief 转调 ResourceManager::unload
+         * \param [in] dylib : 按值传给 unload
+         * \return dylib 为空时返回 T3D_ERR_RES_INVALID_OBJECT；onUnload 失败时返回其错误码；
+         *         成功返回 T3D_OK 并从缓存移除
          */
         TResult unloadDylib(DylibPtr dylib);
 
@@ -71,41 +74,41 @@ namespace Tiny3D
         DylibManager() = default;
 
         /**
-         * \brief 创建 Dylib 资源实例
-         * \param [in] name : 资源名称
-         * \param [in] argc : 可变参数个数（未使用）
-         * \param [in] args : 可变参数列表（未使用）
-         * \return Dylib::create(name) 的结果
+         * \brief 用当前 mPendingSearchPath 创建 Dylib
+         * \param [in] name : 传给 Dylib::create
+         * \param [in] argc : 未使用
+         * \param [in] args : 未使用
+         * \return Dylib::create(name, mPendingSearchPath)，此时尚未打开库
          */
         ResourcePtr newResource(const String &name, int32_t argc, va_list args) override;
 
         /**
-         * \brief 按名称加载 Dylib（不读档案内容）
-         * \param [in] archive : 档案对象（未使用）
-         * \param [in] filename : 动态库名称
-         * \return Dylib::create(filename) 的结果
+         * \brief 忽略档案，转调 loadResource(name, stream)
+         * \param [in] archive : 未使用
+         * \param [in] filename : 作为名称传给下一重载
+         * \return 一个空 MemoryDataStream 上的 loadResource 结果
          */
         ResourcePtr loadResource(Archive *archive, const String &filename) override;
         
         /**
-         * \brief 从数据流加载 Dylib（不解析流内容）
-         * \param [in] filename : 动态库名称
-         * \param [in,out] stream : 数据流（未使用）
-         * \return Dylib::create(filename) 的结果
+         * \brief 按名称和当前搜索目录构造 Dylib，不读流、不打开库
+         * \param [in] filename : 传给 Dylib::create 的名称
+         * \param [in,out] stream : 未使用
+         * \return Dylib::create(filename, mPendingSearchPath)
          */
         ResourcePtr loadResource(const String &filename, DataStream &stream) override;
 
         /**
-         * \brief 保存 Dylib 到数据流（未实现）
-         * \param [in,out] stream : 数据流
-         * \param [in] res : 资源对象
-         * \return 触发断言并返回 T3D_ERR_NOT_IMPLEMENT
+         * \brief 不支持把 Dylib 写入数据流
+         * \param [in,out] stream : 未使用
+         * \param [in] res : 未使用
+         * \return 返回 T3D_ERR_NOT_IMPLEMENT
+         * \remarks 返回前执行 T3D_ASSERT(false)。T3D_DEBUG 下 assert 中断后到不了 return；非调试构建该宏为空
          */
         TResult saveResource(DataStream &stream, Resource *res) override;
 
     private:
-        /// loadDylib 到 loadResource 之间传递加载目录；ResourceManager 的虚函数签名
-        /// 无法携带该参数，故用成员暂存，loadDylib 返回前必定清空
+        /// loadDylib 在调用 load 之前写入、返回前清空，供 newResource / loadResource 读取
         String  mPendingSearchPath;
     };
 

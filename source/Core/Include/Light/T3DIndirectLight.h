@@ -32,8 +32,8 @@
 namespace Tiny3D
 {
     /**
-     * \brief 不依赖 Transform 位置与方向的间接光源基类
-     * \remarks 当前唯一派生类为 AmbientLight
+     * \brief Light 的中间基类，不增加字段，也不实现 getLightType
+     * \remarks 当前派生类只有 AmbientLight，本类仍是抽象类
      */
     TCLASS()
     class T3D_ENGINE_API IndirectLight : public Light
@@ -42,15 +42,16 @@ namespace Tiny3D
         TRTTI_FRIEND
         
     public:        
+        /// 默认析构
         ~IndirectLight() override = default;
 
     protected:
-        /// 默认构造，供子类与 RTTR 使用
+        /// 默认构造，转调 Light 的默认构造
         IndirectLight() = default;
 
         /**
-         * \brief 以指定 UUID 构造间接光源
-         * \param [in] uuid : 组件唯一标识
+         * \brief 以指定 UUID 构造
+         * \param [in] uuid : 传给 Light 的构造函数
          */
         IndirectLight(const UUID &uuid);
     };

@@ -35,10 +35,7 @@
 namespace Tiny3D
 {
     /**
-     * @class   ISharedLibrary
-     * @brief   动态库加载适配器接口
-     * @remarks 只做系统调用，不拼 lib 前缀 / 扩展名，也不做目录搜索。
-     *          flags 的合法性由门面 SharedLibrary 校验后才传到这里。
+     * \brief 动态库加载。path 原样交给系统，不拼接库名前缀、扩展名，也不搜索目录
      */
     class ISharedLibrary : public Allocator
     {
@@ -46,31 +43,43 @@ namespace Tiny3D
 
     public:
         /**
-         * @brief   打开动态库
-         * @param [in] path : 原样交给系统，可以是绝对路径、相对路径或裸文件名
-         * @param [in] flags : SharedLibraryFlags 组合
-         * @return  成功返回 T3D_OK，失败返回 T3D_ERR_SHAREDLIB_OPEN，原因见 getLastError()
+         * \brief 打开动态库。若已打开，会先关闭当前库
+         * \param [in] path : 原样交给 LoadLibrary 或 dlopen 的路径
+         * \param [in] flags : SharedLibraryFlags 组合。Windows 实现忽略该参数；
+         *         POSIX 实现把 kSharedLibraryLazy 映射为 RTLD_LAZY（否则为 RTLD_NOW），
+         *         并按 kSharedLibraryLocal / kSharedLibraryGlobal 加上 RTLD_LOCAL / RTLD_GLOBAL
+         * \return 调用成功返回 T3D_OK。系统加载失败返回 T3D_ERR_SHAREDLIB_OPEN，原因见 getLastError()
          */
         virtual TResult open(const String &path, uint32_t flags) = 0;
 
         /**
-         * @brief   关闭动态库。未打开或已关闭则空操作
+         * \brief 关闭动态库。未打开时不做事
          */
         virtual void close() = 0;
 
+        /**
+         * \brief 动态库是否处于打开状态
+         * \return 已打开返回 true，否则返回 false
+         */
         virtual bool isOpen() const = 0;
 
         /**
-         * @brief   按导出符号名取地址
-         * @return  未打开或找不到返回 nullptr
+         * \brief 按导出符号名取地址
+         * \param [in] name : 导出符号名
+         * \return 未打开或找不到时返回 nullptr，并把原因写入 getLastError()
          */
         virtual void *getSymbol(const String &name) const = 0;
 
         /**
-         * @brief   最近一次失败的平台原文（Windows FormatMessage / POSIX dlerror）
+         * \brief 最近一次失败说明
+         * \return 失败时写入的文本。Windows 来自 FormatMessage，POSIX 来自 dlerror；没有失败记录时为空串
          */
         virtual String getLastError() const = 0;
 
+        /**
+         * \brief 原生模块句柄
+         * \return 已打开时为 HMODULE 或 dlopen 句柄，未打开时为 nullptr
+         */
         virtual THandle getNativeHandle() const = 0;
     };
 }

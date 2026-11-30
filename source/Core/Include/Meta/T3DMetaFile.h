@@ -34,8 +34,8 @@ namespace Tiny3D
 #if defined(T3D_OS_DESKTOP)
 
     /**
-     * \brief 通用文件的 .meta 元数据
-     * \remarks 扩展名无法归入其他专用 Meta 类型时使用；UUID 由调用方生成
+     * \brief 通用文件的旁路元数据
+     * \remarks MetaFSMonitor::generateFileMeta 在专用扩展名分支之后，对其余扩展名调用 MetaFile::create(UUID::generate())
      */
     TCLASS()
     class T3D_ENGINE_API MetaFile : public Meta
@@ -45,9 +45,9 @@ namespace Tiny3D
 
     public:
         /**
-         * \brief 创建 MetaFile 实例
-         * \param [in] uuid : Meta 的 UUID
-         * \return 新建的 MetaFilePtr
+         * \brief 以给定 UUID 构造 MetaFile
+         * \param [in] uuid : 写入本对象的 UUID
+         * \return 新建的 MetaFile
          */
         static MetaFilePtr create(const UUID &uuid)
         {
@@ -55,18 +55,18 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 返回 kFile 类型标识
+         * \brief 返回通用文件元数据类型
          * \return Meta::kFile
          */
         Type getType() const override { return kFile; }
 
     protected:
-        /// 默认构造
+        /// 默认构造，UUID 为 UUID::INVALID
         MetaFile() = default;
 
         /**
-         * \brief 以指定 UUID 构造
-         * \param [in] uuid : Meta 的 UUID
+         * \brief 以指定 UUID 构造，并交给基类 Meta 保存
+         * \param [in] uuid : 本元数据的 UUID
          */
         MetaFile(const UUID &uuid)
             : Meta(uuid)

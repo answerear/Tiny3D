@@ -24,14 +24,35 @@
 
 namespace Tiny3D
 {
+    /**
+     * \brief FindClass / GetStaticMethodID 的输出
+     */
     struct JNICallParam
     {
+        /// 类的本地引用；查找失败时为 0
         jclass classID;
+        /// 静态方法 ID；查找失败时为 0
         jmethodID methodID;
     };
 
+    /**
+     * \brief 查找类并取得其静态方法 ID，写入 param
+     * \param [in] pEnv : JNI 环境；为 nullptr 时失败
+     * \param [in,out] param : 入口先清零；成功时写入 classID 与 methodID
+     * \param [in] className : JNI 斜杠类名，传给 FindClass
+     * \param [in] methodName : 静态方法名
+     * \param [in] methodParam : JNI 方法签名
+     * \return 类与方法都找到返回 true，否则 false
+     * \note FindClass 失败会清掉挂起异常，再用 Activity 的 ClassLoader 把斜杠名转成点号名 loadClass。
+     *       GetStaticMethodID 失败同样清异常；此时 classID 可能已是本地引用，由调用方 DeleteLocalRef。
+     */
     bool GetClassStaticMethodID(JNIEnv *pEnv, JNICallParam &param, const char *className, const char *methodName, const char *methodParam);
 
+    /**
+     * \brief 释放 param.classID 上的 JNI 本地引用
+     * \param [in] pEnv : JNI 环境；为 nullptr 时不做任何事
+     * \param [in] param : classID 非 0 时对其调用 DeleteLocalRef；函数不把 classID 置 0
+     */
     void DeleteLocalRef(JNIEnv *pEnv, JNICallParam &param);
 }
 

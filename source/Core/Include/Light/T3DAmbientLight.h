@@ -31,8 +31,8 @@
 namespace Tiny3D
 {
     /**
-     * \brief 全局环境光组件，向材质提供均匀底色
-     * \remarks 渲染管线将 getColor() 与 getIntensity() 写入 tiny3d_AmbientLight 着色器 uniform
+     * \brief 环境光组件，保存颜色与强度
+     * \remarks 前向管线把 getColor() 的 RGB 与 getIntensity()（写入 alpha）赋给 tiny3d_AmbientLight，且只写入第 0 个光照批次。遍历多盏环境光时后出现的覆盖先前写入的值
      */
     TCLASS()
     class T3D_ENGINE_API AmbientLight : public IndirectLight
@@ -42,67 +42,62 @@ namespace Tiny3D
         
     public:
         /**
-         * \brief 创建带新生成 UUID 的环境光实例
-         * \return 新建的环境光智能指针
+         * \brief 创建 UUID 为新生成值的 AmbientLight
+         * \return 新建实例的智能指针
          */
         static AmbientLightPtr create();
         
+        /// 默认析构
         ~AmbientLight() override = default;
 
         /**
-         * \brief 深拷贝本环境光组件（含属性，UUID 独立）
-         * \return 拷贝成功返回新组件；cloneProperties 失败时返回 nullptr
+         * \brief 用 create() 生成带新 UUID 的实例，再调用 cloneProperties(this)
+         * \return cloneProperties 成功时返回新组件；失败或 create() 返回空时返回 nullptr
+         * \remarks 拷贝范围由 cloneProperties 决定，其中不包括 mColor
          */
         ComponentPtr clone() const override;
 
         /**
-         * \brief 返回环境光类型标识
+         * \brief 返回本组件的光源类型
          * \return LightType::kAmbient
          */
         LightType getLightType() const override { return LightType::kAmbient; }
 
-        /// 返回环境光颜色
+        /// 返回 mColor
         TPROPERTY(RTTRFuncName="Color", RTTRFuncType="getter")
         const ColorRGB& getColor() const { return mColor; }
 
-        /**
-         * \brief 设置环境光颜色
-         * \param [in] color : 新的 RGB 颜色
-         */
+        /// 把 mColor 设为 color
         TPROPERTY(RTTRFuncName="Color", RTTRFuncType="setter")
         void setColor(const ColorRGB &color) { mColor = color; }
         
-        /// 返回环境光强度
+        /// 返回 mIntensity
         TPROPERTY(RTTRFuncName="Intensity", RTTRFuncType="getter")
         float getIntensity() const { return mIntensity; }
 
-        /**
-         * \brief 设置环境光强度
-         * \param [in] intensity : 强度系数
-         */
+        /// 把 mIntensity 设为 intensity
         TPROPERTY(RTTRFuncName="Intensity", RTTRFuncType="setter")
         void setIntensity(float intensity) { mIntensity = intensity; }
         
     protected:
-        /// 默认构造，供 RTTR 使用
+        /// 默认构造，转调 IndirectLight 的默认构造
         AmbientLight() = default;
 
         /**
-         * \brief 以指定 UUID 构造环境光
-         * \param [in] uuid : 组件唯一标识
+         * \brief 以指定 UUID 构造
+         * \param [in] uuid : 传给 IndirectLight 的构造函数
          */
         AmbientLight(const UUID &uuid);
 
         /**
-         * \brief 从源组件拷贝 AmbientLight 属性（强度）
-         * \param [in] src : 源组件，须为 AmbientLight
-         * \return 调用成功返回 T3D_OK；基类 cloneProperties 失败时原样返回其错误码
-         * \note 当前实现未拷贝 mColor
+         * \brief 拷贝强度，不写 mColor
+         * \param [in] src : 源组件。先交给 Light::cloneProperties；成功后按 AmbientLight 静态转换并读取强度。为 nullptr 时会在转型后解引用
+         * \return Light::cloneProperties 失败时返回其结果，否则返回 T3D_OK
          */
         TResult cloneProperties(const Component * const src) override;
         
     protected:
-        /// 环境光颜色，默认白色
+        /// 环境光颜色，默认 ColorRGB::WHITE
         ColorRGB mColor { ColorRGB::WHITE };
         /// 环境光强度，默认 0.5
         float mIntensity {0.5f};

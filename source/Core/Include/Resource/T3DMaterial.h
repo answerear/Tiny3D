@@ -222,7 +222,7 @@ namespace Tiny3D
     using TechniqueInstances = TList<TechniqueInstancePtr>;
 
     /**
-     * \brief 材质资源，绑定 Shader 并持有常量/采样器参数值及当前 TechniqueInstance
+     * \brief 材质资源：保存 Shader 引用、常量与采样器取值，以及 TechniqueInstance 列表
      */
     TCLASS()
     class T3D_ENGINE_API Material : public Resource
@@ -232,253 +232,403 @@ namespace Tiny3D
         
     public:
         /**
-         * \brief 创建空材质（无 Shader）
-         * \param [in] name : 材质名称
+         * \brief 创建未绑定 Shader 的 Material
+         * \param [in] name : 材质名称，传给 Resource
          * \return 新建的 Material 智能指针
          */
         static MaterialPtr create(const String &name);
 
         /**
-         * \brief 创建绑定指定 Shader 的材质
+         * \brief 创建并绑定指定 Shader 的 Material
          * \param [in] name : 材质名称
-         * \param [in] shader : 关联的 Shader 对象，不可为 nullptr
+         * \param [in] shader : 关联的 Shader；构造时读取其 UUID，不可为 nullptr
          * \return 新建的 Material 智能指针
          */
         static MaterialPtr create(const String &name, Shader *shader);
 
-        /// 析构函数
+        /// 析构函数，函数体为空
         ~Material() override;
 
         /**
-         * \brief 获取资源类型
-         * \return 固定返回 Type::kMaterial
+         * \brief 返回资源类型
+         * \return Type::kMaterial
          */
         Type getType() const override;
 
         /**
-         * \brief 切换 Shader 关键字（启用/禁用宏）
-         * \param [in] enableKeys : 要启用的关键字列表
-         * \param [in] disableKey : 要禁用的关键字列表
-         * \return mCurTechnique 为 nullptr 时返回 T3D_ERR_INVALID_POINTER；否则返回 TechniqueInstance::switchKeywords 的结果
+         * \brief 让已有 TechniqueInstance 切换 Shader 关键字
+         * \param [in] enableKeys : 要启用的关键字，原样传给 TechniqueInstance::switchKeywords
+         * \param [in] disableKey : 要禁用的关键字，原样传给 TechniqueInstance::switchKeywords
+         * \return mCurTechnique 为空且 mTechInstances 为空时返回 T3D_ERR_INVALID_POINTER。
+         *         否则遍历每个非空 TechniqueInstance 并调用 switchKeywords，失败码会留下（多次失败时为最后一次）；
+         *         列表为空且 mCurTechnique 非空时只调用这一次并返回其结果。没有失败时返回 T3D_OK
+         * \note 列表非空时跳过其中的空指针。若列表非空但元素全为空，则直接返回 T3D_OK
          */
         TResult switchKeywords(const StringArray &enableKeys, const StringArray &disableKey);
 
         /**
-         * \brief 查询关键字是否已启用
-         * \param [in] keyword : 关键字名称
-         * \return 当前实现始终返回 false
+         * \brief 查询关键字是否启用
+         * \param [in] keyword : 关键字名称，函数体未读取
+         * \return 固定返回 false
          */
         bool isKeywordEnable(const String &keyword) const;
 
-        /// 获取当前 Technique 上已启用的关键字列表；无 Technique 时返回空数组
+        /**
+         * \brief 返回当前 TechniqueInstance 已启用的关键字
+         * \return mCurTechnique 非空时返回其列表；否则返回 StringUtil::kEmptyStringArray
+         */
         const StringArray &getEnabledKeywords() const
         {
             return mCurTechnique != nullptr ? mCurTechnique->getEnabledKeywords() : StringUtil::kEmptyStringArray;
         }
 
-        /// 获取当前 Technique 上已禁用的关键字列表；无 Technique 时返回空数组
+        /**
+         * \brief 返回当前 TechniqueInstance 已禁用的关键字
+         * \return mCurTechnique 非空时返回其列表；否则返回 StringUtil::kEmptyStringArray
+         */
         const StringArray &getDisabledKeywords() const
         {
             return mCurTechnique != nullptr ? mCurTechnique->getDisabledKeywords() : StringUtil::kEmptyStringArray;
         }
 
         /**
-         * \brief 设置整型 Shader 常量
-         * \param [in] name : 参数名称
-         * \param [in] value : 整型值
-         * \remarks 同步更新 mConstantValues 与 mCurTechnique（若存在）
+         * \brief 写入 int32_t 常量，并同步到 TechniqueInstance
+         * \param [in] name : 常量名称
+         * \param [in] value : 要写入的值
+         * \note 仅当 mConstantValues 已有同名项时更新它；ShaderConstantValue::setInteger 会断言类型为 DT_INTEGER。
+         *       然后写入每个非空 TechniqueInstance；mTechInstances 为空且 mCurTechnique 非空时改为写入 mCurTechnique
          */
         void setInteger(const String &name, int32_t value);
 
-        /// 获取整型 Shader 常量；不存在时返回默认构造的 int32_t
+        /**
+         * \brief 读取 int32_t 常量
+         * \param [in] name : 常量名称
+         * \return 同名项存在时返回 ShaderConstantValue::getInteger 的结果；否则返回 0
+         */
         int32_t getInteger(const String &name) const;
 
-        /// 是否存在指定名称且数据大小匹配 int32_t 的常量
+        /**
+         * \brief 判断是否存在字节数等于 sizeof(int32_t) 的同名常量
+         * \param [in] name : 常量名称
+         * \return 找到且 getDataSize() 等于 sizeof(int32_t) 时返回 true
+         */
         bool hasInteger(const String &name) const;
 
-        /// 设置浮点 Shader 常量
+        /**
+         * \brief 写入 float32_t 常量，并同步到 TechniqueInstance
+         * \param [in] name : 常量名称
+         * \param [in] value : 要写入的值
+         * \note 仅当 mConstantValues 已有同名项时更新它；ShaderConstantValue::setFloat 会断言类型为 DT_FLOAT。
+         *       然后写入每个非空 TechniqueInstance；mTechInstances 为空且 mCurTechnique 非空时改为写入 mCurTechnique
+         */
         void setFloat(const String &name, float32_t value);
 
-        /// 获取浮点 Shader 常量；不存在时返回 0
+        /**
+         * \brief 读取 float32_t 常量
+         * \param [in] name : 常量名称
+         * \return 同名项存在时返回 ShaderConstantValue::getFloat 的结果；否则返回 0
+         */
         float32_t getFloat(const String &name) const;
 
-        /// 是否存在指定名称且数据大小匹配 float32_t 的常量
+        /**
+         * \brief 判断是否存在字节数等于 sizeof(float32_t) 的同名常量
+         * \param [in] name : 常量名称
+         * \return 找到且 getDataSize() 等于 sizeof(float32_t) 时返回 true
+         */
         bool hasFloat(const String &name) const;
 
-        /// 设置浮点数组 Shader 常量
+        /**
+         * \brief 写入 float 数组常量，并同步到 TechniqueInstance
+         * \param [in] name : 常量名称
+         * \param [in] values : 要写入的数组
+         * \note 仅当 mConstantValues 已有同名项时更新它；ShaderConstantValue::setFloatArray 会断言类型为 DT_FLOAT_ARRAY，且字节数等于数组大小。
+         *       然后写入每个非空 TechniqueInstance；mTechInstances 为空且 mCurTechnique 非空时改为写入 mCurTechnique
+         */
         void setFloatArray(const String &name, const FloatArray &values);
 
-        /// 获取浮点数组 Shader 常量
+        /**
+         * \brief 读取 float 数组常量
+         * \param [in] name : 常量名称
+         * \return 同名项存在时返回 ShaderConstantValue::getFloatArray 的结果（该读取会断言类型为 DT_FLOAT_ARRAY 且字节数大于 sizeof(float32_t)）；否则返回空 FloatArray
+         */
         FloatArray getFloatArray(const String &name) const;
 
-        /// 设置颜色 Shader 常量
+        /**
+         * \brief 写入颜色常量，并同步到 TechniqueInstance
+         * \param [in] name : 常量名称
+         * \param [in] value : 要写入的颜色
+         * \note 仅当 mConstantValues 已有同名项时更新它；ShaderConstantValue::setColor 会断言类型为 DT_COLOR 或 DT_VECTOR4。
+         *       然后写入每个非空 TechniqueInstance；mTechInstances 为空且 mCurTechnique 非空时改为写入 mCurTechnique
+         */
         void setColor(const String &name, const ColorRGBA &value);
 
-        /// 获取颜色 Shader 常量
+        /**
+         * \brief 读取颜色常量
+         * \param [in] name : 常量名称
+         * \return 同名项存在时返回 ShaderConstantValue::getColor 的副本；否则返回默认构造的 ColorRGBA
+         */
         ColorRGBA getColor(const String &name) const;
 
-        /// 是否存在指定名称且数据大小匹配 ColorRGBA 的常量
+        /**
+         * \brief 判断是否存在字节数等于 sizeof(ColorRGBA) 的同名常量
+         * \param [in] name : 常量名称
+         * \return 找到且 getDataSize() 等于 sizeof(ColorRGBA) 时返回 true
+         */
         bool hasColor(const String &name) const;
 
-        /// 设置颜色数组 Shader 常量
+        /**
+         * \brief 写入颜色数组常量，并同步到 TechniqueInstance
+         * \param [in] name : 常量名称
+         * \param [in] values : 要写入的颜色数组
+         * \note 仅当 mConstantValues 已有同名项时更新它；ShaderConstantValue::setColorArray 会断言类型为 DT_COLOR_ARRAY 或 DT_VECTOR4_ARRAY，且字节数等于数组大小。
+         *       然后写入每个非空 TechniqueInstance；mTechInstances 为空且 mCurTechnique 非空时改为写入 mCurTechnique
+         */
         void setColorArray(const String &name, const ColorArray &values);
 
-        /// 获取颜色数组 Shader 常量
+        /**
+         * \brief 读取颜色数组常量
+         * \param [in] name : 常量名称
+         * \return 同名项存在时返回 ShaderConstantValue::getColorArray 的结果（该读取会断言类型为 DT_COLOR_ARRAY 或 DT_VECTOR4_ARRAY，且字节数大于 sizeof(ColorRGBA)）；否则返回空 ColorArray
+         */
         ColorArray getColorArray(const String &name) const;
 
-        /// 是否存在指定名称且数据大小为 ColorRGBA 整数倍的常量
+        /**
+         * \brief 判断同名常量的字节数是否为 sizeof(ColorRGBA) 的整数倍
+         * \param [in] name : 常量名称
+         * \return 找到且 getDataSize() 能被 sizeof(ColorRGBA) 整除时返回 true（含字节数为 0）
+         */
         bool hasColorArray(const String &name) const;
 
-        /// 设置 Vector4 Shader 常量
+        /**
+         * \brief 写入 Vector4 常量，并同步到 TechniqueInstance
+         * \param [in] name : 常量名称
+         * \param [in] value : 要写入的向量
+         * \note 仅当 mConstantValues 已有同名项时更新它；ShaderConstantValue::setVector 会断言类型为 DT_VECTOR4。
+         *       然后写入每个非空 TechniqueInstance；mTechInstances 为空且 mCurTechnique 非空时改为写入 mCurTechnique
+         */
         void setVector(const String &name, const Vector4 &value);
 
-        /// 获取 Vector4 Shader 常量
+        /**
+         * \brief 读取 Vector4 常量
+         * \param [in] name : 常量名称
+         * \return 同名项存在时返回 ShaderConstantValue::getVector 的副本；否则返回默认构造的 Vector4
+         */
         Vector4 getVector(const String &name) const;
 
-        /// 是否存在指定名称且数据大小匹配 Vector4 的常量
+        /**
+         * \brief 判断是否存在字节数等于 sizeof(Vector4) 的同名常量
+         * \param [in] name : 常量名称
+         * \return 找到且 getDataSize() 等于 sizeof(Vector4) 时返回 true
+         */
         bool hasVector(const String &name) const;
 
-        /// 设置 Vector4 数组 Shader 常量
+        /**
+         * \brief 写入 Vector4 数组常量，并同步到 TechniqueInstance
+         * \param [in] name : 常量名称
+         * \param [in] values : 要写入的数组
+         * \note 仅当 mConstantValues 已有同名项时更新它；ShaderConstantValue::setVectorArray 会断言类型为 DT_VECTOR4_ARRAY，且字节数等于数组大小。
+         *       然后写入每个非空 TechniqueInstance；mTechInstances 为空且 mCurTechnique 非空时改为写入 mCurTechnique
+         */
         void setVectorArray(const String &name, const Vector4Array &values);
 
-        /// 获取 Vector4 数组 Shader 常量
+        /**
+         * \brief 读取 Vector4 数组常量
+         * \param [in] name : 常量名称
+         * \return 同名项存在时返回 ShaderConstantValue::getVectorArray 的结果（该读取会断言类型为 DT_VECTOR4_ARRAY 且字节数大于 sizeof(Vector4)）；否则返回空 Vector4Array
+         */
         Vector4Array getVectorArray(const String &name) const;
 
-        /// 是否存在指定名称且数据大小为 Vector4 整数倍的常量
+        /**
+         * \brief 判断同名常量的字节数是否为 sizeof(Vector4) 的整数倍
+         * \param [in] name : 常量名称
+         * \return 找到且 getDataSize() 能被 sizeof(Vector4) 整除时返回 true（含字节数为 0）
+         */
         bool hasVectorArray(const String &name) const;
         
-        /// 设置 Matrix4 Shader 常量
+        /**
+         * \brief 写入 Matrix4 常量，并同步到 TechniqueInstance
+         * \param [in] name : 常量名称
+         * \param [in] value : 要写入的矩阵
+         * \note 仅当 mConstantValues 已有同名项时更新它；ShaderConstantValue::setMatrix 会断言类型为 DT_MATRIX4。
+         *       然后写入每个非空 TechniqueInstance；mTechInstances 为空且 mCurTechnique 非空时改为写入 mCurTechnique
+         */
         void setMatrix(const String &name, const Matrix4 &value);
 
-        /// 获取 Matrix4 Shader 常量
+        /**
+         * \brief 读取 Matrix4 常量
+         * \param [in] name : 常量名称
+         * \return 同名项存在时返回 ShaderConstantValue::getMatrix 的副本；否则返回默认构造的 Matrix4
+         */
         Matrix4 getMatrix(const String &name) const;
 
-        /// 是否存在指定名称且数据大小匹配 Matrix4 的常量
+        /**
+         * \brief 判断是否存在字节数等于 sizeof(Matrix4) 的同名常量
+         * \param [in] name : 常量名称
+         * \return 找到且 getDataSize() 等于 sizeof(Matrix4) 时返回 true
+         */
         bool hasMatrix(const String &name) const;
 
-        /// 设置 Matrix4 数组 Shader 常量
+        /**
+         * \brief 写入 Matrix4 数组常量，并同步到 TechniqueInstance
+         * \param [in] name : 常量名称
+         * \param [in] values : 要写入的数组
+         * \note 仅当 mConstantValues 已有同名项时更新它；ShaderConstantValue::setMatrixArray 会断言类型为 DT_MATRIX4_ARRAY，且字节数等于数组大小。
+         *       然后写入每个非空 TechniqueInstance；mTechInstances 为空且 mCurTechnique 非空时改为写入 mCurTechnique
+         */
         void setMatrixArray(const String &name, const Matrix4Array &values);
 
-        /// 获取 Matrix4 数组 Shader 常量
+        /**
+         * \brief 读取 Matrix4 数组常量
+         * \param [in] name : 常量名称
+         * \return 同名项存在时返回 ShaderConstantValue::getMatrixArray 的结果（该读取会断言类型为 DT_MATRIX4_ARRAY 且字节数大于 sizeof(Matrix4)）；否则返回空 Matrix4Array
+         */
         Matrix4Array getMatrixArray(const String &name) const;
 
-        /// 是否存在指定名称且数据大小为 Matrix4 整数倍的常量
+        /**
+         * \brief 判断同名常量的字节数是否为 sizeof(Matrix4) 的整数倍
+         * \param [in] name : 常量名称
+         * \return 找到且 getDataSize() 能被 sizeof(Matrix4) 整除时返回 true（含字节数为 0）
+         */
         bool hasMatrixArray(const String &name) const;
         
         /**
-         * \brief 设置纹理采样器绑定的纹理 UUID
-         * \param [in] name : 采样器参数名称
+         * \brief 写入采样器的纹理 UUID，并同步到 TechniqueInstance
+         * \param [in] name : 采样器名称
          * \param [in] uuid : 纹理资源 UUID
-         * \remarks 同步更新 mSamplerValues 与 mCurTechnique（若存在）
+         * \note 仅当 mSamplerValues 已有同名项时更新它。
+         *       然后写入每个非空 TechniqueInstance；mTechInstances 为空且 mCurTechnique 非空时改为写入 mCurTechnique
          */
         void setTexture(const String &name, const UUID &uuid);
 
         /**
-         * \brief 获取纹理采样器绑定的纹理 UUID
-         * \param [in] name : 采样器参数名称
-         * \return 存在时返回对应 UUID；否则返回 UUID::INVALID
+         * \brief 读取采样器绑定的纹理 UUID
+         * \param [in] name : 采样器名称
+         * \return 同名项存在时返回其纹理 UUID；否则返回 UUID::INVALID
          */
         const UUID &getTexture(const String &name) const;
 
-        /// 是否存在指定名称的纹理采样器
+        /**
+         * \brief 判断 mSamplerValues 中是否有同名采样器
+         * \param [in] name : 采样器名称
+         * \return 找到返回 true
+         */
         bool hasTexture(const String &name) const;
 
-        /// 获取关联 Shader 的 UUID
+        /// 返回 mShaderUUID
         TPROPERTY(RTTRFuncName="Shader", RTTRFuncType="getter")
         const UUID &getShaderUUID() const { return mShaderUUID; }
 
-        /// 获取所有纹理采样器参数值
+        /// 返回 mSamplerValues
         TPROPERTY(RTTRFuncName="SamplerValues", RTTRFuncType="getter")
         const ShaderSamplerValues &getSamplerValues() const { return mSamplerValues; }
 
-        /// 获取已加载的 Shader 对象
+        /// 返回 mShader，未绑定时为 nullptr
         ShaderPtr getShader() const { return mShader; }
 
-        /// 获取当前激活的 TechniqueInstance（当 Shader 或全局 maxShaderLOD 变更时自动按 LOD 刷新）
+        /**
+         * \brief 返回当前 TechniqueInstance；生效 LOD 上限变化时先重选
+         * \return mCurTechnique，可能为 nullptr
+         * \note 生效上限来自 computeEffectiveMaxLOD。与 mLastEffectiveMaxLOD 不同时，先更新该缓存，再调用 selectTechniqueByLOD
+         */
         TechniqueInstancePtr getCurrentTechnique() const;
 
         /**
-         * \brief 按指定最大 LOD 上限筛选并切换当前激活的 TechniqueInstance
-         * \param [in] maxLOD : 允许的最大 LOD 值（若传 0 则视为不限制兜底）
-         * \return 选中的 TechniqueInstance（无可用 Technique 时返回 nullptr）
+         * \brief 按 LOD 上限从 mTechInstances 选出 TechniqueInstance 并记为当前
+         * \param [in] maxLOD : 调用方给出的上限；实际比较使用 min(maxLOD, computeEffectiveMaxLOD())
+         * \return mTechInstances 为空时返回现有 mCurTechnique，不改选中结果，可能为 nullptr。
+         *         否则写入 mCurTechnique 并返回，优先级为：lod 大于 0 且不超过实际上限者中 lod 最大的实例；
+         *         否则第一个 lod 为 0 的实例；否则 lod 大于 0 中 lod 最小的实例；否则列表首元素。
+         *         Technique 为空的实例会被跳过
          */
         TechniqueInstancePtr selectTechniqueByLOD(uint32_t maxLOD);
 
-        /// 获取本材质持有的全部 TechniqueInstance 列表
+        /// 返回 mTechInstances
         const TechniqueInstances &getTechniqueInstances() const { return mTechInstances; }
         
     private:
-        /// RTTR 默认构造入口
+        /// 私有默认构造，委托 Material("")，供 RTTR 使用
         Material() : Material("") {}
 
-        /// 设置关联 Shader 的 UUID
+        /// 只写入 mShaderUUID
         TPROPERTY(RTTRFuncName="Shader", RTTRFuncType="setter")
         void setShaderUUID(const UUID &uuid) { mShaderUUID = uuid; }
 
-        /// 设置纹理采样器参数值表
+        /// 只把 mSamplerValues 替换为 values
         TPROPERTY(RTTRFuncName="SamplerValues", RTTRFuncType="setter")
         void setSamplerValues(const ShaderSamplerValues &values) { mSamplerValues = values; }
 
-        /// 获取 Shader 常量参数值表
+        /// 返回 mConstantValues
         TPROPERTY(RTTRFuncName="ConstantValues", RTTRFuncType="getter")
         const ShaderConstantValues &getConstantValues() const { return mConstantValues; }
 
-        /// 设置 Shader 常量参数值表
+        /// 只把 mConstantValues 替换为 values
         TPROPERTY(RTTRFuncName="ConstantValues", RTTRFuncType="setter")
         void setConstantValues(const ShaderConstantValues &values) { mConstantValues = values; }
         
     protected:
         /**
-         * \brief 以名称构造材质
+         * \brief 以名称构造未绑定 Shader 的 Material
          * \param [in] name : 材质名称
          */
         Material(const String &name);
 
         /**
-         * \brief 构造绑定 Shader 的材质
+         * \brief 以名称构造并绑定 Shader
          * \param [in] name : 材质名称
-         * \param [in] shader : 关联 Shader
+         * \param [in] shader : 关联的 Shader，立即保存其 UUID 与指针，不可为 nullptr
          */
         Material(const String &name, Shader *shader);
         
         /**
-         * \brief 克隆材质资源
-         * \return 新 Material 智能指针
+         * \brief 克隆出同名 Material，并拷贝属性与 TechniqueInstance
+         * \return 新建的 Material 智能指针
          */
         ResourcePtr clone() const override;
 
         /**
-         * \brief 从源材质拷贝常量/采样器/Shader/Technique 等属性
-         * \param [in] src : 源 Material 对象
+         * \brief 从源 Material 拷贝常量、采样器、Shader 引用与 TechniqueInstance
+         * \param [in] src : 源资源，按 Material 静态转换后读取，不可为 nullptr
+         * \note 先调用 Resource::cloneProperties：生成新 UUID，并复制名称、文件名、状态与完成回调。
+         *       常量与采样器各自 clone 后 emplace 进现有表，同名键保留原条目。
+         *       mShader 与 mShaderUUID 与源对象指向同一 Shader。
+         *       TechniqueInstance 先清空再按源列表 clone(this)，与源 mCurTechnique 对应的克隆成为当前实例；
+         *       源当前实例不在该列表中时，再单独克隆它。最后复制 mLastEffectiveMaxLOD
          */
         void cloneProperties(const Resource * const src) override;
 
         /**
-         * \brief 资源创建回调：编译 Shader 并初始化 Technique
-         * \return init(true, nullptr) 的返回值
+         * \brief 创建回调：编译并反射 Shader，然后建立 TechniqueInstance
+         * \return 先调用 Resource::onCreate，失败则返回其结果；否则返回 init(true, nullptr) 的结果
          */
         TResult onCreate() override;
         
         /**
-         * \brief 资源加载回调：加载 Shader 并初始化 Technique
-         * \param [in] archive : 来源档案，用于加载采样器引用的纹理
-         * \return Shader 加载或 init 失败时返回对应错误码
+         * \brief 加载回调：按 mShaderUUID 加载 Shader，再初始化 TechniqueInstance
+         * \param [in] archive : 来源档案，传给 Resource::onLoad，并用于加载采样器纹理
+         * \return 先调用 Resource::onLoad，失败则返回其结果。
+         *         ShaderManager::loadShader 返回 nullptr 时返回 T3D_ERR_RES_LOAD_FAILED。
+         *         否则返回 init(false, archive) 的结果
          */
         TResult onLoad(Archive *archive) override;
 
         /**
-         * \brief 编译 Shader、可选反射参数并创建 TechniqueInstance
-         * \param [in] shouldReflect : 为 true 时从 Shader 变体反射并初始化 mConstantValues/mSamplerValues
-         * \param [in] archive : 非 nullptr 时为各采样器加载纹理资源
-         * \return 编译或反射失败时返回对应错误码；否则返回 T3D_OK
+         * \brief 编译 Shader，按需反射材质参数，并重建 TechniqueInstance
+         * \param [in] shouldRefelect : 为 true 时调用 Shader::reflect，再从各 Pass 的顶点、像素、域、壳、几何变体收集参数
+         * \param [in] archive : 传给采样器同步；为 nullptr 时不从档案加载纹理
+         * \return 对 mShader 调用 compile，失败则返回该错误码。shouldRefelect 为 true 且 reflect 失败时返回 reflect 的错误码，mTechInstances 保持进入函数前的内容。上述均成功时返回 T3D_OK
+         * \note mShader 会被解引用。反射时每个变体集合取 getActiveVariant，为空则取集合中第一个；集合或变体为空则跳过。
+         *       常量以零填充后 emplace，仅 hasTexture 为 true 的采样器会 emplace；同名键已存在时保留原条目。
+         *       随后清空 mTechInstances，为每个非空 Technique 创建 TechniqueInstance，并按生效 LOD 选择当前实例。
+         *       若此时 mCurTechnique 仍为空且 Shader::getSupportTechnique 非空，再用它创建一个实例并放入列表。
+         *       最后把 mConstantValues 与 mSamplerValues 同步到 TechniqueInstance
          */
         TResult init(bool shouldRefelect, Archive *archive);
 
         /**
-         * \brief 检查是否存在指定名称且数据大小匹配 T 的常量
-         * \tparam [in] T : 标量常量类型
-         * \param [in] name : 参数名称
-         * \return 存在且 sizeof(T) 与存储数据大小一致时返回 true
+         * \brief 判断 mConstantValues 中是否有同名且字节数等于 sizeof(T) 的常量
+         * \tparam [in] T : 用于比较字节数的类型
+         * \param [in] name : 常量名称
+         * \return 找到且 getDataSize() 等于 sizeof(T) 时返回 true
          */
         template <typename T>
         bool hasValue(const String &name) const
@@ -488,7 +638,9 @@ namespace Tiny3D
         }
 
         /**
-         * \brief ColorArray 特化：检查数据大小是否为 ColorRGBA 整数倍
+         * \brief 判断同名常量的字节数是否为 sizeof(ColorRGBA) 的整数倍
+         * \param [in] name : 常量名称
+         * \return 找到且 getDataSize() 能被 sizeof(ColorRGBA) 整除时返回 true（含字节数为 0）
          */
         template <>
         bool hasValue<ColorArray>(const String &name) const
@@ -498,7 +650,9 @@ namespace Tiny3D
         }
 
         /**
-         * \brief Vector4Array 特化：检查数据大小是否为 Vector4 整数倍
+         * \brief 判断同名常量的字节数是否为 sizeof(Vector4) 的整数倍
+         * \param [in] name : 常量名称
+         * \return 找到且 getDataSize() 能被 sizeof(Vector4) 整除时返回 true（含字节数为 0）
          */
         template <>
         bool hasValue<Vector4Array>(const String &name) const
@@ -508,7 +662,9 @@ namespace Tiny3D
         }
 
         /**
-         * \brief Matrix4Array 特化：检查数据大小是否为 Matrix4 整数倍
+         * \brief 判断同名常量的字节数是否为 sizeof(Matrix4) 的整数倍
+         * \param [in] name : 常量名称
+         * \return 找到且 getDataSize() 能被 sizeof(Matrix4) 整除时返回 true（含字节数为 0）
          */
         template <>
         bool hasValue<Matrix4Array>(const String &name) const
@@ -519,10 +675,15 @@ namespace Tiny3D
         }
         
         /**
-         * \brief 设置常量值并同步到 TechniqueInstance
-         * \tparam Value_t : 值类型
-         * \tparam ShaderSetValue_t : ShaderConstantValue 成员函数指针
-         * \tparam TechniqueSetValue_t : TechniqueInstance 成员函数指针
+         * \brief 更新同名常量，并同步到 TechniqueInstance
+         * \tparam [in] Value_t : 写入值的类型
+         * \tparam [in] ShaderSetValue_t : ShaderConstantValue 的写入成员函数指针
+         * \tparam [in] TechniqueSetValue_t : TechniqueInstance 的写入成员函数指针
+         * \param [in] name : 常量名称
+         * \param [in] value : 要写入的值
+         * \param [in] setShaderConstantValue : 同名项已存在时，对 ShaderConstantValue 调用
+         * \param [in] setTechniqueConstantValue : 对 TechniqueInstance 调用，参数为 name 与 value
+         * \note 只更新已存在的同名项。同步每个非空 TechniqueInstance；mTechInstances 为空且 mCurTechnique 非空时只写 mCurTechnique
          */
         template <typename Value_t, typename ShaderSetValue_t, typename TechniqueSetValue_t>
         void setValue(const String &name, const Value_t &value, ShaderSetValue_t setShaderConstantValue, TechniqueSetValue_t setTechniqueConstantValue)
@@ -547,9 +708,12 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 从 mConstantValues 读取常量值
-         * \tparam Value_t : 值类型
-         * \return 存在时返回存储值；否则返回 Value_t 默认构造值
+         * \brief 从 mConstantValues 读取同名常量
+         * \tparam [in] Value_t : 返回值类型；缺失时返回其值初始化结果
+         * \tparam [in] SahderGetValue_t : ShaderConstantValue 的读取成员函数指针
+         * \param [in] name : 常量名称
+         * \param [in] getShaderContantValue : 找到条目时调用的读取函数
+         * \return 找到时返回读取结果；否则返回 Value_t{}
          */
         template <typename Value_t, typename SahderGetValue_t>
         Value_t getValue(const String &name, SahderGetValue_t getShaderContantValue) const
@@ -563,38 +727,43 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 将 ShaderConstantValue 同步到当前 TechniqueInstance
-         * \param [in] constValue : 常量值对象，不可为 nullptr
+         * \brief 按常量的数据类型把值写到 TechniqueInstance
+         * \param [in] constValue : 常量值，读取其类型、名称与数据，不可为 nullptr
+         * \note 处理 DT_FLOAT、DT_FLOAT_ARRAY、DT_BOOL、DT_BOOL_ARRAY、DT_INTEGER、DT_INTEGER_ARRAY、DT_COLOR、DT_COLOR_ARRAY、DT_VECTOR4、DT_VECTOR4_ARRAY、DT_MATRIX4、DT_MATRIX4_ARRAY 与 DT_STRUCT（DT_STRUCT 走 setData）。其它类型不写入。
+         *       写入每个非空 TechniqueInstance；mTechInstances 为空且 mCurTechnique 非空时只写 mCurTechnique
          */
         void setShaderConstantValue(ShaderConstantValue *constValue);
 
         /**
-         * \brief 加载采样器纹理并同步到 TechniqueInstance
-         * \param [in] archive : 来源档案；为 nullptr 时跳过纹理加载
-         * \param [in] samplerValue : 采样器值对象
-         * \remarks UUID 为 INVALID 的运行时纹理（如 shadowMap）会跳过加载
+         * \brief 把采样器的纹理 UUID 同步到 TechniqueInstance；UUID 有效且档案非空时加载纹理
+         * \param [in] archive : 来源档案；为 nullptr 时不调用 TextureManager::loadTexture
+         * \param [in] samplerValue : 采样器值，读取其 UUID 与名称，不可为 nullptr
+         * \note 纹理 UUID 为 UUID::INVALID 时直接返回，不同步 TechniqueInstance。
+         *       archive 非空时 loadTexture 的结果交给 T3D_ASSERT 要求非空，然后再把 UUID 写到每个非空 TechniqueInstance；
+         *       mTechInstances 为空且 mCurTechnique 非空时只写 mCurTechnique
          */
         void setShaderSamplerValue(Archive *archive, ShaderSamplerValue *samplerValue);
 
         /**
-         * \brief 计算当前生效的最大 LOD 上限：min(Shader::getMaxLOD(), RenderSettings::maxShaderLOD)
+         * \brief 计算当前生效的最大 LOD 上限
+         * \return mShader 非空时取 Shader::getMaxLOD，否则取 UINT32_MAX；Agent 单例存在时再与 RenderSettings::maxShaderLOD 取较小值
          */
         uint32_t computeEffectiveMaxLOD() const;
         
     protected:
-        /// shader 纹理采样器的数据
+        /// 采样器名称到 ShaderSamplerValue 的表
         ShaderSamplerValues     mSamplerValues {};
-        /// shader 常量缓冲区的数据
+        /// 常量名称到 ShaderConstantValue 的表
         ShaderConstantValues    mConstantValues {};
-        /// 着色器资源的 UUID
+        /// 关联 Shader 的 UUID，初值为 UUID::INVALID
         UUID                    mShaderUUID {UUID::INVALID};
-        /// 材质对应的着色器对象
+        /// 已绑定的 Shader，初值为 nullptr
         ShaderPtr               mShader {nullptr};
-        /// 材质对应全部 Technique 的实例列表
+        /// 由 Shader 的 Technique 创建的实例列表
         TechniqueInstances      mTechInstances {};
-        /// 当前可用的技术对象
+        /// 当前选中的 TechniqueInstance，可能为 nullptr
         mutable TechniqueInstancePtr mCurTechnique {nullptr};
-        /// 上一次自动同步时的生效最大 LOD 值
+        /// 上次按 LOD 同步当前 Technique 时使用的生效上限，初值为 UINT32_MAX
         mutable uint32_t        mLastEffectiveMaxLOD {UINT32_MAX};
     };
 }

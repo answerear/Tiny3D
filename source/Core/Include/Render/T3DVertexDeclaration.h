@@ -36,84 +36,89 @@
 namespace Tiny3D
 {
     /**
-     * \brief 顶点输入布局声明，onLoad 时创建 RHI 顶点声明
+     * \brief 顶点输入布局。create 只保存属性与顶点着色器，RHI 资源在 onLoad 时创建
      */
     class T3D_ENGINE_API VertexDeclaration : public RenderResource
     {
     public:
         /**
-         * \brief 创建顶点声明对象（尚未创建底层 RHI 资源，需经 RenderResourceManager 加载）
-         * \param [in] attributes : 顶点属性列表
-         * \param [in] vertexShader : 关联的顶点着色器变体
-         * \return 新创建的 VertexDeclaration 指针
+         * \brief 拷贝属性列表并持有顶点着色器，不创建 RHI 资源
+         * \param [in] attributes : 顶点属性列表，按值拷贝
+         * \param [in] vertexShader : 关联的顶点着色器变体，可以为 nullptr
+         * \return 新建的 VertexDeclaration 智能指针
+         * \remarks RHI 资源由 RenderResourceManager::postLoad 调用 onLoad 创建
          */
         static VertexDeclarationPtr create(const VertexAttributes &attributes, ShaderVariant *vertexShader);
 
+        /// 析构函数，函数体为空
         ~VertexDeclaration() override;
 
         /**
-         * \brief 返回渲染资源类型标识
+         * \brief 返回资源类型
          * \return Type::kVertexDeclaration
          */
         Type getType() const override;
 
-        /// 返回顶点属性数量
+        /// 返回属性个数
         size_t getAttributeCount() const  {  return mVertexAttributes.size(); }
 
-        /// 返回顶点属性列表
+        /// 返回构造时拷贝的属性列表
         const VertexAttributes &getAttributes() const { return mVertexAttributes; }
 
         /**
-         * \brief 重新计算并返回属性列表的 CRC 哈希（写入 mHash）
-         * \return 计算后的哈希值
+         * \brief 用属性数组的原始字节计算 CRC32，并写入 mHash
+         * \return 本次写入 mHash 的哈希值
+         * \note 哈希覆盖 VertexAttribute 对象的全部字节。该类被静态断言为无填充，
+         *       避免未初始化的填充字节让内容相同的声明得到不同哈希
          */
         uint32_t hash();
         
         /**
-         * \brief 累加指定 slot 上全部属性的字节大小
-         * \param [in] source : 顶点缓冲流索引
-         * \return 该 slot 的顶点步长（字节）
+         * \brief 把指定 slot 上所有属性的 getSize() 相加
+         * \param [in] source : 顶点缓冲流索引，与 VertexAttribute::getSlot() 比较
+         * \return 匹配属性的字节数之和；没有匹配属性时返回 0。不读取属性的 offset
+         * \remarks Vulkan 创建输入绑定时把该返回值当作 stride
          */
         uint32_t getVertexSize(uint32_t source) const;
 
         /**
-         * \brief 校验同一 slot 内所有属性的输入速率与步进率一致
-         * \return 全部一致返回 true；否则打错误日志并返回 false
-         * \remarks 各后端建立输入布局时对此有硬性要求（D3D11 混用 InputSlotClass 会让
-         *          CreateInputLayout 直接返回 E_INVALIDARG，且错误信息完全看不出原因），
-         *          因此在 onLoad 里提前拦住，把错误定位在顶点声明本身。
+         * \brief 检查同一 slot 的输入速率和步进率是否一致
+         * \return 每个 slot 以首个属性的 inputRate 与 instanceStepRate 为准，后续属性必须相同。
+         *         全部一致或属性列表为空时返回 true；否则打错误日志并返回 false
+         * \remarks onLoad 会先调用本函数，失败则不创建 RHI 顶点声明
          */
         bool validateInputRates() const;
 
-        /// 返回关联的顶点着色器变体
+        /// 返回构造时持有的顶点着色器，可以为 nullptr
         ShaderVariant *getVertexShader() const { return mVertexShader; }
 
     protected:
         /**
-         * \brief 构造顶点声明，拷贝保存属性列表
+         * \brief 按值拷贝属性列表，并持有顶点着色器
          * \param [in] attributes : 顶点属性列表
-         * \param [in] vertexShader : 关联的顶点着色器变体
+         * \param [in] vertexShader : 关联的顶点着色器变体，可以为 nullptr
          */
         VertexDeclaration(const VertexAttributes &attributes, ShaderVariant *vertexShader);
 
         /**
-         * \brief 通过活动 RHI 上下文创建 RHIVertexDeclaration
-         * \return 始终返回 true
+         * \brief 校验输入速率后创建 RHI 顶点声明
+         * \return validateInputRates 失败时返回 false；否则调用 createVertexDeclaration 写入 mRHIResource 并返回 true。
+         *         不检查上下文或创建结果是否为空；活动上下文为空时会解引用
          */
         bool onLoad() override;
 
         /**
-         * \brief 释放 RHI 顶点声明引用
-         * \return 始终返回 true
+         * \brief 把 mRHIResource 置为 nullptr。原先非空时 release 该 RHI 资源
+         * \return 返回 true
          */
         bool onUnload() override;
 
     protected:
-        /// 顶点属性列表（值拷贝，避免外部引用析构后悬垂）
+        /// 构造时按值拷贝的属性列表
         const VertexAttributes mVertexAttributes;
-        /// 属性列表 CRC 哈希
+        /// hash() 写入的 CRC32。构造后、首次调用前为 0
         uint32_t    mHash {0};
-        /// 关联的顶点着色器变体
+        /// 构造时持有的顶点着色器，可以为 nullptr
         ShaderVariantPtr    mVertexShader {nullptr};
     };
 }

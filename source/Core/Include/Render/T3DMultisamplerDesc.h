@@ -34,15 +34,16 @@
 namespace Tiny3D
 {
     /**
-     * \brief MSAA 多重采样描述，用于 PixelBuffer2DDesc 等纹理/渲染目标创建
+     * \brief 多重采样的数量与质量
+     * \remarks PixelBuffer2DDesc::sampleDesc 与 RenderWindowDesc::MSAA 保存它。本结构没有方法
      */
     TSTRUCT()
     struct T3D_ENGINE_API MultisamplerDesc
     {
-        /// MSAA 采样数量（1 表示不启用 MSAA）
+        /// 采样数，默认 1。checkRenderTextureLayout 在大于 1 时要求单层、非立方体且只有一个 mip。D3D11 与 GL4 的渲染纹理把 0 提升为 1。GL4 窗口先用 std::max(Count, 1)，请求值不支持时再逐级减半
         TPROPERTY()
         uint32_t    Count {1};
-        /// MSAA 采样质量等级（具体含义由 RHI 后端解释）
+        /// 质量等级，默认 0。D3D11 渲染纹理在 Count 为 0 时把质量写成 0；Count 非 0 且 CheckMultisampleQualityLevels 成功且等级数大于 0 时写成该数量减 1，查询失败或等级数为 0 则创建失败。createPixelBuffer2D 经映射保留原 Quality，只把 Count 提升到至少 1
         TPROPERTY()
         uint32_t    Quality {0};
     };
