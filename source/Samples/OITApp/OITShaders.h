@@ -42,10 +42,36 @@ namespace Tiny3D
         kWindowFallbackPS,
         /// Display case glass, faded with the blend constant
         kCaseGlassPS,
+        /// Objects on the rotating tray: OITGlassParams.gModel places them, the vertex color carries the opacity.
+        /// Its output starts with the scene VS output, so kScenePS draws the tray itself
+        kGlassVS,
+        /// Fullscreen triangle given in clip space, for the per pixel list passes
+        kFullscreenVS,
+        /// Writes the list terminator into every head pointer (u1)
+        kOITClearPS,
+        /// Lights a glass fragment and pushes it onto its pixel's list: head pointers in u1, nodes with a counter in u2
+        kOITBuildPS,
+        /// Sorts a pixel's list back to front and outputs (premultiplied color, transmittance)
+        kOITResolvePS,
+        /// Glass without pixel shader UAVs: plain alpha blending in draw order
+        kGlassFallbackPS,
     };
 
     /// Name of the constant buffer every shader reads; GL matches uniform blocks by this name
     extern const char *const kOITSceneParamsName;
+
+    /// Name of the constant buffer (b1) the tray shaders read
+    extern const char *const kOITGlassParamsName;
+
+    /// Size of one list node in bytes: packed color, depth, next index, padding
+    constexpr uint32_t kOITNodeSize = 16;
+
+    /// Fragments the resolve pass sorts per pixel; deeper ones are dropped
+    constexpr uint32_t kOITMaxLayers = 16;
+
+    /// UAV slots of the per pixel lists. u0 belongs to the single color target
+    constexpr uint32_t kOITHeadSlot = 1;
+    constexpr uint32_t kOITNodeSlot = 2;
 
     /// Number of point lights in OITSceneParams
     constexpr uint32_t kOITLightCount = 4;

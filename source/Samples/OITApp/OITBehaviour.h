@@ -44,6 +44,14 @@ namespace Tiny3D
      *   The display case glass is blended with the blend constant (src * c + dst * (1 - c)).
      *   The constant follows the distance from the camera to the case, so the glass fades out
      *   as the camera walks up to it and fades back in as it leaves; the BlendState never changes.
+     *
+     *   The glasses on the rotating tray use per pixel linked lists built through pixel shader
+     *   UAVs: a clear pass resets the head pointers (u1), the build pass pushes every glass
+     *   fragment that passes the depth test onto its pixel's list (nodes and their counter in u2),
+     *   and a fullscreen pass sorts each list back to front. As the tray turns the glasses keep
+     *   passing in front of each other and stay correctly ordered. u0 is the color target, so the
+     *   lists start at u1; binding them at u0 is rejected. Without pixel shader UAVs the glasses
+     *   fall back to alpha blending in draw order.
      */
     TCLASS()
     class OITBehaviour : public CameraBehaviour
@@ -71,15 +79,27 @@ namespace Tiny3D
             Vector3 color;
         };
 
+        /// Tray and its contents; alpha is the opacity of the glass or liquid, 1 for the tray
+        struct GlassVertex
+        {
+            Vector3 position;
+            Vector3 normal;
+            float color[4];
+        };
+
         bool setup(RHIContext *ctx);
+        bool setupTray(RHIContext *ctx, uint32_t width, uint32_t height);
         void teardown();
         void buildBar(TArray<SceneVertex> &opaque, TArray<SceneVertex> &window, TArray<SceneVertex> &caseGlass) const;
-        VertexBufferPtr createVB(const TArray<SceneVertex> &vertices) const;
+        void buildTray(TArray<GlassVertex> &tray, TArray<GlassVertex> &glass) const;
+        template <typename V>
+        VertexBufferPtr createVB(const TArray<V> &vertices) const;
         Real caseGlassOpacity() const;
         TResult uploadCb(ConstantBuffer *cb, const void *data, size_t bytes);
         void packMatrix(float *dst, const Matrix4 &m) const;
-        void drawVB(RHIContext *ctx, const VertexBufferPtr &vb, uint32_t vertexCount);
+        void drawVB(RHIContext *ctx, const VertexBufferPtr &vb, uint32_t stride, uint32_t vertexCount);
         void render(RHIContext *ctx);
+        void renderTrayGlass(RHIContext *ctx);
 
         CameraPtr mCamera {nullptr};
 
@@ -110,10 +130,36 @@ namespace Tiny3D
         RenderTexturePtr mDepthTex {nullptr};
         RenderTargetPtr mTarget {nullptr};
 
+        ShaderVariantPtr mGlassVS {nullptr};
+        ShaderVariantPtr mFullscreenVS {nullptr};
+        ShaderVariantPtr mOITClearPS {nullptr};
+        ShaderVariantPtr mOITBuildPS {nullptr};
+        ShaderVariantPtr mOITResolvePS {nullptr};
+        ShaderVariantPtr mGlassFallbackPS {nullptr};
+        VertexDeclarationPtr mGlassDecl {nullptr};
+        VertexDeclarationPtr mFullscreenDecl {nullptr};
+        VertexBufferPtr mTrayVB {nullptr};
+        VertexBufferPtr mGlassVB {nullptr};
+        VertexBufferPtr mFullscreenVB {nullptr};
+        uint32_t mTrayVertexCount {0};
+        uint32_t mGlassVertexCount {0};
+        ConstantBufferPtr mGlassCB {nullptr};
+        /// Head pointer per pixel (R32_UINT, u1) and the node pool with its counter (u2)
+        RenderTexturePtr mOITHeads {nullptr};
+        StructuredBufferPtr mOITNodes {nullptr};
+        uint32_t mOITCapacity {0};
+        DepthStencilStatePtr mNoDepth {nullptr};
+        BlendStatePtr mNoColorBlend {nullptr};
+        BlendStatePtr mResolveBlend {nullptr};
+        BlendStatePtr mAlphaBlend {nullptr};
+
         bool mInitialized {false};
         bool mReady {false};
         bool mGLFamily {false};
         bool mDualSource {false};
+        /// Pixel shader UAVs available and the list resources built
+        bool mOIT {false};
+        bool mSlotCheckDone {false};
 
         Real mElapsed {0.0f};
         Real mNextLog {0.0f};

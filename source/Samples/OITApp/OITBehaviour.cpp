@@ -30,6 +30,8 @@
 #include "RHI/T3DRHIContext.h"
 #include "RHI/T3DRHICapabilities.h"
 #include "RHI/T3DRHIRenderer.h"
+#include "Render/T3DRenderBufferDesc.h"
+#include "Render/T3DStructuredBuffer.h"
 
 #include <algorithm>
 #include <cmath>
@@ -106,6 +108,13 @@ namespace Tiny3D
         const Real kCaseGlassAlpha = 0.5f;
         const Real kCaseFadeNear = 1.7f, kCaseFadeFar = 3.0f;
 
+        /// Rotating tray on the bar counter, under the middle lamp
+        const Vector3 kTrayCenter(-0.9f, 1.14f, 1.6f);
+        const Real kTrayRadius = 0.39f;
+        const Real kTraySpeed = 0.5f;           // radians per second
+        /// List nodes per screen pixel; fragments past the pool are dropped
+        const uint32_t kOITNodesPerPixel = 3;
+
         /// Camera path: eye and look-at pairs, looped with Catmull-Rom
         struct Waypoint
         {
@@ -115,6 +124,7 @@ namespace Tiny3D
         const Waypoint kPath[] =
         {
             { { -6.5f, 1.7f, -4.5f }, { -1.0f, 1.6f, 3.0f } },      // whole bar and window
+            { { -2.0f, 1.65f, 0.35f }, { -0.9f, 1.25f, 1.6f } },    // glasses on the rotating tray
             { { -2.5f, 1.6f, -2.5f }, { 0.0f, 1.9f, 4.5f } },       // towards the window
             { { 0.5f, 1.5f, -1.0f }, { 0.0f, 2.1f, 4.5f } },        // window fills the view
             { { 3.0f, 1.6f, -2.0f }, { 6.3f, 1.4f, 0.0f } },        // case seen from afar
@@ -331,7 +341,136 @@ namespace Tiny3D
         {
             T3D_LOG_ERROR(LOG_TAG_APP, "OIT : failed to create buffers or render states.");
         }
-        return ok;
+        return ok && setupTray(ctx, width, height);
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool OITBehaviour::setupTray(RHIContext *ctx, uint32_t width, uint32_t height)
+    {
+        const RHICapabilities &caps = ctx->getCapabilities();
+        const String &rendererName = T3D_AGENT.getActiveRHIRenderer()->getName();
+
+        ShaderPtr dummy;
+        mGlassVS = createOITShader(OITShader::kGlassVS, dummy);
+        mDummyShaders.push_back(dummy);
+        mFullscreenVS = createOITShader(OITShader::kFullscreenVS, dummy);
+        mDummyShaders.push_back(dummy);
+        mGlassFallbackPS = createOITShader(OITShader::kGlassFallbackPS, dummy);
+        mDummyShaders.push_back(dummy);
+        if (mGlassVS == nullptr || mFullscreenVS == nullptr || mGlassFallbackPS == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_APP, "OIT : tray shaders unavailable on %s.", rendererName.c_str());
+            return false;
+        }
+
+        VertexAttributes glassAttribs;
+        glassAttribs.push_back(VertexAttribute(0, 0, VertexAttribute::Type::E_VAT_FLOAT3,
+            VertexAttribute::Semantic::E_VAS_POSITION, 0));
+        glassAttribs.push_back(VertexAttribute(0, sizeof(Vector3), VertexAttribute::Type::E_VAT_FLOAT3,
+            VertexAttribute::Semantic::E_VAS_NORMAL, 0));
+        glassAttribs.push_back(VertexAttribute(0, sizeof(Vector3) * 2, VertexAttribute::Type::E_VAT_FLOAT4,
+            VertexAttribute::Semantic::E_VAS_DIFFUSE, 0));
+        mGlassDecl = T3D_RENDER_BUFFER_MGR.addVertexDeclaration(glassAttribs, mGlassVS.get());
+
+        VertexAttributes fullscreenAttribs;
+        fullscreenAttribs.push_back(VertexAttribute(0, 0, VertexAttribute::Type::E_VAT_FLOAT3,
+            VertexAttribute::Semantic::E_VAS_POSITION, 0));
+        fullscreenAttribs.push_back(VertexAttribute(0, sizeof(Vector3), VertexAttribute::Type::E_VAT_FLOAT3,
+            VertexAttribute::Semantic::E_VAS_NORMAL, 0));
+        fullscreenAttribs.push_back(VertexAttribute(0, sizeof(Vector3) * 2, VertexAttribute::Type::E_VAT_FLOAT3,
+            VertexAttribute::Semantic::E_VAS_DIFFUSE, 0));
+        mFullscreenDecl = T3D_RENDER_BUFFER_MGR.addVertexDeclaration(fullscreenAttribs, mFullscreenVS.get());
+
+        TArray<GlassVertex> tray;
+        TArray<GlassVertex> glass;
+        buildTray(tray, glass);
+        mTrayVertexCount = static_cast<uint32_t>(tray.size());
+        mGlassVertexCount = static_cast<uint32_t>(glass.size());
+        mTrayVB = createVB(tray);
+        mGlassVB = createVB(glass);
+
+        // One triangle that covers the whole viewport
+        const TArray<SceneVertex> fullscreen =
+        {
+            { { -1.0f, -1.0f, 0.0f }, Vector3::ZERO, Vector3::ZERO },
+            { { -1.0f, 3.0f, 0.0f }, Vector3::ZERO, Vector3::ZERO },
+            { { 3.0f, -1.0f, 0.0f }, Vector3::ZERO, Vector3::ZERO },
+        };
+        mFullscreenVB = createVB(fullscreen);
+
+        Buffer cb = allocBytes(sizeof(float) * 20);
+        mGlassCB = T3D_RENDER_BUFFER_MGR.loadConstantBuffer(kOITGlassParamsName, 1, cb, MemoryType::kBoth, Usage::kDynamic, kCPUWrite);
+        cb.release();
+
+        BlendDesc alphaBlend;
+        alphaBlend.RenderTargetStates[0].BlendEnable = true;
+        mAlphaBlend = T3D_RENDER_STATE_MGR.loadBlendState(alphaBlend);
+
+        if (mGlassDecl == nullptr || mFullscreenDecl == nullptr || mTrayVB == nullptr || mGlassVB == nullptr
+            || mFullscreenVB == nullptr || mGlassCB == nullptr || mAlphaBlend == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_APP, "OIT : failed to create the tray buffers.");
+            return false;
+        }
+
+        if (!caps.supportsPixelShaderUnorderedAccess)
+        {
+            T3D_LOG_WARNING(LOG_TAG_APP, "OIT : %s has no pixel shader UAVs, the glasses on the tray fall back to alpha blending in draw order and overlap wrongly as the tray turns.",
+                rendererName.c_str());
+            return true;
+        }
+
+        mOITClearPS = createOITShader(OITShader::kOITClearPS, dummy);
+        mDummyShaders.push_back(dummy);
+        mOITBuildPS = createOITShader(OITShader::kOITBuildPS, dummy);
+        mDummyShaders.push_back(dummy);
+        mOITResolvePS = createOITShader(OITShader::kOITResolvePS, dummy);
+        mDummyShaders.push_back(dummy);
+
+        mOITHeads = T3D_TEXTURE_MGR.createRenderTexture("OITHeads", width, height, PixelFormat::E_PF_R32_UINT,
+            1, 1, 0, false, kCPUNone, kGPUUnorderedAccess);
+
+        mOITCapacity = width * height * kOITNodesPerPixel;
+        StructuredBufferDesc nodes;
+        nodes.kind = StructuredBufferKind::kStructured;
+        nodes.elementSize = kOITNodeSize;
+        nodes.elementCount = mOITCapacity;
+        nodes.hasCounter = true;
+        mOITNodes = T3D_RENDER_BUFFER_MGR.loadStructuredBuffer(nodes, MemoryType::kVRAM, Usage::kStatic, kCPUNone, kGPUUnorderedAccess);
+
+        DepthStencilDesc noDepth;
+        noDepth.DepthTestEnable = false;
+        noDepth.DepthWriteEnable = false;
+        mNoDepth = T3D_RENDER_STATE_MGR.loadDepthStencilState(noDepth);
+
+        // The list passes write UAVs only and leave the color target alone
+        BlendDesc noColor;
+        noColor.RenderTargetStates[0].ColorMask = 0;
+        mNoColorBlend = T3D_RENDER_STATE_MGR.loadBlendState(noColor);
+
+        // dst = sorted glass color + dst * transmittance
+        BlendDesc resolve;
+        BlendDesc::RTBlendDesc &rt = resolve.RenderTargetStates[0];
+        rt.BlendEnable = true;
+        rt.SrcBlend = BlendFactor::kOne;
+        rt.DestBlend = BlendFactor::kSrcAlpha;
+        rt.SrcBlendAlpha = BlendFactor::kZero;
+        rt.DstBlendAlpha = BlendFactor::kOne;
+        mResolveBlend = T3D_RENDER_STATE_MGR.loadBlendState(resolve);
+
+        mOIT = (mOITClearPS != nullptr && mOITBuildPS != nullptr && mOITResolvePS != nullptr && mOITHeads != nullptr
+            && mOITNodes != nullptr && mNoDepth != nullptr && mNoColorBlend != nullptr && mResolveBlend != nullptr);
+        if (mOIT)
+        {
+            T3D_LOG_INFO(LOG_TAG_APP, "OIT : tray with %u glass vertices uses per pixel linked lists, heads %ux%u R32_UINT at u%u, %u nodes x %u bytes with a counter at u%u.",
+                mGlassVertexCount, width, height, kOITHeadSlot, mOITCapacity, kOITNodeSize, kOITNodeSlot);
+        }
+        else
+        {
+            T3D_LOG_ERROR(LOG_TAG_APP, "OIT : failed to create the per pixel list resources, the tray glasses fall back to alpha blending.");
+        }
+        return true;
     }
 
     //--------------------------------------------------------------------------
@@ -339,6 +478,30 @@ namespace Tiny3D
     void OITBehaviour::teardown()
     {
         mReady = false;
+        mOIT = false;
+        if (mOITHeads != nullptr)
+        {
+            T3D_TEXTURE_MGR.unload(mOITHeads);
+            mOITHeads = nullptr;
+        }
+        mOITNodes = nullptr;
+        mAlphaBlend = nullptr;
+        mResolveBlend = nullptr;
+        mNoColorBlend = nullptr;
+        mNoDepth = nullptr;
+        mGlassCB = nullptr;
+        mFullscreenVB = nullptr;
+        mGlassVB = nullptr;
+        mTrayVB = nullptr;
+        mFullscreenDecl = nullptr;
+        mGlassDecl = nullptr;
+        mGlassFallbackPS = nullptr;
+        mOITResolvePS = nullptr;
+        mOITBuildPS = nullptr;
+        mOITClearPS = nullptr;
+        mFullscreenVS = nullptr;
+        mGlassVS = nullptr;
+
         mTarget = nullptr;
         if (mColorTex != nullptr)
         {
@@ -370,10 +533,11 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    VertexBufferPtr OITBehaviour::createVB(const TArray<SceneVertex> &vertices) const
+    template <typename V>
+    VertexBufferPtr OITBehaviour::createVB(const TArray<V> &vertices) const
     {
-        Buffer data = wrapBytes(const_cast<SceneVertex *>(vertices.data()), sizeof(SceneVertex) * vertices.size());
-        VertexBufferPtr vb = T3D_RENDER_BUFFER_MGR.loadVertexBuffer(sizeof(SceneVertex), static_cast<uint32_t>(vertices.size()),
+        Buffer data = wrapBytes(const_cast<V *>(vertices.data()), sizeof(V) * vertices.size());
+        VertexBufferPtr vb = T3D_RENDER_BUFFER_MGR.loadVertexBuffer(sizeof(V), static_cast<uint32_t>(vertices.size()),
             data, MemoryType::kBoth, Usage::kImmutable, kCPUNone);
         data.Data = nullptr;
         return vb;
@@ -659,6 +823,94 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    void OITBehaviour::buildTray(TArray<GlassVertex> &tray, TArray<GlassVertex> &glass) const
+    {
+        // Solid of revolution in tray space (origin at the tray center on the counter top);
+        // profile is (radius, height) from bottom to top
+        auto addLathe = [](TArray<GlassVertex> &out, const Vector3 &base, std::initializer_list<std::pair<Real, Real>> profile,
+            const Vector3 &color, float alpha)
+        {
+            const uint32_t segments = 28;
+            const TArray<std::pair<Real, Real>> pts(profile);
+            for (size_t k = 0; k + 1 < pts.size(); ++k)
+            {
+                const Real r0 = pts[k].first, y0 = pts[k].second, r1 = pts[k + 1].first, y1 = pts[k + 1].second;
+                Real nr = y1 - y0, ny = r0 - r1;
+                const Real len = std::sqrt(nr * nr + ny * ny);
+                if (len < 1e-6f)
+                {
+                    continue;
+                }
+                nr /= len;
+                ny /= len;
+                for (uint32_t i = 0; i < segments; ++i)
+                {
+                    const Real a0 = Math::TWO_PI * static_cast<Real>(i) / segments;
+                    const Real a1 = Math::TWO_PI * static_cast<Real>(i + 1) / segments;
+                    const Real c0 = std::cos(a0), s0 = std::sin(a0), c1 = std::cos(a1), s1 = std::sin(a1);
+                    const Vector3 p00 = base + Vector3(r0 * c0, y0, r0 * s0);
+                    const Vector3 p01 = base + Vector3(r0 * c1, y0, r0 * s1);
+                    const Vector3 p10 = base + Vector3(r1 * c0, y1, r1 * s0);
+                    const Vector3 p11 = base + Vector3(r1 * c1, y1, r1 * s1);
+                    const Vector3 n0(nr * c0, ny, nr * s0);
+                    const Vector3 n1(nr * c1, ny, nr * s1);
+                    const float rgba[4] = { color.x(), color.y(), color.z(), alpha };
+                    for (const auto &v : { std::make_pair(p00, n0), std::make_pair(p01, n1), std::make_pair(p11, n1),
+                        std::make_pair(p00, n0), std::make_pair(p11, n1), std::make_pair(p10, n0) })
+                    {
+                        out.push_back({ v.first, v.second, { rgba[0], rgba[1], rgba[2], rgba[3] } });
+                    }
+                }
+            }
+        };
+
+        // Brushed metal tray with a raised rim; the glasses stand on its floor
+        const Real floor = 0.012f;
+        addLathe(tray, Vector3::ZERO, { { 0.0f, 0.0f }, { kTrayRadius - 0.01f, 0.0f }, { kTrayRadius, 0.03f },
+            { kTrayRadius - 0.02f, 0.03f }, { kTrayRadius - 0.03f, floor }, { 0.0f, floor } }, Vector3(0.62f, 0.62f, 0.64f), 1.0f);
+
+        // Thin clear shells are seen twice per pixel (front and back wall), the liquids are closed volumes
+        const Vector3 shell(0.85f, 0.93f, 0.95f);
+        const float shellAlpha = 0.16f;
+        auto wineGlass = [&](const Vector3 &p, const Vector3 &wine)
+        {
+            addLathe(glass, p, { { 0.0f, 0.0f }, { 0.04f, 0.0f }, { 0.04f, 0.006f }, { 0.008f, 0.014f }, { 0.006f, 0.09f },
+                { 0.022f, 0.1f }, { 0.043f, 0.13f }, { 0.046f, 0.17f }, { 0.041f, 0.21f } }, shell, shellAlpha);
+            addLathe(glass, p, { { 0.0f, 0.103f }, { 0.02f, 0.104f }, { 0.039f, 0.13f }, { 0.042f, 0.155f }, { 0.0f, 0.155f } },
+                wine, 0.72f);
+        };
+        auto tumbler = [&](const Vector3 &p, const Vector3 &drink, Real level, float alpha)
+        {
+            addLathe(glass, p, { { 0.0f, 0.0f }, { 0.042f, 0.0f }, { 0.047f, 0.11f } }, shell, shellAlpha);
+            addLathe(glass, p, { { 0.0f, 0.006f }, { 0.04f, 0.006f }, { 0.04f + 0.005f * level / 0.11f, level }, { 0.0f, level } },
+                drink, alpha);
+        };
+        auto highball = [&](const Vector3 &p, const Vector3 &drink, float alpha)
+        {
+            addLathe(glass, p, { { 0.0f, 0.0f }, { 0.032f, 0.0f }, { 0.035f, 0.18f } }, shell, shellAlpha);
+            addLathe(glass, p, { { 0.0f, 0.008f }, { 0.03f, 0.008f }, { 0.033f, 0.13f }, { 0.0f, 0.13f } }, drink, alpha);
+        };
+
+        const Real ring = 0.25f;
+        auto onRing = [&](Real degrees)
+        {
+            const Real a = degrees * Math::PI / 180.0f;
+            return Vector3(ring * std::cos(a), floor, ring * std::sin(a));
+        };
+        wineGlass(onRing(0.0f), Vector3(0.55f, 0.03f, 0.08f));
+        tumbler(onRing(60.0f), Vector3(0.9f, 0.52f, 0.1f), 0.07f, 0.6f);
+        highball(onRing(120.0f), Vector3(0.15f, 0.7f, 0.3f), 0.55f);
+        wineGlass(onRing(180.0f), Vector3(0.95f, 0.85f, 0.35f));
+        tumbler(onRing(240.0f), Vector3(0.6f, 0.25f, 0.06f), 0.05f, 0.75f);
+        highball(onRing(300.0f), Vector3(0.2f, 0.4f, 0.95f), 0.5f);
+
+        // Blue glass carafe in the middle, taller than the ring
+        addLathe(glass, Vector3(0.0f, floor, 0.0f), { { 0.0f, 0.0f }, { 0.07f, 0.0f }, { 0.075f, 0.16f }, { 0.05f, 0.22f },
+            { 0.022f, 0.27f }, { 0.02f, 0.33f }, { 0.026f, 0.34f } }, Vector3(0.3f, 0.5f, 0.95f), 0.3f);
+    }
+
+    //--------------------------------------------------------------------------
+
     Real OITBehaviour::caseGlassOpacity() const
     {
         const Real dist = (mEye - kCaseCenter).length();
@@ -692,12 +944,12 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void OITBehaviour::drawVB(RHIContext *ctx, const VertexBufferPtr &vb, uint32_t vertexCount)
+    void OITBehaviour::drawVB(RHIContext *ctx, const VertexBufferPtr &vb, uint32_t stride, uint32_t vertexCount)
     {
         VertexBuffers vbs;
         vbs.push_back(vb);
         VertexStrides strides;
-        strides.push_back(sizeof(SceneVertex));
+        strides.push_back(stride);
         VertexOffsets offsets;
         offsets.push_back(0);
         ctx->setVertexBuffers(0, vbs, strides, offsets);
@@ -735,6 +987,18 @@ namespace Tiny3D
         memcpy(data + 48, tail, sizeof(tail));
         uploadCb(mSceneCB.get(), data, sizeof(data));
 
+        // Tray turns around the vertical axis through its center
+        const Real angle = mElapsed * kTraySpeed;
+        const Real c = std::cos(angle), s = std::sin(angle);
+        const Matrix4 model(c, 0.0f, s, kTrayCenter.x(),
+            0.0f, 1.0f, 0.0f, kTrayCenter.y(),
+            -s, 0.0f, c, kTrayCenter.z(),
+            0.0f, 0.0f, 0.0f, 1.0f);
+        alignas(16) float glassData[20] = {};
+        packMatrix(glassData, model);
+        glassData[16] = static_cast<float>(mOITCapacity);
+        uploadCb(mGlassCB.get(), glassData, sizeof(glassData));
+
         ctx->clearColor(kClearColor);
         ctx->clearDepthStencil(1.0f, 0);
         ctx->beginPass();
@@ -743,6 +1007,7 @@ namespace Tiny3D
         ctx->setPrimitiveType(PrimitiveType::kTriangleList);
         ConstantBuffers cbs;
         cbs.push_back(mSceneCB);
+        cbs.push_back(mGlassCB);
         ctx->setVSConstantBuffers(0, cbs);
         ctx->setPSConstantBuffers(0, cbs);
         ctx->setVertexShader(mSceneVS.get());
@@ -751,20 +1016,29 @@ namespace Tiny3D
         ctx->setDepthStencilState(mOpaqueDepth.get());
         ctx->setBlendState(mOpaqueBlend.get());
         ctx->setPixelShader(mScenePS.get());
-        drawVB(ctx, mOpaqueVB, mOpaqueVertexCount);
+        drawVB(ctx, mOpaqueVB, sizeof(SceneVertex), mOpaqueVertexCount);
+
+        // The tray itself is opaque; the glass VS output starts with the scene VS output
+        ctx->setVertexShader(mGlassVS.get());
+        ctx->setVertexDeclaration(mGlassDecl.get());
+        drawVB(ctx, mTrayVB, sizeof(GlassVertex), mTrayVertexCount);
+        ctx->setVertexShader(mSceneVS.get());
+        ctx->setVertexDeclaration(mSceneDecl.get());
 
         // Glass tests against the bar but leaves the depth alone
         ctx->setDepthStencilState(mGlassDepth.get());
         ctx->setBlendState(mWindowBlend.get());
         ctx->setPixelShader(mWindowPS.get());
-        drawVB(ctx, mWindowVB, mWindowVertexCount);
+        drawVB(ctx, mWindowVB, sizeof(SceneVertex), mWindowVertexCount);
 
         // The constant is context state, it is set before the blend state that reads it
         const Real opacity = caseGlassOpacity();
         ctx->setBlendConstant(ColorRGBA(opacity, opacity, opacity, opacity));
         ctx->setBlendState(mCaseGlassBlend.get());
         ctx->setPixelShader(mCaseGlassPS.get());
-        drawVB(ctx, mCaseGlassVB, mCaseGlassVertexCount);
+        drawVB(ctx, mCaseGlassVB, sizeof(SceneVertex), mCaseGlassVertexCount);
+
+        renderTrayGlass(ctx);
 
         ctx->endPass();
         ctx->reset();
@@ -772,9 +1046,71 @@ namespace Tiny3D
         if (mElapsed >= mNextLog)
         {
             mNextLog = mElapsed + 2.0f;
-            T3D_LOG_INFO(LOG_TAG_APP, "OIT : t = %.1f s, camera %.2f m from the display case, case glass blend constant %.3f",
-                mElapsed, (mEye - kCaseCenter).length(), opacity);
+            T3D_LOG_INFO(LOG_TAG_APP, "OIT : t = %.1f s, camera %.2f m from the display case, case glass blend constant %.3f, tray at %.0f degrees",
+                mElapsed, (mEye - kCaseCenter).length(), opacity, std::fmod(angle * 180.0f / Math::PI, 360.0f));
         }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void OITBehaviour::renderTrayGlass(RHIContext *ctx)
+    {
+        ctx->setVertexShader(mGlassVS.get());
+        ctx->setVertexDeclaration(mGlassDecl.get());
+        ctx->setDepthStencilState(mGlassDepth.get());
+
+        if (!mOIT)
+        {
+            ctx->setBlendState(mAlphaBlend.get());
+            ctx->setPixelShader(mGlassFallbackPS.get());
+            drawVB(ctx, mGlassVB, sizeof(GlassVertex), mGlassVertexCount);
+            return;
+        }
+
+        if (!mSlotCheckDone)
+        {
+            // u0 is the color target of mTarget, a pixel shader UAV there has to be refused
+            mSlotCheckDone = true;
+            UnorderedAccessBuffers conflicting;
+            conflicting.push_back(mOITHeads->getPixelBuffer());
+            const TResult ret = ctx->setPSUnorderedAccessBuffers(0, conflicting);
+            T3D_LOG_INFO(LOG_TAG_APP, "OIT : binding a pixel shader UAV at u0 next to one color target %s (ERROR [%d]).",
+                ret == T3D_ERR_INVALID_PARAM ? "is rejected as expected" : "was NOT rejected", ret);
+        }
+
+        // The counter restarts at 0 every frame, the head pointers keep their binding counter
+        UnorderedAccessBuffers uavs;
+        uavs.push_back(mOITHeads->getPixelBuffer());
+        uavs.push_back(mOITNodes);
+        UAVInitialCounts counts;
+        counts.push_back(kKeepUAVCounter);
+        counts.push_back(0);
+        ctx->setPSUnorderedAccessBuffers(kOITHeadSlot, uavs, counts);
+
+        // Pass 1: every head pointer to the list terminator
+        ctx->setVertexShader(mFullscreenVS.get());
+        ctx->setVertexDeclaration(mFullscreenDecl.get());
+        ctx->setDepthStencilState(mNoDepth.get());
+        ctx->setBlendState(mNoColorBlend.get());
+        ctx->setPixelShader(mOITClearPS.get());
+        drawVB(ctx, mFullscreenVB, sizeof(SceneVertex), 3);
+        ctx->uavBarrier(UnorderedAccessBuffers());
+
+        // Pass 2: glass fragments that survive the depth test go onto their pixel's list
+        ctx->setVertexShader(mGlassVS.get());
+        ctx->setVertexDeclaration(mGlassDecl.get());
+        ctx->setDepthStencilState(mGlassDepth.get());
+        ctx->setPixelShader(mOITBuildPS.get());
+        drawVB(ctx, mGlassVB, sizeof(GlassVertex), mGlassVertexCount);
+        ctx->uavBarrier(UnorderedAccessBuffers());
+
+        // Pass 3: sort and composite over the scene
+        ctx->setVertexShader(mFullscreenVS.get());
+        ctx->setVertexDeclaration(mFullscreenDecl.get());
+        ctx->setDepthStencilState(mNoDepth.get());
+        ctx->setBlendState(mResolveBlend.get());
+        ctx->setPixelShader(mOITResolvePS.get());
+        drawVB(ctx, mFullscreenVB, sizeof(SceneVertex), 3);
     }
 
     //--------------------------------------------------------------------------

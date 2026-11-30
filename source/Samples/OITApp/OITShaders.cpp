@@ -39,6 +39,7 @@
 namespace Tiny3D
 {
     const char *const kOITSceneParamsName = "OITSceneParams";
+    const char *const kOITGlassParamsName = "OITGlassParams";
 
     namespace
     {
@@ -161,6 +162,174 @@ float4 main(VSOut input) : SV_TARGET
 }
 )";
 
+        // Per pixel linked lists: u1 holds the newest node of each pixel, u2 the nodes.
+        // u0 is taken by the color target, D3D11 numbers pixel shader UAVs after the render targets.
+        const char *kGlassCommonHLSL = R"(
+cbuffer OITGlassParams : register(b1)
+{
+    row_major float4x4 gModel;
+    float4 gOIT;            // x - node capacity
+};
+struct GlassVSOut
+{
+    float4 position : SV_POSITION;
+    float3 world : TEXCOORD0;
+    float3 normal : TEXCOORD1;
+    float3 color : TEXCOORD2;
+    float alpha : TEXCOORD3;
+};
+struct OITNode
+{
+    uint color;
+    float depth;
+    uint next;
+    uint pad;
+};
+static const uint kOITEnd = 0xFFFFFFFF;
+// Lit glass color; grazing angles reflect more and let less through
+float4 glassColor(GlassVSOut input)
+{
+    float3 n = normalize(input.normal);
+    float3 v = normalize(gEye.xyz - input.world);
+    n = dot(n, v) < 0.0f ? -n : n;
+    float3 diffuse, specular;
+    shade(input.world, n, diffuse, specular);
+    float f = 1.0f - abs(dot(n, v));
+    float fresnel = f * f * f;
+    float3 rgb = input.color * diffuse + specular * gParams.z + float3(0.5f, 0.4f, 0.32f) * fresnel;
+    return float4(rgb, saturate(input.alpha + 0.5f * fresnel));
+}
+)";
+
+        const char *kGlassVSHLSL = R"(
+struct GlassVSIn { float3 position : POSITION; float3 normal : NORMAL; float4 color : COLOR; };
+GlassVSOut main(GlassVSIn input)
+{
+    GlassVSOut o;
+    float3 world = mul(gModel, float4(input.position, 1.0f)).xyz;
+    o.position = mul(gViewProj, float4(world, 1.0f));
+    o.world = world;
+    o.normal = mul((float3x3)gModel, input.normal);
+    o.color = input.color.rgb;
+    o.alpha = input.color.a;
+    return o;
+}
+)";
+
+        const char *kFullscreenVSHLSL = R"(
+struct VSIn { float3 position : POSITION; float3 normal : NORMAL; float3 color : COLOR; };
+VSOut main(VSIn input)
+{
+    VSOut o;
+    o.position = float4(input.position.xy, 0.0f, 1.0f);
+    o.world = float3(0.0f, 0.0f, 0.0f);
+    o.normal = input.normal;
+    o.color = input.color;
+    return o;
+}
+)";
+
+        const char *kOITClearPSHLSL = R"(
+RWTexture2D<uint> gHeads : register(u1);
+float4 main(VSOut input) : SV_TARGET
+{
+    gHeads[uint2(input.position.xy)] = kOITEnd;
+    return float4(0.0f, 0.0f, 0.0f, 0.0f);
+}
+)";
+
+        // The depth test has to run before the UAV writes, or fragments behind the bar get listed too
+        const char *kOITBuildPSHLSL = R"(
+RWTexture2D<uint> gHeads : register(u1);
+RWStructuredBuffer<OITNode> gNodes : register(u2);
+uint packColor(float4 c)
+{
+    uint4 u = uint4(saturate(c) * 255.0f + 0.5f);
+    return u.r | (u.g << 8) | (u.b << 16) | (u.a << 24);
+}
+[earlydepthstencil]
+float4 main(GlassVSOut input) : SV_TARGET
+{
+    float4 c = glassColor(input);
+    uint index = gNodes.IncrementCounter();
+    if (index < (uint)gOIT.x)
+    {
+        uint prev;
+        InterlockedExchange(gHeads[uint2(input.position.xy)], index, prev);
+        OITNode node;
+        node.color = packColor(c);
+        node.depth = input.position.z;
+        node.next = prev;
+        node.pad = 0;
+        gNodes[index] = node;
+    }
+    return float4(0.0f, 0.0f, 0.0f, 0.0f);
+}
+)";
+
+        // Blend: dst = src.rgb + dst * src.a
+        const char *kOITResolvePSHLSL = R"(
+RWTexture2D<uint> gHeads : register(u1);
+RWStructuredBuffer<OITNode> gNodes : register(u2);
+float4 unpackColor(uint c)
+{
+    return float4(c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF, c >> 24) / 255.0f;
+}
+float4 main(VSOut input) : SV_TARGET
+{
+    uint index = gHeads[uint2(input.position.xy)];
+    if (index == kOITEnd)
+        discard;
+
+    uint colors[16];
+    float depths[16];
+    uint count = 0;
+    [loop] while (index != kOITEnd && count < 16)
+    {
+        OITNode node = gNodes[index];
+        colors[count] = node.color;
+        depths[count] = node.depth;
+        ++count;
+        index = node.next;
+    }
+
+    // Insertion sort, farthest first
+    [loop] for (uint i = 1; i < count; ++i)
+    {
+        uint c = colors[i];
+        float d = depths[i];
+        int j = int(i) - 1;
+        [loop] while (j >= 0)
+        {
+            if (depths[j] >= d)
+                break;
+            colors[j + 1] = colors[j];
+            depths[j + 1] = depths[j];
+            --j;
+        }
+        colors[j + 1] = c;
+        depths[j + 1] = d;
+    }
+
+    float3 color = float3(0.0f, 0.0f, 0.0f);
+    float transmit = 1.0f;
+    [loop] for (uint k = 0; k < count; ++k)
+    {
+        float4 c = unpackColor(colors[k]);
+        color = lerp(color, c.rgb, c.a);
+        transmit *= 1.0f - c.a;
+    }
+    return float4(color, transmit);
+}
+)";
+
+        const char *kGlassFallbackPSHLSL = R"(
+float4 main(GlassVSOut input) : SV_TARGET
+{
+    return glassColor(input);
+}
+)";
+
         const char *kCommonGL = R"(#version 430
 layout(std140, binding = 0) uniform OITSceneParams
 {
@@ -275,23 +444,196 @@ void main()
 }
 )";
 
+        // Same slots as HLSL: image unit 1 for the heads, SSBO and atomic counter binding 2 for the nodes
+        const char *kGlassCommonGL = R"(
+layout(std140, binding = 1) uniform OITGlassParams
+{
+    mat4 gModel;
+    vec4 gOIT;
+};
+struct OITNode
+{
+    uint color;
+    float depth;
+    uint next;
+    uint pad;
+};
+const uint kOITEnd = 0xFFFFFFFFu;
+)";
+
+        const char *kGlassPSGL = R"(
+in float vAlpha;
+vec4 glassColor()
+{
+    vec3 n = facing();
+    vec3 v = normalize(gEye.xyz - vWorld);
+    vec3 diffuse, specular;
+    shade(vWorld, n, diffuse, specular);
+    float f = 1.0 - abs(dot(n, v));
+    float fresnel = f * f * f;
+    vec3 rgb = vColor * diffuse + specular * gParams.z + vec3(0.5, 0.4, 0.32) * fresnel;
+    return vec4(rgb, clamp(vAlpha + 0.5 * fresnel, 0.0, 1.0));
+}
+)";
+
+        const char *kGlassVSGL = R"(
+layout(location = 0) in vec3 inPosition;
+layout(location = 1) in vec3 inNormal;
+layout(location = 2) in vec4 inColor;
+out vec3 vWorld;
+out vec3 vNormal;
+out vec3 vColor;
+out float vAlpha;
+void main()
+{
+    vec4 world = gModel * vec4(inPosition, 1.0);
+    gl_Position = gViewProj * world;
+    vWorld = world.xyz;
+    vNormal = mat3(gModel) * inNormal;
+    vColor = inColor.rgb;
+    vAlpha = inColor.a;
+}
+)";
+
+        const char *kFullscreenVSGL = R"(
+layout(location = 0) in vec3 inPosition;
+layout(location = 1) in vec3 inNormal;
+layout(location = 2) in vec3 inColor;
+out vec3 vWorld;
+out vec3 vNormal;
+out vec3 vColor;
+void main()
+{
+    gl_Position = vec4(inPosition.xy, 0.0, 1.0);
+    vWorld = vec3(0.0);
+    vNormal = inNormal;
+    vColor = inColor;
+}
+)";
+
+        const char *kOITClearPSGL = R"(
+layout(r32ui, binding = 1) uniform writeonly uimage2D gHeads;
+out vec4 fragColor;
+void main()
+{
+    imageStore(gHeads, ivec2(gl_FragCoord.xy), uvec4(kOITEnd));
+    fragColor = vec4(0.0);
+}
+)";
+
+        const char *kOITBuildPSGL = R"(
+layout(early_fragment_tests) in;
+layout(r32ui, binding = 1) uniform coherent uimage2D gHeads;
+layout(std430, binding = 2) buffer OITNodes
+{
+    OITNode gNodes[];
+};
+layout(binding = 2, offset = 0) uniform atomic_uint gNodeCount;
+out vec4 fragColor;
+void main()
+{
+    vec4 c = glassColor();
+    uint index = atomicCounterIncrement(gNodeCount);
+    if (index < uint(gOIT.x))
+    {
+        uint prev = imageAtomicExchange(gHeads, ivec2(gl_FragCoord.xy), index);
+        gNodes[index].color = packUnorm4x8(c);
+        gNodes[index].depth = gl_FragCoord.z;
+        gNodes[index].next = prev;
+        gNodes[index].pad = 0u;
+    }
+    fragColor = vec4(0.0);
+}
+)";
+
+        const char *kOITResolvePSGL = R"(
+layout(r32ui, binding = 1) uniform readonly uimage2D gHeads;
+layout(std430, binding = 2) readonly buffer OITNodes
+{
+    OITNode gNodes[];
+};
+out vec4 fragColor;
+void main()
+{
+    uint index = imageLoad(gHeads, ivec2(gl_FragCoord.xy)).r;
+    if (index == kOITEnd)
+    {
+        discard;
+    }
+
+    uint colors[16];
+    float depths[16];
+    int count = 0;
+    while (index != kOITEnd && count < 16)
+    {
+        colors[count] = gNodes[index].color;
+        depths[count] = gNodes[index].depth;
+        ++count;
+        index = gNodes[index].next;
+    }
+
+    for (int i = 1; i < count; ++i)
+    {
+        uint c = colors[i];
+        float d = depths[i];
+        int j = i - 1;
+        while (j >= 0 && depths[j] < d)
+        {
+            colors[j + 1] = colors[j];
+            depths[j + 1] = depths[j];
+            --j;
+        }
+        colors[j + 1] = c;
+        depths[j + 1] = d;
+    }
+
+    vec3 color = vec3(0.0);
+    float transmit = 1.0;
+    for (int k = 0; k < count; ++k)
+    {
+        vec4 c = unpackUnorm4x8(colors[k]);
+        color = mix(color, c.rgb, c.a);
+        transmit *= 1.0 - c.a;
+    }
+    fragColor = vec4(color, transmit);
+}
+)";
+
+        const char *kGlassFallbackPSGL = R"(
+out vec4 fragColor;
+void main()
+{
+    fragColor = glassColor();
+}
+)";
+
         struct Source
         {
             const char *hlsl;
             const char *gl;
             SHADER_STAGE stage;
             const char *name;
+            /// Prepend the OITGlassParams / list declarations
+            bool glass;
+            /// GL pixel shader reads vAlpha and glassColor()
+            bool glassPS;
         };
 
         const Source &lookup(OITShader id)
         {
             static const Source kSources[] =
             {
-                { kSceneVSHLSL, kSceneVSGL, SHADER_STAGE::kVertex, "OITSceneVS" },
-                { kScenePSHLSL, kScenePSGL, SHADER_STAGE::kPixel, "OITScenePS" },
-                { kWindowPSHLSL, kWindowPSGL, SHADER_STAGE::kPixel, "OITWindowPS" },
-                { kWindowFallbackPSHLSL, kWindowFallbackPSGL, SHADER_STAGE::kPixel, "OITWindowFallbackPS" },
-                { kCaseGlassPSHLSL, kCaseGlassPSGL, SHADER_STAGE::kPixel, "OITCaseGlassPS" },
+                { kSceneVSHLSL, kSceneVSGL, SHADER_STAGE::kVertex, "OITSceneVS", false, false },
+                { kScenePSHLSL, kScenePSGL, SHADER_STAGE::kPixel, "OITScenePS", false, false },
+                { kWindowPSHLSL, kWindowPSGL, SHADER_STAGE::kPixel, "OITWindowPS", false, false },
+                { kWindowFallbackPSHLSL, kWindowFallbackPSGL, SHADER_STAGE::kPixel, "OITWindowFallbackPS", false, false },
+                { kCaseGlassPSHLSL, kCaseGlassPSGL, SHADER_STAGE::kPixel, "OITCaseGlassPS", false, false },
+                { kGlassVSHLSL, kGlassVSGL, SHADER_STAGE::kVertex, "OITGlassVS", true, false },
+                { kFullscreenVSHLSL, kFullscreenVSGL, SHADER_STAGE::kVertex, "OITFullscreenVS", true, false },
+                { kOITClearPSHLSL, kOITClearPSGL, SHADER_STAGE::kPixel, "OITClearPS", true, false },
+                { kOITBuildPSHLSL, kOITBuildPSGL, SHADER_STAGE::kPixel, "OITBuildPS", true, true },
+                { kOITResolvePSHLSL, kOITResolvePSGL, SHADER_STAGE::kPixel, "OITResolvePS", true, false },
+                { kGlassFallbackPSHLSL, kGlassFallbackPSGL, SHADER_STAGE::kPixel, "OITGlassFallbackPS", true, true },
             };
             return kSources[static_cast<uint32_t>(id)];
         }
@@ -320,11 +662,12 @@ void main()
         const String &rendererName = renderer->getName();
         if (rendererName == RHIRenderer::DIRECT3D11)
         {
-            code = String(kCommonHLSL) + source.hlsl;
+            code = String(kCommonHLSL) + (source.glass ? kGlassCommonHLSL : "") + source.hlsl;
         }
         else if (rendererName == RHIRenderer::OPENGL4)
         {
-            code = String(kCommonGL) + (source.stage == SHADER_STAGE::kPixel ? kCommonPSGL : "") + source.gl;
+            code = String(kCommonGL) + (source.glass ? kGlassCommonGL : "")
+                + (source.stage == SHADER_STAGE::kPixel ? kCommonPSGL : "") + (source.glassPS ? kGlassPSGL : "") + source.gl;
         }
         else
         {
