@@ -182,7 +182,8 @@ D3D11 本身全部支持这些能力，瓶颈在引擎侧的枚举与描述结�
 
 | 项目 | 内容 |
 |---|---|
-| **状态** | ❌ 缺失 |
+| **状态** | ✅ 已完成（D3D11、GL4 运行验证；GLES3 本机未编译；Vulkan / Metal 不支持，能力位为 false） |
+| **实现** | 1) `RHIContext::setPSUnorderedAccessBuffers(startSlot, buffers, initialCounts, subresources)`，参数与 `setCSUnorderedAccessBuffers` 一致。基类默认实现打「不支持」并返回错误，Console / Null 上下文不用实现。能力位 `RHICapabilities::supportsPixelShaderUnorderedAccess`；<br/>2) 槽位规则按 D3D11 统一：PS 的 UAV 与颜色输出共用编号，起始槽不能小于当前渲染目标的颜色输出数（窗口算 1 个，渲染纹理按 `getNumOfRenderTextures()`）。新增 `RHICapabilities::getColorOutputCount` 与 `checkPSUnorderedAccessBuffers`，在入口统一校验数组长度、槽位范围、`kGPUUnorderedAccess` 标志和与颜色输出的冲突，不通过返回 `T3D_ERR_INVALID_PARAM`；<br/>3) 绑定是上下文状态，跨 `setRenderTarget` 保留。之后切到颜色输出更多的渲染目标时，D3D11 与 GL4 把与新颜色输出冲突的 UAV 解绑并打 error。`reset` 解绑全部 PS UAV；<br/>4) `uavBarrier` 的语义扩到 PS：传空列表时同时覆盖 CS 与 PS 的 UAV；传具体列表时只要其中有 PS 上绑着的资源，就对 PS 生效；<br/>5) D3D11：上下文记录 PS UAV 表（持有引用）和当前 RTV 数。所有设置 OM 的地方（两种 `setRenderTarget`、`resetRenderTarget`、窗口改变大小、blit、状态备份 / 恢复）都改走 `bindOutputMerger`：有能力位时总是用 `OMSetRenderTargetsAndUnorderedAccessViews` 把 RTV 与 UAV 一起提交。原因是普通的 `OMSetRenderTargets` 不会动编号大于等于 RTV 数的 UAV，旧 UAV 会残留。末尾的空 RTV 会去掉，UAV 起始槽就是 RTV 数。`setPSUnorderedAccessBuffers` 用 `D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL` 只改 UAV。初始计数只对这次调用新绑的槽位生效，其余传 -1 保持计数器。`uavBarrier` 先把 PS UAV 全部解绑再重新绑定，由驱动在中间插入依赖。释放渲染纹理时，若它带 UAV 就清空 PS UAV 表，避免持有已释放的视图。需要 FL 11.0；<br/>6) GL4：image unit 与 atomic counter 绑定点是全局的，CS 与 PS 各记一张表，原来 CS 的绑定逻辑抽成 `bindUnorderedAccessBuffers(isPS, ...)` 两边共用。解绑时如果 image unit 归另一阶段所有就跳过；一个阶段占用另一阶段的 image unit 时打 warning。图形程序里的 UAV 存储块（HLSLCross 生成的 SSBO）在 draw 时从 PS 表取缓冲，计算程序从 CS 表取。`uavBarrier` 仍然是全局的 `glMemoryBarrier`，PS 的 image 保持绑定。能力位要 GL 4.3；<br/>7) GL4 顺带修两处：glslang 校验用的资源上限以前只按驱动值提高了计算阶段的 atomic counter / image 数量，片元阶段与 combined 上限仍是 glslang 的保守默认值，现在也按驱动的 `GL_MAX_FRAGMENT_ATOMIC_COUNTERS`、`GL_MAX_FRAGMENT_IMAGE_UNIFORMS`、`GL_MAX_COMBINED_*` 等值提高（只升不降）；std140 的 uniform block 即使没有任何阶段读取也是 active 的（stageMask 为 0），全屏三角形这类不读场景常量的程序以前每次 draw 都打「No pending UBO」warning，现在 stageMask 为 0 时不打；<br/>8) GLES3：与 GL4 相同的共享绑定逻辑，PS 与 CS 各一张 image 表。能力位要求 ES 3.1 且 `GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS`、`GL_MAX_FRAGMENT_IMAGE_UNIFORMS` 都大于 0（很多移动 GPU 为 0）；<br/>9) Vulkan / Metal：能力位为 false，调用返回「不支持」。<br/>**验证**：T3DCore、D3D11Renderer、GL4Renderer、VKRenderer 与 OITApp、ComputeApp、HDRApp、SoftParticleApp、SRGBApp Debug 编译通过。OITApp 加入旋转托盘上的逐像素链表 OIT（见 7.3）：D3D11 与 GL4 上托盘旋转时 7 只玻璃器皿前后关系始终正确，透过前面的杯子能看到后面杯子的颜色，吧台、酒瓶等不透明物体完整，两个后端画面一致。负面用例：在 u0（与唯一的颜色输出冲突）绑 PS UAV，两个后端都返回 `T3D_ERR_INVALID_PARAM` 并打出预期的 error，日志里没有其它 error / warning。回归：ComputeApp 两个后端 35 passed / 0 failed；SRGBApp 与之前结果一致（D3D11 8 passed，GL4 7 passed 1 skipped）；HDRApp、SoftParticleApp 两个后端画面正常、日志干净。ComputeApp 在 D3D11 上有 14 条 debug layer 的 SRV / RTV 冲突 warning，临时关掉能力位、走原来的 `OMSetRenderTargets` 对比，条数完全相同，只是函数名不同，属于用例本身的既有现象。**注意**：`RHIContext` 新增虚函数、`RHICapabilities` 新增字段，所有 Sample 和插件都要重新编译。<br/>**待做**：GLES3 本机未编译、未运行；Vulkan（fragment stage 的 storage buffer / storage image 描述符）与 Metal（fragment 函数的 device buffer / texture write）未实现；GL 的 image unit 是全局的，CS 与 PS 同时用同一个 unit 时后绑的生效，只打 warning；`uavBarrier` 在 D3D11 上靠解绑重绑实现，PS 上用到很多 UAV 时开销未评估；shaderlab / `scc` 路径下 PS 的 UAV 反射与绑定未验证（OITApp 直接用 HLSL / GLSL 源码） |
 | **现状** | UAV 只能绑到 CS（`setCSUnorderedAccessBuffers`），没有 `OMSetRenderTargetsAndUnorderedAccessViews` |
 | **影响** | 逐像素链表 OIT、PS 中写 Append 缓冲收集可见性、GPU 拾取等技术做不了 |
 | **要做** | 增加 `setPSUnorderedAccessBuffers`。D3D11 的 PS UAV 与 RTV 共享槽位编号（UAV 起始槽不能小于 RTV 数量），需要在 `setRenderTarget` 时合并提交；`uavBarrier` 的语义也要覆盖 PS 槽 |
@@ -232,7 +233,7 @@ D3D11 本身全部支持这些能力，瓶颈在引擎侧的枚举与描述结�
 | 2 | G-03 + G-05 + G-04 | 三者共用一套「子资源视图」设计，应一次设计、分步实现。落地后才能做点光源阴影、CSM、IBL。**已完成**（D3D11、GL4），各后端剩余工作见对应条目 |
 | 3 | G-08 + G-07 | 工具链能力，越早做越省调试时间。G-08 改动小，可以插到任意阶段先做。**已完成**（D3D11、GL4 运行验证，其余后端见对应条目） |
 | 4 | G-06、G-09 | 各自独立。G-09 会改变窗口 MSAA 的语义，需要单独验证。**已完成**：G-06（D3D11、GL4 运行验证，其余后端见对应条目）；G-09（D3D11 运行验证，窗口 MSAA 改为离屏 + Resolve 后对上层语义不变，sRGB 后缓冲见 G-09 待做） |
-| 5 | G-10～G-13 | 按需逐个补。**G-10 已完成**（D3D11、GL4 运行验证，SampleMask 与其余后端见 G-10 待做） |
+| 5 | G-10～G-13 | 按需逐个补。**G-10、G-11 已完成**：G-10（D3D11、GL4 运行验证，SampleMask 与其余后端见 G-10 待做）；G-11（D3D11、GL4 运行验证，GLES3 未编译，Vulkan / Metal 不支持，见 G-11 待做） |
 
 验证方案见 §7。
 
@@ -420,11 +421,12 @@ D3D11 本身全部支持这些能力，瓶颈在引擎侧的枚举与描述结�
 | 彩色玻璃窗（G-10） | 透过红色玻璃看到的后方物体偏红，透过蓝色玻璃偏蓝 | 所有玻璃只是整体变暗，没有颜色倾向，说明双源混合没生效 |
 | 展柜淡出（G-10） | 相机靠近时展柜玻璃平滑淡出，离开时淡入 | 展柜玻璃突然出现或消失，或者始终不变 |
 
-**当前进度（初版，只覆盖 G-10）**：`source/Samples/OITApp` 已实现，D3D11 与 GL4 人眼验收通过，「彩色玻璃窗」「展柜淡出」两行检查点成立。
-- **场景**：酒吧房间（木地板、墙裙、深色天花板）、吧台与黄铜脚踏杆、5 张高脚凳、吧台后的酒柜和一排酒瓶、3 盏吊灯（灯罩 + 发光灯泡）、带黄铜框的玻璃展柜（里面是奖杯、醒酒瓶和一瓶酒），全部由代码生成，酒瓶、凳子、灯罩、奖杯用旋转体生成，顶点直接是世界坐标，不进引擎场景。3 盏吊灯加展柜顶灯共 4 个点光源。后墙窗洞外是不受光照的明亮庭院：蓝天、白色院墙、绿篱和一排灰色石柱。相机沿 8 个路点做 Catmull-Rom 循环（每段 4.5 秒）：全景 → 走向窗户 → 窗户占满画面 → 远看展柜 → 走近展柜 → 贴近玻璃（约 0.4 m）→ 离开。
+**当前进度（覆盖 G-10、G-11）**：`source/Samples/OITApp` 已实现，D3D11 与 GL4 人眼验收通过，「彩色玻璃窗」「展柜淡出」「顺序无关透明」「与不透明物体共存」四行检查点成立；「每帧清空」要等 G-12。
+- **场景**：酒吧房间（木地板、墙裙、深色天花板）、吧台与黄铜脚踏杆、5 张高脚凳、吧台后的酒柜和一排酒瓶、3 盏吊灯（灯罩 + 发光灯泡）、带黄铜框的玻璃展柜（里面是奖杯、醒酒瓶和一瓶酒），全部由代码生成，酒瓶、凳子、灯罩、奖杯用旋转体生成，顶点直接是世界坐标，不进引擎场景。3 盏吊灯加展柜顶灯共 4 个点光源。后墙窗洞外是不受光照的明亮庭院：蓝天、白色院墙、绿篱和一排灰色石柱。相机沿 9 个路点做 Catmull-Rom 循环（每段 4.5 秒）：全景 → 旋转托盘 → 走向窗户 → 窗户占满画面 → 远看展柜 → 走近展柜 → 贴近玻璃（约 0.4 m）→ 离开。
 - **彩色玻璃窗**：4 × 2 块玻璃嵌在铅条里，红、琥珀、透明、蓝、绿、紫各色，透明那块作对照。`OITBehaviour`（相机上的 `CameraBehaviour`，在 `onPostRender` 里用 RHI 直接绘制）对玻璃用 `(One, Src1Color)` 混合：像素着色器的 `SV_Target0`（GLSL `layout(location = 0, index = 0)`）输出玻璃自身散射的光，`SV_Target1`（`index = 1`）输出按通道的透过率，结果是 `散射 + 背景 × 透过率`。透过率带一点按位置变化的起伏，模拟手工玻璃的厚薄不均。后端没有 `supportsDualSourceBlend` 时打 warning，改用 `(Zero, SrcColor)` 只把透过率乘进背景，没有散射光。
 - **展柜淡出**：展柜玻璃用 `(BlendConstant, OneMinusBlendConstant)` 混合，`BlendState` 始终不变。每帧按相机到展柜中心的距离算不透明度 `0.5 × smoothstep(1.7, 3.0, d)`，先 `setBlendConstant` 再 `setBlendState`（顺带验证切换混合状态不会重置常量）；玻璃着色带掠射角反光，远看能看出玻璃的存在。每 2 秒把距离和混合常量打到日志。
-- **与最终方案的差距**：杯子、酒瓶都是不透明的，还没有逐像素链表 OIT、旋转托盘（G-11、G-12）；吧台木材是纯色，没有 ambientCG 贴图；只带 HLSL / GLSL 源码，Vulkan 等后端上打 error 后只剩清屏颜色，与 `PointLightShadowApp` 一样不满足 7.1 第 8 条。
+- **旋转托盘与 OIT（G-11）**：吧台中段吊灯下放一只用旋转体生成的金属托盘，以 0.5 rad/s 旋转，上面在半径 0.25 m 的圆周上每隔 60° 交错摆着 2 只高脚酒杯（红、白葡萄酒）、2 只矮杯、2 只高杯（各装不同颜色的酒水），中间是一只比杯子高的蓝色玻璃醒酒瓶。杯壁是很薄的透明壳，每个像素会看到前后两层。托盘本体不透明，用普通绘制；玻璃器皿走逐像素链表 OIT：头指针是一张 `R32_UINT` 渲染纹理（u1），节点是带隐藏计数器的结构化缓冲（u2，每个节点 16 字节：颜色、深度、next 指针，容量为屏幕像素数 × 3）。每帧 `setPSUnorderedAccessBuffers(1, {头指针, 节点}, {保持, 0})` 让计数器归零，然后分三遍：全屏三角形把头指针写成链表结束标记（G-12 未做前的替代）→ `uavBarrier` → 玻璃 PS 带 `[earlydepthstencil]` / `layout(early_fragment_tests)`，深度测试通过的片段原子加计数器取节点、原子交换头指针插入链表，不写颜色 → `uavBarrier` → 全屏 resolve 对每个像素最多 16 层按深度插入排序，从远到近合成，输出 `(颜色, 透过率)`，用 `(One, SrcAlpha)` 混合到场景上。后端没有 `supportsPixelShaderUnorderedAccess` 时打 warning，改用普通 Alpha 混合（会有排序错误）。第一次绘制时故意在 u0 绑一次，确认与颜色输出冲突的绑定被拒绝。相机路径在全景之后加了一个看托盘的路点（约第 7 秒最近），共 9 个路点。
+- **与最终方案的差距**：只有托盘上的杯子走 OIT，吧台后酒柜里的酒瓶仍是不透明的；每帧清空用全屏 PS 代替 `clearUnorderedAccess`（G-12）；吧台木材是纯色，没有 ambientCG 贴图；只带 HLSL / GLSL 源码，Vulkan 等后端上打 error 后只剩清屏颜色，与 `PointLightShadowApp` 一样不满足 7.1 第 8 条。
 
 ### 7.4 补充的数据校验
 
