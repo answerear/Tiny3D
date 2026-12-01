@@ -193,7 +193,8 @@ D3D11 本身全部支持这些能力，瓶颈在引擎侧的枚举与描述结�
 
 | 项目 | 内容 |
 |---|---|
-| **状态** | ❌ 缺失 |
+| **状态** | ✅ 已完成（D3D11、GL4 上 OITApp 已跑；GLES 只清纹理；Vulkan 已实现清除，没有 UAV 绑定所以 OIT 用不上；Metal 不支持） |
+| **实现** | 1) `RHIContext::clearUnorderedAccess(buffer, uint4)` 与 `clearUnorderedAccess(buffer, float4)`。基类在没有 UAV 时走 `T3D_RHI_UNSUPPORTED`。能力位 `supportsUnorderedAccessClear`。`checkClearUnorderedAccess` 统一校验：必须已创建 RHI 资源且带 `kGPUUnorderedAccess`；纹理不能是 MSAA、深度或压缩格式，并且能力表要有 UAV 位；整数格式只能用整数清除，浮点 / UNORM / SNORM 只能用浮点清除；原始和结构化缓冲只能用整数清除，字节数是 4 的倍数。纹理只清默认 UAV，也就是 mip 0 的全部层。隐藏计数器不在清除范围内，计数器仍靠绑定的 `initialCounts` 归零；<br/>2) D3D11：`ClearUnorderedAccessViewUint` / `ClearUnorderedAccessViewFloat`，作用在默认 UAV 上。资源型 Cubemap 没有默认 UAV（Cube 渲染纹理走 `PixelBuffer2D`，可以清）。需要 FL 11.0；<br/>3) GL4：纹理用 `glClearTexImage`（mip 0），缓冲用 `glClearNamedBufferData`，没有 DSA 时绑到 `GL_COPY_WRITE_BUFFER` 再 `glClearBufferData`。四个分量相同的原始缓冲按 `R32UI` 每 4 字节重复；分量不同时要求字节数是 16 的倍数，按 `RGBA32UI` 重复。两个入口都要有才把能力位置上（`glClearTexImage` 是 4.4）；<br/>4) GLES3：运行时取 `glClearTexImageEXT`，取不到再试无后缀的 `glClearTexImage`。取到才报告能力位，并且只能清纹理。ES 没有 `glClearBufferData`，缓冲清除返回 `T3D_ERR_NOT_IMPLEMENT`；<br/>5) Vulkan：图像先转到 `TRANSFER_DST`，`vkCmdClearColorImage` 只清 mip 0、全部层，再转回原来的布局（原来是 `UNDEFINED` 时落到 `SHADER_READ_ONLY`）。1D / 3D 没有布局跟踪，直接拒绝。缓冲用 `vkCmdFillBuffer`，只能重复一个 32 位值，所以四个分量必须相同；顶点 / 索引缓冲补了 `TRANSFER_DST`。render pass 内调用会报错。没有结构化缓冲；<br/>6) Metal、Console、Null：不重写，走基类的「不支持」。<br/>**验证**：OITApp Debug。D3D11 与 GL4 日志都是「Head pointers are cleared with clearUnorderedAccess」。D3D11 画面里托盘上的杯子边界清楚，转过后原位置没有拖影。GL4 是 4.5 Core，托盘连续转过一整圈（约 40 秒）没有 `GL Error`；唯一的 error 是故意在 u0 绑定 UAV，被拒绝。<br/>**待做**：GLES3、Vulkan、Metal 未运行；Vulkan 缓冲清除表达不了 16 字节模式；资源型 Cubemap 在 D3D11 上没有默认 UAV |
 | **现状** | 没有 `ClearUnorderedAccessViewUint` / `ClearUnorderedAccessViewFloat` |
 | **影响** | 每帧清空计数器缓冲、直方图、体素网格要么写一个 CS，要么从 CPU 重新上传 |
 | **要做** | 增加 `clearUnorderedAccess(buffer, uint4 / float4)`。GL 用 `glClearBufferData` / `glClearTexImage`，Vulkan 用 `vkCmdFillBuffer` / `vkCmdClearColorImage` |
@@ -233,7 +234,7 @@ D3D11 本身全部支持这些能力，瓶颈在引擎侧的枚举与描述结�
 | 2 | G-03 + G-05 + G-04 | 三者共用一套「子资源视图」设计，应一次设计、分步实现。落地后才能做点光源阴影、CSM、IBL。**已完成**（D3D11、GL4），各后端剩余工作见对应条目 |
 | 3 | G-08 + G-07 | 工具链能力，越早做越省调试时间。G-08 改动小，可以插到任意阶段先做。**已完成**（D3D11、GL4 运行验证，其余后端见对应条目） |
 | 4 | G-06、G-09 | 各自独立。G-09 会改变窗口 MSAA 的语义，需要单独验证。**已完成**：G-06（D3D11、GL4 运行验证，其余后端见对应条目）；G-09（D3D11 运行验证，窗口 MSAA 改为离屏 + Resolve 后对上层语义不变，sRGB 后缓冲见 G-09 待做） |
-| 5 | G-10～G-13 | 按需逐个补。**G-10、G-11 已完成**：G-10（D3D11、GL4 运行验证，SampleMask 与其余后端见 G-10 待做）；G-11（D3D11、GL4 运行验证，GLES3 未编译，Vulkan / Metal 不支持，见 G-11 待做） |
+| 5 | G-10～G-13 | 按需逐个补。**G-10、G-11、G-12 已完成**：G-10（D3D11、GL4 运行验证，SampleMask 与其余后端见 G-10 待做）；G-11（D3D11、GL4 运行验证，GLES3 未编译，Vulkan / Metal 不支持，见 G-11 待做）；G-12（D3D11、GL4 运行验证，GLES3 只清纹理且本机未编译，Vulkan 已实现但 OIT 用不上，Metal 不支持，见 G-12） |
 
 验证方案见 §7。
 
@@ -421,12 +422,12 @@ D3D11 本身全部支持这些能力，瓶颈在引擎侧的枚举与描述结�
 | 彩色玻璃窗（G-10） | 透过红色玻璃看到的后方物体偏红，透过蓝色玻璃偏蓝 | 所有玻璃只是整体变暗，没有颜色倾向，说明双源混合没生效 |
 | 展柜淡出（G-10） | 相机靠近时展柜玻璃平滑淡出，离开时淡入 | 展柜玻璃突然出现或消失，或者始终不变 |
 
-**当前进度（覆盖 G-10、G-11）**：`source/Samples/OITApp` 已实现，D3D11 与 GL4 人眼验收通过，「彩色玻璃窗」「展柜淡出」「顺序无关透明」「与不透明物体共存」四行检查点成立；「每帧清空」要等 G-12。
+**当前进度（覆盖 G-10、G-11、G-12）**：`source/Samples/OITApp` 已实现，D3D11 与 GL4 人眼验收通过，「彩色玻璃窗」「展柜淡出」「顺序无关透明」「与不透明物体共存」四行检查点成立。「每帧清空」已改成 `clearUnorderedAccess`：能力位为真时，每帧在 `beginPass` 之前把头指针清成 `0xFFFFFFFF`，日志写「Head pointers are cleared with clearUnorderedAccess」；能力位为假时仍用全屏像素着色器。D3D11 画面确认杯子没有拖影；GL4 上同一条清除路径连续转了一整圈，日志没有 `GL Error`。
 - **场景**：酒吧房间（木地板、墙裙、深色天花板）、吧台与黄铜脚踏杆、5 张高脚凳、吧台后的酒柜和一排酒瓶、3 盏吊灯（灯罩 + 发光灯泡）、带黄铜框的玻璃展柜（里面是奖杯、醒酒瓶和一瓶酒），全部由代码生成，酒瓶、凳子、灯罩、奖杯用旋转体生成，顶点直接是世界坐标，不进引擎场景。3 盏吊灯加展柜顶灯共 4 个点光源。后墙窗洞外是不受光照的明亮庭院：蓝天、白色院墙、绿篱和一排灰色石柱。相机沿 9 个路点做 Catmull-Rom 循环（每段 4.5 秒）：全景 → 旋转托盘 → 走向窗户 → 窗户占满画面 → 远看展柜 → 走近展柜 → 贴近玻璃（约 0.4 m）→ 离开。
 - **彩色玻璃窗**：4 × 2 块玻璃嵌在铅条里，红、琥珀、透明、蓝、绿、紫各色，透明那块作对照。`OITBehaviour`（相机上的 `CameraBehaviour`，在 `onPostRender` 里用 RHI 直接绘制）对玻璃用 `(One, Src1Color)` 混合：像素着色器的 `SV_Target0`（GLSL `layout(location = 0, index = 0)`）输出玻璃自身散射的光，`SV_Target1`（`index = 1`）输出按通道的透过率，结果是 `散射 + 背景 × 透过率`。透过率带一点按位置变化的起伏，模拟手工玻璃的厚薄不均。后端没有 `supportsDualSourceBlend` 时打 warning，改用 `(Zero, SrcColor)` 只把透过率乘进背景，没有散射光。
 - **展柜淡出**：展柜玻璃用 `(BlendConstant, OneMinusBlendConstant)` 混合，`BlendState` 始终不变。每帧按相机到展柜中心的距离算不透明度 `0.5 × smoothstep(1.7, 3.0, d)`，先 `setBlendConstant` 再 `setBlendState`（顺带验证切换混合状态不会重置常量）；玻璃着色带掠射角反光，远看能看出玻璃的存在。每 2 秒把距离和混合常量打到日志。
-- **旋转托盘与 OIT（G-11）**：吧台中段吊灯下放一只用旋转体生成的金属托盘，以 0.5 rad/s 旋转，上面在半径 0.25 m 的圆周上每隔 60° 交错摆着 2 只高脚酒杯（红、白葡萄酒）、2 只矮杯、2 只高杯（各装不同颜色的酒水），中间是一只比杯子高的蓝色玻璃醒酒瓶。杯壁是很薄的透明壳，每个像素会看到前后两层。托盘本体不透明，用普通绘制；玻璃器皿走逐像素链表 OIT：头指针是一张 `R32_UINT` 渲染纹理（u1），节点是带隐藏计数器的结构化缓冲（u2，每个节点 16 字节：颜色、深度、next 指针，容量为屏幕像素数 × 3）。每帧 `setPSUnorderedAccessBuffers(1, {头指针, 节点}, {保持, 0})` 让计数器归零，然后分三遍：全屏三角形把头指针写成链表结束标记（G-12 未做前的替代）→ `uavBarrier` → 玻璃 PS 带 `[earlydepthstencil]` / `layout(early_fragment_tests)`，深度测试通过的片段原子加计数器取节点、原子交换头指针插入链表，不写颜色 → `uavBarrier` → 全屏 resolve 对每个像素最多 16 层按深度插入排序，从远到近合成，输出 `(颜色, 透过率)`，用 `(One, SrcAlpha)` 混合到场景上。后端没有 `supportsPixelShaderUnorderedAccess` 时打 warning，改用普通 Alpha 混合（会有排序错误）。第一次绘制时故意在 u0 绑一次，确认与颜色输出冲突的绑定被拒绝。相机路径在全景之后加了一个看托盘的路点（约第 7 秒最近），共 9 个路点。
-- **与最终方案的差距**：只有托盘上的杯子走 OIT，吧台后酒柜里的酒瓶仍是不透明的；每帧清空用全屏 PS 代替 `clearUnorderedAccess`（G-12）；吧台木材是纯色，没有 ambientCG 贴图；只带 HLSL / GLSL 源码，Vulkan 等后端上打 error 后只剩清屏颜色，与 `PointLightShadowApp` 一样不满足 7.1 第 8 条。
+- **旋转托盘与 OIT（G-11）**：吧台中段吊灯下放一只用旋转体生成的金属托盘，以 0.5 rad/s 旋转，上面在半径 0.25 m 的圆周上每隔 60° 交错摆着 2 只高脚酒杯（红、白葡萄酒）、2 只矮杯、2 只高杯（各装不同颜色的酒水），中间是一只比杯子高的蓝色玻璃醒酒瓶。杯壁是很薄的透明壳，每个像素会看到前后两层。托盘本体不透明，用普通绘制；玻璃器皿走逐像素链表 OIT：头指针是一张 `R32_UINT` 渲染纹理（u1），节点是带隐藏计数器的结构化缓冲（u2，每个节点 16 字节：颜色、深度、next 指针，容量为屏幕像素数 × 3）。每帧 `setPSUnorderedAccessBuffers(1, {头指针, 节点}, {保持, 0})` 让计数器归零。`supportsUnorderedAccessClear` 为真时，在 `beginPass` 之前用 `clearUnorderedAccess` 把头指针写成 `0xFFFFFFFF`；否则仍用全屏三角形写结束标记，再 `uavBarrier`。然后玻璃 PS 带 `[earlydepthstencil]` / `layout(early_fragment_tests)`，深度测试通过的片段原子加计数器取节点、原子交换头指针插入链表，不写颜色 → `uavBarrier` → 全屏 resolve 对每个像素最多 16 层按深度插入排序，从远到近合成，输出 `(颜色, 透过率)`，用 `(One, SrcAlpha)` 混合到场景上。后端没有 `supportsPixelShaderUnorderedAccess` 时打 warning，改用普通 Alpha 混合（会有排序错误）。第一次绘制时故意在 u0 绑一次，确认与颜色输出冲突的绑定被拒绝。相机路径在全景之后加了一个看托盘的路点（约第 7 秒最近），共 9 个路点。
+- **与最终方案的差距**：只有托盘上的杯子走 OIT，吧台后酒柜里的酒瓶仍是不透明的；头指针在 `supportsUnorderedAccessClear` 为真时走 `clearUnorderedAccess`（G-12），为假时仍用全屏像素着色器；吧台木材是纯色，没有 ambientCG 贴图；只带 HLSL / GLSL 源码，Vulkan 等后端上打 error 后只剩清屏颜色，与 `PointLightShadowApp` 一样不满足 7.1 第 8 条。
 
 ### 7.4 补充的数据校验
 
