@@ -561,6 +561,8 @@ namespace Tiny3D
         // 以下能力当前后端未实现对应 RHI 接口，保持 false 走上层降级路径
         mCapabilities.supportsCompute = false;
         mCapabilities.supportsUnorderedAccess = false;
+        // 清除不依赖 UAV 绑定：图像走 vkCmdClearColorImage，缓冲走 vkCmdFillBuffer
+        mCapabilities.supportsUnorderedAccessClear = true;
         mCapabilities.supportsStructuredBuffer = false;
         mCapabilities.supportsIndirectDraw = false;
         mCapabilities.supportsIndirectDispatch = false;
@@ -2221,7 +2223,7 @@ namespace Tiny3D
             do
             {
                 VkResult vkResult;
-                ret = createVkBuffer(bufferSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                ret = createVkBuffer(bufferSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                     vkBuffer->VkBuf, vkBuffer->VkBufMemory);
                 if (T3D_FAILED(ret))
@@ -2291,7 +2293,7 @@ namespace Tiny3D
 
             do
             {
-                ret = createVkBuffer(bufferSize, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                ret = createVkBuffer(bufferSize, VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                     vkBuffer->VkBuf, vkBuffer->VkBufMemory);
                 if (T3D_FAILED(ret))
@@ -3762,6 +3764,187 @@ namespace Tiny3D
     TResult VKContext::dispatch(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ) { T3D_RHI_UNSUPPORTED(supportsCompute); }
     TResult VKContext::dispatchIndirect(RenderBuffer *argsBuffer, size_t argsOffset) { T3D_RHI_UNSUPPORTED(supportsIndirectDispatch); }
     TResult VKContext::uavBarrier(const UnorderedAccessBuffers &buffers) { T3D_RHI_UNSUPPORTED(supportsUnorderedAccess); }
+
+    //--------------------------------------------------------------------------
+
+    TResult VKContext::clearUnorderedAccess(RenderBuffer *buffer, const uint32_t value[4])
+    {
+        return clearUnorderedAccessImpl(buffer, false, value, nullptr);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult VKContext::clearUnorderedAccess(RenderBuffer *buffer, const float value[4])
+    {
+        return clearUnorderedAccessImpl(buffer, true, nullptr, value);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult VKContext::clearUnorderedAccessImpl(RenderBuffer *buffer, bool asFloat, const uint32_t uintValue[4], const float floatValue[4])
+    {
+        if ((asFloat && floatValue == nullptr) || (!asFloat && uintValue == nullptr))
+        {
+            T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "clearUnorderedAccess : value is null !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+        if (mRenderPassActive)
+        {
+            T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "clearUnorderedAccess : cannot clear inside an active render pass !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        UAVClearTarget target;
+        if (!mCapabilities.checkClearUnorderedAccess(LOG_TAG_VKRENDERER, "clearUnorderedAccess", buffer, asFloat, target))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const bool inFrame = (mCurrentRenderWindow != nullptr);
+        VkCommandBuffer cmdBuf = inFrame ? mVkCommandBuffers[mCurrentFrame] : beginSingleTimeCommands();
+        TResult ret = T3D_OK;
+
+        if (target.texture)
+        {
+            VkImage image = VK_NULL_HANDLE;
+            VkImageLayout *layout = nullptr;
+            switch (buffer->getRHIResource()->getResourceType())
+            {
+            case RHIResource::ResourceType::kPixelBuffer2D:
+                {
+                    VKPixelBuffer2D *pb = static_cast<VKPixelBuffer2D *>(buffer->getRHIResource().get());
+                    image = pb->VkTex;
+                    layout = &pb->VkCurrentLayout;
+                }
+                break;
+            case RHIResource::ResourceType::kPixelBufferCubemap:
+                {
+                    VKPixelBufferCubemap *pb = static_cast<VKPixelBufferCubemap *>(buffer->getRHIResource().get());
+                    image = pb->VkTex;
+                    layout = &pb->VkCurrentLayout;
+                }
+                break;
+            default:
+                T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "clearUnorderedAccess : 1D and 3D images do not track a layout, so they cannot be cleared !");
+                ret = T3D_ERR_NOT_IMPLEMENT;
+                break;
+            }
+
+            if (ret == T3D_OK && (image == VK_NULL_HANDLE || layout == nullptr))
+            {
+                T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "clearUnorderedAccess : image is null !");
+                ret = T3D_ERR_INVALID_PARAM;
+            }
+
+            if (ret == T3D_OK)
+            {
+                const VkImageLayout previous = *layout;
+                insertImageBarrier(cmdBuf, image, previous, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                    VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+
+                VkClearColorValue clear {};
+                if (PixelFormatUtil::isIntegerFormat(target.format))
+                {
+                    clear.uint32[0] = uintValue[0];
+                    clear.uint32[1] = uintValue[1];
+                    clear.uint32[2] = uintValue[2];
+                    clear.uint32[3] = uintValue[3];
+                }
+                else
+                {
+                    clear.float32[0] = floatValue[0];
+                    clear.float32[1] = floatValue[1];
+                    clear.float32[2] = floatValue[2];
+                    clear.float32[3] = floatValue[3];
+                }
+
+                // 布局按整张图跟踪，清除只写 mip 0，和 D3D11 的默认 UAV 一致
+                VkImageSubresourceRange range {};
+                range.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+                range.baseMipLevel = 0;
+                range.levelCount = 1;
+                range.baseArrayLayer = 0;
+                range.layerCount = VK_REMAINING_ARRAY_LAYERS;
+                vkCmdClearColorImage(cmdBuf, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear, 1, &range);
+
+                const VkImageLayout restored = (previous == VK_IMAGE_LAYOUT_UNDEFINED
+                    || previous == VK_IMAGE_LAYOUT_PREINITIALIZED)
+                    ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : previous;
+                insertImageBarrier(cmdBuf, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, restored,
+                    VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+                *layout = restored;
+            }
+        }
+        else if (asFloat || uintValue == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "clearUnorderedAccess : Vulkan can only fill a buffer with one 32-bit integer value !");
+            ret = T3D_ERR_INVALID_PARAM;
+        }
+        else
+        {
+            // vkCmdFillBuffer 只能重复一个 32 位值。四个分量不同时表达不了 D3D11 的 16 字节模式
+            if (uintValue[0] != uintValue[1] || uintValue[1] != uintValue[2] || uintValue[2] != uintValue[3])
+            {
+                T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "clearUnorderedAccess : Vulkan buffer clear repeats one 32-bit value, "
+                    "the four components must be equal !");
+                ret = T3D_ERR_INVALID_PARAM;
+            }
+            else
+            {
+                VkBuffer vkBuf = VK_NULL_HANDLE;
+                switch (buffer->getRHIResource()->getResourceType())
+                {
+                case RHIResource::ResourceType::kVertexBuffer:
+                    vkBuf = static_cast<VKVertexBuffer *>(buffer->getRHIResource().get())->VkBuf;
+                    break;
+                case RHIResource::ResourceType::kIndexBuffer:
+                    vkBuf = static_cast<VKIndexBuffer *>(buffer->getRHIResource().get())->VkBuf;
+                    break;
+                default:
+                    T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "clearUnorderedAccess : this buffer type has no Vulkan buffer !");
+                    ret = T3D_ERR_NOT_IMPLEMENT;
+                    break;
+                }
+
+                if (ret == T3D_OK && vkBuf == VK_NULL_HANDLE)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "clearUnorderedAccess : buffer is null !");
+                    ret = T3D_ERR_INVALID_PARAM;
+                }
+
+                if (ret == T3D_OK)
+                {
+                    vkCmdFillBuffer(cmdBuf, vkBuf, 0, target.byteSize, uintValue[0]);
+
+                    VkBufferMemoryBarrier barrier {};
+                    barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+                    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT
+                        | VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT;
+                    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    barrier.buffer = vkBuf;
+                    barrier.offset = 0;
+                    barrier.size = VK_WHOLE_SIZE;
+                    vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                        0, 0, nullptr, 1, &barrier, 0, nullptr);
+                }
+            }
+        }
+
+        if (!inFrame)
+        {
+            endSingleTimeCommands(cmdBuf);
+        }
+        return ret;
+    }
+
+    //--------------------------------------------------------------------------
+
     TResult VKContext::copyStructureCount(RenderBuffer *dstBuffer, size_t dstOffset, RenderBuffer *srcBuffer) { T3D_RHI_UNSUPPORTED(supportsAppendConsumeBuffer); }
     TResult VKContext::renderIndexedIndirect(RenderBuffer *argsBuffer, size_t argsOffset) { T3D_RHI_UNSUPPORTED(supportsIndirectDraw); }
     TResult VKContext::renderIndirect(RenderBuffer *argsBuffer, size_t argsOffset) { T3D_RHI_UNSUPPORTED(supportsIndirectDraw); }

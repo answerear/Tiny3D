@@ -704,6 +704,33 @@ namespace Tiny3D
         virtual TResult uavBarrier(const UnorderedAccessBuffers &buffers) = 0;
 
         /**
+         * \brief 把 UAV 的每个元素写成同一个无符号整数
+         * \param [in] buffer : 带 kGPUUnorderedAccess 的像素缓冲、结构化缓冲，或顶点 / 索引缓冲
+         * \param [in] value : 4 个无符号整数。整数格式只取用到的通道；原始 / 结构化缓冲按这 16 字节重复铺开，
+         *         四个分量相同，或缓冲字节数是 16 的倍数时，GL 才能表达。Vulkan 的缓冲清除要求四个分量相同
+         * \return 调用成功返回 T3D_OK。不支持 UAV 时返回 T3D_ERR_NOT_IMPLEMENT。
+         *         资源非法、格式不是整数或原始缓冲、或后端表达不了这个位模式时返回 T3D_ERR_INVALID_PARAM
+         * \remarks 纹理只清默认 UAV，即 mip 0 的全部层。不重置结构化缓冲的隐藏计数器。
+         *          D3D11 用 ClearUnorderedAccessViewUint。GL 纹理用 glClearTexImage，缓冲用 glClearBufferData。
+         *          Vulkan 图像用 vkCmdClearColorImage，缓冲用 vkCmdFillBuffer，且不能在 render pass 内调用。
+         *          GLES 没有 glClearBufferData，缓冲清除返回 T3D_ERR_NOT_IMPLEMENT。
+         *          supportsUnorderedAccessClear 为 false 时调用方应退回自己写清除着色器
+         */
+        virtual TResult clearUnorderedAccess(RenderBuffer *buffer, const uint32_t value[4]);
+
+        /**
+         * \brief 把 UAV 的每个元素写成同一个浮点
+         * \param [in] buffer : 带 kGPUUnorderedAccess 的浮点、UNORM 或 SNORM 像素缓冲，或类型化结构化缓冲
+         * \param [in] value : 4 个浮点。格式只用到的通道，多余分量忽略，数值按格式转换
+         * \return 调用成功返回 T3D_OK。不支持 UAV 时返回 T3D_ERR_NOT_IMPLEMENT。
+         *         资源非法，或格式不是浮点 / 归一化（整数格式和原始缓冲要用整数重载）时返回 T3D_ERR_INVALID_PARAM
+         * \remarks 覆盖范围与整数重载相同。D3D11 用 ClearUnorderedAccessViewFloat。
+         *          GL 用 glClearTexImage / glClearBufferData，数据按 GL_FLOAT 提交再由驱动转换。
+         *          Vulkan 图像用 vkCmdClearColorImage 的 float32。原始缓冲没有浮点清除
+         */
+        virtual TResult clearUnorderedAccess(RenderBuffer *buffer, const float value[4]);
+
+        /**
          * \brief 将带隐藏计数器的结构化缓冲当前元素计数拷贝到目标缓冲指定偏移处
          * \param [in] dstBuffer : 目标缓冲
          * \param [in] dstOffset : 目标字节偏移，须为 4 的倍数

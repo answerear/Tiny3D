@@ -568,6 +568,16 @@ namespace Tiny3D
         TResult uavBarrier(const UnorderedAccessBuffers &buffers) override;
 
         /**
+         * \brief 用 ClearUnorderedAccessViewUint 把 UAV 写成同一个整数。纹理只清 mip 0
+         */
+        TResult clearUnorderedAccess(RenderBuffer *buffer, const uint32_t value[4]) override;
+
+        /**
+         * \brief 用 ClearUnorderedAccessViewFloat 把浮点或归一化 UAV 写成同一个浮点
+         */
+        TResult clearUnorderedAccess(RenderBuffer *buffer, const float value[4]) override;
+
+        /**
          * \brief 把 UAV 的隐藏计数器复制到普通缓冲的指定偏移
          * \param [in] dst : 目标缓冲，通常带 kGPUIndirectArgs
          * \param [in] dstOffset : 目标偏移，必须是 4 的倍数

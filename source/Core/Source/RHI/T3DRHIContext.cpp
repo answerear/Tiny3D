@@ -121,4 +121,22 @@ namespace Tiny3D
     }
 
     //--------------------------------------------------------------------------
+
+    TResult RHIContext::clearUnorderedAccess(RenderBuffer *buffer, const uint32_t value[4])
+    {
+        (void)buffer;
+        (void)value;
+        T3D_RHI_UNSUPPORTED(supportsUnorderedAccess);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult RHIContext::clearUnorderedAccess(RenderBuffer *buffer, const float value[4])
+    {
+        (void)buffer;
+        (void)value;
+        T3D_RHI_UNSUPPORTED(supportsUnorderedAccess);
+    }
+
+    //--------------------------------------------------------------------------
 }

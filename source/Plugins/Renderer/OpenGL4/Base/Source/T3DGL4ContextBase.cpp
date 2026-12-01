@@ -265,6 +265,14 @@ namespace Tiny3D
         mCapabilities.supportsDualSourceBlend = true;
         // 4.3 核心规范要求片元阶段至少 8 个 SSBO 块与 8 个 image uniform，image 与 atomic counter 4.2 就有
         mCapabilities.supportsPixelShaderUnorderedAccess = has43;
+        // glClearBufferData 是 4.3，glClearTexImage 是 4.4。两个入口都在才报告清除能力
+        mCapabilities.supportsUnorderedAccessClear = has43
+            && glad_glClearBufferData != nullptr
+            && glad_glClearTexImage != nullptr;
+        if (has43 && !mCapabilities.supportsUnorderedAccessClear)
+        {
+            T3D_LOG_INFO(LOG_TAG_GL4RENDERER, "clearUnorderedAccess needs glClearBufferData and glClearTexImage; this context does not have both.");
+        }
 
         if (has43)
         {

@@ -130,6 +130,8 @@ namespace Tiny3D
         TResult dispatch(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ) override;
         TResult dispatchIndirect(RenderBuffer *argsBuffer, size_t argsOffset = 0) override;
         TResult uavBarrier(const UnorderedAccessBuffers &buffers) override;
+        TResult clearUnorderedAccess(RenderBuffer *buffer, const uint32_t value[4]) override;
+        TResult clearUnorderedAccess(RenderBuffer *buffer, const float value[4]) override;
         TResult copyStructureCount(RenderBuffer *dstBuffer, size_t dstOffset, RenderBuffer *srcBuffer) override;
         TResult setPrimitiveType(PrimitiveType primitive) override;
         TResult render(uint32_t indexCount, uint32_t startIndex, uint32_t baseVertex) override;
@@ -221,6 +223,9 @@ namespace Tiny3D
         bool hasStencilComponent(VkFormat format) const;
 
         void insertImageBarrier(VkCommandBuffer cmdBuf, VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout, VkAccessFlags srcAccess, VkAccessFlags dstAccess, VkPipelineStageFlags srcStage, VkPipelineStageFlags dstStage, VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT);
+
+        /// 两个 clearUnorderedAccess 重载的公共实现。asFloat 为 true 时读 floatValue，否则读 uintValue
+        TResult clearUnorderedAccessImpl(RenderBuffer *buffer, bool asFloat, const uint32_t uintValue[4], const float floatValue[4]);
 
     protected:
         static const uint32_t MAX_FRAMES_IN_FLIGHT = 3;

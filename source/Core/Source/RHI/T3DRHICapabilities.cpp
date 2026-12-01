@@ -28,6 +28,7 @@
 #include "Render/T3DRenderBuffer.h"
 #include "Render/T3DRenderTarget.h"
 #include "Render/T3DRenderTexture.h"
+#include "Render/T3DStructuredBuffer.h"
 
 
 namespace Tiny3D
@@ -366,6 +367,150 @@ namespace Tiny3D
             }
         }
 
+        return true;
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool RHICapabilities::checkClearUnorderedAccess(const char *tag, const char *func, const RenderBuffer *buffer,
+        bool asFloat, UAVClearTarget &out) const
+    {
+        if (buffer == nullptr || buffer->getRHIResource() == nullptr)
+        {
+            T3D_LOG_ERROR(tag, "%s : buffer is null or has no RHI resource !", func);
+            return false;
+        }
+
+        if ((buffer->getGPUAccess() & kGPUUnorderedAccess) == 0)
+        {
+            T3D_LOG_ERROR(tag, "%s : resource was not created with kGPUUnorderedAccess !", func);
+            return false;
+        }
+
+        UAVClearTarget target;
+        PixelFormat format = PixelFormat::E_PF_UNKNOWN;
+        uint32_t sampleCount = 1;
+        bool typedBuffer = false;
+
+        switch (buffer->getType())
+        {
+        case RenderResource::Type::kPixelBuffer1D:
+            format = static_cast<const PixelBuffer1D *>(buffer)->getDescriptor().format;
+            target.texture = true;
+            break;
+        case RenderResource::Type::kPixelBuffer2D:
+            {
+                const PixelBuffer2DDesc &desc = static_cast<const PixelBuffer2D *>(buffer)->getDescriptor();
+                format = desc.format;
+                sampleCount = desc.sampleDesc.Count;
+                target.texture = true;
+            }
+            break;
+        case RenderResource::Type::kPixelBufferCubemap:
+            {
+                const PixelBuffer2DDesc &desc = static_cast<const PixelBufferCubemap *>(buffer)->getDescriptor();
+                format = desc.format;
+                sampleCount = desc.sampleDesc.Count;
+                target.texture = true;
+            }
+            break;
+        case RenderResource::Type::kPixelBuffer3D:
+            format = static_cast<const PixelBuffer3D *>(buffer)->getDescriptor().format;
+            target.texture = true;
+            break;
+        case RenderResource::Type::kStructuredBuffer:
+            {
+                const StructuredBufferDesc &desc = static_cast<const StructuredBuffer *>(buffer)->getDescriptor();
+                target.byteSize = buffer->getGPUSizeInBytes();
+                typedBuffer = (desc.kind == StructuredBufferKind::kTyped);
+                if (typedBuffer)
+                {
+                    format = desc.format;
+                }
+            }
+            break;
+        case RenderResource::Type::kVertexBuffer:
+        case RenderResource::Type::kIndexBuffer:
+            target.byteSize = buffer->getGPUSizeInBytes();
+            break;
+        default:
+            T3D_LOG_ERROR(tag, "%s : this resource type cannot be cleared as a UAV !", func);
+            return false;
+        }
+
+        if (target.texture)
+        {
+            if (sampleCount > 1)
+            {
+                T3D_LOG_ERROR(tag, "%s : a multisample texture has no unordered access view !", func);
+                return false;
+            }
+            if (PixelFormatUtil::isDepthFormat(format) || PixelFormatUtil::isCompressed(format)
+                || format == PixelFormat::E_PF_UNKNOWN)
+            {
+                T3D_LOG_ERROR(tag, "%s : format %s cannot be cleared as a UAV !", func, PixelFormatUtil::getName(format));
+                return false;
+            }
+            if (!supportsFormat(format, kFormatSupportUnorderedAccess))
+            {
+                T3D_LOG_ERROR(tag, "%s : format %s cannot be used as an unordered access view !", func,
+                    PixelFormatUtil::getName(format));
+                return false;
+            }
+        }
+        else if (typedBuffer)
+        {
+            if (PixelFormatUtil::isDepthFormat(format) || PixelFormatUtil::isCompressed(format)
+                || format == PixelFormat::E_PF_UNKNOWN || PixelFormatUtil::getBytesPerPixel(format) == 0)
+            {
+                T3D_LOG_ERROR(tag, "%s : typed buffer format %s cannot be cleared !", func, PixelFormatUtil::getName(format));
+                return false;
+            }
+            if (!supportsFormat(format, kFormatSupportTypedBuffer) && !supportsFormat(format, kFormatSupportUnorderedAccess))
+            {
+                T3D_LOG_ERROR(tag, "%s : format %s cannot be a typed buffer UAV !", func, PixelFormatUtil::getName(format));
+                return false;
+            }
+            if (target.byteSize == 0 || (target.byteSize % PixelFormatUtil::getBytesPerPixel(format)) != 0)
+            {
+                T3D_LOG_ERROR(tag, "%s : typed buffer size [%zu] is not a multiple of the format texel !", func, target.byteSize);
+                return false;
+            }
+        }
+        else
+        {
+            if (asFloat)
+            {
+                T3D_LOG_ERROR(tag, "%s : raw and structured buffers can only be cleared with an integer value !", func);
+                return false;
+            }
+            if (target.byteSize == 0 || (target.byteSize % 4) != 0)
+            {
+                T3D_LOG_ERROR(tag, "%s : buffer size [%zu] must be a non-zero multiple of 4 !", func, target.byteSize);
+                return false;
+            }
+        }
+
+        if (format != PixelFormat::E_PF_UNKNOWN)
+        {
+            const PixelFormatType kind = PixelFormatUtil::getInfo(format).type;
+            const bool integer = (kind == PixelFormatType::kUInt);
+            const bool normOrFloat = (kind == PixelFormatType::kFloat || kind == PixelFormatType::kUNorm
+                || kind == PixelFormatType::kSNorm);
+            if (asFloat && !normOrFloat)
+            {
+                T3D_LOG_ERROR(tag, "%s : format %s needs the integer clear, not a float !", func, PixelFormatUtil::getName(format));
+                return false;
+            }
+            if (!asFloat && !integer)
+            {
+                T3D_LOG_ERROR(tag, "%s : format %s needs the float clear, not an integer !", func, PixelFormatUtil::getName(format));
+                return false;
+            }
+        }
+
+        target.format = format;
+        out = target;
         return true;
     }
 

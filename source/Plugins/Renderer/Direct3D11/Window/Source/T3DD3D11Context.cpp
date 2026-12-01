@@ -260,6 +260,8 @@ namespace Tiny3D
         mCapabilities.supportsDualSourceBlend = (mFeatureLevel >= D3D_FEATURE_LEVEL_10_0);
         // PS 写 UAV（OMSetRenderTargetsAndUnorderedAccessViews 带 UAV）与 CS 的 UAV 同属 FL 11.0
         mCapabilities.supportsPixelShaderUnorderedAccess = hasFullCompute;
+        // ClearUnorderedAccessView* 与 UAV 一起从 FL 11.0 起可用
+        mCapabilities.supportsUnorderedAccessClear = hasFullCompute;
 
         if (hasFullCompute)
         {
@@ -4567,6 +4569,85 @@ namespace Tiny3D
         };
 
         return ENQUEUE_UNIQUE_COMMAND(lambda, buffers);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult D3D11Context::clearUnorderedAccess(RenderBuffer *buffer, const uint32_t value[4])
+    {
+        if (!mCapabilities.supportsUnorderedAccess)
+        {
+            T3D_RHI_UNSUPPORTED(supportsUnorderedAccess);
+        }
+        if (value == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "clearUnorderedAccess : value is null !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        UAVClearTarget target;
+        if (!mCapabilities.checkClearUnorderedAccess(LOG_TAG_D3D11RENDERER, "clearUnorderedAccess", buffer, false, target))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const UINT v0 = value[0];
+        const UINT v1 = value[1];
+        const UINT v2 = value[2];
+        const UINT v3 = value[3];
+        auto lambda = [this, v0, v1, v2, v3](const RenderBufferPtr &resource)
+        {
+            // 默认 UAV 只覆盖 mip 0。隐藏计数器是另一块资源，这次清除不动它
+            ID3D11UnorderedAccessView *uav = getD3DUAView(resource.get());
+            if (uav == nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "clearUnorderedAccess : resource has no unordered access view !");
+                return T3D_ERR_INVALID_PARAM;
+            }
+            const UINT values[4] = { v0, v1, v2, v3 };
+            mD3DDeviceContext->ClearUnorderedAccessViewUint(uav, values);
+            return T3D_OK;
+        };
+        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderBufferPtr(buffer));
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult D3D11Context::clearUnorderedAccess(RenderBuffer *buffer, const float value[4])
+    {
+        if (!mCapabilities.supportsUnorderedAccess)
+        {
+            T3D_RHI_UNSUPPORTED(supportsUnorderedAccess);
+        }
+        if (value == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "clearUnorderedAccess : value is null !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        UAVClearTarget target;
+        if (!mCapabilities.checkClearUnorderedAccess(LOG_TAG_D3D11RENDERER, "clearUnorderedAccess", buffer, true, target))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const float v0 = value[0];
+        const float v1 = value[1];
+        const float v2 = value[2];
+        const float v3 = value[3];
+        auto lambda = [this, v0, v1, v2, v3](const RenderBufferPtr &resource)
+        {
+            ID3D11UnorderedAccessView *uav = getD3DUAView(resource.get());
+            if (uav == nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "clearUnorderedAccess : resource has no unordered access view !");
+                return T3D_ERR_INVALID_PARAM;
+            }
+            const FLOAT values[4] = { v0, v1, v2, v3 };
+            mD3DDeviceContext->ClearUnorderedAccessViewFloat(uav, values);
+            return T3D_OK;
+        };
+        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderBufferPtr(buffer));
     }
 
     //--------------------------------------------------------------------------

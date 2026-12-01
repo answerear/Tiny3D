@@ -36,6 +36,18 @@
 namespace Tiny3D
 {
     /**
+     * \brief clearUnorderedAccess 校验通过后交给后端的资源摘要
+     * \remarks format 为 E_PF_UNKNOWN 时是结构化 / 原始 / 顶点 / 索引缓冲，按 32 位模式铺开，只能用整数清除。
+     *          texture 为 true 时只清默认 UAV，也就是 mip 0 的全部层。byteSize 只对缓冲有意义
+     */
+    struct UAVClearTarget
+    {
+        PixelFormat format {PixelFormat::E_PF_UNKNOWN};
+        bool        texture {false};
+        size_t      byteSize {0};
+    };
+
+    /**
      * \brief 像素格式用途位，按位或后写入 RHICapabilities::formatSupport
      * \remarks 各位独立。logFormatSupport 按 T、F、R、B、M、D、U、Y 的顺序打印这 8 位，未置位的打印 '-'。
      *          GL 在没有 ARB_internalformat_query2 的回退路径上，整数颜色格式有渲染目标位，没有线性过滤和混合位。
@@ -122,6 +134,11 @@ namespace Tiny3D
         /// D3D11 在功能级别 11.0 及以上为 true，GL4 与 supportsUnorderedAccess 一致，
         /// GLES 需要 3.1 且片元阶段的 SSBO 与 image uniform 上限都大于 0。Vulkan 与 Metal 为 false
         bool        supportsPixelShaderUnorderedAccess {false};
+        /// 可以用 clearUnorderedAccess 把 UAV 写成同一个值。为 false 时调用方应退回自己写清除着色器。
+        /// D3D11 与 supportsUnorderedAccess 一致。GL4 需要 glClearBufferData 与 glClearTexImage（4.3 有前者，4.4 才有后者）。
+        /// GLES 只在取到 glClearTexImage / glClearTexImageEXT 时为 true，且只能清纹理，缓冲清除会失败。
+        /// Vulkan 为 true：图像用 vkCmdClearColorImage，缓冲用 vkCmdFillBuffer（四个分量必须是同一个 32 位值）。Metal 为 false
+        bool        supportsUnorderedAccessClear {false};
 
         /// 每个维度可派发的线程组数量上限。dispatch 的任一分量大于对应元素时返回 T3D_ERR_INVALID_PARAM。未填写时为 0
         uint32_t    maxDispatchGroupCount[3] {0, 0, 0};
@@ -278,6 +295,23 @@ namespace Tiny3D
         bool checkPSUnorderedAccessBuffers(const char *tag, const char *func, const RenderTarget *renderTarget,
             uint32_t startSlot, const UnorderedAccessBuffers &buffers, const UAVInitialCounts &initialCounts,
             const TextureSubresources &subresources) const;
+
+        /**
+         * \brief 检查 clearUnorderedAccess 的目标与数值类型是否匹配
+         * \param [in] tag : 错误日志标签
+         * \param [in] func : 写入日志的调用方函数名
+         * \param [in] buffer : 要清除的资源。须已创建 RHI 资源，且带 kGPUUnorderedAccess
+         * \param [in] asFloat : true 表示浮点清除，false 表示整数清除
+         * \param [out] out : 通过时写入格式、是否纹理和缓冲字节数。失败时不修改
+         * \return 资源为空、没有 RHI 资源、没有 kGPUUnorderedAccess、类型不能作 UAV、
+         *         纹理是多重采样 / 深度 / 压缩格式或没有 kFormatSupportUnorderedAccess、
+         *         类型化缓冲没有 kFormatSupportTypedBuffer、缓冲字节数不是 4 的倍数，
+         *         或整数格式用了浮点清除、浮点 / 归一化格式用了整数清除、原始缓冲用了浮点清除时，
+         *         打错误日志并返回 false。其余情况返回 true
+         * \note 不检查 supportsUnorderedAccessClear。隐藏计数器不在清除范围内。只描述 mip 0
+         */
+        bool checkClearUnorderedAccess(const char *tag, const char *func, const RenderBuffer *buffer,
+            bool asFloat, UAVClearTarget &out) const;
 
         /**
          * \brief 按四个查询能力位判断类型是否可用

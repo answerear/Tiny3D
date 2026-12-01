@@ -4667,6 +4667,268 @@ namespace Tiny3D
         return ENQUEUE_UNIQUE_COMMAND(lambda, buffers);
     }
 
+    //--------------------------------------------------------------------------
+
+    namespace
+    {
+        // 清除值按通道数截取。整数走 *_INTEGER + GL_UNSIGNED_INT，浮点和归一化走基格式 + GL_FLOAT，由驱动转换
+        bool selectGLClearFormat(PixelFormat format, GLenum &outFormat, GLenum &outType)
+        {
+            const uint32_t channels = PixelFormatUtil::getChannelCount(format);
+            if (channels < 1 || channels > 4)
+            {
+                return false;
+            }
+
+            if (PixelFormatUtil::isIntegerFormat(format))
+            {
+                const GLenum formats[4] = { GL_RED_INTEGER, GL_RG_INTEGER, GL_RGB_INTEGER, GL_RGBA_INTEGER };
+                outFormat = formats[channels - 1];
+                outType = GL_UNSIGNED_INT;
+            }
+            else
+            {
+                const GLenum formats[4] = { GL_RED, GL_RG, GL_RGB, GL_RGBA };
+                outFormat = formats[channels - 1];
+                outType = GL_FLOAT;
+            }
+            return true;
+        }
+
+        bool findGLClearObject(RenderBuffer *buffer, GLuint &texture, GLuint &storage)
+        {
+            texture = 0;
+            storage = 0;
+            RHIResource *resource = buffer->getRHIResource().get();
+            switch (resource->getResourceType())
+            {
+            case RHIResource::ResourceType::kPixelBuffer1D:
+                texture = static_cast<GL4PixelBuffer1D *>(resource)->GLTexture;
+                return texture != 0;
+            case RHIResource::ResourceType::kPixelBuffer2D:
+                {
+                    GL4PixelBuffer2D *pb = static_cast<GL4PixelBuffer2D *>(resource);
+                    if (pb->GLTarget == GL_TEXTURE_2D_MULTISAMPLE || pb->GLMSAACount > 1)
+                    {
+                        return false;
+                    }
+                    texture = pb->GLTexture;
+                    return texture != 0;
+                }
+            case RHIResource::ResourceType::kPixelBuffer3D:
+                texture = static_cast<GL4PixelBuffer3D *>(resource)->GLTexture;
+                return texture != 0;
+            case RHIResource::ResourceType::kPixelBufferCubemap:
+                texture = static_cast<GL4PixelBufferCubemap *>(resource)->GLTexture;
+                return texture != 0;
+            case RHIResource::ResourceType::kStructuredBuffer:
+                storage = static_cast<GL4StructuredBuffer *>(resource)->GLBuffer;
+                return storage != 0;
+            case RHIResource::ResourceType::kVertexBuffer:
+                storage = static_cast<GL4VertexBuffer *>(resource)->GLBuffer;
+                return storage != 0;
+            case RHIResource::ResourceType::kIndexBuffer:
+                storage = static_cast<GL4IndexBuffer *>(resource)->GLBuffer;
+                return storage != 0;
+            default:
+                return false;
+            }
+        }
+    }
+
+    TResult GL4Context::clearUnorderedAccess(RenderBuffer *buffer, const uint32_t value[4])
+    {
+        if (!mCapabilities.supportsUnorderedAccess)
+        {
+            T3D_RHI_UNSUPPORTED(supportsUnorderedAccess);
+        }
+        if (value == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "clearUnorderedAccess : value is null !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+        if (glad_glClearBufferData == nullptr || glad_glClearTexImage == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "clearUnorderedAccess : glClearBufferData / glClearTexImage is not available !");
+            return T3D_ERR_NOT_IMPLEMENT;
+        }
+
+        UAVClearTarget target;
+        if (!mCapabilities.checkClearUnorderedAccess(LOG_TAG_GL4RENDERER, "clearUnorderedAccess", buffer, false, target))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        // 四个分量不同、又不是 16 字节对齐时，GL 的单个 texel 重复铺不满 D3D11 的 16 字节模式
+        if (!target.texture && target.format == PixelFormat::E_PF_UNKNOWN
+            && !(value[0] == value[1] && value[1] == value[2] && value[2] == value[3])
+            && (target.byteSize % 16) != 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "clearUnorderedAccess : buffer size [%zu] must be a multiple of 16 "
+                "to repeat a 4-component pattern !", target.byteSize);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const uint32_t v0 = value[0];
+        const uint32_t v1 = value[1];
+        const uint32_t v2 = value[2];
+        const uint32_t v3 = value[3];
+        auto lambda = [this, target, v0, v1, v2, v3](const RenderBufferPtr &resource)
+        {
+            GLuint texture = 0;
+            GLuint storage = 0;
+            if (!findGLClearObject(resource.get(), texture, storage))
+            {
+                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "clearUnorderedAccess : resource has no GL texture or buffer !");
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            const uint32_t values[4] = { v0, v1, v2, v3 };
+            if (texture != 0)
+            {
+                GLenum format = GL_NONE;
+                GLenum type = GL_NONE;
+                if (!selectGLClearFormat(target.format, format, type))
+                {
+                    T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "clearUnorderedAccess : format %s has no GL clear layout !",
+                        PixelFormatUtil::getName(target.format));
+                    return T3D_ERR_INVALID_PARAM;
+                }
+                glClearTexImage(texture, 0, format, type, values);
+                GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::clearUnorderedAccess");
+                return T3D_OK;
+            }
+
+            GLenum internalFormat = GL_NONE;
+            GLenum format = GL_NONE;
+            GLenum type = GL_NONE;
+            const void *data = values;
+            if (target.format == PixelFormat::E_PF_UNKNOWN)
+            {
+                type = GL_UNSIGNED_INT;
+                if (v0 == v1 && v1 == v2 && v2 == v3)
+                {
+                    internalFormat = GL_R32UI;
+                    format = GL_RED_INTEGER;
+                    data = &v0;
+                }
+                else
+                {
+                    internalFormat = GL_RGBA32UI;
+                    format = GL_RGBA_INTEGER;
+                }
+            }
+            else
+            {
+                internalFormat = GL4Mapping::getInternalFormat(target.format);
+                if (internalFormat == GL_NONE || !selectGLClearFormat(target.format, format, type))
+                {
+                    T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "clearUnorderedAccess : format %s has no GL buffer clear layout !",
+                        PixelFormatUtil::getName(target.format));
+                    return T3D_ERR_INVALID_PARAM;
+                }
+            }
+
+            if (glad_glClearNamedBufferData != nullptr)
+            {
+                glClearNamedBufferData(storage, internalFormat, format, type, data);
+            }
+            else
+            {
+                GLint previous = 0;
+                glGetIntegerv(GL_COPY_WRITE_BUFFER, &previous);
+                glBindBuffer(GL_COPY_WRITE_BUFFER, storage);
+                glClearBufferData(GL_COPY_WRITE_BUFFER, internalFormat, format, type, data);
+                glBindBuffer(GL_COPY_WRITE_BUFFER, static_cast<GLuint>(previous));
+            }
+            GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::clearUnorderedAccess");
+            return T3D_OK;
+        };
+        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderBufferPtr(buffer));
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GL4Context::clearUnorderedAccess(RenderBuffer *buffer, const float value[4])
+    {
+        if (!mCapabilities.supportsUnorderedAccess)
+        {
+            T3D_RHI_UNSUPPORTED(supportsUnorderedAccess);
+        }
+        if (value == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "clearUnorderedAccess : value is null !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+        if (glad_glClearBufferData == nullptr || glad_glClearTexImage == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "clearUnorderedAccess : glClearBufferData / glClearTexImage is not available !");
+            return T3D_ERR_NOT_IMPLEMENT;
+        }
+
+        UAVClearTarget target;
+        if (!mCapabilities.checkClearUnorderedAccess(LOG_TAG_GL4RENDERER, "clearUnorderedAccess", buffer, true, target))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const float v0 = value[0];
+        const float v1 = value[1];
+        const float v2 = value[2];
+        const float v3 = value[3];
+        auto lambda = [this, target, v0, v1, v2, v3](const RenderBufferPtr &resource)
+        {
+            GLuint texture = 0;
+            GLuint storage = 0;
+            if (!findGLClearObject(resource.get(), texture, storage))
+            {
+                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "clearUnorderedAccess : resource has no GL texture or buffer !");
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            GLenum format = GL_NONE;
+            GLenum type = GL_NONE;
+            if (!selectGLClearFormat(target.format, format, type))
+            {
+                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "clearUnorderedAccess : format %s has no GL clear layout !",
+                    PixelFormatUtil::getName(target.format));
+                return T3D_ERR_INVALID_PARAM;
+            }
+            const float values[4] = { v0, v1, v2, v3 };
+            if (texture != 0)
+            {
+                glClearTexImage(texture, 0, format, type, values);
+                GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::clearUnorderedAccess");
+                return T3D_OK;
+            }
+
+            const GLenum internalFormat = GL4Mapping::getInternalFormat(target.format);
+            if (internalFormat == GL_NONE)
+            {
+                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "clearUnorderedAccess : format %s has no GL internal format !",
+                    PixelFormatUtil::getName(target.format));
+                return T3D_ERR_INVALID_PARAM;
+            }
+            if (glad_glClearNamedBufferData != nullptr)
+            {
+                glClearNamedBufferData(storage, internalFormat, format, type, values);
+            }
+            else
+            {
+                GLint previous = 0;
+                glGetIntegerv(GL_COPY_WRITE_BUFFER, &previous);
+                glBindBuffer(GL_COPY_WRITE_BUFFER, storage);
+                glClearBufferData(GL_COPY_WRITE_BUFFER, internalFormat, format, type, values);
+                glBindBuffer(GL_COPY_WRITE_BUFFER, static_cast<GLuint>(previous));
+            }
+            GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::clearUnorderedAccess");
+            return T3D_OK;
+        };
+        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderBufferPtr(buffer));
+    }
+
+    //--------------------------------------------------------------------------
+
     TResult GL4Context::copyStructureCount(RenderBuffer *dstBuffer, size_t dstOffset, RenderBuffer *srcBuffer)
     {
         if (!mCapabilities.supportsAppendConsumeBuffer)

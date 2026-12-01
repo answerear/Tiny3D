@@ -135,6 +135,8 @@ namespace Tiny3D
         TResult dispatch(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ) override;
         TResult dispatchIndirect(RenderBuffer *argsBuffer, size_t argsOffset = 0) override;
         TResult uavBarrier(const UnorderedAccessBuffers &buffers) override;
+        TResult clearUnorderedAccess(RenderBuffer *buffer, const uint32_t value[4]) override;
+        TResult clearUnorderedAccess(RenderBuffer *buffer, const float value[4]) override;
         TResult copyStructureCount(RenderBuffer *dstBuffer, size_t dstOffset, RenderBuffer *srcBuffer) override;
 
         TResult setPrimitiveType(PrimitiveType primitive) override;
@@ -369,6 +371,10 @@ namespace Tiny3D
         /// EXT_disjoint_timer_query 入口
         PFNGLQUERYCOUNTEREXTPROC        mGLQueryCounter {nullptr};
         PFNGLGETQUERYOBJECTUI64VEXTPROC mGLGetQueryObjectui64v {nullptr};
+
+        /// EXT_clear_texture。核心名和 EXT 后缀都试，取到才能清纹理 UAV。ES 没有 glClearBufferData
+        using ClearTexImageProc = void (GL_APIENTRY *)(GLuint texture, GLint level, GLenum format, GLenum type, const void *data);
+        ClearTexImageProc       mGLClearTexImage {nullptr};
 
         /// RHI 线程：每个查询只保留最近一次发起
         TMap<GLES3Query*, PendingQuery> mPendingQueries;

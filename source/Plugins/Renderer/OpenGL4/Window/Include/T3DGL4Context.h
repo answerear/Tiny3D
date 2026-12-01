@@ -144,6 +144,8 @@ namespace Tiny3D
         TResult dispatch(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ) override;
         TResult dispatchIndirect(RenderBuffer *argsBuffer, size_t argsOffset = 0) override;
         TResult uavBarrier(const UnorderedAccessBuffers &buffers) override;
+        TResult clearUnorderedAccess(RenderBuffer *buffer, const uint32_t value[4]) override;
+        TResult clearUnorderedAccess(RenderBuffer *buffer, const float value[4]) override;
         TResult copyStructureCount(RenderBuffer *dstBuffer, size_t dstOffset, RenderBuffer *srcBuffer) override;
 
         TResult setPrimitiveType(PrimitiveType primitive) override;

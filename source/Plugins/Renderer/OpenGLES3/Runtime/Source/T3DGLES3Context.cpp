@@ -3371,6 +3371,171 @@ namespace Tiny3D
         return ENQUEUE_UNIQUE_COMMAND(lambda, buffers);
     }
 
+    //--------------------------------------------------------------------------
+
+    namespace
+    {
+        bool selectGLESClearFormat(PixelFormat format, GLenum &outFormat, GLenum &outType)
+        {
+            const uint32_t channels = PixelFormatUtil::getChannelCount(format);
+            if (channels < 1 || channels > 4)
+            {
+                return false;
+            }
+
+            if (PixelFormatUtil::isIntegerFormat(format))
+            {
+                const GLenum formats[4] = { GL_RED_INTEGER, GL_RG_INTEGER, GL_RGB_INTEGER, GL_RGBA_INTEGER };
+                outFormat = formats[channels - 1];
+                outType = GL_UNSIGNED_INT;
+            }
+            else
+            {
+                const GLenum formats[4] = { GL_RED, GL_RG, GL_RGB, GL_RGBA };
+                outFormat = formats[channels - 1];
+                outType = GL_FLOAT;
+            }
+            return true;
+        }
+
+        GLuint findGLESClearTexture(RenderBuffer *buffer)
+        {
+            RHIResource *resource = buffer->getRHIResource().get();
+            switch (resource->getResourceType())
+            {
+            case RHIResource::ResourceType::kPixelBuffer1D:
+                return static_cast<GLES3PixelBuffer1D *>(resource)->GLTexture;
+            case RHIResource::ResourceType::kPixelBuffer2D:
+                {
+                    GLES3PixelBuffer2D *pb = static_cast<GLES3PixelBuffer2D *>(resource);
+                    return (pb->GLMSAACount > 1) ? 0 : pb->GLTexture;
+                }
+            case RHIResource::ResourceType::kPixelBuffer3D:
+                return static_cast<GLES3PixelBuffer3D *>(resource)->GLTexture;
+            case RHIResource::ResourceType::kPixelBufferCubemap:
+                return static_cast<GLES3PixelBufferCubemap *>(resource)->GLTexture;
+            default:
+                return 0;
+            }
+        }
+    }
+
+    TResult GLES3Context::clearUnorderedAccess(RenderBuffer *buffer, const uint32_t value[4])
+    {
+        if (!mCapabilities.supportsUnorderedAccess)
+        {
+            T3D_RHI_UNSUPPORTED(supportsUnorderedAccess);
+        }
+        if (value == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "clearUnorderedAccess : value is null !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        UAVClearTarget target;
+        if (!mCapabilities.checkClearUnorderedAccess(LOG_TAG_GLES3RENDERER, "clearUnorderedAccess", buffer, false, target))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+        if (!target.texture)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "clearUnorderedAccess : OpenGL ES has no glClearBufferData, buffer UAVs cannot be cleared !");
+            return T3D_ERR_NOT_IMPLEMENT;
+        }
+        if (mGLClearTexImage == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "clearUnorderedAccess : glClearTexImage is not available (EXT_clear_texture) !");
+            return T3D_ERR_NOT_IMPLEMENT;
+        }
+
+        const uint32_t v0 = value[0];
+        const uint32_t v1 = value[1];
+        const uint32_t v2 = value[2];
+        const uint32_t v3 = value[3];
+        auto lambda = [this, target, v0, v1, v2, v3](const RenderBufferPtr &resource)
+        {
+            const GLuint texture = findGLESClearTexture(resource.get());
+            if (texture == 0)
+            {
+                T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "clearUnorderedAccess : resource has no GL texture !");
+                return T3D_ERR_INVALID_PARAM;
+            }
+            GLenum format = GL_NONE;
+            GLenum type = GL_NONE;
+            if (!selectGLESClearFormat(target.format, format, type))
+            {
+                T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "clearUnorderedAccess : format %s has no GL clear layout !",
+                    PixelFormatUtil::getName(target.format));
+                return T3D_ERR_INVALID_PARAM;
+            }
+            const uint32_t values[4] = { v0, v1, v2, v3 };
+            mGLClearTexImage(texture, 0, format, type, values);
+            GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::clearUnorderedAccess");
+            return T3D_OK;
+        };
+        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderBufferPtr(buffer));
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GLES3Context::clearUnorderedAccess(RenderBuffer *buffer, const float value[4])
+    {
+        if (!mCapabilities.supportsUnorderedAccess)
+        {
+            T3D_RHI_UNSUPPORTED(supportsUnorderedAccess);
+        }
+        if (value == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "clearUnorderedAccess : value is null !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        UAVClearTarget target;
+        if (!mCapabilities.checkClearUnorderedAccess(LOG_TAG_GLES3RENDERER, "clearUnorderedAccess", buffer, true, target))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+        if (!target.texture)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "clearUnorderedAccess : OpenGL ES has no glClearBufferData, buffer UAVs cannot be cleared !");
+            return T3D_ERR_NOT_IMPLEMENT;
+        }
+        if (mGLClearTexImage == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "clearUnorderedAccess : glClearTexImage is not available (EXT_clear_texture) !");
+            return T3D_ERR_NOT_IMPLEMENT;
+        }
+
+        const float v0 = value[0];
+        const float v1 = value[1];
+        const float v2 = value[2];
+        const float v3 = value[3];
+        auto lambda = [this, target, v0, v1, v2, v3](const RenderBufferPtr &resource)
+        {
+            const GLuint texture = findGLESClearTexture(resource.get());
+            if (texture == 0)
+            {
+                T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "clearUnorderedAccess : resource has no GL texture !");
+                return T3D_ERR_INVALID_PARAM;
+            }
+            GLenum format = GL_NONE;
+            GLenum type = GL_NONE;
+            if (!selectGLESClearFormat(target.format, format, type))
+            {
+                T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "clearUnorderedAccess : format %s has no GL clear layout !",
+                    PixelFormatUtil::getName(target.format));
+                return T3D_ERR_INVALID_PARAM;
+            }
+            const float values[4] = { v0, v1, v2, v3 };
+            mGLClearTexImage(texture, 0, format, type, values);
+            GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::clearUnorderedAccess");
+            return T3D_OK;
+        };
+        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderBufferPtr(buffer));
+    }
+
+    //--------------------------------------------------------------------------
+
     TResult GLES3Context::copyStructureCount(RenderBuffer *dstBuffer, size_t dstOffset, RenderBuffer *srcBuffer)
     {
         if (!mCapabilities.supportsAppendConsumeBuffer)
@@ -5236,6 +5401,14 @@ namespace Tiny3D
         }
         mCapabilities.supportsTimestampQuery = (mGLQueryCounter != nullptr && mGLGetQueryObjectui64v != nullptr);
 
+        // 纹理清除不在 ES 核心里。先试 EXT，再试无后缀的核心名（部分桌面 ES 驱动这样导出）
+        mGLClearTexImage = reinterpret_cast<ClearTexImageProc>(eglGetProcAddress("glClearTexImageEXT"));
+        if (mGLClearTexImage == nullptr)
+        {
+            mGLClearTexImage = reinterpret_cast<ClearTexImageProc>(eglGetProcAddress("glClearTexImage"));
+        }
+        mCapabilities.supportsUnorderedAccessClear = (mGLClearTexImage != nullptr);
+
         // ES 3.2 核心带 KHR_debug（无后缀入口），更早的版本走 GL_KHR_debug 扩展（KHR 后缀入口）
         mGLPushDebugGroup = nullptr;
         mGLPopDebugGroup = nullptr;
@@ -5268,10 +5441,11 @@ namespace Tiny3D
         mCapabilities.supportsDualSourceBlend = hasGLExtension("GL_EXT_blend_func_extended");
 
         T3D_LOG_INFO(LOG_TAG_GLES3RENDERER, "GPU timestamp query (EXT_disjoint_timer_query): %s, debug annotation (KHR_debug): %s, "
-            "dual source blend (EXT_blend_func_extended): %s",
+            "dual source blend (EXT_blend_func_extended): %s, UAV texture clear (EXT_clear_texture): %s",
             mCapabilities.supportsTimestampQuery ? "supported" : "not supported",
             mHasDebugAnnotation ? "supported" : "not supported",
-            mCapabilities.supportsDualSourceBlend ? "supported" : "not supported");
+            mCapabilities.supportsDualSourceBlend ? "supported" : "not supported",
+            mCapabilities.supportsUnorderedAccessClear ? "supported" : "not supported");
     }
 
     //--------------------------------------------------------------------------
