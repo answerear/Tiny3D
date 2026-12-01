@@ -421,8 +421,12 @@ namespace Tiny3D
             return true;
         }
 
-        mOITClearPS = createOITShader(OITShader::kOITClearPS, dummy);
-        mDummyShaders.push_back(dummy);
+        mUseUAVClear = caps.supportsUnorderedAccessClear;
+        if (!mUseUAVClear)
+        {
+            mOITClearPS = createOITShader(OITShader::kOITClearPS, dummy);
+            mDummyShaders.push_back(dummy);
+        }
         mOITBuildPS = createOITShader(OITShader::kOITBuildPS, dummy);
         mDummyShaders.push_back(dummy);
         mOITResolvePS = createOITShader(OITShader::kOITResolvePS, dummy);
@@ -444,10 +448,13 @@ namespace Tiny3D
         noDepth.DepthWriteEnable = false;
         mNoDepth = T3D_RENDER_STATE_MGR.loadDepthStencilState(noDepth);
 
-        // The list passes write UAVs only and leave the color target alone
-        BlendDesc noColor;
-        noColor.RenderTargetStates[0].ColorMask = 0;
-        mNoColorBlend = T3D_RENDER_STATE_MGR.loadBlendState(noColor);
+        // The pixel-shader clear writes the UAV only and leaves the color target alone
+        if (!mUseUAVClear)
+        {
+            BlendDesc noColor;
+            noColor.RenderTargetStates[0].ColorMask = 0;
+            mNoColorBlend = T3D_RENDER_STATE_MGR.loadBlendState(noColor);
+        }
 
         // dst = sorted glass color + dst * transmittance
         BlendDesc resolve;
@@ -459,12 +466,14 @@ namespace Tiny3D
         rt.DstBlendAlpha = BlendFactor::kOne;
         mResolveBlend = T3D_RENDER_STATE_MGR.loadBlendState(resolve);
 
-        mOIT = (mOITClearPS != nullptr && mOITBuildPS != nullptr && mOITResolvePS != nullptr && mOITHeads != nullptr
-            && mOITNodes != nullptr && mNoDepth != nullptr && mNoColorBlend != nullptr && mResolveBlend != nullptr);
+        const bool clearReady = mUseUAVClear || (mOITClearPS != nullptr && mNoColorBlend != nullptr);
+        mOIT = (clearReady && mOITBuildPS != nullptr && mOITResolvePS != nullptr && mOITHeads != nullptr
+            && mOITNodes != nullptr && mNoDepth != nullptr && mResolveBlend != nullptr);
         if (mOIT)
         {
-            T3D_LOG_INFO(LOG_TAG_APP, "OIT : tray with %u glass vertices uses per pixel linked lists, heads %ux%u R32_UINT at u%u, %u nodes x %u bytes with a counter at u%u.",
-                mGlassVertexCount, width, height, kOITHeadSlot, mOITCapacity, kOITNodeSize, kOITNodeSlot);
+            T3D_LOG_INFO(LOG_TAG_APP, "OIT : tray with %u glass vertices uses per pixel linked lists, heads %ux%u R32_UINT at u%u, %u nodes x %u bytes with a counter at u%u. Head pointers are cleared with %s.",
+                mGlassVertexCount, width, height, kOITHeadSlot, mOITCapacity, kOITNodeSize, kOITNodeSlot,
+                mUseUAVClear ? "clearUnorderedAccess" : "a fullscreen pixel shader");
         }
         else
         {
@@ -1001,6 +1010,12 @@ namespace Tiny3D
 
         ctx->clearColor(kClearColor);
         ctx->clearDepthStencil(1.0f, 0);
+        // Outside the pass: Vulkan cannot clear an image inside a render pass, and the UAV is unbound after reset()
+        if (mOIT && mUseUAVClear)
+        {
+            const uint32_t endValue[4] = { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu };
+            ctx->clearUnorderedAccess(mOITHeads->getPixelBuffer(), endValue);
+        }
         ctx->beginPass();
 
         ctx->setRasterizerState(mRasterizer.get());
@@ -1087,14 +1102,17 @@ namespace Tiny3D
         counts.push_back(0);
         ctx->setPSUnorderedAccessBuffers(kOITHeadSlot, uavs, counts);
 
-        // Pass 1: every head pointer to the list terminator
-        ctx->setVertexShader(mFullscreenVS.get());
-        ctx->setVertexDeclaration(mFullscreenDecl.get());
-        ctx->setDepthStencilState(mNoDepth.get());
-        ctx->setBlendState(mNoColorBlend.get());
-        ctx->setPixelShader(mOITClearPS.get());
-        drawVB(ctx, mFullscreenVB, sizeof(SceneVertex), 3);
-        ctx->uavBarrier(UnorderedAccessBuffers());
+        // Pass 1 when the backend cannot clear a UAV: every head pointer to the list terminator
+        if (!mUseUAVClear)
+        {
+            ctx->setVertexShader(mFullscreenVS.get());
+            ctx->setVertexDeclaration(mFullscreenDecl.get());
+            ctx->setDepthStencilState(mNoDepth.get());
+            ctx->setBlendState(mNoColorBlend.get());
+            ctx->setPixelShader(mOITClearPS.get());
+            drawVB(ctx, mFullscreenVB, sizeof(SceneVertex), 3);
+            ctx->uavBarrier(UnorderedAccessBuffers());
+        }
 
         // Pass 2: glass fragments that survive the depth test go onto their pixel's list
         ctx->setVertexShader(mGlassVS.get());

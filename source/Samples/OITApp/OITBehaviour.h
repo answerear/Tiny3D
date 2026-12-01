@@ -159,6 +159,8 @@ namespace Tiny3D
         bool mDualSource {false};
         /// Pixel shader UAVs available and the list resources built
         bool mOIT {false};
+        /// Head pointers are cleared with clearUnorderedAccess. Otherwise a fullscreen pixel shader writes the terminator
+        bool mUseUAVClear {false};
         bool mSlotCheckDone {false};
 
         Real mElapsed {0.0f};
