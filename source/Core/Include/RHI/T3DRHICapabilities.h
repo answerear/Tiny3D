@@ -140,6 +140,17 @@ namespace Tiny3D
         /// Vulkan 为 true：图像用 vkCmdClearColorImage，缓冲用 vkCmdFillBuffer（四个分量必须是同一个 32 位值）。Metal 为 false
         bool        supportsUnorderedAccessClear {false};
 
+        /// 支持在 set*ConstantBuffers 中通过 ConstantBufferRanges 按偏移与大小子区间绑定常量缓冲。
+        /// D3D11 要求 ID3D11DeviceContext1 且驱动报告 ConstantBufferOffsetting 为 TRUE；
+        /// GL4、GLES3（glBindBufferRange）、Vulkan（VkDescriptorBufferInfo offset/range）与 Metal（setVertexBuffer:offset:）为 true
+        bool        supportsConstantBufferOffset {false};
+        /// 支持对动态常量缓冲执行不丢弃内容的局部写入（writeBuffer(..., discardWholeBuffer = false, dstOffset)）。
+        /// D3D11 对应 D3D11_FEATURE_DATA_D3D11_OPTIONS::MapNoOverwriteOnDynamicConstantBuffer；GL4、GLES3、Vulkan 与 Metal 为 true
+        bool        supportsConstantBufferNoOverwrite {false};
+
+        /// 按偏移绑定常量缓冲时 ConstantBufferRange::offset 须满足的字节对齐要求。
+        /// D3D11.1 与 Metal 为 256；GL4 / GLES3 取 GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT；Vulkan 取 minUniformBufferOffsetAlignment；不支持偏移绑定时为 0
+        uint32_t    constantBufferOffsetAlignment {0};
         /// 每个维度可派发的线程组数量上限。dispatch 的任一分量大于对应元素时返回 T3D_ERR_INVALID_PARAM。未填写时为 0
         uint32_t    maxDispatchGroupCount[3] {0, 0, 0};
         /// 每个维度上单个线程组的最大线程数。D3D11、GL、GLES 与 Vulkan 各自写入设备上限。未填写时为 0
@@ -319,6 +330,22 @@ namespace Tiny3D
          * \return kOcclusion、kBinaryOcclusion、kTimestamp、kPipelineStatistics 分别返回对应的 supports*Query 成员。其它值返回 false
          */
         bool supportsQuery(QueryType type) const;
+
+        /**
+         * \brief 检查 set*ConstantBuffers 的范围参数
+         * \param [in] tag : 错误日志标签
+         * \param [in] func : 写入日志的调用方函数名
+         * \param [in] buffers : 要绑定的常量缓冲数组
+         * \param [in] ranges : 绑定范围数组，长度须为 0 或与 buffers 等长
+         * \param [in] require256ByteSizeAlignment : D3D11.1 传 true，额外要求非默认范围的绑定大小是 256 字节的倍数且不超过 65536 字节
+         * \return ranges 为空或全部为默认范围时直接返回 true。
+         *         长度不匹配、存在非默认范围但 supportsConstantBufferOffset 为 false、
+         *         对应槽位缓冲为空、offset 未按 constantBufferOffsetAlignment 对齐、
+         *         范围越界或 size 不满足要求时，打错误日志并返回 false
+         */
+        bool checkConstantBufferRanges(const char *tag, const char *func,
+            const ConstantBuffers &buffers, const ConstantBufferRanges &ranges,
+            bool require256ByteSizeAlignment = false) const;
 
         /**
          * \brief 检查 createQuery 要创建的类型

@@ -258,7 +258,7 @@ namespace Tiny3D
          * \param [in] buffers : 常量缓冲区对象数组
          * \return 调用成功返回 T3D_OK
          */
-        TResult setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
 
         /**
          * \brief 设置 vs 的像素缓冲区
@@ -296,7 +296,7 @@ namespace Tiny3D
          * \param [in] buffers : 常量缓冲区对象数组
          * \return 调用成功返回 T3D_OK
          */
-        TResult setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
 
         /**
          * \brief 设置 ps 的像素缓冲区
@@ -334,7 +334,7 @@ namespace Tiny3D
          * \param [in] buffers : 常量缓冲区对象数组
          * \return 调用成功返回 T3D_OK
          */
-        TResult setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
 
         /**
          * \brief 设置 hs 的像素缓冲区
@@ -372,7 +372,7 @@ namespace Tiny3D
          * \param [in] buffers : 常量缓冲区对象数组
          * \return 调用成功返回 T3D_OK
          */
-        TResult setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
 
         /**
          * \brief 设置 ds 的像素缓冲区
@@ -410,7 +410,7 @@ namespace Tiny3D
          * \param [in] buffers : 常量缓冲区对象数组
          * \return 调用成功返回 T3D_OK
          */
-        TResult setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
 
         /**
          * \brief 设置 gs 的像素缓冲区
@@ -448,7 +448,7 @@ namespace Tiny3D
          * \param [in] buffers : 常量缓冲区对象数组
          * \return 调用成功返回 T3D_OK
          */
-        TResult setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
 
         /**
          * \brief 设置 cs 的像素缓冲区
@@ -618,7 +618,7 @@ namespace Tiny3D
          * \param [in] discardWholeBuffer : 映射到内存的资源用于写入，之前的资源数据将会被抛弃。 该参数为 true 的时候，renderBuffer 必须绑定 Usage::kDynamic
          * \return 调用成功返回 T3D_OK
          */
-        TResult writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer = false) override;
+        TResult writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer = false, size_t dstOffset = 0) override;
 
         /// GPU 读回未实现
         ReadbackHandle map(RenderBuffer *src, size_t offset, size_t size) override;

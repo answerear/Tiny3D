@@ -87,9 +87,9 @@ namespace Tiny3D
 
         /**
          * \brief 经 RHI 写入 buffer，并在 CPU 镜像指针非空时同步这一段
-         * \param [in] offset : 只用于越界判断和 CPU 镜像拷贝，不会传给 writeBuffer
+         * \param [in] offset : 目标缓冲的起始字节偏移，同时传给 RHIContext::writeBuffer
          * \param [in] buffer : 待写入数据，整体传给 RHIContext::writeBuffer
-         * \param [in] discardWholeBuffer : 原样传给 RHIContext::writeBuffer
+         * \param [in] discardWholeBuffer : 原样传给 RHIContext::writeBuffer；为 true 时 offset 须为 0
          * \return 写入成功返回 buffer.DataSize。usage 为 kImmutable、访问模式不含 kCPUWrite、
          *         offset + buffer.DataSize 大于 CPU 镜像大小，或 writeBuffer 失败时返回 0。
          *         不检查活动 RHI 上下文是否为空，为空时会解引用

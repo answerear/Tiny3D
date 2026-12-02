@@ -101,37 +101,37 @@ namespace Tiny3D
 
         RHIShaderPtr createVertexShader(ShaderVariant *shader) override;
         TResult setVertexShader(ShaderVariant *shader) override;
-        TResult setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
         TResult setVSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources = TextureSubresources()) override;
         TResult setVSSamplers(uint32_t startSlot, const Samplers &samplers) override;
 
         RHIShaderPtr createPixelShader(ShaderVariant *shader) override;
         TResult setPixelShader(ShaderVariant *shader) override;
-        TResult setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
         TResult setPSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources = TextureSubresources()) override;
         TResult setPSSamplers(uint32_t startSlot, const Samplers &samplers) override;
 
         RHIShaderPtr createHullShader(ShaderVariant *shader) override;
         TResult setHullShader(ShaderVariant *shader) override;
-        TResult setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
         TResult setHSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources = TextureSubresources()) override;
         TResult setHSSamplers(uint32_t startSlot, const Samplers &samplers) override;
 
         RHIShaderPtr createDomainShader(ShaderVariant *shader) override;
         TResult setDomainShader(ShaderVariant *shader) override;
-        TResult setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
         TResult setDSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources = TextureSubresources()) override;
         TResult setDSSamplers(uint32_t startSlot, const Samplers &samplers) override;
 
         RHIShaderPtr createGeometryShader(ShaderVariant *shader) override;
         TResult setGeometryShader(ShaderVariant *shader) override;
-        TResult setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
         TResult setGSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources = TextureSubresources()) override;
         TResult setGSSamplers(uint32_t startSlot, const Samplers &samplers) override;
 
         RHIShaderPtr createComputeShader(ShaderVariant *shader) override;
         TResult setComputeShader(ShaderVariant *shader) override;
-        TResult setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
         TResult setCSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources = TextureSubresources()) override;
         TResult setCSSamplers(uint32_t startSlot, const Samplers &samplers) override;
 
@@ -165,7 +165,7 @@ namespace Tiny3D
         TResult copyBuffer(RenderBuffer *src, RenderBuffer *dst, size_t srcOffset = 0, size_t size = 0, size_t dstOffset = 0) override;
 
         TResult generateMips(PixelBuffer *buffer) override;
-        TResult writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer = false) override;
+        TResult writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer = false, size_t dstOffset = 0) override;
 
         /// GPU → CPU 读回
         ReadbackHandle map(RenderBuffer *src, size_t offset, size_t size) override;
@@ -220,7 +220,8 @@ namespace Tiny3D
             uint32_t    Serial {0};
         };
 
-        TResult stageConstantBuffers(TextureUnitStage stage, uint32_t startSlot, const ConstantBuffers &buffers);
+        TResult stageConstantBuffers(TextureUnitStage stage, uint32_t startSlot, const ConstantBuffers &buffers,
+            const ConstantBufferRanges &ranges, const char *func);
         TResult bindPixelBuffers(TextureUnitStage stage, uint32_t startSlot, const PixelBuffers &buffers,
             const TextureSubresources &subresources, const char *func);
         TResult bindSamplers(TextureUnitStage stage, uint32_t startSlot, const Samplers &samplers);
@@ -567,6 +568,9 @@ namespace Tiny3D
         {
             String  name;
             GLuint  ubo {0};
+            uint32_t offset {0};
+            uint32_t size {0};
+            size_t  bufferSize {0};
         };
         /// 延迟绑定 UBO：各阶段 CB 槽位 -> cbuffer 名与 GL buffer handle。
         /// GL 只能按 cbuffer 名把 UBO 对到 program 的 block 上，槽位用于覆盖与解绑；

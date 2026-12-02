@@ -3357,9 +3357,9 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult GL4Context::setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult GL4Context::setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
-        return stageConstantBuffers(kTexStageVS, startSlot, buffers);
+        return stageConstantBuffers(kTexStageVS, startSlot, buffers, ranges, "setVSConstantBuffers");
     }
 
     TResult GL4Context::setVSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
@@ -3435,9 +3435,9 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult GL4Context::setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult GL4Context::setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
-        return stageConstantBuffers(kTexStagePS, startSlot, buffers);
+        return stageConstantBuffers(kTexStagePS, startSlot, buffers, ranges, "setPSConstantBuffers");
     }
 
     TResult GL4Context::setPSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
@@ -3477,9 +3477,9 @@ namespace Tiny3D
         return attachGraphicsShader(shader, mCurrentHSVariant, GL_TESS_CONTROL_SHADER);
     }
 
-    TResult GL4Context::setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult GL4Context::setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
-        return stageConstantBuffers(kTexStageHS, startSlot, buffers);
+        return stageConstantBuffers(kTexStageHS, startSlot, buffers, ranges, "setHSConstantBuffers");
     }
 
     TResult GL4Context::setHSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
@@ -3519,9 +3519,9 @@ namespace Tiny3D
         return attachGraphicsShader(shader, mCurrentDSVariant, GL_TESS_EVALUATION_SHADER);
     }
 
-    TResult GL4Context::setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult GL4Context::setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
-        return stageConstantBuffers(kTexStageDS, startSlot, buffers);
+        return stageConstantBuffers(kTexStageDS, startSlot, buffers, ranges, "setDSConstantBuffers");
     }
 
     TResult GL4Context::setDSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
@@ -3597,9 +3597,9 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult GL4Context::setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult GL4Context::setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
-        return stageConstantBuffers(kTexStageGS, startSlot, buffers);
+        return stageConstantBuffers(kTexStageGS, startSlot, buffers, ranges, "setGSConstantBuffers");
     }
 
     TResult GL4Context::setGSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
@@ -3671,9 +3671,9 @@ namespace Tiny3D
         return ENQUEUE_UNIQUE_COMMAND(lambda, ShaderVariantPtr(shader));
     }
 
-    TResult GL4Context::setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult GL4Context::setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
-        return stageConstantBuffers(kTexStageCS, startSlot, buffers);
+        return stageConstantBuffers(kTexStageCS, startSlot, buffers, ranges, "setCSConstantBuffers");
     }
 
     TResult GL4Context::setCSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
@@ -5740,7 +5740,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult GL4Context::writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer)
+    TResult GL4Context::writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer, size_t dstOffset)
     {
         if (renderBuffer == nullptr || renderBuffer->getRHIResource() == nullptr)
         {
@@ -5763,6 +5763,7 @@ namespace Tiny3D
         auto rhiRes = renderBuffer->getRHIResource();
         const RHIResource::ResourceType resType = rhiRes->getResourceType();
         bool isTexture = false;
+        const size_t totalBufferSize = renderBuffer->getGPUSizeInBytes();
 
         switch (resType)
         {
@@ -5770,10 +5771,16 @@ namespace Tiny3D
         case RHIResource::ResourceType::kIndexBuffer:
         case RHIResource::ResourceType::kConstantBuffer:
         case RHIResource::ResourceType::kStructuredBuffer:
-            if (!discardWholeBuffer && buffer.DataSize > renderBuffer->getGPUSizeInBytes())
+            if (discardWholeBuffer && dstOffset != 0)
             {
-                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "writeBuffer : data size [%zu] exceeds buffer size [%zu] !",
-                    buffer.DataSize, renderBuffer->getGPUSizeInBytes());
+                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "writeBuffer : dstOffset [%zu] must be 0 when discardWholeBuffer is true !",
+                    dstOffset);
+                return T3D_ERR_INVALID_PARAM;
+            }
+            if (dstOffset + buffer.DataSize > totalBufferSize)
+            {
+                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "writeBuffer : range [%zu, +%zu) exceeds buffer size [%zu] !",
+                    dstOffset, buffer.DataSize, totalBufferSize);
                 return T3D_ERR_OUT_OF_BOUND;
             }
             break;
@@ -5781,6 +5788,11 @@ namespace Tiny3D
         case RHIResource::ResourceType::kPixelBuffer2D:
         case RHIResource::ResourceType::kPixelBuffer3D:
         case RHIResource::ResourceType::kPixelBufferCubemap:
+            if (dstOffset != 0)
+            {
+                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "writeBuffer(texture) : non-zero dstOffset [%zu] is not supported !", dstOffset);
+                return T3D_ERR_INVALID_PARAM;
+            }
             isTexture = true;
             break;
         default:
@@ -6001,7 +6013,8 @@ namespace Tiny3D
         // polluting VAO's EBO binding when writing to GL_ELEMENT_ARRAY_BUFFER.
         auto rhiResPtr = rhiRes;  // capture smart pointer to keep alive
 
-        auto lambda = [this](const RHIResourcePtr &rhiResPtr, Buffer ownedBuffer, bool discardWholeBuffer)
+        auto lambda = [this](const RHIResourcePtr &rhiResPtr, Buffer ownedBuffer, bool discardWholeBuffer,
+            size_t dstOffset, size_t totalBufferSize)
         {
             TResult ret = T3D_OK;
 
@@ -6035,7 +6048,16 @@ namespace Tiny3D
                 // Use DSA to avoid unbinding the current VAO's EBO
                 if (discardWholeBuffer)
                 {
-                    glNamedBufferData(glBuf, (GLsizeiptr)ownedBuffer.DataSize, ownedBuffer.Data, GL_DYNAMIC_DRAW);
+                    // 局部覆盖时先按原容量 orphan，避免缩小缓冲容量导致后续分段 SubData 越界
+                    if (ownedBuffer.DataSize < totalBufferSize)
+                    {
+                        glNamedBufferData(glBuf, (GLsizeiptr)totalBufferSize, nullptr, GL_DYNAMIC_DRAW);
+                        glNamedBufferSubData(glBuf, 0, (GLsizeiptr)ownedBuffer.DataSize, ownedBuffer.Data);
+                    }
+                    else
+                    {
+                        glNamedBufferData(glBuf, (GLsizeiptr)ownedBuffer.DataSize, ownedBuffer.Data, GL_DYNAMIC_DRAW);
+                    }
                     if (rhiResPtr->getResourceType() == RHIResource::ResourceType::kStructuredBuffer)
                     {
                         GL4StructuredBuffer *glSB = static_cast<GL4StructuredBuffer*>(rhiResPtr.get());
@@ -6047,7 +6069,7 @@ namespace Tiny3D
                 }
                 else
                 {
-                    glNamedBufferSubData(glBuf, 0, (GLsizeiptr)ownedBuffer.DataSize, ownedBuffer.Data);
+                    glNamedBufferSubData(glBuf, (GLintptr)dstOffset, (GLsizeiptr)ownedBuffer.DataSize, ownedBuffer.Data);
                 }
 
                 GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::writeBuffer");
@@ -6057,7 +6079,7 @@ namespace Tiny3D
             return ret;
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, rhiResPtr, ownedBuffer, discardWholeBuffer);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, rhiResPtr, ownedBuffer, discardWholeBuffer, dstOffset, totalBufferSize);
     }
 
     //--------------------------------------------------------------------------
@@ -6161,12 +6183,13 @@ namespace Tiny3D
                         foundStage = stage;
                         foundSlot = item.first;
                     }
-                    else if (item.second.ubo != found->ubo && !blocks[i].conflictWarned)
+                    else if ((item.second.ubo != found->ubo || item.second.offset != found->offset || item.second.size != found->size)
+                        && !blocks[i].conflictWarned)
                     {
                         // 每个 program 的每个 block 只报一次，否则每次 draw 都会刷屏
                         blocks[i].conflictWarned = true;
                         T3D_LOG_WARNING(LOG_TAG_GL4RENDERER,
-                            "cbuffer '%s' is set to different buffers by stage %u slot %u and stage %u slot %u, "
+                            "cbuffer '%s' is set to different buffers/ranges by stage %u slot %u and stage %u slot %u, "
                             "GL links it as one block; use the former",
                             cbufferName.c_str(), foundStage, foundSlot, stage, item.first);
                     }
@@ -6176,7 +6199,18 @@ namespace Tiny3D
 
             if (found != nullptr)
             {
-                glBindBufferBase(GL_UNIFORM_BUFFER, static_cast<GLuint>(i), found->ubo);
+                if (found->offset == 0 && found->size == 0)
+                {
+                    glBindBufferBase(GL_UNIFORM_BUFFER, static_cast<GLuint>(i), found->ubo);
+                }
+                else
+                {
+                    const GLsizeiptr bindSize = (found->size > 0)
+                        ? static_cast<GLsizeiptr>(found->size)
+                        : static_cast<GLsizeiptr>(found->bufferSize - found->offset);
+                    glBindBufferRange(GL_UNIFORM_BUFFER, static_cast<GLuint>(i), found->ubo,
+                        static_cast<GLintptr>(found->offset), bindSize);
+                }
             }
             else
             {
@@ -7135,16 +7169,22 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult GL4Context::stageConstantBuffers(TextureUnitStage stage, uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult GL4Context::stageConstantBuffers(TextureUnitStage stage, uint32_t startSlot, const ConstantBuffers &buffers,
+        const ConstantBufferRanges &ranges, const char *func)
     {
         if (static_cast<uint64_t>(startSlot) + buffers.size() > std::numeric_limits<uint32_t>::max())
         {
-            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "stageConstantBuffers : slot range overflows, startSlot=%u, count=%u !",
-                startSlot, static_cast<uint32_t>(buffers.size()));
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "%s : slot range overflows, startSlot=%u, count=%u !",
+                func, startSlot, static_cast<uint32_t>(buffers.size()));
             return T3D_ERR_INVALID_PARAM;
         }
 
-        auto lambda = [this](TextureUnitStage stage, uint32_t startSlot, const ConstantBuffers &buffers)
+        if (!mCapabilities.checkConstantBufferRanges(LOG_TAG_GL4RENDERER, func, buffers, ranges, false))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        auto lambda = [this](TextureUnitStage stage, uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
         {
             TMap<uint32_t, PendingUBO> &slots = mPendingUBOs[stage];
             bool changed = false;
@@ -7162,6 +7202,8 @@ namespace Tiny3D
                 const String &name = buffers[i]->getName();
                 const GLuint ubo = static_cast<GL4ConstantBuffer*>(
                     buffers[i]->getRHIResource().get())->GLBuffer;
+                const ConstantBufferRange range = (i < ranges.size()) ? ranges[i] : ConstantBufferRange{};
+                const size_t bufSize = buffers[i]->getGPUSizeInBytes();
 
                 // GL 按 cbuffer 名绑定，同一阶段的同名 CB 只保留最后设置的槽位
                 for (auto itr = slots.begin(); itr != slots.end(); )
@@ -7178,9 +7220,14 @@ namespace Tiny3D
                 }
 
                 auto itr = slots.find(slot);
-                if (itr == slots.end() || itr->second.name != name || itr->second.ubo != ubo)
+                if (itr == slots.end()
+                    || itr->second.name != name
+                    || itr->second.ubo != ubo
+                    || itr->second.offset != range.offset
+                    || itr->second.size != range.size
+                    || itr->second.bufferSize != bufSize)
                 {
-                    slots[slot] = PendingUBO{name, ubo};
+                    slots[slot] = PendingUBO{name, ubo, range.offset, range.size, bufSize};
                     changed = true;
                 }
             }
@@ -7193,7 +7240,7 @@ namespace Tiny3D
             return T3D_OK;
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, stage, startSlot, buffers);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, stage, startSlot, buffers, ranges);
     }
 
     //--------------------------------------------------------------------------

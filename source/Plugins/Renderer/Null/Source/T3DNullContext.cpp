@@ -271,7 +271,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult NullContext::setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult NullContext::setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
         return T3D_OK;
     }
@@ -306,7 +306,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult NullContext::setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult NullContext::setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
         return T3D_OK;
     }
@@ -340,7 +340,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult NullContext::setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult NullContext::setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
         return T3D_OK;
     }
@@ -375,7 +375,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult NullContext::setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult NullContext::setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
         return T3D_OK;
     }
@@ -410,7 +410,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult NullContext::setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult NullContext::setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
         return T3D_OK;
     }
@@ -445,7 +445,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult NullContext::setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult NullContext::setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
         return T3D_OK;
     }
@@ -649,7 +649,7 @@ namespace Tiny3D
     
     //--------------------------------------------------------------------------
 
-    TResult NullContext::writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer)
+    TResult NullContext::writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer, size_t dstOffset)
     {
         return T3D_OK;
     }

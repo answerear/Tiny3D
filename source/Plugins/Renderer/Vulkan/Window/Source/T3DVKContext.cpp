@@ -580,6 +580,9 @@ namespace Tiny3D
         mCapabilities.supportsPredication = false;
         mCapabilities.supportsDebugAnnotations = (mVkCmdBeginDebugUtilsLabel != nullptr);
         mCapabilities.supportsDualSourceBlend = mDualSrcBlendEnabled;
+        mCapabilities.supportsConstantBufferOffset = true;
+        mCapabilities.supportsConstantBufferNoOverwrite = true;
+        mCapabilities.constantBufferOffsetAlignment = static_cast<uint32_t>(props.limits.minUniformBufferOffsetAlignment);
 
         {
             uint32_t queueFamilyCount = 0;
@@ -2855,23 +2858,37 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult VKContext::setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult VKContext::setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
+        if (!mCapabilities.checkConstantBufferRanges(LOG_TAG_VKRENDERER, "setVSConstantBuffers", buffers, ranges, false))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         mCurrentVSCBStartSlot = startSlot;
         mCurrentVSConstantBuffers.clear();
+        mCurrentVSConstantBufferOffsets.clear();
         mCurrentVSConstantBufferSizes.clear();
 
         for (size_t i = 0; i < buffers.size(); ++i)
         {
-            if (buffers[i] != nullptr)
+            if (buffers[i] != nullptr && buffers[i]->getRHIResource() != nullptr)
             {
                 VKConstantBuffer *vkCB = static_cast<VKConstantBuffer *>(buffers[i]->getRHIResource().get());
+                const ConstantBufferRange range = (i < ranges.size()) ? ranges[i] : ConstantBufferRange{};
+                const VkDeviceSize bufSize = static_cast<VkDeviceSize>(buffers[i]->getGPUSizeInBytes());
+                const VkDeviceSize offset = static_cast<VkDeviceSize>(range.offset);
+                const VkDeviceSize bindSize = (range.size > 0)
+                    ? static_cast<VkDeviceSize>(range.size)
+                    : (bufSize - offset);
                 mCurrentVSConstantBuffers.push_back(vkCB->VkBuf);
-                mCurrentVSConstantBufferSizes.push_back((VkDeviceSize)buffers[i]->getBufferSize());
+                mCurrentVSConstantBufferOffsets.push_back(offset);
+                mCurrentVSConstantBufferSizes.push_back(bindSize);
             }
             else
             {
                 mCurrentVSConstantBuffers.push_back(VK_NULL_HANDLE);
+                mCurrentVSConstantBufferOffsets.push_back(0);
                 mCurrentVSConstantBufferSizes.push_back(0);
             }
         }
@@ -3018,23 +3035,37 @@ namespace Tiny3D
 
         return T3D_OK;
     }
-    TResult VKContext::setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult VKContext::setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
+        if (!mCapabilities.checkConstantBufferRanges(LOG_TAG_VKRENDERER, "setPSConstantBuffers", buffers, ranges, false))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         mCurrentPSCBStartSlot = startSlot;
         mCurrentPSConstantBuffers.clear();
+        mCurrentPSConstantBufferOffsets.clear();
         mCurrentPSConstantBufferSizes.clear();
 
         for (size_t i = 0; i < buffers.size(); ++i)
         {
-            if (buffers[i] != nullptr)
+            if (buffers[i] != nullptr && buffers[i]->getRHIResource() != nullptr)
             {
                 VKConstantBuffer *vkCB = static_cast<VKConstantBuffer *>(buffers[i]->getRHIResource().get());
+                const ConstantBufferRange range = (i < ranges.size()) ? ranges[i] : ConstantBufferRange{};
+                const VkDeviceSize bufSize = static_cast<VkDeviceSize>(buffers[i]->getGPUSizeInBytes());
+                const VkDeviceSize offset = static_cast<VkDeviceSize>(range.offset);
+                const VkDeviceSize bindSize = (range.size > 0)
+                    ? static_cast<VkDeviceSize>(range.size)
+                    : (bufSize - offset);
                 mCurrentPSConstantBuffers.push_back(vkCB->VkBuf);
-                mCurrentPSConstantBufferSizes.push_back((VkDeviceSize)buffers[i]->getBufferSize());
+                mCurrentPSConstantBufferOffsets.push_back(offset);
+                mCurrentPSConstantBufferSizes.push_back(bindSize);
             }
             else
             {
                 mCurrentPSConstantBuffers.push_back(VK_NULL_HANDLE);
+                mCurrentPSConstantBufferOffsets.push_back(0);
                 mCurrentPSConstantBufferSizes.push_back(0);
             }
         }
@@ -3115,7 +3146,7 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     TResult VKContext::setHullShader(ShaderVariant *shader) { return T3D_OK; }
-    TResult VKContext::setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) { return T3D_OK; }
+    TResult VKContext::setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges) { return T3D_OK; }
     TResult VKContext::setHSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources) { return T3D_OK; }
     TResult VKContext::setHSSamplers(uint32_t startSlot, const Samplers &samplers) { return T3D_OK; }
 
@@ -3130,7 +3161,7 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     TResult VKContext::setDomainShader(ShaderVariant *shader) { return T3D_OK; }
-    TResult VKContext::setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) { return T3D_OK; }
+    TResult VKContext::setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges) { return T3D_OK; }
     TResult VKContext::setDSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources) { return T3D_OK; }
     TResult VKContext::setDSSamplers(uint32_t startSlot, const Samplers &samplers) { return T3D_OK; }
 
@@ -3145,7 +3176,7 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     TResult VKContext::setGeometryShader(ShaderVariant *shader) { return T3D_OK; }
-    TResult VKContext::setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) { return T3D_OK; }
+    TResult VKContext::setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges) { return T3D_OK; }
     TResult VKContext::setGSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources) { return T3D_OK; }
     TResult VKContext::setGSSamplers(uint32_t startSlot, const Samplers &samplers) { return T3D_OK; }
 
@@ -3160,7 +3191,7 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     TResult VKContext::setComputeShader(ShaderVariant *shader) { return T3D_OK; }
-    TResult VKContext::setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) { return T3D_OK; }
+    TResult VKContext::setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges) { return T3D_OK; }
     TResult VKContext::setCSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources) { return T3D_OK; }
     TResult VKContext::setCSSamplers(uint32_t startSlot, const Samplers &samplers) { return T3D_OK; }
 
@@ -3525,7 +3556,7 @@ namespace Tiny3D
                 {
                     VkDescriptorBufferInfo bufInfo {};
                     bufInfo.buffer = mCurrentVSConstantBuffers[vsUboIdx];
-                    bufInfo.offset = 0;
+                    bufInfo.offset = mCurrentVSConstantBufferOffsets[vsUboIdx];
                     bufInfo.range = mCurrentVSConstantBufferSizes[vsUboIdx];
                     bufferInfos.push_back(bufInfo);
 
@@ -3559,7 +3590,7 @@ namespace Tiny3D
                 {
                     VkDescriptorBufferInfo bufInfo {};
                     bufInfo.buffer = mCurrentPSConstantBuffers[psUboIdx];
-                    bufInfo.offset = 0;
+                    bufInfo.offset = mCurrentPSConstantBufferOffsets[psUboIdx];
                     bufInfo.range = mCurrentPSConstantBufferSizes[psUboIdx];
                     bufferInfos.push_back(bufInfo);
 
@@ -4219,12 +4250,33 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult VKContext::writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer)
+    TResult VKContext::writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer, size_t dstOffset)
     {
         TResult ret = T3D_OK;
 
         do
         {
+            if (renderBuffer == nullptr || renderBuffer->getRHIResource() == nullptr)
+            {
+                ret = T3D_ERR_INVALID_POINTER;
+                break;
+            }
+
+            if (discardWholeBuffer && dstOffset != 0)
+            {
+                T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "writeBuffer : dstOffset [%zu] must be 0 when discardWholeBuffer is true !", dstOffset);
+                ret = T3D_ERR_INVALID_PARAM;
+                break;
+            }
+
+            if (dstOffset + buffer.DataSize > renderBuffer->getGPUSizeInBytes())
+            {
+                T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "writeBuffer : range [%zu, +%zu) exceeds buffer size [%zu] !",
+                    dstOffset, buffer.DataSize, renderBuffer->getGPUSizeInBytes());
+                ret = T3D_ERR_OUT_OF_BOUND;
+                break;
+            }
+
             VkBuffer vkBuf = (VkBuffer)renderBuffer->getRHIResource()->getNativeObject();
             // Find the device memory associated with this buffer
             VkDeviceMemory memory = VK_NULL_HANDLE;
@@ -4244,7 +4296,7 @@ namespace Tiny3D
             }
 
             void *data = nullptr;
-            VkResult vkResult = vkMapMemory(mVkDevice, memory, 0, buffer.DataSize, 0, &data);
+            VkResult vkResult = vkMapMemory(mVkDevice, memory, (VkDeviceSize)dstOffset, (VkDeviceSize)buffer.DataSize, 0, &data);
             if (vkResult != VK_SUCCESS)
             {
                 ret = T3D_ERR_VK_MAP_MEMORY;

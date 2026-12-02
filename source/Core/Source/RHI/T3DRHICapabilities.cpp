@@ -24,6 +24,7 @@
 
 #include "RHI/T3DRHICapabilities.h"
 #include "Render/T3DBlendState.h"
+#include "Render/T3DConstantBuffer.h"
 #include "Render/T3DPixelBuffer.h"
 #include "Render/T3DRenderBuffer.h"
 #include "Render/T3DRenderTarget.h"
@@ -526,6 +527,84 @@ namespace Tiny3D
         case QueryType::kPipelineStatistics:    return supportsPipelineStatisticsQuery;
         default:                                return false;
         }
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool RHICapabilities::checkConstantBufferRanges(const char *tag, const char *func,
+        const ConstantBuffers &buffers, const ConstantBufferRanges &ranges,
+        bool require256ByteSizeAlignment) const
+    {
+        if (ranges.empty())
+        {
+            return true;
+        }
+
+        if (ranges.size() != buffers.size())
+        {
+            T3D_LOG_ERROR(tag, "%s : constant buffer ranges size [%zu] mismatches buffers size [%zu] !",
+                func, ranges.size(), buffers.size());
+            return false;
+        }
+
+        for (size_t i = 0; i < ranges.size(); ++i)
+        {
+            const ConstantBufferRange &range = ranges[i];
+            if (range.isDefault())
+            {
+                continue;
+            }
+
+            if (buffers[i] == nullptr)
+            {
+                T3D_LOG_ERROR(tag, "%s : slot [%zu] is null but has non-default range [%u, %u] !",
+                    func, i, range.offset, range.size);
+                return false;
+            }
+
+            if (!supportsConstantBufferOffset)
+            {
+                T3D_LOG_ERROR(tag, "%s : constant buffer offset binding is not supported on this device !", func);
+                return false;
+            }
+
+            if (constantBufferOffsetAlignment > 0 && (range.offset % constantBufferOffsetAlignment) != 0)
+            {
+                T3D_LOG_ERROR(tag, "%s : slot [%zu] offset [%u] is not aligned to %u bytes !",
+                    func, i, range.offset, constantBufferOffsetAlignment);
+                return false;
+            }
+
+            const size_t bufSize = buffers[i]->getGPUSizeInBytes();
+            if (range.offset >= bufSize)
+            {
+                T3D_LOG_ERROR(tag, "%s : slot [%zu] offset [%u] exceeds buffer size [%zu] !",
+                    func, i, range.offset, bufSize);
+                return false;
+            }
+
+            const size_t effectiveSize = (range.size > 0)
+                ? static_cast<size_t>(range.size)
+                : (bufSize - static_cast<size_t>(range.offset));
+            if (effectiveSize == 0 || static_cast<size_t>(range.offset) + effectiveSize > bufSize)
+            {
+                T3D_LOG_ERROR(tag, "%s : slot [%zu] range [%u, +%zu) exceeds buffer size [%zu] !",
+                    func, i, range.offset, effectiveSize, bufSize);
+                return false;
+            }
+
+            if (require256ByteSizeAlignment)
+            {
+                if ((effectiveSize % 256) != 0 || effectiveSize > 65536)
+                {
+                    T3D_LOG_ERROR(tag, "%s : slot [%zu] size [%zu] must be a non-zero multiple of 256 and <= 65536 bytes !",
+                        func, i, effectiveSize);
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     //--------------------------------------------------------------------------

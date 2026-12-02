@@ -251,7 +251,7 @@ namespace Tiny3D
 
     namespace
     {
-        using SetCBuffer = TResult (RHIContext::*)(uint32_t, const ConstantBuffers &);
+        using SetCBuffer = TResult (RHIContext::*)(uint32_t, const ConstantBuffers &, const ConstantBufferRanges &);
         using SetSamplerState = TResult (RHIContext::*)(uint32_t, const Samplers &);
         using SetPixelBuffer = TResult (RHIContext::*)(uint32_t, const PixelBuffers &, const TextureSubresources &);
 
@@ -266,7 +266,7 @@ namespace Tiny3D
             shader->updateConstantBuffers(startSlot);
             if (!shader->getConstantBuffers().empty())
             {
-                (ctx->*setCBuffer)(startSlot, shader->getConstantBuffers());
+                (ctx->*setCBuffer)(startSlot, shader->getConstantBuffers(), ConstantBufferRanges());
             }
             return T3D_OK;
         }

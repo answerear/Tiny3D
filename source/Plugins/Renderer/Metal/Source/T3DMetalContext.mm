@@ -356,6 +356,9 @@ namespace Tiny3D
         mCapabilities.supportsDebugAnnotations = true;
         // Source1Color 等双源因子在引擎支持的 macOS 10.12 / iOS 11 以上都可用
         mCapabilities.supportsDualSourceBlend = true;
+        mCapabilities.supportsConstantBufferOffset = true;
+        mCapabilities.supportsConstantBufferNoOverwrite = true;
+        mCapabilities.constantBufferOffsetAlignment = 256u;
     }
 
     //--------------------------------------------------------------------------
@@ -1509,7 +1512,7 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     static void bindConstantBuffers(id<MTLRenderCommandEncoder> encoder, bool vertex,
-        uint32_t startSlot, const ConstantBuffers &buffers)
+        uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
         if (encoder == nil)
         {
@@ -1530,13 +1533,14 @@ namespace Tiny3D
             }
             id<MTLBuffer> buf = (__bridge id<MTLBuffer>)native;
             const uint32_t index = startSlot + (uint32_t)i;
+            const NSUInteger offset = (i < ranges.size()) ? static_cast<NSUInteger>(ranges[i].offset) : 0;
             if (vertex)
             {
-                [encoder setVertexBuffer:buf offset:0 atIndex:index];
+                [encoder setVertexBuffer:buf offset:offset atIndex:index];
             }
             else
             {
-                [encoder setFragmentBuffer:buf offset:0 atIndex:index];
+                [encoder setFragmentBuffer:buf offset:offset atIndex:index];
             }
         }
     }
@@ -1595,9 +1599,13 @@ namespace Tiny3D
         }
     }
 
-    TResult MetalContext::setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult MetalContext::setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
-        bindConstantBuffers(mImpl->encoder, true, startSlot, buffers);
+        if (!mCapabilities.checkConstantBufferRanges(LOG_TAG_METALRENDERER, "setVSConstantBuffers", buffers, ranges, false))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+        bindConstantBuffers(mImpl->encoder, true, startSlot, buffers, ranges);
         return T3D_OK;
     }
 
@@ -1635,9 +1643,13 @@ namespace Tiny3D
         return T3D_OK;
     }
 
-    TResult MetalContext::setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult MetalContext::setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
-        bindConstantBuffers(mImpl->encoder, false, startSlot, buffers);
+        if (!mCapabilities.checkConstantBufferRanges(LOG_TAG_METALRENDERER, "setPSConstantBuffers", buffers, ranges, false))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+        bindConstantBuffers(mImpl->encoder, false, startSlot, buffers, ranges);
         return T3D_OK;
     }
 
@@ -1657,19 +1669,19 @@ namespace Tiny3D
 
     RHIShaderPtr MetalContext::createHullShader(ShaderVariant *) { return MetalHullShader::create(); }
     TResult MetalContext::setHullShader(ShaderVariant *) { return T3D_OK; }
-    TResult MetalContext::setHSConstantBuffers(uint32_t, const ConstantBuffers &) { return T3D_OK; }
+    TResult MetalContext::setHSConstantBuffers(uint32_t, const ConstantBuffers &, const ConstantBufferRanges &) { return T3D_OK; }
     TResult MetalContext::setHSPixelBuffers(uint32_t, const PixelBuffers &, const TextureSubresources &) { return T3D_OK; }
     TResult MetalContext::setHSSamplers(uint32_t, const Samplers &) { return T3D_OK; }
 
     RHIShaderPtr MetalContext::createDomainShader(ShaderVariant *) { return MetalDomainShader::create(); }
     TResult MetalContext::setDomainShader(ShaderVariant *) { return T3D_OK; }
-    TResult MetalContext::setDSConstantBuffers(uint32_t, const ConstantBuffers &) { return T3D_OK; }
+    TResult MetalContext::setDSConstantBuffers(uint32_t, const ConstantBuffers &, const ConstantBufferRanges &) { return T3D_OK; }
     TResult MetalContext::setDSPixelBuffers(uint32_t, const PixelBuffers &, const TextureSubresources &) { return T3D_OK; }
     TResult MetalContext::setDSSamplers(uint32_t, const Samplers &) { return T3D_OK; }
 
     RHIShaderPtr MetalContext::createGeometryShader(ShaderVariant *) { return MetalGeometryShader::create(); }
     TResult MetalContext::setGeometryShader(ShaderVariant *) { return T3D_OK; }
-    TResult MetalContext::setGSConstantBuffers(uint32_t, const ConstantBuffers &) { return T3D_OK; }
+    TResult MetalContext::setGSConstantBuffers(uint32_t, const ConstantBuffers &, const ConstantBufferRanges &) { return T3D_OK; }
     TResult MetalContext::setGSPixelBuffers(uint32_t, const PixelBuffers &, const TextureSubresources &) { return T3D_OK; }
     TResult MetalContext::setGSSamplers(uint32_t, const Samplers &) { return T3D_OK; }
 
@@ -1687,7 +1699,7 @@ namespace Tiny3D
     // 这四个接口曾经返回 T3D_OK 但没有任何行为，调用方拿到「成功」却什么都没发生。
     // Metal 的 compute encoder 链路尚未接入，改为显式声明不支持，避免继续假成功。
     TResult MetalContext::setComputeShader(ShaderVariant *) { T3D_RHI_UNSUPPORTED(supportsCompute); }
-    TResult MetalContext::setCSConstantBuffers(uint32_t, const ConstantBuffers &) { T3D_RHI_UNSUPPORTED(supportsCompute); }
+    TResult MetalContext::setCSConstantBuffers(uint32_t, const ConstantBuffers &, const ConstantBufferRanges &) { T3D_RHI_UNSUPPORTED(supportsCompute); }
     TResult MetalContext::setCSPixelBuffers(uint32_t, const PixelBuffers &, const TextureSubresources &) { T3D_RHI_UNSUPPORTED(supportsCompute); }
     TResult MetalContext::setCSSamplers(uint32_t, const Samplers &) { T3D_RHI_UNSUPPORTED(supportsCompute); }
 
@@ -2010,11 +2022,16 @@ namespace Tiny3D
         T3D_RHI_UNSUPPORTED(supportsReadback);
     }
 
-    TResult MetalContext::writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool)
+    TResult MetalContext::writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer, size_t dstOffset)
     {
         if (renderBuffer == nullptr || renderBuffer->getRHIResource() == nullptr || buffer.Data == nullptr)
         {
             return T3D_ERR_INVALID_POINTER;
+        }
+
+        if (discardWholeBuffer && dstOffset != 0)
+        {
+            return T3D_ERR_INVALID_PARAM;
         }
 
         void *native = renderBuffer->getRHIResource()->getNativeObject();
@@ -2026,6 +2043,10 @@ namespace Tiny3D
         const RenderResource::Type type = renderBuffer->getType();
         if (type == RenderResource::Type::kPixelBuffer2D)
         {
+            if (dstOffset != 0)
+            {
+                return T3D_ERR_INVALID_PARAM;
+            }
             id<MTLTexture> tex = (__bridge id<MTLTexture>)native;
             PixelBuffer2D *pb = static_cast<PixelBuffer2D *>(renderBuffer);
             uploadTexture2D(tex, buffer, pb->getDescriptor().format);
@@ -2033,8 +2054,11 @@ namespace Tiny3D
         }
 
         id<MTLBuffer> mtlBuffer = (__bridge id<MTLBuffer>)native;
-        const size_t copySize = std::min((size_t)mtlBuffer.length, buffer.DataSize);
-        memcpy([mtlBuffer contents], buffer.Data, copySize);
+        if (dstOffset + buffer.DataSize > (size_t)mtlBuffer.length)
+        {
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+        memcpy(static_cast<uint8_t *>([mtlBuffer contents]) + dstOffset, buffer.Data, buffer.DataSize);
         return T3D_OK;
     }
 

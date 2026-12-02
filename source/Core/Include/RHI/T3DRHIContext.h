@@ -371,10 +371,12 @@ namespace Tiny3D
          * \brief 设置顶点着色器阶段的常量缓冲数组
          * \param [in] startSlot : 起始槽位索引
          * \param [in] buffers : 常量缓冲对象数组，元素为 nullptr 表示解绑对应槽位（GLES3 除外）
-         * \return 调用成功返回 T3D_OK；D3D11 与 GL4 在槽位越界时返回 T3D_ERR_INVALID_PARAM
+         * \param [in] ranges : 与 buffers 按下标一一对应的绑定范围，为空或元素为默认值时绑定整块缓冲；非默认范围须按 RHICapabilities::constantBufferOffsetAlignment 对齐
+         * \return 调用成功返回 T3D_OK；ranges 长度/对齐/越界不合法、不支持偏移绑定或槽位越界时返回 T3D_ERR_INVALID_PARAM
          * \remarks GL4 与 GLES3 后端按 ConstantBuffer 名称匹配着色器中的 uniform block；GLES3 忽略 startSlot 且不支持通过传 nullptr 解绑
          */
-        virtual TResult setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) = 0;
+        virtual TResult setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
+            const ConstantBufferRanges &ranges = ConstantBufferRanges()) = 0;
 
         /**
          * \brief 设置顶点着色器阶段的像素缓冲（SRV）数组
@@ -420,12 +422,14 @@ namespace Tiny3D
         virtual TResult setPixelShader(ShaderVariant *shader) = 0;
 
         /**
-         * \brief 设置像素着色器阶段的常量缓冲数组，插槽与名称匹配规则同 setVSConstantBuffers
+         * \brief 设置像素着色器阶段的常量缓冲数组，插槽、范围与名称匹配规则同 setVSConstantBuffers
          * \param [in] startSlot : 起始槽位索引
          * \param [in] buffers : 常量缓冲对象数组，元素为 nullptr 表示解绑对应槽位（GLES3 除外）
-         * \return 调用成功返回 T3D_OK；D3D11 与 GL4 在槽位越界时返回 T3D_ERR_INVALID_PARAM
+         * \param [in] ranges : 绑定范围数组，长度须为 0 或与 buffers 等长
+         * \return 调用成功返回 T3D_OK；ranges 不合法或槽位越界时返回 T3D_ERR_INVALID_PARAM
          */
-        virtual TResult setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) = 0;
+        virtual TResult setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
+            const ConstantBufferRanges &ranges = ConstantBufferRanges()) = 0;
 
         /**
          * \brief 设置像素着色器阶段的像素缓冲（SRV）数组，子资源约束同 setVSPixelBuffers
@@ -491,13 +495,15 @@ namespace Tiny3D
         virtual TResult setHullShader(ShaderVariant *shader) = 0;
 
         /**
-         * \brief 设置曲面细分控制（Hull）着色器阶段的常量缓冲数组，插槽与名称匹配规则同 setVSConstantBuffers
+         * \brief 设置曲面细分控制（Hull）着色器阶段的常量缓冲数组，插槽、范围与名称匹配规则同 setVSConstantBuffers
          * \param [in] startSlot : 起始槽位索引
          * \param [in] buffers : 常量缓冲对象数组
-         * \return 调用成功返回 T3D_OK；D3D11 与 GL4 槽位越界返回 T3D_ERR_INVALID_PARAM；GLES3 未开启 supportsTessellation 返回 T3D_ERR_NOT_IMPLEMENT
+         * \param [in] ranges : 绑定范围数组，长度须为 0 或与 buffers 等长
+         * \return 调用成功返回 T3D_OK；ranges 不合法或槽位越界返回 T3D_ERR_INVALID_PARAM；GLES3 未开启 supportsTessellation 返回 T3D_ERR_NOT_IMPLEMENT
          * \remarks Vulkan 后端当前为空操作并返回 T3D_OK
          */
-        virtual TResult setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) = 0;
+        virtual TResult setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
+            const ConstantBufferRanges &ranges = ConstantBufferRanges()) = 0;
 
         /**
          * \brief 设置曲面细分控制（Hull）着色器阶段的像素缓冲（SRV）数组，子资源约束同 setVSPixelBuffers
@@ -536,13 +542,15 @@ namespace Tiny3D
         virtual TResult setDomainShader(ShaderVariant *shader) = 0;
 
         /**
-         * \brief 设置曲面细分计算（Domain）着色器阶段的常量缓冲数组，插槽与名称匹配规则同 setVSConstantBuffers
+         * \brief 设置曲面细分计算（Domain）着色器阶段的常量缓冲数组，插槽、范围与名称匹配规则同 setVSConstantBuffers
          * \param [in] startSlot : 起始槽位索引
          * \param [in] buffers : 常量缓冲对象数组
-         * \return 调用成功返回 T3D_OK；D3D11 与 GL4 槽位越界返回 T3D_ERR_INVALID_PARAM；GLES3 未开启 supportsTessellation 返回 T3D_ERR_NOT_IMPLEMENT
+         * \param [in] ranges : 绑定范围数组，长度须为 0 或与 buffers 等长
+         * \return 调用成功返回 T3D_OK；ranges 不合法或槽位越界返回 T3D_ERR_INVALID_PARAM；GLES3 未开启 supportsTessellation 返回 T3D_ERR_NOT_IMPLEMENT
          * \remarks Vulkan 后端当前为空操作并返回 T3D_OK
          */
-        virtual TResult setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) = 0;
+        virtual TResult setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
+            const ConstantBufferRanges &ranges = ConstantBufferRanges()) = 0;
 
         /**
          * \brief 设置曲面细分计算（Domain）着色器阶段的像素缓冲（SRV）数组，子资源约束同 setVSPixelBuffers
@@ -581,13 +589,15 @@ namespace Tiny3D
         virtual TResult setGeometryShader(ShaderVariant *shader) = 0;
 
         /**
-         * \brief 设置几何着色器阶段的常量缓冲数组，插槽与名称匹配规则同 setVSConstantBuffers
+         * \brief 设置几何着色器阶段的常量缓冲数组，插槽、范围与名称匹配规则同 setVSConstantBuffers
          * \param [in] startSlot : 起始槽位索引
          * \param [in] buffers : 常量缓冲对象数组
-         * \return 调用成功返回 T3D_OK；D3D11 与 GL4 槽位越界时返回 T3D_ERR_INVALID_PARAM
+         * \param [in] ranges : 绑定范围数组，长度须为 0 或与 buffers 等长
+         * \return 调用成功返回 T3D_OK；ranges 不合法或槽位越界时返回 T3D_ERR_INVALID_PARAM
          * \remarks Vulkan 后端当前为空操作并返回 T3D_OK
          */
-        virtual TResult setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) = 0;
+        virtual TResult setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
+            const ConstantBufferRanges &ranges = ConstantBufferRanges()) = 0;
 
         /**
          * \brief 设置几何着色器阶段的像素缓冲（SRV）数组，子资源约束同 setVSPixelBuffers
@@ -626,13 +636,15 @@ namespace Tiny3D
         virtual TResult setComputeShader(ShaderVariant *shader) = 0;
 
         /**
-         * \brief 设置计算着色器阶段的常量缓冲数组，插槽与名称匹配规则同 setVSConstantBuffers
+         * \brief 设置计算着色器阶段的常量缓冲数组，插槽、范围与名称匹配规则同 setVSConstantBuffers
          * \param [in] startSlot : 起始槽位索引
          * \param [in] buffers : 常量缓冲对象数组
-         * \return 调用成功返回 T3D_OK；D3D11 与 GL4 槽位越界时返回 T3D_ERR_INVALID_PARAM
+         * \param [in] ranges : 绑定范围数组，长度须为 0 或与 buffers 等长
+         * \return 调用成功返回 T3D_OK；ranges 不合法或槽位越界时返回 T3D_ERR_INVALID_PARAM
          * \remarks Vulkan 后端当前为空操作并返回 T3D_OK
          */
-        virtual TResult setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) = 0;
+        virtual TResult setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
+            const ConstantBufferRanges &ranges = ConstantBufferRanges()) = 0;
 
         /**
          * \brief 设置计算着色器阶段的像素缓冲（SRV）数组，子资源约束同 setVSPixelBuffers
@@ -909,10 +921,11 @@ namespace Tiny3D
          * \param [in] renderBuffer : 目标 GPU 资源
          * \param [in] buffer : CPU 侧源数据（Data 与 DataSize）
          * \param [in] discardWholeBuffer : 为 true 时表示丢弃原有缓冲内容并重写（D3D11 使用 MAP_WRITE_DISCARD，GL4/GLES3 使用 glNamedBufferData/glBufferData）；为 false 时使用局部更新（D3D11 使用 MAP_WRITE_NO_OVERWRITE，GL4/GLES3 使用 SubData）
-         * \return 调用成功返回 T3D_OK；用途不匹配或参数越界时返回对应错误码
+         * \param [in] dstOffset : 目标缓冲起始字节偏移；discardWholeBuffer 为 true 或目标为纹理时须为 0
+         * \return 调用成功返回 T3D_OK；用途不匹配、dstOffset 与 discardWholeBuffer 冲突或参数越界时返回对应错误码
          * \remarks D3D11 要求 Usage::kDynamic；GL4 禁止写入 Usage::kImmutable 与 MSAA 纹理，且对普通缓冲和纹理做越界/最小字节校验；GLES3 仅支持线性缓冲和二维纹理；Vulkan 当前通过宿主可见内存映射写入常量、顶点与索引缓冲
          */
-        virtual TResult writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer = false) = 0;
+        virtual TResult writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer = false, size_t dstOffset = 0) = 0;
 
         /**
          * \brief 发起线性缓冲（VB / IB / CB / StructuredBuffer）的 GPU 到 CPU 异步读回请求

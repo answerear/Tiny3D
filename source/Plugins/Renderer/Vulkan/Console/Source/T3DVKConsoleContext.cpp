@@ -266,7 +266,7 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     TResult VKConsoleContext::setVSConstantBuffers(uint32_t startSlot,
-        const ConstantBuffers &buffers)
+        const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
         return T3D_OK;
     }
@@ -303,7 +303,7 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     TResult VKConsoleContext::setPSConstantBuffers(uint32_t startSlot,
-        const ConstantBuffers &buffers)
+        const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
         return T3D_OK;
     }
@@ -340,7 +340,7 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     TResult VKConsoleContext::setHSConstantBuffers(uint32_t startSlot,
-        const ConstantBuffers &buffers)
+        const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
         return T3D_OK;
     }
@@ -377,7 +377,7 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     TResult VKConsoleContext::setDSConstantBuffers(uint32_t startSlot,
-        const ConstantBuffers &buffers)
+        const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
         return T3D_OK;
     }
@@ -414,7 +414,7 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     TResult VKConsoleContext::setGSConstantBuffers(uint32_t startSlot,
-        const ConstantBuffers &buffers)
+        const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
         return T3D_OK;
     }
@@ -451,7 +451,7 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     TResult VKConsoleContext::setCSConstantBuffers(uint32_t startSlot,
-        const ConstantBuffers &buffers)
+        const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
         return T3D_OK;
     }
@@ -564,7 +564,7 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     TResult VKConsoleContext::writeBuffer(RenderBuffer *renderBuffer,
-        const Buffer &buffer, bool discardWholeBuffer)
+        const Buffer &buffer, bool discardWholeBuffer, size_t dstOffset)
     {
         return T3D_OK;
     }

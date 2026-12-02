@@ -63,27 +63,27 @@ namespace Tiny3D
         RHIPixelBuffer3DPtr createPixelBuffer3D(PixelBuffer3D *buffer) override;
         RHIPixelBufferCubemapPtr createPixelBufferCubemap(PixelBufferCubemap *buffer) override;
         TResult setVertexShader(ShaderVariant *shader) override;
-        TResult setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
         TResult setVSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources = TextureSubresources()) override;
         TResult setVSSamplers(uint32_t startSlot, const Samplers &samplers) override;
         TResult setPixelShader(ShaderVariant *shader) override;
-        TResult setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
         TResult setPSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources = TextureSubresources()) override;
         TResult setPSSamplers(uint32_t startSlot, const Samplers &samplers) override;
         TResult setHullShader(ShaderVariant *shader) override;
-        TResult setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
         TResult setHSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources = TextureSubresources()) override;
         TResult setHSSamplers(uint32_t startSlot, const Samplers &samplers) override;
         TResult setDomainShader(ShaderVariant *shader) override;
-        TResult setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
         TResult setDSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources = TextureSubresources()) override;
         TResult setDSSamplers(uint32_t startSlot, const Samplers &samplers) override;
         TResult setGeometryShader(ShaderVariant *shader) override;
-        TResult setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
         TResult setGSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources = TextureSubresources()) override;
         TResult setGSSamplers(uint32_t startSlot, const Samplers &samplers) override;
         TResult setComputeShader(ShaderVariant *shader) override;
-        TResult setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
         TResult setCSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources = TextureSubresources()) override;
         TResult setCSSamplers(uint32_t startSlot, const Samplers &samplers) override;
         RHIStructuredBufferPtr createStructuredBuffer(StructuredBuffer *buffer) override;
@@ -110,7 +110,7 @@ namespace Tiny3D
         TResult copyBuffer(RenderBuffer *src, RenderBuffer *dst, size_t srcOffset = 0, size_t size = 0, size_t dstOffset = 0) override;
 
         TResult generateMips(PixelBuffer *buffer) override;
-        TResult writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer = false) override;
+        TResult writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer = false, size_t dstOffset = 0) override;
 
         /// GPU 读回（Console null backend 不支持）
         ReadbackHandle map(RenderBuffer *src, size_t offset, size_t size) override;

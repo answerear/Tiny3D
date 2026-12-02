@@ -274,6 +274,15 @@ namespace Tiny3D
             T3D_LOG_INFO(LOG_TAG_GL4RENDERER, "clearUnorderedAccess needs glClearBufferData and glClearTexImage; this context does not have both.");
         }
 
+        // OpenGL 3.1+ 核心支持 glBindBufferRange 按偏移绑定 UBO；偏移须按 GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT 对齐
+        {
+            GLint uboAlign = 256;
+            glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &uboAlign);
+            mCapabilities.supportsConstantBufferOffset = true;
+            mCapabilities.supportsConstantBufferNoOverwrite = true;
+            mCapabilities.constantBufferOffsetAlignment = (uboAlign > 0) ? static_cast<uint32_t>(uboAlign) : 1u;
+        }
+
         if (has43)
         {
             for (GLuint i = 0; i < 3; ++i)

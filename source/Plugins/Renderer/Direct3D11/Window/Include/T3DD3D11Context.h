@@ -292,7 +292,8 @@ namespace Tiny3D
          * \param [in] buffers : 常量缓冲区对象数组
          * \return 调用成功返回 T3D_OK
          */
-        TResult setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
+            const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
 
         /**
          * \brief 设置 vs 的像素缓冲区
@@ -338,7 +339,8 @@ namespace Tiny3D
          * \param [in] buffers : 常量缓冲区对象数组
          * \return 调用成功返回 T3D_OK
          */
-        TResult setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
+            const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
 
         /**
          * \brief 设置 ps 的像素缓冲区
@@ -384,7 +386,8 @@ namespace Tiny3D
          * \param [in] buffers : 常量缓冲区对象数组
          * \return 调用成功返回 T3D_OK
          */
-        TResult setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
+            const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
 
         /**
          * \brief 设置 hs 的像素缓冲区
@@ -422,7 +425,8 @@ namespace Tiny3D
          * \param [in] buffers : 常量缓冲区对象数组
          * \return 调用成功返回 T3D_OK
          */
-        TResult setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
+            const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
 
         /**
          * \brief 设置 ds 的像素缓冲区
@@ -460,7 +464,8 @@ namespace Tiny3D
          * \param [in] buffers : 常量缓冲区对象数组
          * \return 调用成功返回 T3D_OK
          */
-        TResult setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
+            const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
 
         /**
          * \brief 设置 gs 的像素缓冲区
@@ -498,7 +503,8 @@ namespace Tiny3D
          * \param [in] buffers : 常量缓冲区对象数组
          * \return 调用成功返回 T3D_OK
          */
-        TResult setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) override;
+        TResult setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
+            const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
 
         /**
          * \brief 设置 cs 的像素缓冲区
@@ -717,7 +723,7 @@ namespace Tiny3D
          * \param [in] discardWholeBuffer : 映射到内存的资源用于写入，之前的资源数据将会被抛弃。 该参数为 true 的时候，renderBuffer 必须绑定 Usage::kDynamic
          * \return 调用成功返回 T3D_OK
          */
-        TResult writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer = false) override;
+        TResult writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer = false, size_t dstOffset = 0) override;
 
         /**
          * \brief 发起线性缓冲的 GPU→CPU 读回，只把 Copy→staging 录进命令流
@@ -1034,8 +1040,10 @@ namespace Tiny3D
         TResult setStructuredBuffers(SetShaderResources setShaderResources, uint32_t startSlot, const ShaderResourceBuffers &buffers);
 
         using SetConstantBuffers = void (ID3D11DeviceContext::*)(UINT, UINT, ID3D11Buffer * const *);
+        using SetConstantBuffers1 = void (ID3D11DeviceContext1::*)(UINT, UINT, ID3D11Buffer * const *, const UINT *, const UINT *);
         
-        TResult setConstantBuffers(SetConstantBuffers setConstantBuffers, uint32_t startSlot, const ConstantBuffers &buffers);
+        TResult setConstantBuffers(SetConstantBuffers setConstantBuffers, SetConstantBuffers1 setConstantBuffers1,
+            uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges, const char *func);
 
         TResult createRenderWindow(D3D11RenderWindow *pD3DRenderWindow, uint32_t w, uint32_t h, uint32_t MSAACount, uint32_t MSAAQuality);
 
@@ -1372,12 +1380,24 @@ namespace Tiny3D
             UINT                        VertexBufferStrides[D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT] {0};
             UINT                        VertexBufferOffsets[D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT] {0};
 
-            ID3D11Buffer                *VSConstantBuffers[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT];
-            ID3D11Buffer                *PSConstantBuffers[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT];
-            ID3D11Buffer                *GSConstantBuffers[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT];
-            ID3D11Buffer                *HSConstantBuffers[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT];
-            ID3D11Buffer                *DSConstantBuffers[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT];
-            ID3D11Buffer                *CSConstantBuffers[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT];
+            ID3D11Buffer                *VSConstantBuffers[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] {nullptr};
+            ID3D11Buffer                *PSConstantBuffers[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] {nullptr};
+            ID3D11Buffer                *GSConstantBuffers[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] {nullptr};
+            ID3D11Buffer                *HSConstantBuffers[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] {nullptr};
+            ID3D11Buffer                *DSConstantBuffers[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] {nullptr};
+            ID3D11Buffer                *CSConstantBuffers[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] {nullptr};
+            UINT                        VSConstantBufferFirstConstants[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] {0};
+            UINT                        VSConstantBufferNumConstants[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] {0};
+            UINT                        PSConstantBufferFirstConstants[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] {0};
+            UINT                        PSConstantBufferNumConstants[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] {0};
+            UINT                        GSConstantBufferFirstConstants[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] {0};
+            UINT                        GSConstantBufferNumConstants[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] {0};
+            UINT                        HSConstantBufferFirstConstants[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] {0};
+            UINT                        HSConstantBufferNumConstants[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] {0};
+            UINT                        DSConstantBufferFirstConstants[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] {0};
+            UINT                        DSConstantBufferNumConstants[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] {0};
+            UINT                        CSConstantBufferFirstConstants[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] {0};
+            UINT                        CSConstantBufferNumConstants[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] {0};
             
             UINT                        IndexBufferOffset {0};
             DXGI_FORMAT                 IndexBufferFormat {DXGI_FORMAT_UNKNOWN};
@@ -1398,6 +1418,8 @@ namespace Tiny3D
 #endif
         /// D3D11 上下文对象
         ID3D11DeviceContext *mD3DDeviceContext {nullptr};
+        /// D3D11.1 上下文对象，Win8+ 可用，用于 *SSetConstantBuffers1 按偏移绑定常量缓冲
+        ID3D11DeviceContext1 *mD3DDeviceContext1 {nullptr};
         /// D3D 特性级别
         D3D_FEATURE_LEVEL   mFeatureLevel {D3D_FEATURE_LEVEL_11_0};
 

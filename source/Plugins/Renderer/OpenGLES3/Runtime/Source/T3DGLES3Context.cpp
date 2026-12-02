@@ -123,6 +123,18 @@ namespace Tiny3D
         mCapabilities.supportsIndirectDispatch = has31;
         mCapabilities.supportsAppendConsumeBuffer = has31;
         mCapabilities.supportsReadback = true;
+        mCapabilities.supportsConstantBufferOffset = true;
+        mCapabilities.supportsConstantBufferNoOverwrite = true;
+        if (eglGetCurrentContext() != EGL_NO_CONTEXT)
+        {
+            GLint uboAlign = 256;
+            glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &uboAlign);
+            mCapabilities.constantBufferOffsetAlignment = (uboAlign > 0) ? static_cast<uint32_t>(uboAlign) : 1u;
+        }
+        else
+        {
+            mCapabilities.constantBufferOffsetAlignment = 256u;
+        }
 
         mSupportsIndexedBlend = has32;
 
@@ -2250,9 +2262,9 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult GLES3Context::setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult GLES3Context::setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
-        return stageConstantBuffers(buffers);
+        return stageConstantBuffers(buffers, ranges, "setVSConstantBuffers");
     }
 
     TResult GLES3Context::setVSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
@@ -2328,9 +2340,9 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult GLES3Context::setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult GLES3Context::setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
-        return stageConstantBuffers(buffers);
+        return stageConstantBuffers(buffers, ranges, "setPSConstantBuffers");
     }
 
     TResult GLES3Context::setPSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
@@ -2391,7 +2403,7 @@ namespace Tiny3D
         return attachGraphicsShader(shader, mCurrentHSVariant);
     }
 
-    TResult GLES3Context::setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult GLES3Context::setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
         if (!supportsTessellation())
         {
@@ -2403,7 +2415,7 @@ namespace Tiny3D
             }
             return T3D_ERR_NOT_IMPLEMENT;
         }
-        return stageConstantBuffers(buffers);
+        return stageConstantBuffers(buffers, ranges, "setHSConstantBuffers");
     }
 
     TResult GLES3Context::setHSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
@@ -2484,7 +2496,7 @@ namespace Tiny3D
         return attachGraphicsShader(shader, mCurrentDSVariant);
     }
 
-    TResult GLES3Context::setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult GLES3Context::setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
         if (!supportsTessellation())
         {
@@ -2496,7 +2508,7 @@ namespace Tiny3D
             }
             return T3D_ERR_NOT_IMPLEMENT;
         }
-        return stageConstantBuffers(buffers);
+        return stageConstantBuffers(buffers, ranges, "setDSConstantBuffers");
     }
 
     TResult GLES3Context::setDSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
@@ -2609,9 +2621,9 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult GLES3Context::setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult GLES3Context::setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
-        return stageConstantBuffers(buffers);
+        return stageConstantBuffers(buffers, ranges, "setGSConstantBuffers");
     }
 
     TResult GLES3Context::setGSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
@@ -2742,9 +2754,9 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult GLES3Context::setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers)
+    TResult GLES3Context::setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
-        return stageConstantBuffers(buffers);
+        return stageConstantBuffers(buffers, ranges, "setCSConstantBuffers");
     }
 
     TResult GLES3Context::setCSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
@@ -4211,12 +4223,25 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult GLES3Context::writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer)
+    TResult GLES3Context::writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer, size_t dstOffset)
     {
         TResult ret = T3D_OK;
 
+        if (renderBuffer == nullptr || renderBuffer->getRHIResource() == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "writeBuffer : renderBuffer or its RHI resource is null !");
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        if (buffer.Data == nullptr || buffer.DataSize == 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "writeBuffer : source buffer data is null or empty !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         auto rhiRes = renderBuffer->getRHIResource();
         bool isTexture = false;
+        const size_t totalBufferSize = renderBuffer->getGPUSizeInBytes();
 
         switch (rhiRes->getResourceType())
         {
@@ -4224,8 +4249,25 @@ namespace Tiny3D
         case RHIResource::ResourceType::kIndexBuffer:
         case RHIResource::ResourceType::kConstantBuffer:
         case RHIResource::ResourceType::kStructuredBuffer:
+            if (discardWholeBuffer && dstOffset != 0)
+            {
+                T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "writeBuffer : dstOffset [%zu] must be 0 when discardWholeBuffer is true !",
+                    dstOffset);
+                return T3D_ERR_INVALID_PARAM;
+            }
+            if (dstOffset + buffer.DataSize > totalBufferSize)
+            {
+                T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "writeBuffer : range [%zu, +%zu) exceeds buffer size [%zu] !",
+                    dstOffset, buffer.DataSize, totalBufferSize);
+                return T3D_ERR_OUT_OF_BOUND;
+            }
             break;
         case RHIResource::ResourceType::kPixelBuffer2D:
+            if (dstOffset != 0)
+            {
+                T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "writeBuffer(texture) : non-zero dstOffset [%zu] is not supported !", dstOffset);
+                return T3D_ERR_INVALID_PARAM;
+            }
             isTexture = true;
             break;
         default:
@@ -4283,7 +4325,8 @@ namespace Tiny3D
         // to avoid disturbing VAO state
         auto rhiResPtr = rhiRes;
 
-        auto lambda = [this](const RHIResourcePtr &rhiResPtr, Buffer ownedBuffer, bool discardWholeBuffer)
+        auto lambda = [this](const RHIResourcePtr &rhiResPtr, Buffer ownedBuffer, bool discardWholeBuffer,
+            size_t dstOffset, size_t totalBufferSize)
         {
             TResult ret = T3D_OK;
 
@@ -4319,11 +4362,19 @@ namespace Tiny3D
 
                 if (discardWholeBuffer)
                 {
-                    glBufferData(GL_COPY_WRITE_BUFFER, (GLsizeiptr)ownedBuffer.DataSize, ownedBuffer.Data, GL_DYNAMIC_DRAW);
+                    if (ownedBuffer.DataSize < totalBufferSize)
+                    {
+                        glBufferData(GL_COPY_WRITE_BUFFER, (GLsizeiptr)totalBufferSize, nullptr, GL_DYNAMIC_DRAW);
+                        glBufferSubData(GL_COPY_WRITE_BUFFER, 0, (GLsizeiptr)ownedBuffer.DataSize, ownedBuffer.Data);
+                    }
+                    else
+                    {
+                        glBufferData(GL_COPY_WRITE_BUFFER, (GLsizeiptr)ownedBuffer.DataSize, ownedBuffer.Data, GL_DYNAMIC_DRAW);
+                    }
                 }
                 else
                 {
-                    glBufferSubData(GL_COPY_WRITE_BUFFER, 0, (GLsizeiptr)ownedBuffer.DataSize, ownedBuffer.Data);
+                    glBufferSubData(GL_COPY_WRITE_BUFFER, (GLintptr)dstOffset, (GLsizeiptr)ownedBuffer.DataSize, ownedBuffer.Data);
                 }
 
                 glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
@@ -4335,7 +4386,7 @@ namespace Tiny3D
             return ret;
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, rhiResPtr, ownedBuffer, discardWholeBuffer);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, rhiResPtr, ownedBuffer, discardWholeBuffer, dstOffset, totalBufferSize);
     }
 
     //--------------------------------------------------------------------------
@@ -4385,9 +4436,21 @@ namespace Tiny3D
             auto it = mPendingUBOs.find(cbufferName);
             if (it != mPendingUBOs.end())
             {
-                glBindBufferBase(GL_UNIFORM_BUFFER, bindingPoint, it->second);
-                T3D_LOG_DEBUG(LOG_TAG_GLES3RENDERER, "  UBO bound: block='%s' -> '%s' bindingPoint=%u glBuffer=%u",
-                    blockName, cbufferName.c_str(), bindingPoint, it->second);
+                const PendingUBO &pending = it->second;
+                if (pending.offset == 0 && pending.size == 0)
+                {
+                    glBindBufferBase(GL_UNIFORM_BUFFER, bindingPoint, pending.ubo);
+                }
+                else
+                {
+                    const GLsizeiptr bindSize = (pending.size > 0)
+                        ? static_cast<GLsizeiptr>(pending.size)
+                        : static_cast<GLsizeiptr>(pending.bufferSize - pending.offset);
+                    glBindBufferRange(GL_UNIFORM_BUFFER, bindingPoint, pending.ubo,
+                        static_cast<GLintptr>(pending.offset), bindSize);
+                }
+                T3D_LOG_DEBUG(LOG_TAG_GLES3RENDERER, "  UBO bound: block='%s' -> '%s' bindingPoint=%u glBuffer=%u offset=%u size=%u",
+                    blockName, cbufferName.c_str(), bindingPoint, pending.ubo, pending.offset, pending.size);
             }
             else
             {
@@ -4514,9 +4577,14 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult GLES3Context::stageConstantBuffers(const ConstantBuffers &buffers)
+    TResult GLES3Context::stageConstantBuffers(const ConstantBuffers &buffers, const ConstantBufferRanges &ranges, const char *func)
     {
-        auto lambda = [this](const ConstantBuffers &buffers)
+        if (!mCapabilities.checkConstantBufferRanges(LOG_TAG_GLES3RENDERER, func, buffers, ranges, false))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        auto lambda = [this](const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
         {
             TResult ret = T3D_OK;
 
@@ -4529,15 +4597,20 @@ namespace Tiny3D
                         continue;
                     }
 
-                    mPendingUBOs[buffers[i]->getName()] = static_cast<GLES3ConstantBuffer*>(
-                        buffers[i]->getRHIResource().get())->GLBuffer;
+                    const ConstantBufferRange range = (i < ranges.size()) ? ranges[i] : ConstantBufferRange{};
+                    mPendingUBOs[buffers[i]->getName()] = PendingUBO{
+                        static_cast<GLES3ConstantBuffer*>(buffers[i]->getRHIResource().get())->GLBuffer,
+                        range.offset,
+                        range.size,
+                        buffers[i]->getGPUSizeInBytes()
+                    };
                 }
             } while (false);
 
             return ret;
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, buffers);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, buffers, ranges);
     }
 
     //--------------------------------------------------------------------------

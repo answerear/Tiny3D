@@ -453,6 +453,36 @@ namespace Tiny3D
     /// 与 PixelBuffers / UnorderedAccessBuffers 按下标一一对应的子资源数组，为空表示全部取默认值
     using TextureSubresources = TArray<TextureSubresource>;
 
+    /**
+     * \brief 常量缓冲按偏移绑定时的字节区间
+     * \remarks offset 与 size 均为 0（isDefault()）表示绑定整块常量缓冲，与未传 ranges 参数等价。
+     *          非默认范围时，offset 须按 RHICapabilities::constantBufferOffsetAlignment 对齐；
+     *          D3D11.1 下 size（或 size 为 0 时从 offset 到缓冲末尾的大小）也须为 256 字节的倍数且不超过 65536 字节。
+     */
+    struct ConstantBufferRange
+    {
+        /// 起始字节偏移
+        uint32_t offset {0};
+        /// 绑定字节大小；为 0 且 offset 为 0 时表示整块缓冲，offset 非 0 且 size 为 0 时表示从 offset 到缓冲末尾
+        uint32_t size {0};
+
+        /// 判断是否为默认范围（offset 与 size 均为 0，绑定整块缓冲）
+        bool isDefault() const { return offset == 0 && size == 0; }
+
+        bool operator==(const ConstantBufferRange &other) const
+        {
+            return offset == other.offset && size == other.size;
+        }
+
+        bool operator!=(const ConstantBufferRange &other) const
+        {
+            return !(*this == other);
+        }
+    };
+
+    /// 与 ConstantBuffers 按下标一一对应的绑定范围数组，为空表示全部绑定整块缓冲
+    using ConstantBufferRanges = TArray<ConstantBufferRange>;
+
     /// UAVInitialCounts 中表示「不修改计数器」的哨兵值，对应 D3D11 的 (UINT)-1
     const uint32_t kKeepUAVCounter = 0xFFFFFFFFu;
 

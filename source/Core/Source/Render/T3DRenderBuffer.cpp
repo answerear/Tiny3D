@@ -62,7 +62,14 @@ namespace Tiny3D
         {
             mBuffer.DataSize = buffer.DataSize;
             mBuffer.Data = T3D_POD_NEW_ARRAY(uint8_t, mBuffer.DataSize);
-            memcpy(mBuffer.Data, buffer.Data, buffer.DataSize);
+            if (buffer.Data != nullptr && buffer.DataSize > 0)
+            {
+                memcpy(mBuffer.Data, buffer.Data, buffer.DataSize);
+            }
+            else if (mBuffer.DataSize > 0)
+            {
+                memset(mBuffer.Data, 0, mBuffer.DataSize);
+            }
         }
         else
         {
@@ -208,7 +215,7 @@ namespace Tiny3D
             
             // 通过 RHIContext 写数据
             RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
-            TResult ret = ctx->writeBuffer(this, buffer, discardWholeBuffer);
+            TResult ret = ctx->writeBuffer(this, buffer, discardWholeBuffer, offset);
             if (T3D_FAILED(ret))
             {
                 break;

@@ -291,27 +291,27 @@ namespace Tiny3D
     RHIPixelBuffer3DPtr GL4ConsoleContext::createPixelBuffer3D(PixelBuffer3D *buffer) { return GL4ConsolePixelBuffer3D::create(); }
     RHIPixelBufferCubemapPtr GL4ConsoleContext::createPixelBufferCubemap(PixelBufferCubemap *buffer) { return GL4ConsolePixelBufferCubemap::create(); }
     TResult GL4ConsoleContext::setVertexShader(ShaderVariant *shader) { return T3D_OK; }
-    TResult GL4ConsoleContext::setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) { return T3D_OK; }
+    TResult GL4ConsoleContext::setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges) { return T3D_OK; }
     TResult GL4ConsoleContext::setVSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources) { return T3D_OK; }
     TResult GL4ConsoleContext::setVSSamplers(uint32_t startSlot, const Samplers &samplers) { return T3D_OK; }
     TResult GL4ConsoleContext::setPixelShader(ShaderVariant *shader) { return T3D_OK; }
-    TResult GL4ConsoleContext::setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) { return T3D_OK; }
+    TResult GL4ConsoleContext::setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges) { return T3D_OK; }
     TResult GL4ConsoleContext::setPSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources) { return T3D_OK; }
     TResult GL4ConsoleContext::setPSSamplers(uint32_t startSlot, const Samplers &samplers) { return T3D_OK; }
     TResult GL4ConsoleContext::setHullShader(ShaderVariant *shader) { return T3D_OK; }
-    TResult GL4ConsoleContext::setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) { return T3D_OK; }
+    TResult GL4ConsoleContext::setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges) { return T3D_OK; }
     TResult GL4ConsoleContext::setHSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources) { return T3D_OK; }
     TResult GL4ConsoleContext::setHSSamplers(uint32_t startSlot, const Samplers &samplers) { return T3D_OK; }
     TResult GL4ConsoleContext::setDomainShader(ShaderVariant *shader) { return T3D_OK; }
-    TResult GL4ConsoleContext::setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) { return T3D_OK; }
+    TResult GL4ConsoleContext::setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges) { return T3D_OK; }
     TResult GL4ConsoleContext::setDSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources) { return T3D_OK; }
     TResult GL4ConsoleContext::setDSSamplers(uint32_t startSlot, const Samplers &samplers) { return T3D_OK; }
     TResult GL4ConsoleContext::setGeometryShader(ShaderVariant *shader) { return T3D_OK; }
-    TResult GL4ConsoleContext::setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) { return T3D_OK; }
+    TResult GL4ConsoleContext::setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges) { return T3D_OK; }
     TResult GL4ConsoleContext::setGSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources) { return T3D_OK; }
     TResult GL4ConsoleContext::setGSSamplers(uint32_t startSlot, const Samplers &samplers) { return T3D_OK; }
     TResult GL4ConsoleContext::setComputeShader(ShaderVariant *shader) { return T3D_OK; }
-    TResult GL4ConsoleContext::setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers) { return T3D_OK; }
+    TResult GL4ConsoleContext::setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges) { return T3D_OK; }
     TResult GL4ConsoleContext::setCSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources) { return T3D_OK; }
     TResult GL4ConsoleContext::setCSSamplers(uint32_t startSlot, const Samplers &samplers) { return T3D_OK; }
     RHIStructuredBufferPtr GL4ConsoleContext::createStructuredBuffer(StructuredBuffer *buffer) { T3D_RHI_UNSUPPORTED_PTR(supportsStructuredBuffer); }
@@ -337,7 +337,7 @@ namespace Tiny3D
     TResult GL4ConsoleContext::blit(Texture *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset) { return T3D_OK; }
     TResult GL4ConsoleContext::copyBuffer(RenderBuffer *src, RenderBuffer *dst, size_t srcOffset, size_t size, size_t dstOffset) { return T3D_OK; }
     TResult GL4ConsoleContext::generateMips(PixelBuffer *buffer) { return T3D_OK; }
-    TResult GL4ConsoleContext::writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer) { return T3D_OK; }
+    TResult GL4ConsoleContext::writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer, size_t dstOffset) { return T3D_OK; }
     ReadbackHandle GL4ConsoleContext::map(RenderBuffer *src, size_t offset, size_t size) { T3D_RHI_UNSUPPORTED_VALUE(supportsReadback, ReadbackHandle::invalid()); }
     ReadbackHandle GL4ConsoleContext::map(RenderBuffer *src, const ReadbackRegion &region) { T3D_RHI_UNSUPPORTED_VALUE(supportsReadback, ReadbackHandle::invalid()); }
     TResult GL4ConsoleContext::unmap(ReadbackHandle handle, Buffer &dst) { T3D_RHI_UNSUPPORTED(supportsReadback); }
