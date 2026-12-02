@@ -312,4 +312,25 @@ namespace Tiny3D
     }
 
     //--------------------------------------------------------------------------
+
+    void Window::setWindowTitle(const char *title)
+    {
+        if (mWindow != nullptr)
+        {
+            mWindow->setWindowTitle(title);
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    const char *Window::getWindowTitle() const
+    {
+        if (mWindow != nullptr)
+        {
+            return mWindow->getWindowTitle();
+        }
+        return "";
+    }
+
+    //--------------------------------------------------------------------------
 }

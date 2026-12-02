@@ -391,6 +391,28 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    void SDLMobileWindow::setWindowTitle(const char *title)
+    {
+        if (mSDLWindow != nullptr)
+        {
+            SDL_SetWindowTitle(mSDLWindow, title != nullptr ? title : "");
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    const char *SDLMobileWindow::getWindowTitle() const
+    {
+        if (mSDLWindow != nullptr)
+        {
+            const char *title = SDL_GetWindowTitle(mSDLWindow);
+            return title != nullptr ? title : "";
+        }
+        return "";
+    }
+
+    //--------------------------------------------------------------------------
+
     void SDLMobileWindow::releaseSystemCursors()
     {
         for (SDL_Cursor *&cursor : mCursors)

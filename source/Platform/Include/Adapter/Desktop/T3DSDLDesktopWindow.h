@@ -179,6 +179,18 @@ namespace Tiny3D
          */
         void setSystemCursor(SystemCursor cursor) override;
 
+        /**
+         * \brief 设置窗口标题；窗口为空时不做事
+         * \param [in] title : 窗口标题，为 nullptr 时设为空串
+         */
+        void setWindowTitle(const char *title) override;
+
+        /**
+         * \brief 获取窗口标题
+         * \return 窗口标题；窗口为空时返回空串
+         */
+        const char *getWindowTitle() const override;
+
     protected:
         /// 释放 mCursors 中非空的系统光标并置空
         void releaseSystemCursors();

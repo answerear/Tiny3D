@@ -202,6 +202,18 @@ namespace Tiny3D
          * \param [in] cursor : 目标光标。值不小于 SystemCursor::Count 时不做事
          */
         virtual void setSystemCursor(SystemCursor cursor) = 0;
+
+        /**
+         * \brief 设置窗口标题。窗口尚未创建时不设置
+         * \param [in] title : 窗口标题，为 nullptr 时设为空串
+         */
+        virtual void setWindowTitle(const char *title) = 0;
+
+        /**
+         * \brief 获取窗口标题
+         * \return 窗口标题字符串。窗口不存在时返回空串
+         */
+        virtual const char *getWindowTitle() const = 0;
     };
 }
 

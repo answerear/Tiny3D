@@ -198,6 +198,18 @@ namespace Tiny3D
 
         void setSystemCursor(SystemCursor cursor);
 
+        /**
+         * @brief 设置窗口标题
+         * @param [in] title : 窗口标题
+         */
+        void setWindowTitle(const char *title);
+
+        /**
+         * @brief 获取窗口标题
+         * @return 窗口标题
+         */
+        const char *getWindowTitle() const;
+
     protected:
         IWindow *mWindow;
     };
