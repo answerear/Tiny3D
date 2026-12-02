@@ -60,7 +60,14 @@ protected:  /// from Tiny3D::Application
 
     void applicationLowMemory() override;
 
+    bool pollEvents() override;
+
 protected:
+    void updateTitleBarFPS();
+
+    String          mBaseWindowTitle {};
+    bool            mTitleInitialized {false};
+    uint64_t        mLastFPSSampleCount {0};
 };
 
 

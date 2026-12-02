@@ -23,6 +23,7 @@
  ******************************************************************************/
 
 #include "SampleApp.h"
+#include <cstdio>
 
 
 using namespace Tiny3D;
@@ -78,6 +79,49 @@ void SampleWindowApp::applicationWillTerminate()
 void SampleWindowApp::applicationLowMemory()
 {
 
+}
+
+bool SampleWindowApp::pollEvents()
+{
+    bool running = Tiny3D::WindowApplication::pollEvents();
+    if (running)
+    {
+        updateTitleBarFPS();
+    }
+    return running;
+}
+
+void SampleWindowApp::updateTitleBarFPS()
+{
+    RenderWindowPtr window = T3D_AGENT.getDefaultRenderWindow();
+    if (window == nullptr)
+    {
+        return;
+    }
+
+    if (!mTitleInitialized)
+    {
+        mBaseWindowTitle = window->getTitle();
+        mTitleInitialized = true;
+    }
+
+    const FPSStats &stats = T3D_AGENT.getFPSStats();
+    if (stats.sampleCount == 0 || stats.sampleCount == mLastFPSSampleCount)
+    {
+        return;
+    }
+    mLastFPSSampleCount = stats.sampleCount;
+
+    const double currentFPS = T3D_AGENT.getCurrentFPS();
+    const double avgFPS = T3D_AGENT.getAverageFPS();
+    const double maxFPS = T3D_AGENT.getMaxFPS();
+    const double minFPS = T3D_AGENT.getMinFPS();
+
+    char titleBuf[512];
+    snprintf(titleBuf, sizeof(titleBuf),
+        "%s | FPS: %.1f (Avg: %.1f, Max: %.1f, Min: %.1f)",
+        mBaseWindowTitle.c_str(), currentFPS, avgFPS, maxFPS, minFPS);
+    window->setTitle(titleBuf);
 }
 
 //------------------------------------------------------------------------------
