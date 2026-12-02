@@ -39,7 +39,7 @@ D3D11 本身全部支持这些能力，瓶颈在引擎侧的枚举与描述结�
 | SSAO / SSR / TAA / 运动模糊 | ❌ | G-01、G-03、G-05 |
 | 软粒子、贴花（边测深度边采样深度） | ✅ 可用（D3D11、GL4） | — |
 | GPU 性能分析、RenderDoc 分组、遮挡剔除原语 | ✅ 可用（D3D11、GL4） | — |
-| 显存 / 带宽效率 | ⚠️ | G-02、G-13 |
+| 显存 / 带宽效率 | ⚠️ | G-02 |
 
 ---
 
@@ -204,7 +204,8 @@ D3D11 本身全部支持这些能力，瓶颈在引擎侧的枚举与描述结�
 
 | 项目 | 内容 |
 |---|---|
-| **状态** | 🔧 后端 |
+| **状态** | ✅ 已完成（D3D11、GL4 编译并运行验证；Vulkan / Null / Console 后端已编译；GLES3 / Metal 已实现但本机未编译） |
+| **实现** | 1) **RHI 接口与能力位**：`T3DRenderConstant.h` 新增 `ConstantBufferRange { uint32_t offset; uint32_t size; }` 与 `ConstantBufferRanges`。`T3DRHIContext.h` 六个 `set*ConstantBuffers` 均增加默认参数 `const ConstantBufferRanges &ranges = ConstantBufferRanges()`（保持向后兼容），`writeBuffer` 增加默认参数 `size_t dstOffset = 0`，`RenderBuffer::writeData(offset, ...)` 透传 `offset` 到 `writeBuffer`（并修复 `RenderBuffer` 在 `MemoryType::kBoth` 且 `Data == nullptr` 时空指针 `memcpy` 的问题）。`T3DRHICapabilities.h` 新增 `supportsConstantBufferOffset`、`supportsConstantBufferNoOverwrite`、`constantBufferOffsetAlignment` 及统一校验函数 `checkConstantBufferRanges()`（检查 `ranges` 长度、能力位、偏移对齐、越界，D3D11.1 下要求偏移与大小为 256 字节对齐且单次视图不超过 65536 字节）；<br/>2) **D3D11**：`D3D11Context` 成员新增 `ID3D11DeviceContext1*`，初始化时 `QueryInterface` 获取，析构释放。`fillCapabilities` 通过 `D3D11_FEATURE_D3D11_OPTIONS` 查询 `ConstantBufferOffsetting` 与 `MapNoOverwriteOnDynamicConstantBuffer`，要求二者及 `ID3D11DeviceContext1` 才置位对应能力（对齐 256 字节）。`setConstantBuffers` 支持混合范围按连续区间拆分提交（默认 `{0,0}` 区间走 `*SSetConstantBuffers`，带偏移区间换算为 16 字节常量单位走 `*SSetConstantBuffers1`）；`backupRenderState` / `reset` 用 `*GetConstantBuffers1` / `*SetConstantBuffers1` 保存并恢复常量偏移。`writeBuffer` 支持 `dstOffset`（`NO_OVERWRITE` 按偏移写入，禁止 `discardWholeBuffer && dstOffset != 0`）；并修复 `createConstantBuffer` 对 `Data == nullptr` 无条件传 `&initData` 的问题；<br/>3) **GL4 / GLES3**：`fillCapabilities` 查询 `GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT`，置位 `supportsConstantBufferOffset` 与 `supportsConstantBufferNoOverwrite`。`PendingUBO` 记录 `{offset, size, bufferSize}` 并参与脏检查；`bindPendingUniformBlocks` 对 `{0,0}` 走 `glBindBufferBase`，非默认范围走 `glBindBufferRange`。`writeBuffer` 支持 `dstOffset`；`discardWholeBuffer` 时以缓冲总容量 `totalBufferSize` 做 `glNamedBufferData(nullptr)`（避免缩小环形缓冲）；<br/>4) **Vulkan / Metal / 其余后端**：Vulkan 查询 `minUniformBufferOffsetAlignment` 并在 `bindDescriptorSet` 设置 `VkDescriptorBufferInfo.offset/range`，`writeBuffer` 按 `dstOffset` 映射；Metal 设置 256 字节对齐并在 `bindConstantBuffers` 传 `ranges[i].offset`、`writeBuffer` 按 `dstOffset` 写入；Null 与三个 Console 上下文同步函数签名；`PassInstance` 传空范围。<br/>**验证**：`T3DCore`、`T3DCoreEditor`、`D3D11Renderer`、`D3D11RendererConsole`、`GL4Renderer`、`GL4RendererConsole`、`VKRenderer`、`VKRendererConsole`、`NullRenderer`、`OcclusionCullingApp`、`ComputeApp` Debug 编译通过。`OcclusionCullingApp` 加入 `ObjectParams { gModel; gObjectColor; }` 环形动态 CB（4 帧轮换，`ringSlot == 0` 用 `DISCARD`，其余帧用 `NO_OVERWRITE`）按 256 字节对齐偏移同时绑定 VS/PS，并在同帧末尾做新旧路径 CPU 提交耗时对比（详见 §7.3 / §7.4）：D3D11（`CB offset 1 (align 256), CB no-overwrite 1`）与 GL4（`CB offset 1 (align 256), CB no-overwrite 1`）实机运行画面一致、颜色与位置无错乱或串色，穿帮检测 0 坏帧，内存泄漏 0，D3D11 Debug Layer 与 GL Debug Context 均无 error / warning。同帧 1521 物件对比：D3D11 `offset 22.680 ms` vs `legacy 47.685 ms`（**2.10x**，首次对比 `33.968 ms` vs `46.361 ms` 1.36x）；GL4 `offset 20.277 ms` vs `legacy 46.676 ms`（**2.30x**）。<br/>**待做**：Vulkan 仅编译通过未运行（`OcclusionCullingApp` 缺 SPIR-V）；GLES3 / Metal 本机未编译、未运行；材质系统（`PassInstance`）本身仍按全缓冲绑定，未启用子偏移分配器 |
 | **现状** | 设备用 `D3D11CreateDevice`（`T3DD3D11Context.cpp:166`）创建，只用了 `ID3D11DeviceContext`，没有查询 `ID3D11DeviceContext1`，所以没有 `VSSetConstantBuffers1` 这类按偏移绑定的接口 |
 | **影响** | 每物体常量只能每个物体一个小 CB 或每次 `Map(WRITE_DISCARD)`，draw call 多时 CPU 开销偏高。不影响正确性 |
 | **要做** | 初始化时查询 `ID3D11DeviceContext1`（Win8+ / FL 11.1 可用），RHI 的 `set*ConstantBuffers` 增加可选的偏移 / 大小参数（16 个常量即 256 字节对齐），配合一个大的环形动态 CB 使用。GL 对应 `glBindBufferRange`，Vulkan 对应动态 UBO 偏移 |
@@ -234,7 +235,7 @@ D3D11 本身全部支持这些能力，瓶颈在引擎侧的枚举与描述结�
 | 2 | G-03 + G-05 + G-04 | 三者共用一套「子资源视图」设计，应一次设计、分步实现。落地后才能做点光源阴影、CSM、IBL。**已完成**（D3D11、GL4），各后端剩余工作见对应条目 |
 | 3 | G-08 + G-07 | 工具链能力，越早做越省调试时间。G-08 改动小，可以插到任意阶段先做。**已完成**（D3D11、GL4 运行验证，其余后端见对应条目） |
 | 4 | G-06、G-09 | 各自独立。G-09 会改变窗口 MSAA 的语义，需要单独验证。**已完成**：G-06（D3D11、GL4 运行验证，其余后端见对应条目）；G-09（D3D11 运行验证，窗口 MSAA 改为离屏 + Resolve 后对上层语义不变，sRGB 后缓冲见 G-09 待做） |
-| 5 | G-10～G-13 | 按需逐个补。**G-10、G-11、G-12 已完成**：G-10（D3D11、GL4 运行验证，SampleMask 与其余后端见 G-10 待做）；G-11（D3D11、GL4 运行验证，GLES3 未编译，Vulkan / Metal 不支持，见 G-11 待做）；G-12（D3D11、GL4 运行验证，GLES3 只清纹理且本机未编译，Vulkan 已实现但 OIT 用不上，Metal 不支持，见 G-12） |
+| 5 | G-10～G-13 | 按需逐个补。**G-10、G-11、G-12、G-13 已完成**：G-10（D3D11、GL4 运行验证，SampleMask 与其余后端见 G-10 待做）；G-11（D3D11、GL4 运行验证，GLES3 未编译，Vulkan / Metal 不支持，见 G-11 待做）；G-12（D3D11、GL4 运行验证，GLES3 只清纹理且本机未编译，Vulkan 已实现但 OIT 用不上，Metal 不支持，见 G-12）；G-13（D3D11、GL4 编译与运行验证，Vulkan / Null / Console 已编译，GLES3 / Metal 未编译，见 G-13） |
 
 验证方案见 §7。
 
@@ -394,15 +395,16 @@ D3D11 本身全部支持这些能力，瓶颈在引擎侧的枚举与描述结�
 
 调试分组本身不产生画面，这一项以 RenderDoc 截图作为验证记录。
 
-**当前进度（初版，覆盖 G-07、G-08 与 G-09 的窗口 MSAA 检查点）**：`source/Samples/OcclusionCullingApp` 已实现，D3D11 与 GL4 上数据校验通过；静态画面人眼验收通过（两个后端的楼群、路灯、车辆、雾效一致，没有翻转、深度穿插或远处物件缺失）；转角穿帮由自动检测覆盖（见下）；RenderDoc 截图还没做。
-- **场景**：8 × 8 个街区（街区 40 m、街道 14 m），226 栋高楼、768 盏路灯、186 辆车、240 段电线、101 块指示牌，共 1521 个物件，全部由代码生成，顶点直接是世界坐标，放在一个大顶点缓冲里（每个物件后面跟着它的包围盒代理），地面单独一个缓冲；带雾和天空色的简单光照 shader（`OcclusionCullingShaders.cpp`）。相机以 9 m/s 沿 1080 m 的环形路线行驶，经过 6 个街角，视线看向前方 10 m；离街角 22 m 内平滑减速到 2.5 m/s，一次转弯约 6～8 秒，方便人眼看楼群从墙后露出。
+**当前进度（覆盖 G-07、G-08、G-09 窗口 MSAA 与 G-13）**：`source/Samples/OcclusionCullingApp` 已实现，D3D11 与 GL4 上数据校验、静态画面人眼验收与 G-13 按偏移绑定验证均通过（两个后端的楼群、路灯、车辆、电线、指示牌位置和颜色完全一致，无串色、闪烁、翻转或深度穿插）；转角穿帮由自动检测覆盖（见下）；RenderDoc 截图还没做。
+- **场景**：8 × 8 个街区（街区 40 m、街道 14 m），226 栋高楼、768 盏路灯、186 辆车、240 段电线、101 块指示牌，共 1521 个物件，全部由代码生成，局部空间顶点放在一个大顶点缓冲里（每个物件后面跟着它的局部包围盒代理），地面单独一个缓冲；世界偏移 `origin` 与主体着色 `color` 放进 per-object 常量缓冲 `ObjectParams`；带雾和天空色的简单光照 shader（`OcclusionCullingShaders.cpp`）。相机以 9 m/s 沿 1080 m 的环形路线行驶，经过 6 个街角，视线看向前方 10 m；离街角 22 m 内平滑减速到 2.5 m/s，一次转弯约 6～8 秒，方便人眼看楼群从墙后露出。
 - **G-07 遮挡剔除**：`OcclusionCullingBehaviour`（相机上的 `CameraBehaviour`，在 `onPostRender` 里用 RHI 直接绘制）每帧按距离从近到远排序，每个物件先取消条件渲染、关深度写入和颜色写入画包围盒代理并包一个 `kBinaryOcclusion` 查询，再以这个查询为谓词画本体。查询按 4 帧轮换，非阻塞地取回上几帧的结果统计可见数量。整个物件 Pass 包一个 `kPipelineStatistics` 查询。代理必须在取消谓词后画，否则会被上一个物件的谓词跳过，查询读到 0。
 - **穿帮自动检测**：穿帮通常只有一两帧，人眼不可靠，所以每帧画完后再加一遍 `Culling Check`：每个物件的本体用最终深度做严格小于测试（不写深度、不写颜色、不带谓词），并包一个 `kOcclusion` 查询。画出来的物件在自己赢下的像素上深度正好相等，其余像素在别人后面，所以一个样本都不会通过；有样本通过就说明「本该看见的物件被剔除了」。结果和其它查询一样 4 帧轮换、非阻塞取回，每 2 秒打一行「frames checked / with visible objects culled / since start」。≤ 16 个样本单独记为深度精度误差（楼的墙面和包围盒面重合、与邻楼墙面共面时，代理和本体三角化不同，深度可能差 1 ULP），不算穿帮；后端只有 `kBinaryOcclusion` 时没有样本数，任何命中都算穿帮。<br/>检测本身的有效性：临时去掉画代理前的 `setPredication(nullptr)`（之前修过的真实 bug），D3D11 上每帧都报 400～590 个物件被误剔，`since start` 全部为坏帧；恢复后为 0。
 - **G-07 GPU 计时**：`pipeline->enableGPUProfiling(true)` 打开 `GPUProfiler`，Sample 在管线分组下再加 `City Ground`、`City Objects` 两个作用域，每 2 秒把各段耗时、整帧 GPU 时间、可见数量和 pipeline statistics 打到日志。
 - **电线与指示牌（G-09 验证用）**：每条街一侧的路缘上立电线杆（高约 9 m，带横担），每档 3 根细线（半径 2 cm，抛物线下垂），过路口再拉一档横跨街道的线；每个街区角上一根路名牌（两块交叉的绿牌 + 一块红色停车牌），部分街段架一个门架，挂两块带白色条纹的蓝色指示牌。一档电线（含两根杆）或一个牌子算一个物件，同样走代理查询 + 谓词。这些物件追加在车辆之后生成，原有楼群、路灯、车辆的随机布局不变。
-- **G-08**：管线自带分组，Sample 再加 `City` / `City Ground` / `City Objects` 分组，两个顶点缓冲设置了调试名（常量缓冲由 `RenderResourceManager` 按 cbuffer 名命名）。
-- **结果**：D3D11 与 GL4 每帧可见约 50～80 / 1180，IA 顶点约 4.6～4.8 万（全部绘制是 12.7 万），`City Objects` 在 D3D11 上约 6～8 ms、GL4 上约 11 ms（GPU 上逐物件串行等待查询结果的代价，见 G-07 待做），顶层分组耗时之和与整帧 GPU 时间吻合，无丢帧，日志无 error / warning。跑满两个以上街角：GL4 974 帧、D3D11 376 帧（另一次 983 帧）穿帮检测全部为 0，深度精度误差偶尔出现 1 次、2～4 个样本。`Culling Check` 在 D3D11 上约 2～3.5 ms、GL4 上约 7 ms，属于验证开销，不计入剔除收益。<br/>加入电线与指示牌后（1521 个物件）：每帧可见约 50～90 个，`City Objects` 在 D3D11 与 GL4 上都约 16～17 ms（物件多了约 30%，逐物件串行查询的开销跟着涨，见 G-07 待做）；穿帮检测 D3D11 856 帧、GL4 685 帧全部为 0；日志无 error / warning。**窗口 MSAA（G-09）检查点通过**：D3D11（`FLIP_DISCARD, 2 buffers, MSAA 4x (offscreen + resolve)`）与 GL4 上，远处细到一两个像素的电线连续不断，门架、牌面和白色条纹边缘平滑，条纹与牌面之间没有深度冲突。
-- **与最终方案的差距**：没有 RmlUi 性能面板（数据只进日志）、长椅；「遮挡剔除」用的是同帧测完就画，穿帮检测为 0，但在 GL 上 GPU 开销偏大，后续改成用上一帧结果并对新进入视野的物件保守绘制；G-13 未做，对应检查点未验证；G-09 已在 ShadowApp / PostProcessingApp / HDRApp 上验证交换链、窗口 MSAA 与改变窗口大小（见 G-09），本场景的「窗口 MSAA」检查点也已通过（见上）；只带 HLSL / GLSL 源码。
+- **G-08**：管线自带分组，Sample 再加 `City` / `City Ground` / `City Objects` 分组，顶点缓冲与环形常量缓冲设置了调试名（`City Params` / `City Object Ring CB`）。
+- **G-13 环形动态常量缓冲**：所有物件（含地面共 1522 项）的 `ObjectParams`（`gModel` + `gObjectColor`）按 `max(256, constantBufferOffsetAlignment)` 步长连续打包进一个 4 帧轮换的大环形动态常量缓冲 `mRingCB`（`ringSlot == 0` 或不支持 `supportsConstantBufferNoOverwrite` 时用 `discard = true`，其余帧用 `NO_OVERWRITE` 按帧基址写入）。每次绘制先对 VS/PS 槽 1 传入 `ConstantBufferRange{ringFrameBaseOffset + entryIndex * stride, stride}`。能力位不可用时回退每物件独立 `mLegacyObjectCBs[entryIndex]`；并在第 10 帧及每次统计周期结束后的帧末尾（不写颜色、不写深度、关闭谓词）重跑一遍旧路径的逐物件写 CB + 绑定 + 绘制，与新路径做同帧 CPU 提交耗时对比。
+- **结果**：D3D11 与 GL4 每帧可见约 50～80 / 1180，IA 顶点约 4.6～4.8 万（全部绘制是 12.7 万），`City Objects` 在 D3D11 上约 6～8 ms、GL4 上约 11 ms（GPU 上逐物件串行等待查询结果的代价，见 G-07 待做），顶层分组耗时之和与整帧 GPU 时间吻合，无丢帧，日志无 error / warning。跑满两个以上街角：GL4 974 帧、D3D11 376 帧（另一次 983 帧）穿帮检测全部为 0，深度精度误差偶尔出现 1 次、2～4 个样本。`Culling Check` 在 D3D11 上约 2～3.5 ms、GL4 上约 7 ms，属于验证开销，不计入剔除收益。<br/>加入电线与指示牌后（1521 个物件）：每帧可见约 50～90 个，`City Objects` 在 D3D11 与 GL4 上都约 16～17 ms（物件多了约 30%，逐物件串行查询的开销跟着涨，见 G-07 待做）；穿帮检测 D3D11 856 帧、GL4 685 帧全部为 0；日志无 error / warning。**窗口 MSAA（G-09）检查点通过**：D3D11（`FLIP_DISCARD, 2 buffers, MSAA 4x (offscreen + resolve)`）与 GL4 上，远处细到一两个像素的电线连续不断，门架、牌面和白色条纹边缘平滑，条纹与牌面之间没有深度冲突。<br/>**G-13 检查点与同帧对比通过**：D3D11 与 GL4 均报告 `CB offset 1 (align 256), CB no-overwrite 1`，所有楼群、车辆、路灯、电线、指示牌位置与色彩和改动前完全一致，穿帮检测 D3D11 20 帧（0/20 坏帧）、GL4 7 帧（0/7 坏帧），D3D11 Debug Layer 与 GL Debug Context 均无 error / warning，退出 0 内存泄漏。同帧 1521 物件 CPU 提交耗时对比：D3D11 `offset 22.680 ms (ring write 0.213 ms + bind/draw 22.467 ms)` vs `legacy 47.685 ms`（**2.10x**）；GL4 `offset 20.277 ms (ring write 0.246 ms + bind/draw 20.032 ms)` vs `legacy 46.676 ms`（**2.30x**）。
+- **与最终方案的差距**：没有 RmlUi 性能面板（数据只进日志）、长椅；「遮挡剔除」用的是同帧测完就画，穿帮检测为 0，但在 GL 上 GPU 开销偏大，后续改成用上一帧结果并对新进入视野的物件保守绘制；G-09 已在 ShadowApp / PostProcessingApp / HDRApp 上验证交换链、窗口 MSAA 与改变窗口大小（见 G-09），本场景的「窗口 MSAA」检查点也已通过（见上）；只带 HLSL / GLSL 源码。
 
 #### `OITApp`：酒吧吧台（G-10、G-11、G-12）
 
@@ -436,7 +438,7 @@ D3D11 本身全部支持这些能力，瓶颈在引擎侧的枚举与描述结�
 | 条目 | 所在 Sample | 校验内容 |
 |---|---|---|
 | G-07 | `OcclusionCullingApp` | 各 Pass 的 timestamp 之和与 CPU 侧测得的 GPU 帧时间处于同一量级。**已实现**：顶层分组之和与整帧 GPU 时间相差 < 0.01 ms；同时打出 pipeline statistics 与可见数量 |
-| G-13 | `OcclusionCullingApp` | 同一帧中，按偏移绑定路径和旧路径的 CPU 提交耗时对比 |
+| G-13 | `OcclusionCullingApp` | 同一帧中，按偏移绑定路径和旧路径的 CPU 提交耗时对比。**已实现**：D3D11 `22.680 ms` vs `47.685 ms`（2.10x）；GL4 `20.277 ms` vs `46.676 ms`（2.30x） |
 
 ### 7.5 场景资源从哪来
 
