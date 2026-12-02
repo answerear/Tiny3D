@@ -35,6 +35,7 @@
 #include "Render/T3DRenderPipeline.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <numeric>
 
@@ -289,7 +290,7 @@ namespace Tiny3D
 
         // An object is everything appended between begin and end; its bounding box encloses those vertices
         auto beginObject = [&]() { return static_cast<uint32_t>(objects.size()); };
-        auto endObject = [&](Kind kind, uint32_t start)
+        auto endObject = [&](Kind kind, uint32_t start, const Vector3 &tintColor = Vector3(1.0f, 1.0f, 1.0f))
         {
             CityObject obj;
             obj.kind = kind;
@@ -303,18 +304,24 @@ namespace Tiny3D
                 obj.minPos = Vector3(std::min(obj.minPos.x(), p.x()), std::min(obj.minPos.y(), p.y()), std::min(obj.minPos.z(), p.z()));
                 obj.maxPos = Vector3(std::max(obj.maxPos.x(), p.x()), std::max(obj.maxPos.y(), p.y()), std::max(obj.maxPos.z(), p.z()));
             }
+            obj.origin = Vector3(0.5f * (obj.minPos.x() + obj.maxPos.x()), 0.0f, 0.5f * (obj.minPos.z() + obj.maxPos.z()));
+            obj.color = tintColor;
+            for (uint32_t v = start; v < start + obj.count; ++v)
+            {
+                objects[v].position = objects[v].position - obj.origin;
+            }
             mObjects.push_back(obj);
         };
 
         struct Part { Vector3 minPos; Vector3 maxPos; Vector3 color; };
-        auto addObject = [&](Kind kind, std::initializer_list<Part> parts)
+        auto addObject = [&](Kind kind, std::initializer_list<Part> parts, const Vector3 &tintColor = Vector3(1.0f, 1.0f, 1.0f))
         {
             const uint32_t start = beginObject();
             for (const Part &p : parts)
             {
                 addBox(objects, p.minPos, p.maxPos, p.color);
             }
-            endObject(kind, start);
+            endObject(kind, start, tintColor);
         };
 
         // Asphalt under the whole city, a raised concrete slab per block
@@ -355,7 +362,7 @@ namespace Tiny3D
                     const Real h = rng.range(3.0f, 6.0f);
                     addObject(Kind::kBuilding, {
                         { Vector3(bx + 9.0f, kCurbHeight, bz + 9.0f), Vector3(bx + 31.0f, h, bz + 31.0f),
-                          Vector3(0.62f, 0.58f, 0.50f) } });
+                          Vector3(1.0f, 1.0f, 1.0f) } }, Vector3(0.62f, 0.58f, 0.50f));
                     continue;
                 }
 
@@ -372,9 +379,10 @@ namespace Tiny3D
                         const Real tone = rng.range(0.45f, 0.75f);
                         const Vector3 color(tone + rng.range(0.0f, 0.12f), tone + rng.range(0.0f, 0.08f), tone + rng.range(0.0f, 0.15f));
                         addObject(Kind::kBuilding, {
-                            { Vector3(x0, kCurbHeight, z0), Vector3(x1, h, z1), color },
+                            { Vector3(x0, kCurbHeight, z0), Vector3(x1, h, z1), Vector3(1.0f, 1.0f, 1.0f) },
                             // Rooftop machine room
-                            { Vector3(x0 + 4.0f, h, z0 + 4.0f), Vector3(x1 - 5.0f, h + 3.0f, z1 - 6.0f), color * 0.8f } });
+                            { Vector3(x0 + 4.0f, h, z0 + 4.0f), Vector3(x1 - 5.0f, h + 3.0f, z1 - 6.0f), Vector3(0.8f, 0.8f, 0.8f) } },
+                            color);
                     }
                 }
             }
@@ -449,8 +457,9 @@ namespace Tiny3D
                                     : Part { Vector3(c0, y0, a0), Vector3(c1, y1, a1), col };
                             };
                             addObject(Kind::kCar, {
-                                part(along - 2.1f, along + 2.1f, 0.25f, 1.15f, across - 0.95f, across + 0.95f, color),
-                                part(along - 1.1f, along + 0.9f, 1.15f, 1.75f, across - 0.8f, across + 0.8f, color * 0.55f) });
+                                part(along - 2.1f, along + 2.1f, 0.25f, 1.15f, across - 0.95f, across + 0.95f, Vector3(1.0f, 1.0f, 1.0f)),
+                                part(along - 1.1f, along + 0.9f, 1.15f, 1.75f, across - 0.8f, across + 0.8f, Vector3(0.55f, 0.55f, 0.55f)) },
+                                color);
                         }
                     }
                 }
@@ -593,11 +602,11 @@ namespace Tiny3D
             }
         }
 
-        // Bounding box proxies follow the meshes in the same buffer
+        // Bounding box proxies follow the meshes in the same buffer (in local object space)
         for (CityObject &obj : mObjects)
         {
             obj.proxyStart = static_cast<uint32_t>(objects.size());
-            addBox(objects, obj.minPos, obj.maxPos, Vector3::ZERO);
+            addBox(objects, obj.minPos - obj.origin, obj.maxPos - obj.origin, Vector3::ZERO);
         }
     }
 
@@ -610,10 +619,11 @@ namespace Tiny3D
         mGLFamily = (rendererName == RHIRenderer::OPENGL4);
 
         T3D_LOG_INFO(LOG_TAG_APP, "OcclusionCulling : %s queries - occlusion %d, binary occlusion %d, timestamp %d, "
-            "pipeline statistics %d, predication %d, debug annotations %d",
+            "pipeline statistics %d, predication %d, debug annotations %d, CB offset %d (align %u), CB no-overwrite %d",
             rendererName.c_str(), caps.supportsOcclusionQuery, caps.supportsBinaryOcclusionQuery,
             caps.supportsTimestampQuery, caps.supportsPipelineStatisticsQuery, caps.supportsPredication,
-            caps.supportsDebugAnnotations);
+            caps.supportsDebugAnnotations, caps.supportsConstantBufferOffset, caps.constantBufferOffsetAlignment,
+            caps.supportsConstantBufferNoOverwrite);
 
         ShaderPtr dummy;
         mVS = createCityShader(CityShader::kVS, dummy);
@@ -656,6 +666,38 @@ namespace Tiny3D
             Usage::kDynamic, kCPUWrite);
         cbData.release();
 
+        mUseOffsetCB = caps.supportsConstantBufferOffset;
+        mUseNoOverwriteCB = caps.supportsConstantBufferNoOverwrite;
+        mObjectCBStride = std::max<uint32_t>(256u, caps.constantBufferOffsetAlignment);
+        const uint32_t entryCount = 1u + static_cast<uint32_t>(mObjects.size());
+        mRingFrameBytes = entryCount * mObjectCBStride;
+        mRingStaging.assign(mRingFrameBytes, 0);
+
+        if (mUseOffsetCB)
+        {
+            const uint32_t ringFrames = mUseNoOverwriteCB ? kObjectCBRingFrames : 1u;
+            Buffer ringInit;
+            ringInit.Data = nullptr;
+            ringInit.DataSize = static_cast<size_t>(mRingFrameBytes) * ringFrames;
+            mRingCB = T3D_RENDER_BUFFER_MGR.loadConstantBuffer(kObjectParamsName, 1, ringInit, MemoryType::kVRAM,
+                Usage::kDynamic, kCPUWrite);
+            if (mRingCB != nullptr)
+            {
+                mRingCB->setDebugName("City Object Ring CB");
+            }
+        }
+
+        // Legacy per-object CBs: fallback when offset binding is unavailable + same-frame CPU submit benchmark
+        mLegacyObjectCBs.resize(entryCount);
+        for (uint32_t i = 0; i < entryCount; ++i)
+        {
+            Buffer objInit;
+            objInit.Data = nullptr;
+            objInit.DataSize = mObjectCBStride;
+            mLegacyObjectCBs[i] = T3D_RENDER_BUFFER_MGR.loadConstantBuffer(kObjectParamsName, 1, objInit,
+                MemoryType::kVRAM, Usage::kDynamic, kCPUWrite);
+        }
+
         if (mGroundVB != nullptr)
         {
             mGroundVB->setDebugName("City Ground VB");
@@ -687,7 +729,17 @@ namespace Tiny3D
         proxyBlend.RenderTargetStates[0].ColorMask = kWriteMaskNone;
         mProxyBlendState = T3D_RENDER_STATE_MGR.loadBlendState(proxyBlend);
 
+        bool legacyReady = !mLegacyObjectCBs.empty();
+        for (const ConstantBufferPtr &cb : mLegacyObjectCBs)
+        {
+            if (cb == nullptr)
+            {
+                legacyReady = false;
+                break;
+            }
+        }
         const bool ok = (mDecl != nullptr && mGroundVB != nullptr && mObjectVB != nullptr && mCityCB != nullptr
+            && (!mUseOffsetCB || mRingCB != nullptr) && legacyReady
             && mRasterizer != nullptr && mDepthState != nullptr && mProxyDepthState != nullptr
             && mCheckDepthState != nullptr && mBlendState != nullptr && mProxyBlendState != nullptr);
         if (!ok)
@@ -790,7 +842,20 @@ namespace Tiny3D
         mProxyDepthState = nullptr;
         mDepthState = nullptr;
         mRasterizer = nullptr;
+        mLegacyObjectCBs.clear();
+        mRingStaging.clear();
+        mRingCB = nullptr;
         mCityCB = nullptr;
+        mUseOffsetCB = false;
+        mUseNoOverwriteCB = false;
+        mObjectCBStride = 0;
+        mRingFrameBytes = 0;
+        mCompareThisFrame = false;
+        mHasCompareStats = false;
+        mLastCompareOffsetMs = 0.0;
+        mLastCompareRingWriteMs = 0.0;
+        mLastCompareOffsetBindDrawMs = 0.0;
+        mLastCompareLegacyMs = 0.0;
         mObjectVB = nullptr;
         mGroundVB = nullptr;
         mDecl = nullptr;
@@ -811,6 +876,40 @@ namespace Tiny3D
             {
                 dst[r * 4 + c] = packed[r][c];
             }
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void OcclusionCullingBehaviour::packObjectParams(uint8_t *dst, const Vector3 &origin, const Vector3 &color) const
+    {
+        float *f = reinterpret_cast<float *>(dst);
+        packMatrix(f, Matrix4(origin));
+        f[16] = color.x();
+        f[17] = color.y();
+        f[18] = color.z();
+        f[19] = 1.0f;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void OcclusionCullingBehaviour::bindObjectCB(RHIContext *ctx, uint32_t entryIndex, uint32_t ringFrameBaseOffset)
+    {
+        if (mUseOffsetCB)
+        {
+            const uint32_t offset = ringFrameBaseOffset + entryIndex * mObjectCBStride;
+            ConstantBuffers cbs(1, mRingCB);
+            ConstantBufferRanges ranges(1, ConstantBufferRange{offset, mObjectCBStride});
+            ctx->setVSConstantBuffers(1, cbs, ranges);
+            ctx->setPSConstantBuffers(1, cbs, ranges);
+        }
+        else
+        {
+            Buffer buf = wrapBytes(mRingStaging.data() + static_cast<size_t>(entryIndex) * mObjectCBStride, mObjectCBStride);
+            mLegacyObjectCBs[entryIndex]->writeData(0, buf, true);
+            ConstantBuffers cbs(1, mLegacyObjectCBs[entryIndex]);
+            ctx->setVSConstantBuffers(1, cbs);
+            ctx->setPSConstantBuffers(1, cbs);
         }
     }
 
@@ -919,7 +1018,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void OcclusionCullingBehaviour::renderCullingCheck(RHIContext *ctx, uint32_t slot)
+    void OcclusionCullingBehaviour::renderCullingCheck(RHIContext *ctx, uint32_t slot, uint32_t ringFrameBaseOffset)
     {
         // Every object's real mesh against the final depth with a strict less test. A drawn
         // object has exactly its own depth wherever it won and lies behind elsewhere, so it
@@ -939,6 +1038,7 @@ namespace Tiny3D
             {
                 continue;
             }
+            bindObjectCB(ctx, 1u + static_cast<uint32_t>(i), ringFrameBaseOffset);
             ctx->render(mObjects[i].count, mObjects[i].start);
             issued = T3D_SUCCEEDED(ctx->endQuery(query)) || issued;
         }
@@ -1013,6 +1113,17 @@ namespace Tiny3D
                 static_cast<unsigned long long>(mCheckTotalBadFrames), static_cast<unsigned long long>(mCheckTotalFrames));
         }
 
+        if (mHasCompareStats)
+        {
+            const double speedup = (mLastCompareOffsetMs > 0.0) ? (mLastCompareLegacyMs / mLastCompareOffsetMs) : 0.0;
+            T3D_LOG_INFO(LOG_TAG_APP, "OcclusionCulling :   CB submit (same frame, %u objects) - offset %.3f ms "
+                "(ring write %.3f ms + bind/draw %.3f ms) vs legacy %.3f ms (per-object CB write + bind/draw), speedup %.2fx",
+                static_cast<uint32_t>(mObjects.size()),
+                mLastCompareOffsetMs, mLastCompareRingWriteMs, mLastCompareOffsetBindDrawMs,
+                mLastCompareLegacyMs, speedup);
+        }
+
+        mCompareThisFrame = true;
         mCheckFrames = 0;
         mCheckBadFrames = 0;
         mCheckErrorSum = 0;
@@ -1069,6 +1180,27 @@ namespace Tiny3D
         mCityCB->writeData(0, cbData, true);
         cbData.Data = nullptr;
 
+        using Clock = std::chrono::steady_clock;
+        const uint32_t ringSlot = (mUseOffsetCB && mUseNoOverwriteCB)
+            ? static_cast<uint32_t>(mFrameIndex % kObjectCBRingFrames)
+            : 0u;
+        const uint32_t ringFrameBaseOffset = ringSlot * mRingFrameBytes;
+        const bool discardRing = (ringSlot == 0);
+
+        const Clock::time_point tWriteStart = Clock::now();
+        packObjectParams(mRingStaging.data(), Vector3::ZERO, Vector3(1.0f, 1.0f, 1.0f));
+        for (size_t i = 0; i < mObjects.size(); ++i)
+        {
+            packObjectParams(mRingStaging.data() + (1u + i) * mObjectCBStride, mObjects[i].origin, mObjects[i].color);
+        }
+        if (mUseOffsetCB)
+        {
+            Buffer ringSlice = wrapBytes(mRingStaging.data(), mRingFrameBytes);
+            mRingCB->writeData(ringFrameBaseOffset, ringSlice, discardRing);
+            ringSlice.Data = nullptr;
+        }
+        const double ringWriteMs = std::chrono::duration<double, std::milli>(Clock::now() - tWriteStart).count();
+
         ctx->clearDepthStencil(1.0f, 0);
         ctx->beginPass();
 
@@ -1089,6 +1221,7 @@ namespace Tiny3D
             }
             ctx->setDepthStencilState(mDepthState.get());
             ctx->setBlendState(mBlendState.get());
+            bindObjectCB(ctx, 0, ringFrameBaseOffset);
             bindGeometry(ctx, mGroundVB.get());
             ctx->render(mGroundVertexCount, 0);
             if (profiler != nullptr)
@@ -1112,6 +1245,7 @@ namespace Tiny3D
         std::sort(mDrawOrder.begin(), mDrawOrder.end(),
             [this](uint32_t a, uint32_t b) { return mSortKeys[a] < mSortKeys[b]; });
 
+        double offsetBindDrawMs = 0.0;
         {
             T3D_RHI_DEBUG_GROUP(ctx, "City Objects");
             if (profiler != nullptr)
@@ -1140,6 +1274,10 @@ namespace Tiny3D
             {
                 const CityObject &obj = mObjects[index];
                 RHIQuery *query = queries.empty() ? nullptr : queries[index].get();
+
+                const Clock::time_point tBind0 = Clock::now();
+                bindObjectCB(ctx, 1u + index, ringFrameBaseOffset);
+                offsetBindDrawMs += std::chrono::duration<double, std::milli>(Clock::now() - tBind0).count();
 
                 // Inside or touching the box the proxy may be clipped by the near plane, never cull then
                 const bool testable = (query != nullptr) && (mSortKeys[index] > 1.0f);
@@ -1175,7 +1313,9 @@ namespace Tiny3D
                 {
                     ctx->setPredication(predicated ? query : nullptr);
                 }
+                const Clock::time_point tDraw0 = Clock::now();
                 ctx->render(obj.count, obj.start);
+                offsetBindDrawMs += std::chrono::duration<double, std::milli>(Clock::now() - tDraw0).count();
             }
 
             if (mUsePredication)
@@ -1198,11 +1338,48 @@ namespace Tiny3D
             {
                 profiler->beginScope(ctx, "Culling Check");
             }
-            renderCullingCheck(ctx, slot);
+            renderCullingCheck(ctx, slot, ringFrameBaseOffset);
             if (profiler != nullptr)
             {
                 profiler->endScope(ctx);
             }
+        }
+
+        // Same-frame CPU submit benchmark (G-13): compare offset-CB path above against legacy per-object CB path
+        if (mFrameIndex == 10)
+        {
+            mCompareThisFrame = true;
+        }
+        if (mCompareThisFrame && mUseOffsetCB && !mLegacyObjectCBs.empty())
+        {
+            T3D_RHI_DEBUG_GROUP(ctx, "G13 Legacy CB Benchmark");
+            ctx->setPredication(nullptr);
+            ctx->setDepthStencilState(mProxyDepthState.get());
+            ctx->setBlendState(mProxyBlendState.get());
+
+            const Clock::time_point tLegStart = Clock::now();
+            for (uint32_t index : mDrawOrder)
+            {
+                const uint32_t entryIdx = 1u + index;
+                Buffer objBuf = wrapBytes(mRingStaging.data() + static_cast<size_t>(entryIdx) * mObjectCBStride, mObjectCBStride);
+                mLegacyObjectCBs[entryIdx]->writeData(0, objBuf, true);
+                objBuf.Data = nullptr;
+                ConstantBuffers objCBs(1, mLegacyObjectCBs[entryIdx]);
+                ctx->setVSConstantBuffers(1, objCBs);
+                ctx->setPSConstantBuffers(1, objCBs);
+                ctx->render(mObjects[index].count, mObjects[index].start);
+            }
+            const double legacyMs = std::chrono::duration<double, std::milli>(Clock::now() - tLegStart).count();
+
+            ctx->setDepthStencilState(mDepthState.get());
+            ctx->setBlendState(mBlendState.get());
+
+            mLastCompareRingWriteMs = ringWriteMs;
+            mLastCompareOffsetBindDrawMs = offsetBindDrawMs;
+            mLastCompareOffsetMs = ringWriteMs + offsetBindDrawMs;
+            mLastCompareLegacyMs = legacyMs;
+            mHasCompareStats = true;
+            mCompareThisFrame = false;
         }
 
         ctx->endPass();

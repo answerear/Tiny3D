@@ -39,6 +39,7 @@
 namespace Tiny3D
 {
     const char *const kCityParamsName = "CityParams";
+    const char *const kObjectParamsName = "ObjectParams";
 
     namespace
     {
@@ -53,6 +54,11 @@ cbuffer CityParams : register(b0)
     float4 gToSun;      // xyz - direction toward the sun
     float4 gSkyColor;
 };
+cbuffer ObjectParams : register(b1)
+{
+    row_major float4x4 gModel;
+    float4 gObjectColor;
+};
 struct VSIn { float3 position : POSITION; float3 normal : NORMAL; float3 color : COLOR; };
 struct VSOut
 {
@@ -64,9 +70,10 @@ struct VSOut
 VSOut main(VSIn input)
 {
     VSOut o;
-    o.position = mul(gViewProj, float4(input.position, 1.0f));
-    o.world = input.position;
-    o.normal = input.normal;
+    float4 worldPos = mul(gModel, float4(input.position, 1.0f));
+    o.position = mul(gViewProj, worldPos);
+    o.world = worldPos.xyz;
+    o.normal = mul((float3x3)gModel, input.normal);
     o.color = input.color;
     return o;
 }
@@ -80,6 +87,11 @@ cbuffer CityParams : register(b0)
     float4 gToSun;
     float4 gSkyColor;
 };
+cbuffer ObjectParams : register(b1)
+{
+    row_major float4x4 gModel;
+    float4 gObjectColor;
+};
 struct VSOut
 {
     float4 position : SV_POSITION;
@@ -92,7 +104,8 @@ float4 main(VSOut input) : SV_TARGET
     float3 n = normalize(input.normal);
     float ndl = saturate(dot(n, gToSun.xyz));
     float hemi = 0.5f + 0.5f * n.y;
-    float3 lit = input.color * (0.22f + 0.18f * hemi + 0.75f * ndl);
+    float3 baseColor = input.color * gObjectColor.rgb;
+    float3 lit = baseColor * (0.22f + 0.18f * hemi + 0.75f * ndl);
     float dist = length(input.world - gCameraFog.xyz);
     float fog = 1.0f - exp(-dist * gCameraFog.w);
     return float4(lerp(lit, gSkyColor.rgb, fog), 1.0f);
@@ -101,6 +114,7 @@ float4 main(VSOut input) : SV_TARGET
 
         const char *kVSGL = R"(#version 430
 layout(std140, binding = 0) uniform CityParams { mat4 gViewProj; vec4 gCameraFog; vec4 gToSun; vec4 gSkyColor; };
+layout(std140, binding = 1) uniform ObjectParams { mat4 gModel; vec4 gObjectColor; };
 layout(location = 0) in vec3 inPosition;
 layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec3 inColor;
@@ -109,15 +123,17 @@ out vec3 vNormal;
 out vec3 vColor;
 void main()
 {
-    gl_Position = gViewProj * vec4(inPosition, 1.0);
-    vWorld = inPosition;
-    vNormal = inNormal;
+    vec4 worldPos = gModel * vec4(inPosition, 1.0);
+    gl_Position = gViewProj * worldPos;
+    vWorld = worldPos.xyz;
+    vNormal = mat3(gModel) * inNormal;
     vColor = inColor;
 }
 )";
 
         const char *kPSGL = R"(#version 430
 layout(std140, binding = 0) uniform CityParams { mat4 gViewProj; vec4 gCameraFog; vec4 gToSun; vec4 gSkyColor; };
+layout(std140, binding = 1) uniform ObjectParams { mat4 gModel; vec4 gObjectColor; };
 in vec3 vWorld;
 in vec3 vNormal;
 in vec3 vColor;
@@ -127,7 +143,8 @@ void main()
     vec3 n = normalize(vNormal);
     float ndl = clamp(dot(n, gToSun.xyz), 0.0, 1.0);
     float hemi = 0.5 + 0.5 * n.y;
-    vec3 lit = vColor * (0.22 + 0.18 * hemi + 0.75 * ndl);
+    vec3 baseColor = vColor * gObjectColor.rgb;
+    vec3 lit = baseColor * (0.22 + 0.18 * hemi + 0.75 * ndl);
     float dist = length(vWorld - gCameraFog.xyz);
     float fog = 1.0 - exp(-dist * gCameraFog.w);
     fragColor = vec4(mix(lit, gSkyColor.rgb, fog), 1.0);

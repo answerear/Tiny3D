@@ -41,6 +41,8 @@ namespace Tiny3D
 
     /// Name of the constant buffer both shaders read; GL matches uniform blocks by this name
     extern const char *const kCityParamsName;
+    /// Name of the per-object constant buffer (G-13 offset binding target)
+    extern const char *const kObjectParamsName;
 
     /**
      * \brief Compile and reflect one of the sample's shaders for the active renderer (D3D11 HLSL / GL 4.3 GLSL)

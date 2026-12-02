@@ -99,10 +99,13 @@ namespace Tiny3D
             uint32_t    proxyStart {0};
             Vector3     minPos {};
             Vector3     maxPos {};
+            Vector3     origin {Vector3::ZERO};
+            Vector3     color {1.0f, 1.0f, 1.0f};
         };
 
         /// Frames the query sets rotate over; results are read just before a set is reused
         static constexpr uint32_t kQueryRing = 4;
+        static constexpr uint32_t kObjectCBRingFrames = 4;
         static constexpr uint32_t kBoxVertexCount = 36;
 
         bool setup(RHIContext *ctx);
@@ -113,9 +116,11 @@ namespace Tiny3D
         /// Slows down near corners so the buildings revealed by a turn can be watched
         Real routeSpeed(Real distance) const;
         void collectStats(uint32_t slot);
-        void renderCullingCheck(RHIContext *ctx, uint32_t slot);
+        void renderCullingCheck(RHIContext *ctx, uint32_t slot, uint32_t ringFrameBaseOffset);
         void logStats();
         void packMatrix(float *dst, const Matrix4 &m) const;
+        void packObjectParams(uint8_t *dst, const Vector3 &origin, const Vector3 &color) const;
+        void bindObjectCB(RHIContext *ctx, uint32_t entryIndex, uint32_t ringFrameBaseOffset);
         void bindGeometry(RHIContext *ctx, VertexBuffer *vb);
         void renderCity(RHIContext *ctx);
 
@@ -131,6 +136,21 @@ namespace Tiny3D
         VertexBufferPtr mObjectVB {nullptr};
         uint32_t mGroundVertexCount {0};
         ConstantBufferPtr mCityCB {nullptr};
+        /// G-13: big dynamic ring constant buffer storing ground + per-object transforms/colors at aligned offsets
+        ConstantBufferPtr mRingCB {nullptr};
+        TArray<uint8_t> mRingStaging;
+        /// Fallback & same-frame comparison path: one small CB per object
+        TArray<ConstantBufferPtr> mLegacyObjectCBs;
+        uint32_t mObjectCBStride {256};
+        uint32_t mRingFrameBytes {0};
+        bool mUseOffsetCB {false};
+        bool mUseNoOverwriteCB {false};
+        bool mCompareThisFrame {true};
+        bool mHasCompareStats {false};
+        double mLastCompareOffsetMs {0.0};
+        double mLastCompareRingWriteMs {0.0};
+        double mLastCompareOffsetBindDrawMs {0.0};
+        double mLastCompareLegacyMs {0.0};
 
         /// Double sided: proxies must still rasterize when the camera stands right next to a box
         RasterizerStatePtr mRasterizer {nullptr};
