@@ -140,6 +140,7 @@
 /** \brief Performance */
 // Performance
 #include <Performance/T3DPerformance.h>
+#include <Performance/T3DFPSCounter.h>
 
 /** \brief 序列化：公共接口、二进制、JSON 与管理器 */
 // Serialize

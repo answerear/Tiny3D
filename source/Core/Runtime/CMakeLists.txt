@@ -80,6 +80,7 @@ set_project_files(Include\\\\Serializer ${TINY3D_CORE_SOURCE_DIR}/Include/Serial
 set_project_files(Include\\\\Animation ${TINY3D_CORE_SOURCE_DIR}/Include/Animation/ .h)
 set_project_files(Include\\\\Input ${TINY3D_CORE_SOURCE_DIR}/Include/Input/ .h)
 set_project_files(Include\\\\UI ${TINY3D_CORE_SOURCE_DIR}/Include/UI/ .h)
+set_project_files(Include\\\\Performance ${TINY3D_CORE_SOURCE_DIR}/Include/Performance/ .h)
 
 # Setup source files for this project.
 set_project_files(Source ${TINY3D_CORE_SOURCE_DIR}/Source/ .cpp)

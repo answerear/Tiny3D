@@ -30,6 +30,7 @@
 #include "T3DTypedef.h"
 #include "Kernel/T3DSettings.h"
 #include "ImageCodec/T3DImageCodecBase.h"
+#include "Performance/T3DFPSCounter.h"
 
 
 namespace Tiny3D
@@ -365,6 +366,24 @@ namespace Tiny3D
          */
         void postFrameEndTask(FrameEndTask task);
 
+        /// 获取完整 FPS 统计快照
+        const FPSStats &getFPSStats() const { return mFPSCounter.getStats(); }
+
+        /// 获取当前采样窗口 FPS
+        double getCurrentFPS() const { return mFPSCounter.getCurrentFPS(); }
+
+        /// 获取平均 FPS
+        double getAverageFPS() const { return mFPSCounter.getAverageFPS(); }
+
+        /// 获取最高 FPS
+        double getMaxFPS() const { return mFPSCounter.getMaxFPS(); }
+
+        /// 获取最低 FPS
+        double getMinFPS() const { return mFPSCounter.getMinFPS(); }
+
+        /// 重置 FPS 统计（平均、最高、最低与帧计数清零）
+        void resetFPSStats() { mFPSCounter.reset(); }
+
     protected:
         /**
          * \brief 初始化平台路径、CRC、Application、日志、事件、ObjectTracer 与各 Manager
@@ -561,6 +580,7 @@ namespace Tiny3D
 
         Time                   *mTime {nullptr};                    ///< 全局时间单例
         Input                  *mInput {nullptr};                   ///< 全局输入单例
+        FPSCounter              mFPSCounter {};                     ///< 帧率统计器
         bool                    mIsPlaying {true};                  ///< 播放态标志
 
         RunnableThread          mRHIThread {};                      ///< RHI 工作线程

@@ -266,6 +266,8 @@ namespace Tiny3D
 
     // Performance
     class Performance;
+    struct FPSStats;
+    class FPSCounter;
     
     // Render
     class RenderContext;

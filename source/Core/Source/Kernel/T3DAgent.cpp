@@ -890,6 +890,8 @@ namespace Tiny3D
 
     void Agent::beginFrame()
     {
+        mFPSCounter.beginFrame();
+
         // 每帧最先推进时间，保证本帧 update() 读到的 dt 已就绪
         if (Time::getInstancePtr() != nullptr)
         {
@@ -964,6 +966,8 @@ namespace Tiny3D
 
         // RHI 线程空闲，延迟销毁也落实完了，此刻才是销毁 GPU 资源的安全点
         runFrameEndTasks();
+
+        mFPSCounter.tick();
     }
 
     //--------------------------------------------------------------------------
@@ -1015,6 +1019,7 @@ namespace Tiny3D
     void Agent::appWillEnterForeground()
     {
         T3D_LOG_ENTER_FOREGROUND();
+        mFPSCounter.notifyResume();
     }
 
     //--------------------------------------------------------------------------
