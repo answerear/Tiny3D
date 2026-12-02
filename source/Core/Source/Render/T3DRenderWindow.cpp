@@ -91,6 +91,10 @@ namespace Tiny3D
             {
                 // 外部创建的窗口，这里关联上
                 ret = mWindow->createFrom(externalWnd);
+                if (T3D_SUCCEEDED(ret))
+                {
+                    mTitle = mWindow->getWindowTitle();
+                }
             }
             else
             {
@@ -122,6 +126,7 @@ namespace Tiny3D
                         "Create native window failed !");
                     break;
                 }
+                mTitle = title;
             }
 
             // 加载图标
@@ -326,6 +331,17 @@ namespace Tiny3D
         }
 
         return nullptr;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void RenderWindow::setTitle(const String &title)
+    {
+        mTitle = title;
+        if (mWindow != nullptr)
+        {
+            mWindow->setWindowTitle(title.c_str());
+        }
     }
 
     //--------------------------------------------------------------------------

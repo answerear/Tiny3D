@@ -93,6 +93,15 @@ namespace Tiny3D
         const String &getName() const { return mName; }
 
         /**
+         * \brief 设置窗口标题（同步更新 OS 窗口标题栏）
+         * \param [in] title : 新的窗口标题
+         */
+        void setTitle(const String &title);
+
+        /// 获取当前窗口标题
+        const String &getTitle() const { return mTitle; }
+
+        /**
          * \brief 更新描述中的宽高并通知底层 RHI 渲染窗口调整尺寸
          * \param [in] w : 新宽度，写入 mDesc.Width 后传给 RHI
          * \param [in] h : 新高度，写入 mDesc.Height 后传给 RHI
@@ -130,6 +139,8 @@ namespace Tiny3D
         RenderWindowDesc    mDesc {};
         /// 构造时写入的窗口名称
         String              mName {};
+        /// 当前窗口标题
+        String              mTitle {};
         /// RHI 渲染窗口智能指针，init 成功后非空，destroy 时置空
         RHIRenderWindowPtr  mRHIRenderWindow {nullptr};
         // RHIPixelBuffer2DPtr mRHIDepthStencilTex {nullptr};
