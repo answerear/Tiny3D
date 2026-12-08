@@ -36,10 +36,14 @@ namespace Tiny3D
 {
     /**
      * \brief 场景相机组件，保存视图与投影参数、清屏设置和渲染目标
-     * \remarks onStart 在宿主非空时监听 Transform3D 的位移、旋转和缩放，并缓存该节点；当前 Scene 非空时 addCamera。
+     * \remarks onStart 在宿主非空时缓存其 Transform3D 节点，并通过 mXformNode->getWorldTRSVersion()
+     *          惰性检测视图矩阵失效（支持父节点移动、挂接与脱离）；当前 Scene 非空时 addCamera。
      *          当前 Scene 为空时不登记；Scene::onPostLoad 会把该场景里的 Camera 登记到自身。
-     *          onDestroy 移除这些回调、从当前 Scene 移除本相机，再调用 Component::onDestroy。析构时 releaseSrcRenderTarget。
+     *          onDestroy 清空节点缓存、从当前 Scene 移除本相机，再调用 Component::onDestroy。析构时 releaseSrcRenderTarget。
      *          前向管线跳过未 enabled 的相机；宿主非空且不在激活层级中时也跳过。
+     *          帧内时序约定：相机位姿（Transform3D）与投影参数只在 onUpdate() / onLateUpdate() 中修改；
+     *          CameraBehaviour::onPreRender() 在 ForwardRenderPipeline::cull() 之后执行，此时本帧剔除结果已经确定，
+     *          onPreRender() 只应做视口、清屏等渲染参数调整，不应再移动相机。
      */
     TCLASS()
     class T3D_ENGINE_API Camera : public Component
@@ -206,7 +210,7 @@ namespace Tiny3D
         Projection getProjectionType() const { return mProjectionType; }
 
         /**
-         * \brief 写入投影类型；仅当类型变化时把 mIsProjDirty 置真
+         * \brief 写入投影类型；仅当类型变化时把 mIsProjDirty 置真并递增 mProjMVersion
          * \param [in] type : 透视或正交
          */
         TPROPERTY(RTTRFuncName="ProjectionType", RTTRFuncType="setter")
@@ -214,7 +218,7 @@ namespace Tiny3D
         {
             if (mProjectionType != type)
             {
-                mProjectionType = type; mIsProjDirty = true;
+                mProjectionType = type; mIsProjDirty = true; ++mProjMVersion;
             }
         }
 
@@ -223,55 +227,58 @@ namespace Tiny3D
         const Radian &getFovY() const { return mFovY; }
 
         /**
-         * \brief 写入垂直视场角，并把 mIsProjDirty 置真
+         * \brief 写入垂直视场角，并把 mIsProjDirty 置真并递增 mProjMVersion
          * \param [in] fovY : 新的视场角；与原值相同时也置脏
          */
         TPROPERTY(RTTRFuncName="FovY", RTTRFuncType="setter")
-        void setFovY(const Radian &fovY) { mFovY = fovY; mIsProjDirty = true; }
+        void setFovY(const Radian &fovY) { mFovY = fovY; mIsProjDirty = true; ++mProjMVersion; }
 
         /// 返回 mAspectRatio
         TPROPERTY(RTTRFuncName="AspectRatio", RTTRFuncType="getter")
         const Real &getAspectRatio() const { return mAspectRatio; }
 
         /**
-         * \brief 写入宽高比，并把 mIsProjDirty 置真
+         * \brief 写入宽高比，并把 mIsProjDirty 置真并递增 mProjMVersion
          * \param [in] ratio : 新的宽高比；与原值相同时也置脏
          */
         TPROPERTY(RTTRFuncName="AspectRatio", RTTRFuncType="setter")
-        void setAspectRatio(const Real &ratio) { mAspectRatio = ratio; mIsProjDirty = true; }
+        void setAspectRatio(const Real &ratio) { mAspectRatio = ratio; mIsProjDirty = true; ++mProjMVersion; }
 
         /// 返回 mOrthographicSize；投影重算时全高取该值的两倍
         TPROPERTY(RTTRFuncName="OrthographicSize", RTTRFuncType="getter")
         const Real &getOrthographicSize() const { return mOrthographicSize; }
 
         /**
-         * \brief 写入正交尺寸，并把 mIsProjDirty 置真
+         * \brief 写入正交尺寸，并把 mIsProjDirty 置真并递增 mProjMVersion
          * \param [in] size : 新的尺寸；与原值相同时也置脏。投影重算时全高取该值的两倍
          */
         TPROPERTY(RTTRFuncName="OrthographicSize", RTTRFuncType="setter")
-        void setOrthographicSize(const Real &size) { mOrthographicSize = size; mIsProjDirty = true; }
+        void setOrthographicSize(const Real &size) { mOrthographicSize = size; mIsProjDirty = true; ++mProjMVersion; }
 
         /// 返回远裁剪距离 mFar
         TPROPERTY(RTTRFuncName="FarPlane", RTTRFuncType="getter")
         const Real &getFarPlaneDistance() const { return mFar; }
 
         /**
-         * \brief 写入远裁剪距离，并把 mIsProjDirty 置真
+         * \brief 写入远裁剪距离，并把 mIsProjDirty 置真并递增 mProjMVersion
          * \param [in] f : 新的远平面距离；与原值相同时也置脏
          */
         TPROPERTY(RTTRFuncName="FarPlane", RTTRFuncType="setter")
-        void setFarPlaneDistance(const Real &f) { mFar = f; mIsProjDirty = true; }
+        void setFarPlaneDistance(const Real &f) { mFar = f; mIsProjDirty = true; ++mProjMVersion; }
 
         /// 返回近裁剪距离 mNear
         TPROPERTY(RTTRFuncName="NearPlane", RTTRFuncType="getter")
         const Real &getNearPlaneDistance() const { return mNear; }
 
         /**
-         * \brief 写入近裁剪距离，并把 mIsProjDirty 置真
+         * \brief 写入近裁剪距离，并把 mIsProjDirty 置真并递增 mProjMVersion
          * \param [in] n : 新的近平面距离；与原值相同时也置脏
          */
         TPROPERTY(RTTRFuncName="NearPlane", RTTRFuncType="setter")
-        void setNearPlaneDistance(const Real &n) { mNear = n; mIsProjDirty = true; }
+        void setNearPlaneDistance(const Real &n) { mNear = n; mIsProjDirty = true; ++mProjMVersion; }
+
+        /// 返回单调递增的投影参数版本号；投影参数修改时递增
+        uint64_t getProjMVersion() const { return mProjMVersion; }
 
         /// 返回 mCullingMask
         TPROPERTY(RTTRFuncName="CullingMask", RTTRFuncType="getter")
@@ -287,7 +294,8 @@ namespace Tiny3D
         
         /**
          * \brief 返回世界到相机的视图矩阵
-         * \return mIsViewDirty 为真时，用 mXformNode 的 LocalToWorld 求逆并写入缓存、清脏标记后返回；否则直接返回缓存
+         * \return mIsViewDirty 为真或 mXformNode->getWorldTRSVersion() 与 mCachedViewXformVersion 不等时，
+         *         用 mXformNode 的 LocalToWorld 求逆并写入缓存、更新版本号与清脏标记后返回；否则直接返回缓存
          * \remarks 逆矩阵按逆缩放、旋转转置、平移取反相乘，顺序为逆缩放乘逆旋转乘逆平移
          * \note 不检查 mXformNode；尚未在 onStart 缓存时会解引用空指针
          */
@@ -314,14 +322,14 @@ namespace Tiny3D
 
         /**
          * \brief 缓存宿主 Transform3D；当前 Scene 非空时登记本相机
-         * \remarks 宿主非空时向其 TransformNode 注册位移、旋转、缩放回调，回调把 mIsViewDirty 置真，并把该节点写入 mXformNode；此处不检查 TransformNode 是否为空。
+         * \remarks 宿主非空时把其 TransformNode 写入 mXformNode，并重置视图缓存版本号以触发首次重算；此处不检查 TransformNode 是否为空。
          *          当前 Scene 为空时不调用 addCamera。Scene::onPostLoad 会把正在加载的场景里的 Camera 登记到该场景
          */
         void onStart() override;
 
         /**
-         * \brief 移除变换回调和场景登记，再调用 Component::onDestroy
-         * \remarks 宿主非空且 TransformNode 非空时移除三类变换回调。当前 Scene 非空时 removeCamera(this)。不在这里释放渲染目标
+         * \brief 清空 Transform3D 节点缓存并移除场景登记，再调用 Component::onDestroy
+         * \remarks 当前 Scene 非空时 removeCamera(this)。不在这里释放渲染目标
          */
         void onDestroy() override;
 
@@ -399,6 +407,11 @@ namespace Tiny3D
         mutable bool mIsViewDirty {true};
         /// 投影矩阵是否需要重新计算
         mutable bool mIsProjDirty {false};
+
+        /// 投影参数版本号（初始为 1，投影参数变化时递增）
+        uint64_t mProjMVersion {1};
+        /// 缓存视图矩阵时对应的世界变换版本号
+        mutable uint64_t mCachedViewXformVersion {0};
 
         /// 投影类型
         Projection  mProjectionType {Projection::kPerspective};

@@ -129,7 +129,8 @@ namespace Tiny3D
 
     const Matrix4 &Camera::getViewMatrix() const
     {
-        if (mIsViewDirty)
+        if (mIsViewDirty
+            || (mXformNode != nullptr && mXformNode->getWorldTRSVersion() != mCachedViewXformVersion))
         {
             const Transform &xform = mXformNode->getLocalToWorldTransform();
         
@@ -159,6 +160,10 @@ namespace Tiny3D
 
             mViewMatrix = invertS * invertR * invertT;
             mIsViewDirty = false;
+            if (mXformNode != nullptr)
+            {
+                mCachedViewXformVersion = mXformNode->getWorldTRSVersion();
+            }
         }
         
         return mViewMatrix;
@@ -377,6 +382,7 @@ namespace Tiny3D
             mViewMatrix = other->mViewMatrix;
             mProjectMatrix = other->mProjectMatrix;
             mIsProjDirty = true;
+            ++mProjMVersion;
             mProjectionType = other->mProjectionType;
             mFovY = other->mFovY;
             mAspectRatio = other->mAspectRatio;
@@ -509,25 +515,9 @@ namespace Tiny3D
         GameObject *go = getGameObject();
         if (go != nullptr)
         {
-            // Transform3D *xform = go->getComponent<Transform3D>();
-            Transform3D *xform = static_cast<Transform3D *>(go->getTransformNode());
-            xform->addPositionChangedCallback(this, [this](const Vector3&, const Vector3&)
-                {
-                    mIsViewDirty = true;
-                });
-
-            xform->addOrientationChangedCallback(this, [this](const Quaternion&, const Quaternion&)
-                {
-                    mIsViewDirty = true;
-                });
-
-            xform->addScalingChangedCallback(this, [this](const Vector3&, const Vector3&)
-                {
-                    mIsViewDirty = true;
-                });
-
-            // mXformNode = getGameObject()->getComponent<Transform3D>();
-            mXformNode = static_cast<Transform3D *>(getGameObject()->getTransformNode());
+            mXformNode = static_cast<Transform3D *>(go->getTransformNode());
+            mIsViewDirty = true;
+            mCachedViewXformVersion = 0;
         }
 
         // 反序列化时当前场景可能还没 setCurrentScene（TinyPlayer 加载就是这样）。
@@ -543,18 +533,7 @@ namespace Tiny3D
 
     void Camera::onDestroy()
     {
-        GameObject *go = getGameObject();
-        if (go != nullptr)
-        {
-            // Transform3D *xform = go->getComponent<Transform3D>();
-            Transform3D *xform = static_cast<Transform3D *>(go->getTransformNode());
-            if (xform != nullptr)
-            {
-                xform->removePositionChangedCallback(this);
-                xform->removeOrientationChangedCallback(this);
-                xform->removeScalingChangedCallback(this);
-            }
-        }
+        mXformNode = nullptr;
 
         Scene *scene = T3D_SCENE_MGR.getCurrentScene();
         if (scene != nullptr)

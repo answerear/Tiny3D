@@ -34,10 +34,11 @@ namespace Tiny3D
 {
     /**
      * \brief 保存局部 TRS，并在脏时用父世界变换合成局部到世界的 Transform
-     * \remarks 位置、朝向、缩放只有值变化才回调并调用 setDirty(true, true)。
-     *          setDirty 在脏标记没有变化时直接返回，不会递归子节点。
-     *          setLocalMatrix 只分解写入并 setDirty(true, true)，不走这三类回调。
-     *          onAttachParent 调用 setDirty(true, true)；onDetachParent 不改脏标记。
+     * \remarks 位置、朝向、缩放只有值变化才调用 setDirty(true, true)。
+     *          setDirty 仅当脏标记发生跳变时更新（从 false 变为 true 时同步递增 mWorldTRSVersion），
+     *          无变化时直接返回，不会递归子节点。
+     *          setLocalMatrix 分解写入并 setDirty(true, true)。
+     *          onAttachParent 与 onDetachParent 均调用 setDirty(true, true)。
      */
     TCLASS()
     class T3D_ENGINE_API Transform3D : public TransformNode
@@ -64,7 +65,7 @@ namespace Tiny3D
         /**
          * \brief 设置父坐标系下的局部位置；与当前值相同则直接返回
          * \param [in] pos : 新的局部位置
-         * \remarks 值变化时先 onPositionChanged(旧值, 新值)，再 setDirty(true, true)
+         * \remarks 值变化时调用 setDirty(true, true) 并递增自身与子树的 mWorldTRSVersion
          */
         TPROPERTY(RTTRFuncName="Position", RTTRFuncType="setter")
         void setPosition(const Vector3 &pos);
@@ -84,7 +85,7 @@ namespace Tiny3D
         /**
          * \brief 设置父坐标系下的局部朝向；与当前值相同则直接返回
          * \param [in] orientation : 新的四元数朝向
-         * \remarks 值变化时先 onOrientationChanged(旧值, 新值)，再 setDirty(true, true)
+         * \remarks 值变化时调用 setDirty(true, true) 并递增自身与子树的 mWorldTRSVersion
          */
         TPROPERTY(RTTRFuncName="Orientation",  RTTRFuncType="setter")
         void setOrientation(const Quaternion &orientation);
@@ -112,7 +113,7 @@ namespace Tiny3D
         /**
          * \brief 设置父坐标系下的局部缩放；与当前值相同则直接返回
          * \param [in] scaling : 新的缩放
-         * \remarks 值变化时先 onScalingChanged(旧值, 新值)，再 setDirty(true, true)
+         * \remarks 值变化时调用 setDirty(true, true) 并递增自身与子树的 mWorldTRSVersion
          */
         TPROPERTY(RTTRFuncName="Scaling",  RTTRFuncType="setter")
         void setScaling(const Vector3 &scaling);
@@ -154,7 +155,7 @@ namespace Tiny3D
         /**
          * \brief 把 offset 加到局部位置上；offset 为 Vector3::ZERO 时直接返回
          * \param [in] offset : 加到 mPosition 上的位移
-         * \remarks 非零时 onPositionChanged(加之前, 加之后)，再 setDirty(true, true)
+         * \remarks 非零时调用 setDirty(true, true)
          */
         void translate(const Vector3 &offset);
 
@@ -176,7 +177,7 @@ namespace Tiny3D
         /**
          * \brief 把 orientation 右乘到局部朝向；等于 Quaternion::IDENTITY 时直接返回
          * \param [in] orientation : 右乘到 mOrientation 的四元数
-         * \remarks 非单位四元数时 onOrientationChanged(乘之前, 乘之后)，再 setDirty(true, true)
+         * \remarks 非单位四元数时调用 setDirty(true, true)
          */
         void rotate(const Quaternion &orientation);
 
@@ -199,7 +200,7 @@ namespace Tiny3D
          * \param [in] pitch : 传给 fromEulerAnglesYXZ 的 X 角
          * \param [in] yaw : 传给 fromEulerAnglesYXZ 的 Y 角
          * \param [in] roll : 传给 fromEulerAnglesYXZ 的 Z 角
-         * \note 构造顺序是 fromEulerAnglesYXZ(yaw, pitch, roll)。与当前朝向相同则 setOrientation 不回调、不标脏
+         * \note 构造顺序是 fromEulerAnglesYXZ(yaw, pitch, roll)。与当前朝向相同则 setOrientation 不标脏
          */
         void rotate(const Radian &pitch, const Radian &yaw, const Radian &roll);
 
@@ -274,8 +275,7 @@ namespace Tiny3D
         /**
          * \brief scaling 与当前 mScaling 不等时，把 scaling 加到 mScaling 上并标脏
          * \param [in] scaling : 增量。与 mScaling 相等时直接返回
-         * \remarks onScalingChanged 的旧值和新值参数都是 scaling，不是累加前后的 mScaling。
-         *          之后 setDirty(true, true)。
+         * \remarks 之后调用 setDirty(true, true)。
          */
         void scale(const Vector3 &scaling);
 
@@ -288,7 +288,7 @@ namespace Tiny3D
         void scale(Real x, Real y, Real z);
 
         /**
-         * \brief 把矩阵分解进局部 TRS 后 setDirty(true, true)，不触发 TRS 变更回调
+         * \brief 把矩阵分解进局部 TRS 后 setDirty(true, true)
          * \param [in] m : 交给 Matrix4::decomposition 的矩阵；非仿射时由该函数断言
          */
         void setLocalMatrix(const Matrix4 &m);
@@ -317,63 +317,16 @@ namespace Tiny3D
          * \brief 在脏标记与 isDirty 不同时写入新值，并可继续通知直接子节点
          * \param [in] isDirty : 写入 mIsDirty 的新值
          * \param [in] recursive : 为 true 且本次确实改了 mIsDirty 时，对每个直接子节点 static_cast 成 Transform3D 再 setDirty，默认 false
-         * \note 新值与当前值相同时直接返回。子节点若已经是目标值，它自己的 setDirty 也不会再往下递归。
+         * \note 新值与当前值相同时直接返回。mIsDirty 从 false 变为 true 时递增 mWorldTRSVersion。
+         *       子节点若已经是目标值，它自己的 setDirty 也不会再往下递归。
          */
         virtual void setDirty(bool isDirty, bool recursive = false);
 
         /// 返回 mIsDirty，表示世界 Transform 缓存是否需要重算
         bool isDirty() const;
 
-        /// 位置变更回调，两个参数依次为变更前、变更后的位置
-        using PositionChangedCallback = TFunction<void(const Vector3&, const Vector3&)>;
-        
-        /**
-         * \brief 以组件指针为键 emplace 一个位置变更回调
-         * \param [in] component : 映射键。本函数不检查空指针
-         * \param [in] callback : 位置变化时调用的函数
-         * \note 键已存在时 emplace 不覆盖原回调
-         */
-        void addPositionChangedCallback(Component *component, const PositionChangedCallback &callback);
-
-        /**
-         * \brief 按组件指针从位置回调表 erase
-         * \param [in] component : 登记时使用的键。表中没有该键时无操作
-         */
-        void removePositionChangedCallback(Component *component);
-
-        /// 朝向变更回调，两个参数依次为变更前、变更后的四元数
-        using OrientationChangedCallback = TFunction<void(const Quaternion&, const Quaternion&)>;
-        
-        /**
-         * \brief 以组件指针为键 emplace 一个朝向变更回调
-         * \param [in] component : 映射键。本函数不检查空指针
-         * \param [in] callback : 朝向变化时调用的函数
-         * \note 键已存在时 emplace 不覆盖原回调
-         */
-        void addOrientationChangedCallback(Component *component, const OrientationChangedCallback &callback);
-
-        /**
-         * \brief 按组件指针从朝向回调表 erase
-         * \param [in] component : 登记时使用的键。表中没有该键时无操作
-         */
-        void removeOrientationChangedCallback(Component *component);
-
-        /// 缩放变更回调，两个参数依次为变更前、变更后的缩放
-        using ScalingChangedCallback = TFunction<void(const Vector3&, const Vector3&)>;
-
-        /**
-         * \brief 以组件指针为键 emplace 一个缩放变更回调
-         * \param [in] component : 映射键。本函数不检查空指针
-         * \param [in] callback : 缩放变化时调用的函数
-         * \note 键已存在时 emplace 不覆盖原回调
-         */
-        void addScalingChangedCallback(Component *component, const ScalingChangedCallback &callback);
-
-        /**
-         * \brief 按组件指针从缩放回调表 erase
-         * \param [in] component : 登记时使用的键。表中没有该键时无操作
-         */
-        void removeScalingChangedCallback(Component *component);
+        /// 返回单调递增的世界变换版本号；本节点或任一祖先的脏标记由干净变为脏时递增
+        uint64_t getWorldTRSVersion() const;
         
         /**
          * \brief 前序遍历子树，拼出按深度缩进的层次文本
@@ -401,7 +354,6 @@ namespace Tiny3D
          * \brief 先调用 TransformNode::cloneProperties，再复制 TRS、世界缓存和脏标记
          * \param [in] src : 源组件。为空时记录日志并返回错误；非空则 static_cast 为 Transform3D
          * \return 调用成功返回 T3D_OK。src 为空返回 T3D_ERR_INVALID_POINTER；父类失败时原样返回且不再复制本类字段
-         * \note 不复制位置、朝向、缩放的回调表
          */
         TResult cloneProperties(const Component * const src) override;
 
@@ -412,7 +364,7 @@ namespace Tiny3D
         void onAttachParent(TransformNode *parent) override;
 
         /**
-         * \brief 只调用 TransformNode::onDetachParent，不修改脏标记
+         * \brief 调用 TransformNode::onDetachParent 后 setDirty(true, true)
          * \param [in] parent : 原父节点，转交给基类；基类函数体为空
          */
         void onDetachParent(TransformNode *parent) override;
@@ -421,27 +373,6 @@ namespace Tiny3D
          * \brief 只转调 TransformNode::onDestroy
          */
         void onDestroy() override;
-
-        /**
-         * \brief 遍历位置回调表并调用其中每个回调
-         * \param [in] oldPos : 传给回调的第一个参数
-         * \param [in] newPos : 传给回调的第二个参数
-         */
-        void onPositionChanged(const Vector3 &oldPos, const Vector3 &newPos);
-
-        /**
-         * \brief 遍历朝向回调表并调用其中每个回调
-         * \param [in] oldOrient : 传给回调的第一个参数
-         * \param [in] newOrient : 传给回调的第二个参数
-         */
-        void onOrientationChanged(const Quaternion &oldOrient, const Quaternion &newOrient);
-
-        /**
-         * \brief 遍历缩放回调表并调用其中每个回调
-         * \param [in] oldScaling : 传给回调的第一个参数
-         * \param [in] newScaling : 传给回调的第二个参数
-         */
-        void onScalingChanged(const Vector3 &oldScaling, const Vector3 &newScaling);
 
     private:
         /// 父节点坐标系下的局部位置
@@ -457,20 +388,8 @@ namespace Tiny3D
         /// 世界 Transform 是否需要重新计算
         mutable bool        mIsDirty {true};
 
-        /// 位置变更回调表类型，键为组件指针
-        using PositionCallbacks = TUnorderedMap<Component*, PositionChangedCallback>;
-        /// 位置变更回调表
-        PositionCallbacks       mPositionCallbacks {};
-        
-        /// 朝向变更回调表类型，键为组件指针
-        using OrientationCallbacks = TUnorderedMap<Component*, OrientationChangedCallback>;
-        /// 朝向变更回调表
-        OrientationCallbacks    mOrientationCallbacks {};
-        
-        /// 缩放变更回调表类型，键为组件指针
-        using ScalingCallbacks = TUnorderedMap<Component*, ScalingChangedCallback>;
-        /// 缩放变更回调表
-        ScalingCallbacks        mScalingCallbacks {};
+        /// 单调递增世界变换版本号，初值为 1；每次 mIsDirty 由 false 跳变为 true 时递增
+        uint64_t            mWorldTRSVersion {1};
     };
 }
 
