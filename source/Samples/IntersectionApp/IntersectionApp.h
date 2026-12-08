@@ -107,7 +107,16 @@ protected:  // from Tiny3D::Application
     // 视锥体和胶囊体相交检测
     void testFrustumCapsule();
 
+    // E-01：投影矩阵近/远平面与视锥边界临界点测试
+    void testFrustumProjectionPlanes();
+
+    // E-08：Transform3D/Camera/Bound/FrustumBound 版本号同步、树节点摘除与管线剔除测试
+    void testBoundAndFrustumSync();
+
     void buildFrustum(Tiny3D::Frustum &frustum);
+
+private:
+    int32_t mFailCount {0};
 };
 
 

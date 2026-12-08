@@ -23,9 +23,13 @@
  ******************************************************************************/
 
 #include "IntersectionApp.h"
+#include <Render/T3DRenderPipeline.h>
+#include <cmath>
 
 
 using namespace Tiny3D;
+
+static int32_t sGlobalFailCount = 0;
 
 IntersectionApp theApp;
 
@@ -124,10 +128,12 @@ static void printBoolIntrResult(const char *name, bool actual, bool expected,
     }
     else
     {
+        ++sGlobalFailCount;
         printf("%s: expected=%d actual=%d [FAIL] | A={%s} | B={%s}\n",
             name, expected ? 1 : 0, actual ? 1 : 0,
             objA.c_str(), objB.c_str());
     }
+    fflush(stdout);
 }
 
 static void printIntIntrResult(const char *name, int32_t actual, int32_t expected,
@@ -141,10 +147,70 @@ static void printIntIntrResult(const char *name, int32_t actual, int32_t expecte
     }
     else
     {
+        ++sGlobalFailCount;
         printf("%s: expected=%d actual=%d [FAIL] | A={%s} | B={%s}\n",
             name, expected, actual,
             objA.c_str(), objB.c_str());
     }
+    fflush(stdout);
+}
+
+static void checkTestCond(const char *name, bool cond, int32_t &failCount, const char *detail = nullptr)
+{
+    if (cond)
+    {
+        printf("%s: [PASS]\n", name);
+    }
+    else
+    {
+        ++failCount;
+        ++sGlobalFailCount;
+        printf("%s: [FAIL]%s%s\n", name, detail != nullptr ? " | " : "", detail != nullptr ? detail : "");
+    }
+    fflush(stdout);
+}
+
+static Frustum buildFrustumFromMatrix(const Matrix4 &m)
+{
+    Plane plane[E_MAX_FACE];
+
+    plane[E_FACE_LEFT][0] = m[3][0] + m[0][0];
+    plane[E_FACE_LEFT][1] = m[3][1] + m[0][1];
+    plane[E_FACE_LEFT][2] = m[3][2] + m[0][2];
+    plane[E_FACE_LEFT][3] = m[3][3] + m[0][3];
+
+    plane[E_FACE_RIGHT][0] = m[3][0] - m[0][0];
+    plane[E_FACE_RIGHT][1] = m[3][1] - m[0][1];
+    plane[E_FACE_RIGHT][2] = m[3][2] - m[0][2];
+    plane[E_FACE_RIGHT][3] = m[3][3] - m[0][3];
+
+    plane[E_FACE_BOTTOM][0] = m[3][0] + m[1][0];
+    plane[E_FACE_BOTTOM][1] = m[3][1] + m[1][1];
+    plane[E_FACE_BOTTOM][2] = m[3][2] + m[1][2];
+    plane[E_FACE_BOTTOM][3] = m[3][3] + m[1][3];
+
+    plane[E_FACE_TOP][0] = m[3][0] - m[1][0];
+    plane[E_FACE_TOP][1] = m[3][1] - m[1][1];
+    plane[E_FACE_TOP][2] = m[3][2] - m[1][2];
+    plane[E_FACE_TOP][3] = m[3][3] - m[1][3];
+
+    plane[E_FACE_NEAR][0] = m[3][0] + m[2][0];
+    plane[E_FACE_NEAR][1] = m[3][1] + m[2][1];
+    plane[E_FACE_NEAR][2] = m[3][2] + m[2][2];
+    plane[E_FACE_NEAR][3] = m[3][3] + m[2][3];
+
+    plane[E_FACE_FAR][0] = m[3][0] - m[2][0];
+    plane[E_FACE_FAR][1] = m[3][1] - m[2][1];
+    plane[E_FACE_FAR][2] = m[3][2] - m[2][2];
+    plane[E_FACE_FAR][3] = m[3][3] - m[2][3];
+
+    Frustum frustum;
+    for (int32_t i = 0; i < E_MAX_FACE; ++i)
+    {
+        plane[i].normalize();
+        frustum.setFace(static_cast<Face>(i), plane[i]);
+    }
+    return frustum;
 }
 
 IntersectionApp::IntersectionApp()
@@ -242,7 +308,14 @@ TResult IntersectionApp::applicationDidFinishLaunching(int32_t argc, char *argv[
     // 视锥体和胶囊体相交检测
     testFrustumCapsule();
 
-    return T3D_OK;
+    // E-01：投影矩阵近/远平面与视锥边界临界点测试
+    testFrustumProjectionPlanes();
+
+    // E-08：版本号同步、树节点摘除与管线剔除测试
+    testBoundAndFrustumSync();
+
+    printf("=== IntersectionApp Summary: totalFailures=%d ===\n", sGlobalFailCount);
+    return (sGlobalFailCount == 0) ? T3D_OK : T3D_ERR_FAIL;
 }
 
 void IntersectionApp::applicationDidEnterBackground()
@@ -824,4 +897,513 @@ void IntersectionApp::buildFrustum(Frustum &frustum)
     frustum.setFace(E_FACE_BOTTOM, bottom);
     frustum.setFace(E_FACE_LEFT, left);
     frustum.setFace(E_FACE_RIGHT, right);
+}
+
+void IntersectionApp::testFrustumProjectionPlanes()
+{
+    printf("\n=== E-01 Frustum Projection Planes Unit Tests ===\n");
+    int32_t fails = 0;
+
+    auto approxVec3 = [](const Vector3 &a, const Vector3 &b, Real eps = Real(1e-3f)) -> bool
+    {
+        return (a - b).length() <= eps;
+    };
+
+    const Real epsR = Real(0.005f);
+
+    // 1. Perspective RH (camera at origin looking down -Z)
+    {
+        Matrix4 proj(false);
+        const Radian fovY(Math::PI / Real(3.0f));
+        const Real aspect = Real(4.0f / 3.0f);
+        const Real zNear = Real(1.0f);
+        const Real zFar = Real(100.0f);
+        proj.perspective_RH(fovY, aspect, zNear, zFar);
+        Frustum f = buildFrustumFromMatrix(proj);
+
+        auto testSph = [&](const Vector3 &c, Real r) -> bool
+        {
+            Sphere s(c, r);
+            IntrFrustumSphere intr(&f, &s);
+            return intr.test();
+        };
+
+        checkTestCond("PerspRH near inside (-1.02)", testSph(Vector3(0, 0, Real(-1.02f)), epsR) == true, fails);
+        checkTestCond("PerspRH near outside (-0.98)", testSph(Vector3(0, 0, Real(-0.98f)), epsR) == false, fails);
+        checkTestCond("PerspRH far inside (-99.98)", testSph(Vector3(0, 0, Real(-99.98f)), epsR) == true, fails);
+        checkTestCond("PerspRH far outside (-100.02)", testSph(Vector3(0, 0, Real(-100.02f)), epsR) == false, fails);
+        checkTestCond("PerspRH behind camera (+5)", testSph(Vector3(0, 0, Real(5.0f)), epsR) == false, fails);
+
+        // At depth z = -10, halfH = 10 * tan(30 deg), halfW = halfH * aspect
+        const Real halfH = Real(10.0f) * Math::tan(fovY * REAL_HALF);
+        const Real halfW = halfH * aspect;
+        checkTestCond("PerspRH top inside", testSph(Vector3(0, halfH - Real(0.05f), Real(-10.0f)), epsR) == true, fails);
+        checkTestCond("PerspRH top outside", testSph(Vector3(0, halfH + Real(0.05f), Real(-10.0f)), epsR) == false, fails);
+        checkTestCond("PerspRH bottom inside", testSph(Vector3(0, -halfH + Real(0.05f), Real(-10.0f)), epsR) == true, fails);
+        checkTestCond("PerspRH bottom outside", testSph(Vector3(0, -halfH - Real(0.05f), Real(-10.0f)), epsR) == false, fails);
+        checkTestCond("PerspRH right inside", testSph(Vector3(halfW - Real(0.05f), 0, Real(-10.0f)), epsR) == true, fails);
+        checkTestCond("PerspRH right outside", testSph(Vector3(halfW + Real(0.05f), 0, Real(-10.0f)), epsR) == false, fails);
+        checkTestCond("PerspRH left inside", testSph(Vector3(-halfW + Real(0.05f), 0, Real(-10.0f)), epsR) == true, fails);
+        checkTestCond("PerspRH left outside", testSph(Vector3(-halfW - Real(0.05f), 0, Real(-10.0f)), epsR) == false, fails);
+    }
+
+    // 2. Perspective LH (camera at origin looking down +Z)
+    {
+        Matrix4 proj(false);
+        const Radian fovY(Math::PI / Real(3.0f));
+        const Real aspect = Real(4.0f / 3.0f);
+        const Real zNear = Real(1.0f);
+        const Real zFar = Real(100.0f);
+        proj.perspective_LH(fovY, aspect, zNear, zFar);
+        Frustum f = buildFrustumFromMatrix(proj);
+
+        auto testSph = [&](const Vector3 &c, Real r) -> bool
+        {
+            Sphere s(c, r);
+            IntrFrustumSphere intr(&f, &s);
+            return intr.test();
+        };
+
+        checkTestCond("PerspLH near inside (+1.02)", testSph(Vector3(0, 0, Real(1.02f)), epsR) == true, fails);
+        checkTestCond("PerspLH near outside (+0.98)", testSph(Vector3(0, 0, Real(0.98f)), epsR) == false, fails);
+        checkTestCond("PerspLH far inside (+99.98)", testSph(Vector3(0, 0, Real(99.98f)), epsR) == true, fails);
+        checkTestCond("PerspLH far outside (+100.02)", testSph(Vector3(0, 0, Real(100.02f)), epsR) == false, fails);
+        checkTestCond("PerspLH behind camera (-5)", testSph(Vector3(0, 0, Real(-5.0f)), epsR) == false, fails);
+
+        const Real halfH = Real(10.0f) * Math::tan(fovY * REAL_HALF);
+        const Real halfW = halfH * aspect;
+        checkTestCond("PerspLH top inside", testSph(Vector3(0, halfH - Real(0.05f), Real(10.0f)), epsR) == true, fails);
+        checkTestCond("PerspLH top outside", testSph(Vector3(0, halfH + Real(0.05f), Real(10.0f)), epsR) == false, fails);
+        checkTestCond("PerspLH right inside", testSph(Vector3(halfW - Real(0.05f), 0, Real(10.0f)), epsR) == true, fails);
+        checkTestCond("PerspLH right outside", testSph(Vector3(halfW + Real(0.05f), 0, Real(10.0f)), epsR) == false, fails);
+    }
+
+    // 3. Orthographic RH (width=20, height=10 -> x in [-10, 10], y in [-5, 5], z in [-50, -1])
+    {
+        Matrix4 proj(false);
+        proj.orthographic_RH(Real(20.0f), Real(10.0f), Real(1.0f), Real(50.0f));
+        Frustum f = buildFrustumFromMatrix(proj);
+
+        auto testSph = [&](const Vector3 &c, Real r) -> bool
+        {
+            Sphere s(c, r);
+            IntrFrustumSphere intr(&f, &s);
+            return intr.test();
+        };
+
+        checkTestCond("OrthoRH near inside (-1.02)", testSph(Vector3(0, 0, Real(-1.02f)), epsR) == true, fails);
+        checkTestCond("OrthoRH near outside (-0.98)", testSph(Vector3(0, 0, Real(-0.98f)), epsR) == false, fails);
+        checkTestCond("OrthoRH far inside (-49.98)", testSph(Vector3(0, 0, Real(-49.98f)), epsR) == true, fails);
+        checkTestCond("OrthoRH far outside (-50.02)", testSph(Vector3(0, 0, Real(-50.02f)), epsR) == false, fails);
+        checkTestCond("OrthoRH right inside (9.95)", testSph(Vector3(Real(9.95f), 0, Real(-10.0f)), epsR) == true, fails);
+        checkTestCond("OrthoRH right outside (10.05)", testSph(Vector3(Real(10.05f), 0, Real(-10.0f)), epsR) == false, fails);
+        checkTestCond("OrthoRH top inside (4.95)", testSph(Vector3(0, Real(4.95f), Real(-10.0f)), epsR) == true, fails);
+        checkTestCond("OrthoRH top outside (5.05)", testSph(Vector3(0, Real(5.05f), Real(-10.0f)), epsR) == false, fails);
+    }
+
+    // 4. Orthographic LH (width=20, height=10 -> x in [-10, 10], y in [-5, 5], z in [1, 50])
+    {
+        Matrix4 proj(false);
+        proj.orthographic_LH(Real(20.0f), Real(10.0f), Real(1.0f), Real(50.0f));
+        Frustum f = buildFrustumFromMatrix(proj);
+
+        auto testSph = [&](const Vector3 &c, Real r) -> bool
+        {
+            Sphere s(c, r);
+            IntrFrustumSphere intr(&f, &s);
+            return intr.test();
+        };
+
+        checkTestCond("OrthoLH near inside (+1.02)", testSph(Vector3(0, 0, Real(1.02f)), epsR) == true, fails);
+        checkTestCond("OrthoLH near outside (+0.98)", testSph(Vector3(0, 0, Real(0.98f)), epsR) == false, fails);
+        checkTestCond("OrthoLH far inside (+49.98)", testSph(Vector3(0, 0, Real(49.98f)), epsR) == true, fails);
+        checkTestCond("OrthoLH far outside (+50.02)", testSph(Vector3(0, 0, Real(50.02f)), epsR) == false, fails);
+        checkTestCond("OrthoLH left inside (-9.95)", testSph(Vector3(Real(-9.95f), 0, Real(10.0f)), epsR) == true, fails);
+        checkTestCond("OrthoLH left outside (-10.05)", testSph(Vector3(Real(-10.05f), 0, Real(10.0f)), epsR) == false, fails);
+    }
+
+    // 5. End-to-end Camera + FrustumBound near/far check for Perspective and Orthographic
+    {
+        ScenePtr scene = T3D_SCENE_MGR.createScene("FrustumProjTestScene");
+        scene->init();
+        T3D_SCENE_MGR.setCurrentScene(scene);
+
+        GameObjectPtr camObj = GameObject::create("ProjCam");
+        Transform3D *camXform = camObj->addComponent<Transform3D>();
+        scene->getRootTransform()->addChild(camXform);
+        camXform->setPosition(Vector3::ZERO);
+
+        Camera *cam = camObj->addComponent<Camera>();
+        cam->setProjectionType(Camera::Projection::kPerspective);
+        cam->setFovY(Radian(Math::PI / Real(3.0f)));
+        cam->setAspectRatio(Real(1.0f));
+        cam->setNearPlaneDistance(Real(2.0f));
+        cam->setFarPlaneDistance(Real(20.0f));
+        FrustumBound *frustum = camObj->addComponent<FrustumBound>();
+
+        GameObjectPtr targetObj = GameObject::create("ProjTarget");
+        Transform3D *targetXform = targetObj->addComponent<Transform3D>();
+        scene->getRootTransform()->addChild(targetXform);
+        SphereBound *targetSph = targetObj->addComponent<SphereBound>();
+        targetSph->setParams(Vector3::ZERO, Real(0.1f));
+
+#if (T3D_COORDINATION_RH)
+        const Real fwdSign = Real(-1.0f);
+#else
+        const Real fwdSign = Real(1.0f);
+#endif
+        targetXform->setPosition(Vector3(0, 0, fwdSign * Real(2.5f)));
+        checkTestCond("Camera+FrustumBound Persp near inside", frustum->test(targetSph) == true, fails);
+        targetXform->setPosition(Vector3(0, 0, fwdSign * Real(1.5f)));
+        checkTestCond("Camera+FrustumBound Persp near outside", frustum->test(targetSph) == false, fails);
+        targetXform->setPosition(Vector3(0, 0, fwdSign * Real(19.5f)));
+        checkTestCond("Camera+FrustumBound Persp far inside", frustum->test(targetSph) == true, fails);
+        targetXform->setPosition(Vector3(0, 0, fwdSign * Real(20.5f)));
+        checkTestCond("Camera+FrustumBound Persp far outside", frustum->test(targetSph) == false, fails);
+
+        // Switch camera to Orthographic without calling update() -> immediate sync
+        cam->setProjectionType(Camera::Projection::kOrthographic);
+        cam->setOrthographicSize(Real(5.0f));
+        cam->setAspectRatio(Real(2.0f));
+        cam->setNearPlaneDistance(Real(1.0f));
+        cam->setFarPlaneDistance(Real(30.0f));
+
+        targetXform->setPosition(Vector3(Real(9.5f), Real(4.5f), fwdSign * Real(15.0f)));
+        checkTestCond("Camera+FrustumBound Ortho edge inside", frustum->test(targetSph) == true, fails);
+        targetXform->setPosition(Vector3(Real(10.5f), Real(0.0f), fwdSign * Real(15.0f)));
+        checkTestCond("Camera+FrustumBound Ortho right outside", frustum->test(targetSph) == false, fails);
+        targetXform->setPosition(Vector3(0, 0, fwdSign * Real(30.5f)));
+        checkTestCond("Camera+FrustumBound Ortho far outside", frustum->test(targetSph) == false, fails);
+
+        // Cleanup
+        T3D_SCENE_MGR.unloadScene(scene);
+        T3D_SCENE_MGR.setCurrentScene(nullptr);
+        camObj = nullptr;
+        targetObj = nullptr;
+        GameObject::destroyComponents();
+        GameObject::destroyGameObjects();
+    }
+
+    printf("E-01 Frustum Projection Tests finished, failures=%d\n", fails);
+    fflush(stdout);
+}
+
+void IntersectionApp::testBoundAndFrustumSync()
+{
+    printf("\n=== E-08 Bound & Frustum Sync / Tree Remove / Pipeline Cull Unit Tests ===\n");
+    fflush(stdout);
+    int32_t fails = 0;
+
+    auto approxVec3 = [](const Vector3 &a, const Vector3 &b, Real eps = Real(1e-3f)) -> bool
+    {
+        return (a - b).length() <= eps;
+    };
+
+    ScenePtr scene = T3D_SCENE_MGR.createScene("BoundSyncTestScene");
+    scene->init();
+    T3D_SCENE_MGR.setCurrentScene(scene);
+
+    // Build minimal dummy Shader + Material + Mesh so ForwardRenderPipeline::cull() works under NullRenderer
+    ShaderVariantPtr vs = ShaderVariant::create(ShaderKeyword(), String("void main() {}"));
+    vs->setShaderStage(SHADER_STAGE::kVertex);
+    vs->setLanguage(T3D_AGENT.getActiveRHIRenderer()->getShadingLanguage());
+    PassPtr pass = Pass::create("ForwardBase");
+    pass->addShaderVariant(vs->getShaderKeyword(), vs);
+    pass->addTag(ShaderLab::kBuiltinTagLightMode, ShaderLab::kBuiltinLightModeForwardBaseStr);
+    TechniquePtr tech = Technique::create("TestTech");
+    tech->addPass(pass);
+    tech->addTag(ShaderLab::kBuiltinTagQueue, ShaderLab::kBuiltinQueueGeometryStr);
+    ShaderPtr shader = T3D_SHADER_MGR.createShader("TestCullShader");
+    shader->addTechnique(tech);
+    MaterialPtr mat = T3D_MATERIAL_MGR.createMaterial("TestCullMaterial", shader);
+    checkTestCond("Create dummy Material for Pipeline::cull() test", mat != nullptr && mat->getCurrentTechnique() != nullptr, fails);
+
+    Buffer emptyIdx;
+    SubMeshPtr submesh = SubMesh::create("TestSubMesh", mat->getUUID(), PrimitiveType::kTriangleList, std::move(emptyIdx), true);
+    VertexAttributes attrs;
+    Vertices verts;
+    VertexStrides strides;
+    VertexOffsets offsets;
+    SubMeshes submeshes;
+    submeshes.emplace(submesh->getName(), submesh);
+    MeshPtr mesh = T3D_MESH_MGR.createMesh("TestCullMesh", std::move(attrs), std::move(verts), std::move(strides), std::move(offsets), std::move(submeshes));
+    checkTestCond("Create dummy Mesh for Pipeline::cull() test", mesh != nullptr, fails);
+
+    // 1. Default enabled & Component* / Bound* polymorphism consistency
+    GameObjectPtr obj = GameObject::create("BoundObj");
+    Transform3D *objXform = obj->addComponent<Transform3D>();
+    scene->getRootTransform()->addChild(objXform);
+
+    AabbBound *aabb = obj->addComponent<AabbBound>();
+    SphereBound *sph = obj->addComponent<SphereBound>();
+    ObbBound *obb = obj->addComponent<ObbBound>();
+    CapsuleBound *cap = obj->addComponent<CapsuleBound>();
+
+    aabb->setParams(Real(-1), Real(1), Real(-1), Real(1), Real(-1), Real(1));
+    sph->setParams(Vector3::ZERO, Real(1.0f));
+    obb->setCenter(Vector3::ZERO);
+    obb->setAxis(Vector3::UNIT_X, Vector3::UNIT_Y, Vector3::UNIT_Z);
+    obb->setExtent(Real(1), Real(1), Real(1));
+    cap->setParams(Vector3(0, Real(-0.5f), 0), Vector3(0, Real(0.5f), 0), Real(0.5f));
+
+    checkTestCond("Bound default enabled (AABB/Sphere/OBB/Capsule)",
+        aabb->isEnabled() && sph->isEnabled() && obb->isEnabled() && cap->isEnabled(), fails);
+    checkTestCond("Bound supportsEnabled() == true",
+        aabb->supportsEnabled() && sph->supportsEnabled() && obb->supportsEnabled() && cap->supportsEnabled(), fails);
+
+    Component *aabbAsComp = aabb;
+    aabbAsComp->setEnabled(false);
+    checkTestCond("Component::setEnabled(false) visible via Bound::isEnabled()", !aabb->isEnabled(), fails);
+    aabb->setEnabled(true);
+    checkTestCond("Bound::setEnabled(true) visible via Component::isEnabled()", aabbAsComp->isEnabled(), fails);
+
+    // 2. Zero-lag synchronization on parent move without calling update()
+    GameObjectPtr parentObj = GameObject::create("ParentObj");
+    Transform3D *parentXform = parentObj->addComponent<Transform3D>();
+    scene->getRootTransform()->addChild(parentXform);
+    parentXform->setPosition(Vector3(Real(10), Real(2), Real(-3)));
+
+    GameObjectPtr childObj = GameObject::create("ChildObj");
+    Transform3D *childXform = childObj->addComponent<Transform3D>();
+    parentXform->addChild(childXform);
+    childXform->setPosition(Vector3(Real(1), Real(0), Real(0)));
+
+    AabbBound *cAabb = childObj->addComponent<AabbBound>();
+    SphereBound *cSph = childObj->addComponent<SphereBound>();
+    ObbBound *cObb = childObj->addComponent<ObbBound>();
+    CapsuleBound *cCap = childObj->addComponent<CapsuleBound>();
+    cAabb->setParams(Real(-0.5f), Real(0.5f), Real(-0.5f), Real(0.5f), Real(-0.5f), Real(0.5f));
+    cSph->setParams(Vector3::ZERO, Real(0.5f));
+    cObb->setCenter(Vector3::ZERO);
+    cObb->setAxis(Vector3::UNIT_X, Vector3::UNIT_Y, Vector3::UNIT_Z);
+    cObb->setExtent(Real(1), Real(1), Real(1));
+    cCap->setParams(Vector3(0, Real(-0.5f), 0), Vector3(0, Real(0.5f), 0), Real(0.5f));
+
+    // Move parent WITHOUT calling scene->update() or any onUpdate()
+    parentXform->setPosition(Vector3(Real(20), Real(5), Real(1)));
+    const Vector3 expectedChildPos(Real(21), Real(5), Real(1));
+    checkTestCond("AabbBound zero-lag sync on parent move", approxVec3(cAabb->getAabb().getCenter(), expectedChildPos), fails);
+    checkTestCond("SphereBound zero-lag sync on parent move", approxVec3(cSph->getSphere().getCenter(), expectedChildPos), fails);
+    checkTestCond("ObbBound zero-lag sync on parent move", approxVec3(cObb->getObb().getCenter(), expectedChildPos), fails);
+    checkTestCond("CapsuleBound zero-lag sync on parent move", approxVec3(cCap->getCapsule().getCenter(), expectedChildPos), fails);
+
+    // Local setter invalidates cache without update()
+    cAabb->setParams(Real(0), Real(2), Real(-1), Real(1), Real(-1), Real(1));
+    checkTestCond("AabbBound local setter zero-lag sync", approxVec3(cAabb->getAabb().getCenter(), expectedChildPos + Vector3(Real(1), 0, 0)), fails);
+    cObb->setCenter(Vector3(0, Real(2), 0));
+    checkTestCond("ObbBound setCenter zero-lag sync", approxVec3(cObb->getObb().getCenter(), expectedChildPos + Vector3(0, Real(2), 0)), fails);
+
+    // Static object version stability across update() calls (no spurious dirtying)
+    const uint64_t staticVerBefore = childXform->getWorldTRSVersion();
+    scene->update();
+    scene->update();
+    const uint64_t staticVerAfter = childXform->getWorldTRSVersion();
+    checkTestCond("Static Transform3D version unchanged across scene::update()", staticVerBefore == staticVerAfter, fails);
+
+    // 3. Multi-Bound on same GameObject independent sync
+    SphereBound *cSph2 = childObj->addComponent<SphereBound>();
+    cSph2->setParams(Vector3(Real(3), 0, 0), Real(0.5f));
+    parentXform->setPosition(Vector3(Real(30), Real(0), Real(0)));
+    checkTestCond("Multi-Bound #1 independent sync", approxVec3(cSph->getSphere().getCenter(), Vector3(Real(31), 0, 0)), fails);
+    checkTestCond("Multi-Bound #2 independent sync", approxVec3(cSph2->getSphere().getCenter(), Vector3(Real(34), 0, 0)), fails);
+
+    // 4. TreeNode::removeChild(UUID) parent pointer & world transform isolation
+    const Tiny3D::UUID childID = childXform->getUUID();
+    const size_t countBefore = parentXform->getChildrenCount();
+    TransformNodePtr remNode = parentXform->removeChild(childID);
+    checkTestCond("TransformNode::removeChild(UUID) returns child", remNode.get() == childXform, fails);
+    checkTestCond("Detached child getParent() == nullptr", childXform->getParent() == nullptr, fails);
+    checkTestCond("Parent children count decremented", parentXform->getChildrenCount() == countBefore - 1, fails);
+    checkTestCond("Detached child Bound reverts to local pos (1,0,0)", approxVec3(cSph->getSphere().getCenter(), Vector3(Real(1), 0, 0)), fails);
+    parentXform->setPosition(Vector3(Real(500), Real(500), Real(500)));
+    checkTestCond("Detached child unaffected by former parent move", approxVec3(cSph->getSphere().getCenter(), Vector3(Real(1), 0, 0)), fails);
+    scene->getRootTransform()->addChild(childXform); // re-attach for clean destroy
+
+    // 5. Camera View & Proj zero-lag sync + FrustumBound::syncFromCamera + clone()
+    GameObjectPtr camParent = GameObject::create("CamParent");
+    Transform3D *camParentXform = camParent->addComponent<Transform3D>();
+    scene->getRootTransform()->addChild(camParentXform);
+
+    GameObjectPtr camObj = GameObject::create("TestCamera");
+    Transform3D *camXform = camObj->addComponent<Transform3D>();
+    camParentXform->addChild(camXform);
+    Camera *cam = camObj->addComponent<Camera>();
+    cam->setProjectionType(Camera::Projection::kPerspective);
+    cam->setFovY(Radian(Math::PI / Real(3.0f)));
+    cam->setAspectRatio(Real(1.0f));
+    cam->setNearPlaneDistance(Real(1.0f));
+    cam->setFarPlaneDistance(Real(50.0f));
+    FrustumBound *camFrustum = camObj->addComponent<FrustumBound>();
+    scene->addCamera(cam);
+
+    const Matrix4 viewBefore = cam->getViewMatrix();
+    camParentXform->setPosition(Vector3(Real(0), Real(0), Real(10)));
+    const Matrix4 viewAfter = cam->getViewMatrix(); // NO update() called
+    checkTestCond("Camera::getViewMatrix() zero-lag sync on parent move", viewBefore != viewAfter, fails);
+
+    // Clone test: cloned Bound & Camera sync at clone's transform
+    GameObjectPtr clonedObj = childObj->clone();
+    Transform3D *clonedXform = static_cast<Transform3D *>(clonedObj->getTransformNode());
+    scene->getRootTransform()->addChild(clonedXform);
+    clonedXform->setPosition(Vector3(Real(-50), Real(0), Real(0)));
+    SphereBound *clonedSph = clonedObj->getComponent<SphereBound>();
+    checkTestCond("Cloned Bound syncs to new transform", clonedSph != nullptr && approxVec3(clonedSph->getSphere().getCenter(), Vector3(Real(-50), 0, 0)), fails);
+
+    // 6. ForwardRenderPipeline::cull(scene) end-to-end tests
+    // Reset camera to origin looking along camera forward
+    camParentXform->setPosition(Vector3::ZERO);
+    camXform->setPosition(Vector3::ZERO);
+    camXform->setOrientation(Quaternion::IDENTITY);
+
+#if (T3D_COORDINATION_RH)
+    const Vector3 inFrontPos(Real(0), Real(0), Real(-10));
+    const Vector3 farOutPos(Real(0), Real(0), Real(-200));
+#else
+    const Vector3 inFrontPos(Real(0), Real(0), Real(10));
+    const Vector3 farOutPos(Real(0), Real(0), Real(200));
+#endif
+
+    // Create two Geometry objects: objIn (inside frustum) and objOut (outside frustum)
+    GameObjectPtr objIn = GameObject::create("GeoIn");
+    Transform3D *inXform = objIn->addComponent<Transform3D>();
+    scene->getRootTransform()->addChild(inXform);
+    inXform->setPosition(inFrontPos);
+    Geometry *geoIn = objIn->addComponent<Geometry>();
+    geoIn->setMeshObject(mesh, submesh);
+    SphereBound *sphIn = objIn->addComponent<SphereBound>();
+    sphIn->setParams(Vector3::ZERO, Real(1.0f));
+
+    GameObjectPtr objOut = GameObject::create("GeoOut");
+    Transform3D *outXform = objOut->addComponent<Transform3D>();
+    scene->getRootTransform()->addChild(outXform);
+    outXform->setPosition(farOutPos);
+    Geometry *geoOut = objOut->addComponent<Geometry>();
+    geoOut->setMeshObject(mesh, submesh);
+    AabbBound *aabbOut = objOut->addComponent<AabbBound>();
+    aabbOut->setParams(Real(-1), Real(1), Real(-1), Real(1), Real(-1), Real(1));
+
+    // Only objIn should pass frustum culling
+    T3D_RENDER_PIPELINE.cull(scene);
+    checkTestCond("Pipeline::cull() 1 inside, 1 outside -> unbatchedObjects == 1",
+        T3D_RENDER_PIPELINE.getFrameStats().unbatchedObjects == 1, fails);
+
+    // Move objOut into frustum without calling update() -> immediately included
+    outXform->setPosition(inFrontPos);
+    T3D_RENDER_PIPELINE.cull(scene);
+    checkTestCond("Pipeline::cull() move objOut into frustum without update -> 2",
+        T3D_RENDER_PIPELINE.getFrameStats().unbatchedObjects == 2, fails);
+
+    // Move objOut back out, then simulate onLateUpdate moving camera or narrowing far plane -> objIn culled
+    outXform->setPosition(farOutPos);
+    cam->setFarPlaneDistance(Real(5.0f)); // objIn at dist 10 is now outside far=5
+    T3D_RENDER_PIPELINE.cull(scene);
+    checkTestCond("Pipeline::cull() camera farPlane narrowed without update -> 0",
+        T3D_RENDER_PIPELINE.getFrameStats().unbatchedObjects == 0, fails);
+
+    // Restore far plane, rotate camera 180 deg so objIn is behind camera -> 0
+    cam->setFarPlaneDistance(Real(50.0f));
+    camXform->setOrientation(Quaternion(Radian(Math::PI), Vector3::UNIT_Y));
+    T3D_RENDER_PIPELINE.cull(scene);
+    checkTestCond("Pipeline::cull() camera rotated 180 deg without update -> 0",
+        T3D_RENDER_PIPELINE.getFrameStats().unbatchedObjects == 0, fails);
+
+    // Restore camera orientation -> objIn visible again (1)
+    camXform->setOrientation(Quaternion::IDENTITY);
+    T3D_RENDER_PIPELINE.cull(scene);
+    checkTestCond("Pipeline::cull() camera restored -> 1",
+        T3D_RENDER_PIPELINE.getFrameStats().unbatchedObjects == 1, fails);
+
+    // Disable camera's FrustumBound -> skips culling, submits both enabled renderables (2)
+    camFrustum->setEnabled(false);
+    T3D_RENDER_PIPELINE.cull(scene);
+    checkTestCond("Pipeline::cull() FrustumBound disabled -> submits all (2)",
+        T3D_RENDER_PIPELINE.getFrameStats().unbatchedObjects == 2, fails);
+    camFrustum->setEnabled(true);
+
+    // Multi-Bound fallback on objOut: query actual order in getComponents<Bound>(),
+    // place 1st Bound outside and 2nd Bound inside, then test disabling 1st and both.
+    SphereBound *fallbackInSph = objOut->addComponent<SphereBound>();
+    fallbackInSph->setParams(inFrontPos - farOutPos, Real(1.0f)); // world center == inFrontPos
+    TArray<BoundPtr> outBounds = objOut->getComponents<Bound>();
+    checkTestCond("Pipeline::cull() objOut has 2 Bounds", outBounds.size() == 2, fails);
+    Bound *firstBound = outBounds[0].get();
+    Bound *secondBound = outBounds[1].get();
+    if (firstBound == fallbackInSph)
+    {
+        // Make firstBound outside and secondBound inside
+        fallbackInSph->setParams(Vector3::ZERO, Real(1.0f)); // outside (at farOutPos)
+        aabbOut->setParams(
+            inFrontPos.x() - farOutPos.x() - Real(1), inFrontPos.x() - farOutPos.x() + Real(1),
+            inFrontPos.y() - farOutPos.y() - Real(1), inFrontPos.y() - farOutPos.y() + Real(1),
+            inFrontPos.z() - farOutPos.z() - Real(1), inFrontPos.z() - farOutPos.z() + Real(1)); // inside
+    }
+
+    // 1st enabled Bound is outside -> objOut culled (total 1)
+    T3D_RENDER_PIPELINE.cull(scene);
+    checkTestCond("Pipeline::cull() multi-Bound uses 1st enabled (outside) -> 1",
+        T3D_RENDER_PIPELINE.getFrameStats().unbatchedObjects == 1, fails);
+
+    // Disable 1st Bound -> falls back to 2nd enabled Bound (inside) -> total 2
+    firstBound->setEnabled(false);
+    T3D_RENDER_PIPELINE.cull(scene);
+    checkTestCond("Pipeline::cull() 1st Bound disabled -> fallback to 2nd enabled (inside) -> 2",
+        T3D_RENDER_PIPELINE.getFrameStats().unbatchedObjects == 2, fails);
+
+    // Put 2nd Bound outside as well, then disable both -> no enabled Bound, submit directly (2)
+    if (secondBound == fallbackInSph)
+    {
+        fallbackInSph->setParams(Vector3::ZERO, Real(1.0f));
+    }
+    else
+    {
+        aabbOut->setParams(Real(-1), Real(1), Real(-1), Real(1), Real(-1), Real(1));
+    }
+    T3D_RENDER_PIPELINE.cull(scene);
+    checkTestCond("Pipeline::cull() fallback 2nd Bound moved outside -> culled (1)",
+        T3D_RENDER_PIPELINE.getFrameStats().unbatchedObjects == 1, fails);
+    secondBound->setEnabled(false);
+    T3D_RENDER_PIPELINE.cull(scene);
+    checkTestCond("Pipeline::cull() all Bounds disabled -> no culling, submit directly (2)",
+        T3D_RENDER_PIPELINE.getFrameStats().unbatchedObjects == 2, fails);
+
+    // Explicit renderBound disabled should NOT fall back, submit directly without culling
+    aabbOut->setParams(Real(-1), Real(1), Real(-1), Real(1), Real(-1), Real(1)); // outside
+    fallbackInSph->setParams(Vector3::ZERO, Real(1.0f)); // outside
+    aabbOut->setEnabled(true);
+    fallbackInSph->setEnabled(true);
+    geoOut->setRenderBound(aabbOut);
+    T3D_RENDER_PIPELINE.cull(scene);
+    checkTestCond("Pipeline::cull() explicit renderBound enabled (outside) -> culled (1)",
+        T3D_RENDER_PIPELINE.getFrameStats().unbatchedObjects == 1, fails);
+    aabbOut->setEnabled(false);
+    T3D_RENDER_PIPELINE.cull(scene);
+    checkTestCond("Pipeline::cull() explicit renderBound disabled -> no fallback, submit directly (2)",
+        T3D_RENDER_PIPELINE.getFrameStats().unbatchedObjects == 2, fails);
+
+    // Reset ForwardRenderPipeline cached raw pointers (mCameras/mRenderQueue) before destroying scene objects
+    {
+        ScenePtr emptyResetScene = Scene::create("EmptyReset");
+        T3D_RENDER_PIPELINE.cull(emptyResetScene);
+    }
+
+    // Cleanup all test objects & resources
+    T3D_SCENE_MGR.unloadScene(scene);
+    T3D_SCENE_MGR.setCurrentScene(nullptr);
+    obj = nullptr;
+    parentObj = nullptr;
+    childObj = nullptr;
+    camParent = nullptr;
+    camObj = nullptr;
+    clonedObj = nullptr;
+    objIn = nullptr;
+    objOut = nullptr;
+    GameObject::destroyComponents();
+    GameObject::destroyGameObjects();
+
+    T3D_MESH_MGR.unload(mesh);
+    T3D_MATERIAL_MGR.unload(mat);
+    T3D_SHADER_MGR.unload(shader);
+
+    printf("E-08 Bound & Frustum Sync Tests finished, failures=%d\n", fails);
+    fflush(stdout);
 }
