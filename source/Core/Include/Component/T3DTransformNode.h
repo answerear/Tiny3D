@@ -375,8 +375,8 @@ namespace Tiny3D
          * \brief 按 UUID 从子节点表取出节点并返回
          * \param [in] nodeID : 子节点 UUID，同时是 TreeNode 的键
          * \return 找到返回该子节点的智能指针；未找到返回 nullptr
-         * \remarks TreeNode::removeChild(key) 把回调实参传成父节点自身，因此 onDetachParent
-         *          与 mChildrenUUID.remove 作用在父节点上，且该重载不清空子节点的父指针。
+         * \remarks 成功时先对被移除的子节点调用 onDetachParent 并从 mChildrenUUID 移除该 UUID，
+         *          随后基类再把子节点的父指针置空。
          *          返回值非空且其 GameObject 非空时调用 syncHierarchyActiveState。
          */
         TransformNodePtr removeChild(const UUID &nodeID) override;

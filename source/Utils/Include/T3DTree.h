@@ -177,12 +177,13 @@ namespace Tiny3D
             auto itr = mChildrenMap.find(key);
             if (itr != mChildrenMap.end())
             {
+                smart_pointer_t node = itr->second;
                 if (action != nullptr)
                 {
-                    action(static_cast<pointer_t>(this));
+                    action(itr->second);
                 }
-                
-                smart_pointer_t node = itr->second;
+
+                node->mParent = nullptr;
                 mChildren.remove(node);
                 mChildrenMap.erase(itr);
                 mIsDirty = true;
