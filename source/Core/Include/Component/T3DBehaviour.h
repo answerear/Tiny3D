@@ -35,6 +35,9 @@ namespace Tiny3D
      * \brief 脚本组件基类：在 Component 上增加 enabled 运行态和一组空回调
      * \remarks setEnabled 在值变化后调用 refreshActiveState。Awake、Enable、Start、Disable
      *          由 invoke* 触发，GameObject 与 Scene 负责调用这些入口。clone() 用 RTTR 按最派生类型创建实例。
+     *          帧内时序约定：相机位姿（Transform3D）与投影参数应在 onUpdate() / onLateUpdate() 中修改；
+     *          CameraBehaviour::onPreRender() 在剔除（cull）之后执行，仅用于视口、清屏等渲染参数调整，
+     *          在 onPreRender() 中移动相机将导致本帧视锥剔除结果滞后一帧。
      */
     TCLASS()
     class T3D_ENGINE_API Behaviour : public Component

@@ -747,27 +747,49 @@ namespace Tiny3D
         TransformNodePtr node = getComponent<TransformNode>();
         if (node != nullptr && camera != nullptr)
         {
-            FrustumBound *frustum = camera->getGameObject()->getComponent<FrustumBound>();
+            GameObject *camGO = camera->getGameObject();
+            FrustumBound *frustum = (camGO != nullptr) ? camGO->getComponent<FrustumBound>() : nullptr;
+            if (frustum != nullptr && !frustum->isEnabled())
+            {
+                frustum = nullptr;
+            }
+
             node->visitActive([](int32_t depth, TransformNode *node, Camera *camera, FrustumBound *frustum, RenderPipeline *pipeline)
             {
                 GameObject *go = node->getGameObject();
                 Renderable *renderable = go->getComponent<Renderable>();
-                // 剔除以“种子播种出来的渲染包围体”为准；未设置则回退到任一 Bound 组件
-                Bound *bound = (renderable != nullptr) ? renderable->getRenderBound() : nullptr;
-                if (bound == nullptr)
-                {
-                    bound = go->getComponent<Bound>();
-                }
                 if (renderable != nullptr && renderable->isEnabled())
                 {
-                    if (bound == nullptr || frustum == nullptr)
+                    if (frustum == nullptr)
                     {
-                        // 没有包围盒，不剔除，直接渲染
+                        // 相机没有视锥或视锥组件已禁用，不剔除，直接提交
+                        pipeline->addRenderable(camera, renderable);
+                        return;
+                    }
+
+                    // 剔除以“种子播种出来的渲染包围体”为准；未设置则回退到首个启用的 Bound 组件
+                    Bound *bound = renderable->getRenderBound();
+                    if (bound == nullptr)
+                    {
+                        const auto bounds = go->getComponents<Bound>();
+                        for (const auto &candidate : bounds)
+                        {
+                            if (candidate != nullptr && candidate->isEnabled())
+                            {
+                                bound = candidate.get();
+                                break;
+                            }
+                        }
+                    }
+
+                    if (bound == nullptr || !bound->isEnabled())
+                    {
+                        // 没有有效包围盒（含显式 renderBound 被禁用），不剔除，直接渲染
                         pipeline->addRenderable(camera, renderable);
                     }
                     else
                     {
-                        // 有包围盒，根据包围盒来判断
+                        // 有有效包围盒，根据包围盒与视锥体相交测试决定是否提交
                         if (frustum->test(bound))
                         {
                             pipeline->addRenderable(camera, renderable);

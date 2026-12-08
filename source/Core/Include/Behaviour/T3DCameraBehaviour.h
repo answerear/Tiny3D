@@ -63,9 +63,10 @@ namespace Tiny3D
         /**
          * \brief 本相机清屏与 setRenderTarget 之前的回调，基类为空
          * \param [in] ctx : 前向管线传入的 RHI 上下文；基类不使用
-         * \remarks 本帧要绑定的 RenderTarget 在调用前已经取出，返回后管线才 setRenderTarget，
-         *          再按相机当前 viewport 与 clear 参数清屏。回调里改 viewport / clear 会作用到本帧；
-         *          此处 Camera::setRenderTarget 不会替换本帧已取出的目标。
+         * \remarks 本帧要绑定的 RenderTarget 在调用前已经取出，且 ForwardRenderPipeline::cull() 已在此前完成
+         *          视锥剔除（本帧可见集已确定）。回调里可改 viewport / clear 参数，但不要修改相机位姿
+         *          （相机位姿与投影参数应在 onUpdate() / onLateUpdate() 中修改，否则会造成剔除结果滞后一帧），
+         *          也不要自行 setRenderTarget（返回后管线会绑定 srcRT）。
          */
         virtual void onPreRender(RHIContext *ctx);
 

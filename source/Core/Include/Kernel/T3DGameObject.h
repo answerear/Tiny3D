@@ -147,7 +147,11 @@ namespace Tiny3D
          * \brief 在激活子树上提交启用的 Renderable
          * \param [in] camera : 相机。为空，或本对象没有 TransformNode 时直接返回
          * \param [in] pipeline : 渲染管线。实现未判空
-         * \note 从 camera->getGameObject() 取 FrustumBound，该 GameObject 未判空。Renderable 已启用时：渲染包围体和任一 Bound 都没有，或没有 FrustumBound，则直接 addRenderable；否则仅 frustum->test 通过才加入。渲染包围体为空时用该对象上的任一 Bound
+         * \note 从 camera->getGameObject() 取 FrustumBound。Renderable 已启用时：
+         *       若 FrustumBound 为空或未启用（!isEnabled()），直接提交；
+         *       否则优先取 renderable->getRenderBound()，若为空则取 go->getComponents<Bound>() 中首个 isEnabled() 为 true 的 Bound；
+         *       若最终无有效或启用的 Bound（包括显式 renderBound 被禁用），不剔除直接提交；
+         *       否则仅 frustum->test(bound) 返回 true 时才调用 pipeline->addRenderable。
          */
         virtual void frustumCulling(Camera *camera, RenderPipeline *pipeline) const;
 

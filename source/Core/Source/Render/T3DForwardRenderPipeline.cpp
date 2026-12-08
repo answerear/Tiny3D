@@ -47,6 +47,7 @@
 #include "Bound/T3DAabbBound.h"
 #include "Bound/T3DObbBound.h"
 #include "Bound/T3DCapsuleBound.h"
+#include "Bound/T3DFrustumBound.h"
 #include "Kernel/T3DGameObject.h"
 #include "Render/T3DRenderTarget.h"
 #include "Render/T3DRenderTexture.h"
@@ -322,6 +323,14 @@ namespace Tiny3D
         }
 
         Camera *camera = mEditorCamera;
+        if (camera != nullptr && camera->getGameObject() != nullptr)
+        {
+            FrustumBound *frustum = camera->getGameObject()->getComponent<FrustumBound>();
+            if (frustum != nullptr && frustum->isEnabled())
+            {
+                frustum->syncFromCamera();
+            }
+        }
         mCameras.emplace_back(camera);
         go = scene->getEditorGameObject();
         go->frustumCulling(camera, this);
@@ -356,6 +365,14 @@ namespace Tiny3D
             uint32_t cameraMask = go->getCameraMask();
             if (cullingMask & cameraMask)
             {
+                if (owner != nullptr)
+                {
+                    FrustumBound *frustum = owner->getComponent<FrustumBound>();
+                    if (frustum != nullptr && frustum->isEnabled())
+                    {
+                        frustum->syncFromCamera();
+                    }
+                }
                 go->frustumCulling(sceneCamera, this);
             }
         }
@@ -2132,7 +2149,19 @@ namespace Tiny3D
         Bound *bound = renderable->getRenderBound();
         if (bound == nullptr && go != nullptr)
         {
-            bound = go->getComponent<Bound>();
+            const auto bounds = go->getComponents<Bound>();
+            for (const auto &candidate : bounds)
+            {
+                if (candidate != nullptr && candidate->isEnabled())
+                {
+                    bound = candidate.get();
+                    break;
+                }
+            }
+        }
+        else if (bound != nullptr && !bound->isEnabled())
+        {
+            bound = nullptr;
         }
 
         if (bound != nullptr)
