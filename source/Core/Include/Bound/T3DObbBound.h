@@ -64,8 +64,8 @@ namespace Tiny3D
          */
         ComponentPtr clone() const override;
 
-        /// 返回世界空间 mObb 的只读引用
-        const Obb &getObb() const { return mObb; }
+        /// 返回世界空间 mObb 的只读引用（必要时按 Transform3D 世界版本号惰性重算）
+        const Obb &getObb() const { ensureUpdated(); return mObb; }
 
         /// 返回局部空间 mOriginalObb 的只读引用
         const Obb& getOriginalObb() const { return mOriginalObb; }
@@ -101,18 +101,19 @@ namespace Tiny3D
         }
 
         /**
-         * \brief 把同一中心写入 mObb 和 mOriginalObb
-         * \param [in] center : 新中心。轴和半长保持原值，这里也不做世界变换
+         * \brief 把同一中心写入 mObb 和 mOriginalObb，并重置 mCachedDirtyVersion
+         * \param [in] center : 新中心。轴和半长保持原值
          */
         TPROPERTY(RTTRFuncName="Center", RTTRFuncType="setter", "Description"="Box center in local space")
         void setCenter(const Vector3 &center)
         {
             mObb.setCenter(center);
             mOriginalObb.setCenter(center);
+            mCachedDirtyVersion = 0;
         }
 
         /**
-         * \brief 把同一组三轴方向写入 mObb 和 mOriginalObb
+         * \brief 把同一组三轴方向写入 mObb 和 mOriginalObb，并重置 mCachedDirtyVersion
          * \param [in] axis0 : 第 0 轴方向，原样写入，不归一化
          * \param [in] axis1 : 第 1 轴方向，原样写入，不归一化
          * \param [in] axis2 : 第 2 轴方向，原样写入，不归一化
@@ -122,10 +123,11 @@ namespace Tiny3D
         {
             mObb.setAxis(axis0, axis1, axis2);
             mOriginalObb.setAxis(axis0, axis1, axis2);
+            mCachedDirtyVersion = 0;
         }
 
         /**
-         * \brief 把同一组三轴半长写入 mObb 和 mOriginalObb
+         * \brief 把同一组三轴半长写入 mObb 和 mOriginalObb，并重置 mCachedDirtyVersion
          * \param [in] extent0 : 第 0 轴半长
          * \param [in] extent1 : 第 1 轴半长
          * \param [in] extent2 : 第 2 轴半长
@@ -140,6 +142,7 @@ namespace Tiny3D
             mOriginalObb.setExtent(0, extent0);
             mOriginalObb.setExtent(1, extent1);
             mOriginalObb.setExtent(2, extent2);
+            mCachedDirtyVersion = 0;
         }
 
         /**
@@ -204,24 +207,18 @@ namespace Tiny3D
          * \brief 用局部到世界的仿射矩阵重算 mObb
          * \note getGameObject() 为空时，定义了 T3D_DEBUG 会断言，否则断言宏为空并继续解引用。TransformNode 为空则不修改 mObb。否则中心按点变换；各轴先乘半长再按点变换，长度作为新半长，然后除以该长度得到方向。长度为 0 时没有保护。不回写 mOriginalObb
          */
-        void update();
-
-        /**
-         * \brief 每帧回调，只调用 update()
-         */
-        void onUpdate() override;
+        void update() const override;
 
     private:
         /**
-         * \brief 把同一份 OBB 写入 mOriginalObb 和 mObb
+         * \brief 把同一份 OBB 写入 mOriginalObb 和 mObb，并重置 mCachedDirtyVersion 以触发下次重算
          * \param [in] obb : 新的局部 OBB，同时原样写入世界空间副本
-         * \remarks update() 要到下一帧才运行，这里先同步一份，避免剔除读到尚未写入的 mObb
          */
         void setOriginalObb(const Obb &obb)
         {
             mOriginalObb = obb;
-            // update() 要等到下一帧才跑，这里先同步一份，避免剔除逻辑读到未初始化的世界 OBB
             mObb = obb;
+            mCachedDirtyVersion = 0;
         }
 
         /**
@@ -275,9 +272,9 @@ namespace Tiny3D
         
     private:
         /// 世界空间 OBB。update() 在 Transform 存在时重写；setCenter、setAxis、setExtent、setOriginalObb 也会写入
-        Obb mObb {};
+        mutable Obb mObb {};
         /// 局部 OBB。上述 setter 与 setOriginalObb 写入；轴的 getter 读这里
-        Obb mOriginalObb {};
+        Obb         mOriginalObb {};
     };
 }
 

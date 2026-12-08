@@ -83,9 +83,38 @@ namespace Tiny3D
             const FrustumBound *const newBound = static_cast<const FrustumBound* const>(src);
             mFrustum = newBound->mFrustum;
             mOriginalFrustum = newBound->mOriginalFrustum;
+            mCachedProjMVersion = 0;
         }
 
         return ret;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void FrustumBound::ensureUpdated() const
+    {
+        GameObject *go = getGameObject();
+        if (go == nullptr)
+        {
+            return;
+        }
+
+        Transform3D *xform = static_cast<Transform3D *>(go->getTransformNode());
+        Camera *camera = go->getComponent<Camera>();
+        if (xform == nullptr || camera == nullptr)
+        {
+            return;
+        }
+
+        const uint64_t xformVersion = xform->getWorldTRSVersion();
+        const uint64_t projVersion = camera->getProjMVersion();
+
+        if (xformVersion != mCachedDirtyVersion || projVersion != mCachedProjMVersion)
+        {
+            update();
+            mCachedDirtyVersion = xformVersion;
+            mCachedProjMVersion = projVersion;
+        }
     }
 
     //--------------------------------------------------------------------------
@@ -94,6 +123,8 @@ namespace Tiny3D
     {
         mFrustum.setFace(face, plane);
         mOriginalFrustum.setFace(face, plane);
+        mCachedDirtyVersion = 0;
+        mCachedProjMVersion = 0;
     }
 
     //--------------------------------------------------------------------------
@@ -107,6 +138,9 @@ namespace Tiny3D
             mFrustum.setFace((Face)i, plane[i]);
             mOriginalFrustum.setFace((Face)i, plane[i]);
         }
+
+        mCachedDirtyVersion = 0;
+        mCachedProjMVersion = 0;
     }
 
     //--------------------------------------------------------------------------
@@ -158,8 +192,20 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
     
-    void FrustumBound::update()
+    void FrustumBound::update() const
     {
+        GameObject *go = getGameObject();
+        if (go == nullptr)
+        {
+            return;
+        }
+
+        Camera *camera = go->getComponent<Camera>();
+        if (camera == nullptr)
+        {
+            return;
+        }
+
         // 快速计算视棱锥六个裁剪平面原理：
         //
         //  假设点V'是投影变换后的点，V是投影变换前相机坐标系的点，M是投影变换矩阵，则可得：
@@ -216,8 +262,6 @@ namespace Tiny3D
 
         Plane plane[E_MAX_FACE];
 
-        // const Matrix4 &m = mXformNode->getLocalToWorldTransform().getAffineMatrix();
-        Camera *camera = getGameObject()->getComponent<Camera>();
         Matrix4 m = camera->getProjectionMatrix() * camera->getViewMatrix();
 
         // Left
@@ -266,7 +310,11 @@ namespace Tiny3D
         plane[E_FACE_FAR][3] = m[3][3] - m[2][3];
         plane[E_FACE_FAR].normalize();
 
-        setFrustumFaces(plane, E_MAX_FACE);
+        for (size_t i = 0; i < E_MAX_FACE; ++i)
+        {
+            mFrustum.setFace(static_cast<Face>(i), plane[i]);
+            mOriginalFrustum.setFace(static_cast<Face>(i), plane[i]);
+        }
     }
 
     //--------------------------------------------------------------------------
@@ -276,14 +324,6 @@ namespace Tiny3D
         Bound::onStart();
         // mXformNode = getGameObject()->getComponent<Transform3D>();
         mXformNode = static_cast<Transform3D *>(getGameObject()->getTransformNode());
-    }
-
-    //--------------------------------------------------------------------------
-
-    void FrustumBound::onUpdate()
-    {
-        Bound::onUpdate();
-        update();
     }
 
     //--------------------------------------------------------------------------

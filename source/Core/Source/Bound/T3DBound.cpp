@@ -50,8 +50,34 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    void Bound::ensureUpdated() const
+    {
+        GameObject *go = getGameObject();
+        if (go == nullptr)
+        {
+            return;
+        }
+
+        Transform3D *xform = static_cast<Transform3D *>(go->getTransformNode());
+        if (xform == nullptr)
+        {
+            return;
+        }
+
+        const uint64_t version = xform->getWorldTRSVersion();
+        if (version != mCachedDirtyVersion)
+        {
+            update();
+            mCachedDirtyVersion = version;
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
     bool Bound::test(Bound *bound) const
     {
+        ensureUpdated();
+
         bool ret = false;
 
         switch (bound->getType())
@@ -106,7 +132,7 @@ namespace Tiny3D
             mGroupID = bound->mGroupID;
             mIsMovable = bound->mIsMovable;
             mIsCollisionSource = bound->mIsCollisionSource;
-            mIsEnabled = bound->mIsEnabled;
+            mCachedDirtyVersion = 0;
         }
 
         return ret;

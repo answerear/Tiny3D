@@ -34,7 +34,8 @@ namespace Tiny3D
 {
     /**
      * \brief 视锥体碰撞体。update() 用同对象 Camera 的投影矩阵乘视图矩阵重建六个裁剪平面
-     * \remarks GameObject::frustumCulling 取相机对象上的 FrustumBound，再对其调用 test 决定是否提交 Renderable
+     * \remarks 通过 mCachedDirtyVersion（Transform3D 世界版本）与 mCachedProjMVersion（Camera 投影版本）
+     *          惰性同步视锥；GameObject::frustumCulling 取相机对象上的 FrustumBound，再对其调用 test 决定是否提交 Renderable
      */
     TCLASS()
     class T3D_ENGINE_API FrustumBound : public Bound
@@ -65,13 +66,19 @@ namespace Tiny3D
          */
         ComponentPtr clone() const override;
 
-        /// 返回 mFrustum 的只读引用
-        const Frustum &getFrustum() const { return mFrustum; }
+        /// 返回 mFrustum 的只读引用（必要时按 Transform3D 与 Camera 版本号惰性同步）
+        const Frustum &getFrustum() const { ensureUpdated(); return mFrustum; }
+
+        /**
+         * \brief 显式从宿主 Camera 与 Transform3D 同步视锥体六个裁剪平面
+         * \remarks 内部调用 ensureUpdated()，在 ForwardRenderPipeline::cull() 剔除前集中预热
+         */
+        void syncFromCamera() { ensureUpdated(); }
 
         /**
          * \brief 返回 mOriginalFrustum 的只读引用
          * \return 与 mFrustum 一起被 setFrustumFace、setFrustumFaces 和 setOriginalFrustum 写入的那一份
-         * \remarks update() 每帧经 setFrustumFaces 覆盖这两个视锥体的全部门
+         * \remarks update() 每次同步也会更新这两份视锥体
          */
         const Frustum& getOriginalFrustum() const { return mOriginalFrustum; }
 
@@ -145,7 +152,13 @@ namespace Tiny3D
         bool testFrustum(const Frustum &frustum) const override;
 
         /**
-         * \brief 基类复制成功后，复制 mFrustum 与 mOriginalFrustum
+         * \brief 检查宿主 Transform3D 世界版本号与 Camera 投影版本号，必要时调用 update() 并同步两个版本号
+         * \remarks 宿主无 Transform3D 或 Camera 组件时安全跳过，避免手动构造测试视锥体时崩溃
+         */
+        void ensureUpdated() const override;
+
+        /**
+         * \brief 基类复制成功后，复制 mFrustum 与 mOriginalFrustum，并重置版本号缓存
          * \param [in] src : 源组件。基类返回 T3D_OK 后静态转为 FrustumBound 并解引用；不检查空指针或动态类型
          * \return 返回 Bound::cloneProperties 的结果；为 T3D_OK 时已复制这两个视锥体。不复制 mXformNode
          */
@@ -153,9 +166,9 @@ namespace Tiny3D
 
         /**
          * \brief 从同对象 Camera 的投影矩阵乘视图矩阵提取六个裁剪平面，并写入两个视锥体
-         * \note 不检查 getGameObject() 和 Camera 是否为空。近平面用第 3 行加第 2 行，远平面用第 3 行减第 2 行，与实现注释中的 OpenGL 行组合一致；每个平面都会 normalize。不读取 mXformNode
+         * \note 宿主 GameObject 或 Camera 为空时安全跳过。近平面用第 3 行加第 2 行，远平面用第 3 行减第 2 行，与实现注释中的 OpenGL 行组合一致；每个平面都会 normalize
          */
-        void update();
+        void update() const override;
 
         /**
          * \brief 先调用 Bound::onStart，再缓存所属对象的 Transform 节点
@@ -164,35 +177,33 @@ namespace Tiny3D
         void onStart() override;
 
         /**
-         * \brief 先调用 Bound::onUpdate，再调用 update()
-         */
-        void onUpdate() override;
-
-        /**
          * \brief 把 mXformNode 置空，再调用 Bound::onDestroy
          */
         void onDestroy() override;
 
     private:
         /**
-         * \brief 把同一份视锥体写入 mOriginalFrustum 和 mFrustum
+         * \brief 把同一份视锥体写入 mOriginalFrustum 和 mFrustum，并重置版本缓存
          * \param [in] frustum : 新的视锥体，同时原样写入两份
-         * \remarks update() 要到下一帧才运行，这里先同步一份，避免剔除读到尚未写入的 mFrustum
          */
         void setOriginalFrustum(const Frustum &frustum)
         {
             mOriginalFrustum = frustum;
-            // update() 要等到下一帧才跑，这里先同步一份，避免剔除逻辑读到未初始化的世界视锥体
             mFrustum = frustum;
+            mCachedDirtyVersion = 0;
+            mCachedProjMVersion = 0;
         }
 
     private:
         /// 视锥体。update()、setFrustumFace、setFrustumFaces、setOriginalFrustum 都会写入
-        Frustum mFrustum {};
-        /// 与 mFrustum 成对写入的另一份视锥体。update() 每帧也会覆盖它
-        Frustum mOriginalFrustum {};
+        mutable Frustum mFrustum {};
+        /// 与 mFrustum 成对写入的另一份视锥体。update() 也会更新它
+        mutable Frustum mOriginalFrustum {};
 
-        /// onStart 写入、onDestroy 清空的 Transform3D。当前 update() 不读取它
+        /// 缓存的 Camera 投影版本号（0 表示尚未同步）
+        mutable uint64_t mCachedProjMVersion {0};
+
+        /// onStart 写入、onDestroy 清空的 Transform3D
         Transform3DPtr  mXformNode {nullptr};
     };
 }

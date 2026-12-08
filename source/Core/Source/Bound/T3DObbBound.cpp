@@ -135,7 +135,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void ObbBound::update()
+    void ObbBound::update() const
     {
         GameObject *go = getGameObject();
         T3D_ASSERT(go != nullptr);
@@ -168,13 +168,6 @@ namespace Tiny3D
             mObb.setExtent(1, extent1);
             mObb.setExtent(2, extent2);
         }
-    }
-
-    //--------------------------------------------------------------------------
-
-    void ObbBound::onUpdate()
-    {
-        update();
     }
 
     //--------------------------------------------------------------------------

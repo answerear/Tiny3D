@@ -64,8 +64,8 @@ namespace Tiny3D
          */
         ComponentPtr clone() const override;
 
-        /// 返回世界空间 mAabb 的只读引用
-        const Aabb &getAabb() const { return mAabb; }
+        /// 返回世界空间 mAabb 的只读引用（必要时按 Transform3D 世界版本号惰性重算）
+        const Aabb &getAabb() const { ensureUpdated(); return mAabb; }
 
         /// 返回局部空间 mOriginalAabb 的只读引用
         const Aabb& getOriginalAabb() const { return mOriginalAabb; }
@@ -168,24 +168,18 @@ namespace Tiny3D
          * \brief 用所属 GameObject 的局部到世界变换重算 mAabb
          * \note getGameObject() 为空时，定义了 T3D_DEBUG 会断言，否则断言宏为空并继续解引用。TransformNode 为空则不修改 mAabb。否则把它静态转为 Transform3D，以平移为起点；仿射矩阵元素大于 0 时用对应 min 累加到最小点、用 max 累加到最大点，否则对调这两端
          */
-        void update();
-
-        /**
-         * \brief 每帧回调，只调用 update()
-         */
-        void onUpdate() override;
+        void update() const override;
 
     private:
         /**
-         * \brief 把同一份 AABB 写入 mOriginalAabb 和 mAabb
+         * \brief 把同一份 AABB 写入 mOriginalAabb 和 mAabb，并重置 mCachedDirtyVersion 以触发下次重算
          * \param [in] aabb : 新的局部空间 AABB，同时原样写入世界空间副本
-         * \remarks update() 要到下一帧才运行，这里先同步一份，避免剔除读到尚未写入的 mAabb
          */
         void setOriginalAabb(const Aabb &aabb)
         {
             mOriginalAabb = aabb;
-            // update() 要等到下一帧才跑，这里先同步一份，避免剔除逻辑读到未初始化的世界包围盒
             mAabb = aabb;
+            mCachedDirtyVersion = 0;
         }
 
         /**
@@ -223,9 +217,9 @@ namespace Tiny3D
 
     private:
         /// 世界空间 AABB。update() 在 Transform 存在时重写；setOriginalAabb 也会写入同一份局部盒
-        Aabb    mAabb {};
+        mutable Aabb    mAabb {};
         /// 局部空间 AABB。setParams、setCenter、setSize 经 setOriginalAabb 写入
-        Aabb    mOriginalAabb {};
+        Aabb            mOriginalAabb {};
     };
 }
 

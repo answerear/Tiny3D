@@ -134,7 +134,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void SphereBound::update()
+    void SphereBound::update() const
     {
         GameObject *go = getGameObject();
         T3D_ASSERT(go != nullptr);
@@ -160,12 +160,5 @@ namespace Tiny3D
         }
     }
     
-    //--------------------------------------------------------------------------
-
-    void SphereBound::onUpdate()
-    {
-        update();
-    }
-
     //--------------------------------------------------------------------------
 }

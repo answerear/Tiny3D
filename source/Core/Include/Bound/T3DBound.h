@@ -34,8 +34,9 @@
 namespace Tiny3D
 {
     /**
-     * \brief 碰撞体组件基类，按对方形状把相交测试分发给派生类，并保存分组与开关
-     * \remarks test() 读取对方当前的世界空间几何体。几何判定本身在派生类的 test* 中
+     * \brief 碰撞体组件基类，按对方形状把相交测试分发给派生类，并保存分组与版本号惰性更新机制
+     * \remarks test() 与派生类世界几何体访问器通过 ensureUpdated() 按 Transform3D 世界版本号惰性同步。
+     *          启用开关统一复用 Component::mEnabled（默认 true，supportsEnabled() 返回 true）。
      */
     TCLASS()
     class T3D_ENGINE_API Bound : public Component
@@ -68,6 +69,12 @@ namespace Tiny3D
         ~Bound() override;
 
         /**
+         * \brief 本组件使用基类 Component::mEnabled 开关
+         * \return 返回 true
+         */
+        bool supportsEnabled() const override { return true; }
+
+        /**
          * \brief 返回本碰撞体的形状，供 test() 分发
          * \return 派生类给出的 Type。本类不提供实现
          */
@@ -83,7 +90,7 @@ namespace Tiny3D
         ID getGroupID() const { return mGroupID; }
 
         /**
-         * \brief 按对方 getType() 取出其世界空间几何体，再调用对应的 test*
+         * \brief 先刷新自身世界空间几何体，再按对方 getType() 取出其世界空间几何体并调用对应的 test*
          * \param [in] bound : 对方碰撞体。不检查空指针，直接调用 getType()
          * \return SPHERE、AABB、OBB、CAPSULE、FRUSTUM 返回对应 test* 的结果；NONE 及其他值返回 false
          * \remarks 按枚举静态转换为具体派生类
@@ -98,14 +105,6 @@ namespace Tiny3D
         /// 返回 mIsCollisionSource
         TPROPERTY(RTTRFuncName="collisionSource", RTTRFuncType="getter", "Description"="Collision Source")
         bool isCollisionSource() const { return mIsCollisionSource; }
-
-        /// 把 mIsEnabled 写成 isEnabled，不做其他处理
-        TPROPERTY(RTTRFuncName="enable", RTTRFuncType="setter", "Description"="Enable")
-        void setEnabled(bool isEnabled) { mIsEnabled = isEnabled; }
-
-        /// 返回 mIsEnabled
-        TPROPERTY(RTTRFuncName="enable", RTTRFuncType="getter", "Description"="Enable")
-        bool isEnabled() const { return mIsEnabled; }
 
         /**
          * \brief 取得可视化用的 Renderable
@@ -122,6 +121,16 @@ namespace Tiny3D
          * \param [in] uuid : 写入 mUUID 并作为组件表键的 UUID
          */
         Bound(const UUID &uuid);
+
+        /**
+         * \brief 检查宿主 Transform3D 世界版本号，必要时调用 update() 并同步 mCachedDirtyVersion
+         */
+        virtual void ensureUpdated() const;
+
+        /**
+         * \brief 按当前宿主变换重算世界空间几何体
+         */
+        virtual void update() const = 0;
 
         /**
          * \brief 用本碰撞体的世界空间几何体测试给定球体
@@ -159,11 +168,15 @@ namespace Tiny3D
         virtual bool testFrustum(const Frustum &frustum) const = 0;
 
         /**
-         * \brief 先调用 Component::cloneProperties，成功后再复制分组、可移动、碰撞源和启用标志
+         * \brief 先调用 Component::cloneProperties，成功后再复制分组、可移动、碰撞源标志，并重置 mCachedDirtyVersion 为 0
          * \param [in] src : 源组件。基类返回 T3D_OK 后被静态转为 Bound 并解引用；不检查空指针或动态类型
-         * \return 返回 Component::cloneProperties 的结果。当前基类实现恒为 T3D_OK，此时已复制 mGroupID、mIsMovable、mIsCollisionSource、mIsEnabled
+         * \return 返回 Component::cloneProperties 的结果
          */
         TResult cloneProperties(const Component * const src) override;
+
+    protected:
+        /// 缓存的上一次同步的世界变换版本号（0 表示尚未同步）
+        mutable uint64_t    mCachedDirtyVersion {0};
         
     private:
         /// 分组 ID，默认 T3D_INVALID_ID
@@ -172,8 +185,6 @@ namespace Tiny3D
         bool        mIsMovable {false};
         /// 碰撞源标志，默认 false
         bool        mIsCollisionSource {false};
-        /// 启用标志，默认 false
-        bool        mIsEnabled {false};
     };
 }
 

@@ -134,7 +134,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void CapsuleBound::update()
+    void CapsuleBound::update() const
     {
         GameObject *go = getGameObject();
         T3D_ASSERT(go != nullptr);
@@ -155,13 +155,6 @@ namespace Tiny3D
             mCapsule.setPoint1(p1);
             mCapsule.setRadius(radius);
         }
-    }
-
-    //--------------------------------------------------------------------------
-
-    void CapsuleBound::onUpdate()
-    {
-        update();
     }
 
     //--------------------------------------------------------------------------

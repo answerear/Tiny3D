@@ -78,8 +78,8 @@ namespace Tiny3D
             setOriginalSphere(sphere);
         }
 
-        /// 返回世界空间 mSphere 的只读引用
-        const Sphere &getSphere() const { return mSphere; }
+        /// 返回世界空间 mSphere 的只读引用（必要时按 Transform3D 世界版本号惰性重算）
+        const Sphere &getSphere() const { ensureUpdated(); return mSphere; }
 
         /// 返回局部空间 mOriginalSphere 的只读引用
         const Sphere& getOriginalSphere() const { return mOriginalSphere; }
@@ -157,24 +157,18 @@ namespace Tiny3D
          * \brief 用局部到世界变换重算 mSphere 的球心和半径
          * \note getGameObject() 为空时，定义了 T3D_DEBUG 会断言，否则断言宏为空并继续解引用。TransformNode 为空则不修改 mSphere。否则把它静态转为 Transform3D：球心用仿射矩阵按点变换（w 为 1），半径乘以 getScaling() 三分量的最大值，不取绝对值。不回写 mOriginalSphere，避免下一帧再乘一次变换
          */
-        void update();
-
-        /**
-         * \brief 每帧回调，只调用 update()
-         */
-        void onUpdate() override;
+        void update() const override;
 
     private:
         /**
-         * \brief 把同一份球体写入 mOriginalSphere 和 mSphere
+         * \brief 把同一份球体写入 mOriginalSphere 和 mSphere，并重置 mCachedDirtyVersion 以触发下次重算
          * \param [in] sphere : 新的局部球体，同时原样写入世界空间副本
-         * \remarks update() 要到下一帧才运行，这里先同步一份，避免剔除读到尚未写入的 mSphere
          */
         void setOriginalSphere(const Sphere &sphere)
         {
             mOriginalSphere = sphere;
-            // update() 要等到下一帧才跑，这里先同步一份，避免剔除逻辑读到未初始化的世界球体
             mSphere = sphere;
+            mCachedDirtyVersion = 0;
         }
 
         /**
@@ -199,9 +193,9 @@ namespace Tiny3D
 
     private:
         /// 局部球体。setParams、setCenter、setRadius 经 setOriginalSphere 写入
-        Sphere    mOriginalSphere {};
+        Sphere          mOriginalSphere {};
         /// 世界空间球体。update() 在 Transform 存在时重写；setOriginalSphere 也会写入同一份局部球
-        Sphere    mSphere {};
+        mutable Sphere  mSphere {};
     };
 }
 

@@ -90,8 +90,8 @@ namespace Tiny3D
             setOriginalCapsule(Capsule(center, cylinderHalfHeight, radius, axis));
         }
 
-        /// 返回世界空间 mCapsule 的只读引用
-        const Capsule &getCapsule() const { return mCapsule; }
+        /// 返回世界空间 mCapsule 的只读引用（必要时按 Transform3D 世界版本号惰性重算）
+        const Capsule &getCapsule() const { ensureUpdated(); return mCapsule; }
 
         /// 返回局部空间 mOriginalCapsule 的只读引用
         const Capsule &getOriginalCapsule() const { return mOriginalCapsule; }
@@ -176,24 +176,18 @@ namespace Tiny3D
          * \brief 用局部到世界变换重算 mCapsule 的端点和半径
          * \note getGameObject() 为空时，定义了 T3D_DEBUG 会断言，否则断言宏为空并继续解引用。TransformNode 为空则不修改 mCapsule。否则两端点用仿射矩阵按点变换，半径乘以 getScaling() 三分量的最大值，不取绝对值。不回写 mOriginalCapsule
          */
-        void update();
-
-        /**
-         * \brief 每帧回调，只调用 update()
-         */
-        void onUpdate() override;
+        void update() const override;
 
     private:
         /**
-         * \brief 把同一份胶囊体写入 mOriginalCapsule 和 mCapsule
+         * \brief 把同一份胶囊体写入 mOriginalCapsule 和 mCapsule，并重置 mCachedDirtyVersion 以触发下次重算
          * \param [in] capsule : 新的局部胶囊体，同时原样写入世界空间副本
-         * \remarks update() 要到下一帧才运行，这里先同步一份，避免剔除读到尚未写入的 mCapsule
          */
         void setOriginalCapsule(const Capsule &capsule)
         {
             mOriginalCapsule = capsule;
-            // update() 要等到下一帧才跑，这里先同步一份，避免剔除逻辑读到未初始化的世界胶囊体
             mCapsule = capsule;
+            mCachedDirtyVersion = 0;
         }
 
         /**
@@ -231,9 +225,9 @@ namespace Tiny3D
 
     private:
         /// 局部胶囊体。setParams 与各 setter 经 setOriginalCapsule 写入
-        Capsule mOriginalCapsule {};
+        Capsule         mOriginalCapsule {};
         /// 世界空间胶囊体。update() 在 Transform 存在时重写；setOriginalCapsule 也会写入同一份局部胶囊
-        Capsule mCapsule {};
+        mutable Capsule mCapsule {};
     };
 }
 
