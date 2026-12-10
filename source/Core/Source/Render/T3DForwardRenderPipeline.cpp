@@ -56,6 +56,7 @@
 #include "Resource/T3DMaterial.h"
 #include "Render/T3DVertexBuffer.h"
 #include "Render/T3DIndexBuffer.h"
+#include "Render/T3DConstantBuffer.h"
 #include "Render/T3DVertexDeclaration.h"
 #include "Render/T3DRenderResourceManager.h"
 #include "Render/T3DRenderState.h"
@@ -106,14 +107,27 @@ namespace Tiny3D
         samplerDesc.CompareFunc = CompareFunction::kLessEqual;
         samplerDesc.IsComparison = true;
         shadowMap->setSamplerDesc(samplerDesc);
-        
-        return T3D_OK;
+
+        return mOcclusionCuller.init();
     }
     
     //--------------------------------------------------------------------------
 
     void ForwardRenderPipeline::destroy()
     {
+        mOcclusionCuller.destroy();
+
+        mTmpUniqueRenderables.clear();
+        mTmpUniqueRenderables.shrink_to_fit();
+        mTmpOcProxyCandidates.clear();
+        mTmpOcProxyCandidates.shrink_to_fit();
+        mTmpSeenRenderables.clear();
+        mTmpSeenOcCandidates.clear();
+        mTmpVSConstantBuffers.clear();
+        mTmpVSConstantBuffers.shrink_to_fit();
+        mTmpVSConstantBufferRanges.clear();
+        mTmpVSConstantBufferRanges.shrink_to_fit();
+
         if (mShadowMapRT != nullptr)
         {
             mShadowMapRT->releaseAllResources();
@@ -153,14 +167,21 @@ namespace Tiny3D
             itCamera = rval.first;
         }
 
-        const bool batchEnabled = isDynamicBatchEnabled()
-            || (Agent::getInstancePtr() != nullptr && T3D_AGENT.getSettings().renderSettings.enableDynamicBatch);
+        const bool batchEnabled = (isDynamicBatchEnabled()
+            || (Agent::getInstancePtr() != nullptr && T3D_AGENT.getSettings().renderSettings.enableDynamicBatch))
+            && (camera == nullptr || !camera->isOcclusionCullingEnabled());
         Material *material = batchEnabled ? renderable->getSharedMaterial() : renderable->getMaterial();
         if (material == nullptr || material->getCurrentTechnique() == nullptr)
         {
             return T3D_OK;
         }
         uint32_t queue = material->getCurrentTechnique()->getTechnique()->getRenderQueue();
+
+        if (camera != nullptr && camera->isOcclusionCullingEnabled()
+            && queue >= ShaderLab::kBuiltinQueueGeometry && queue < ShaderLab::kBuiltinQueueTransparent)
+        {
+            mOcclusionCuller.markFrustumVisible(camera, renderable);
+        }
 
         auto itr = itCamera->second.find(queue);
 
@@ -309,6 +330,8 @@ namespace Tiny3D
         mLightBatches.clear();
         mFrameStats = FrameStats {};
 
+        mOcclusionCuller.beginFrame();
+
         mImportantDirLight = nullptr;
         mSceneSkybox = nullptr;
 
@@ -382,6 +405,7 @@ namespace Tiny3D
         go->setupLights(this);
         buildLightBatches();
         setupBatch();
+        mOcclusionCuller.pruneStaleStates();
 
         return T3D_OK;
     }
@@ -437,6 +461,8 @@ namespace Tiny3D
         {
             profiler->beginFrame(ctx);
         }
+
+        prepareFrameRingConstantBuffer(ctx);
 
         TResult ret = T3D_OK;
         for (const auto &camera : mCameras)
@@ -741,6 +767,50 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    void ForwardRenderPipeline::prepareFrameRingConstantBuffer(RHIContext *ctx)
+    {
+        mTmpUniqueRenderables.clear();
+        mTmpOcProxyCandidates.clear();
+        mTmpSeenRenderables.clear();
+        mTmpSeenOcCandidates.clear();
+
+        for (const auto &camPair : mRenderQueue)
+        {
+            Camera *camera = camPair.first;
+            const bool camOC = (camera != nullptr && camera->isOcclusionCullingEnabled());
+
+            for (const auto &queuePair : camPair.second)
+            {
+                const uint32_t queue = queuePair.first;
+                const bool isOCQueue = camOC
+                    && (queue >= ShaderLab::kBuiltinQueueGeometry && queue < ShaderLab::kBuiltinQueueTransparent);
+
+                for (const auto &groupPair : queuePair.second)
+                {
+                    for (Renderable *r : groupPair.second)
+                    {
+                        if (r == nullptr)
+                        {
+                            continue;
+                        }
+                        if (mTmpSeenRenderables.insert(r).second)
+                        {
+                            mTmpUniqueRenderables.push_back(r);
+                        }
+                        if (isOCQueue && r->isOcclusionCullable() && mTmpSeenOcCandidates.insert(r).second)
+                        {
+                            mTmpOcProxyCandidates.push_back(r);
+                        }
+                    }
+                }
+            }
+        }
+
+        mOcclusionCuller.prepareRingConstantBuffer(ctx, mTmpUniqueRenderables, mTmpOcProxyCandidates);
+    }
+
+    //--------------------------------------------------------------------------
+
     TResult ForwardRenderPipeline::drawCameraQueue(RHIContext *ctx, Camera *camera, const Vector4 &cameraWorldPos,
         bool drawSkybox, Material *skyboxMaterial, RasterizerOverride rasterizerOverride)
     {
@@ -779,6 +849,25 @@ namespace Tiny3D
             openSection = section;
         };
 
+        const bool ocActive = (rasterizerOverride == RasterizerOverride::kNone)
+            && mOcclusionCuller.beginCamera(ctx, camera, mOcclusionValidationEnabled);
+        bool opaqueOCProcessed = false;
+        bool ocFlushed = false;
+        TArray<OcclusionBucketItem> ocItems;
+        TMap<uint32_t, RenderGroup> noDepthWriteGroups;
+        TUnorderedSet<Material *> preparedMaterials;
+
+        auto ensureMaterialCameraParams = [&](Material *material)
+        {
+            if (preparedMaterials.insert(material).second)
+            {
+                material->setTexture("shadowMap", mShadowMapRT->getDepthStencil()->getUUID());
+                setupForwardPassMatrices(ctx, material);
+                setupLights(ctx, material);
+                material->setVector("tiny3d_CameraWorldPos", cameraWorldPos);
+            }
+        };
+
         const auto itr = mRenderQueue.find(camera);
 
         if (itr != mRenderQueue.end())
@@ -787,6 +876,14 @@ namespace Tiny3D
             {
                 const uint32_t queue = itemQueue.first;
                 const RenderGroup &group = itemQueue.second;
+
+                if (ocActive && !ocFlushed && queue >= ShaderLab::kBuiltinQueueTransparent)
+                {
+                    openQueueSection(QueueSection::kOpaque);
+                    flushOcclusionPasses(ctx, camera, cameraWorldPos, rasterizerOverride,
+                        ocItems, noDepthWriteGroups, preparedMaterials);
+                    ocFlushed = true;
+                }
 
                 if (drawSkybox && !skyboxDrawn
                     && queue >= ShaderLab::kBuiltinQueueTransparent)
@@ -799,6 +896,247 @@ namespace Tiny3D
 
                 openQueueSection(queue < ShaderLab::kBuiltinQueueTransparent
                     ? QueueSection::kOpaque : QueueSection::kTransparent);
+
+                if (ocActive && queue >= ShaderLab::kBuiltinQueueGeometry && queue < ShaderLab::kBuiltinQueueTransparent)
+                {
+                    if (opaqueOCProcessed)
+                    {
+                        continue;
+                    }
+                    opaqueOCProcessed = true;
+
+                    const Real nearSafeSq = mOcclusionCuller.computeNearSafeThresholdSq(camera);
+                    TMap<uint32_t, RenderGroup> directOpaqueGroups;
+                    Real minDistSq = std::numeric_limits<Real>::max();
+                    Real maxDistSq = Real(0.0);
+
+                    for (const auto &qPair : itr->second)
+                    {
+                        const uint32_t oq = qPair.first;
+                        if (oq < ShaderLab::kBuiltinQueueGeometry || oq >= ShaderLab::kBuiltinQueueTransparent)
+                        {
+                            continue;
+                        }
+                        for (const auto &gPair : qPair.second)
+                        {
+                            Material *material = gPair.first;
+                            if (material == nullptr)
+                            {
+                                continue;
+                            }
+                            TechniqueInstancePtr tech = material->getCurrentTechnique();
+                            if (tech == nullptr)
+                            {
+                                continue;
+                            }
+                            const auto itrPass = tech->getPassInstances().find(ShaderLab::kBuiltinLightModeForwardBase);
+                            if (itrPass == tech->getPassInstances().end() || itrPass->second == nullptr)
+                            {
+                                continue;
+                            }
+                            PassInstance *pass = itrPass->second;
+                            RenderState *renderState = pass->getPass()->getRenderState();
+                            if (renderState == nullptr)
+                            {
+                                renderState = tech->getTechnique()->getRenderState();
+                            }
+                            const bool depthWrite = (renderState == nullptr) || renderState->getDepthStencilDesc().DepthWriteEnable;
+
+                            for (Renderable *r : gPair.second)
+                            {
+                                if (r == nullptr)
+                                {
+                                    continue;
+                                }
+                                if (!depthWrite)
+                                {
+                                    noDepthWriteGroups[oq][material].push_back(r);
+                                    continue;
+                                }
+
+                                OcclusionBucketItem item;
+                                item.renderable = r;
+                                item.material = material;
+                                item.queue = oq;
+                                if (mOcclusionCuller.classifyRenderable(
+                                        camera, r, camPos, nearSafeSq,
+                                        item.ocClass, item.distSq, item.aabbMin, item.aabbMax))
+                                {
+                                    item.hasValidBounds = true;
+                                    minDistSq = std::min(minDistSq, item.distSq);
+                                    maxDistSq = std::max(maxDistSq, item.distSq);
+                                    ocItems.push_back(item);
+                                }
+                                else
+                                {
+                                    directOpaqueGroups[oq][material].push_back(r);
+                                }
+                            }
+                        }
+                    }
+
+                    // 先画不可剔除但写深度的不透明物体（例如地面、无包围盒物件），保证早期深度
+                    for (const auto &dqPair : directOpaqueGroups)
+                    {
+                        for (const auto &dgPair : dqPair.second)
+                        {
+                            Material *material = dgPair.first;
+                            const Renderables &renderables = dgPair.second;
+                            TechniqueInstancePtr tech = material->getCurrentTechnique();
+                            PassInstance *pass = tech->getPassInstances().find(ShaderLab::kBuiltinLightModeForwardBase)->second;
+                            RenderState *renderState = pass->getPass()->getRenderState();
+                            if (renderState == nullptr)
+                            {
+                                renderState = tech->getTechnique()->getRenderState();
+                            }
+                            ensureMaterialCameraParams(material);
+                            setupRenderState(ctx, renderState, rasterizerOverride);
+                            setupShaders(ctx, material, pass);
+
+                            const uint32_t beforeBaseDraws = mFrameStats.totalDrawCalls;
+                            for (Renderable *r : renderables)
+                            {
+                                submitRenderable(ctx, r, material, pass);
+                            }
+                            mFrameStats.forwardDrawCalls += (mFrameStats.totalDrawCalls - beforeBaseDraws);
+
+                            if (mLightBatches.size() > 1)
+                            {
+                                const auto itrAddPass = tech->getPassInstances().find(ShaderLab::kBuiltinLightModeForwardAdd);
+                                if (itrAddPass != tech->getPassInstances().end() && itrAddPass->second != nullptr)
+                                {
+                                    PassInstance *addPass = itrAddPass->second;
+                                    RenderState *addRenderState = addPass->getPass()->getRenderState();
+                                    if (addRenderState == nullptr)
+                                    {
+                                        addRenderState = tech->getTechnique()->getRenderState();
+                                    }
+                                    setupForwardAddRenderState(ctx, addRenderState, rasterizerOverride);
+                                    for (size_t batchIdx = 1; batchIdx < mLightBatches.size(); ++batchIdx)
+                                    {
+                                        applyLightBatch(material, batchIdx);
+                                        setupShaders(ctx, material, addPass);
+                                        const uint32_t beforeAddDraws = mFrameStats.totalDrawCalls;
+                                        for (Renderable *r : renderables)
+                                        {
+                                            submitRenderable(ctx, r, material, addPass);
+                                        }
+                                        mFrameStats.forwardDrawCalls += (mFrameStats.totalDrawCalls - beforeAddDraws);
+                                    }
+                                    applyLightBatch(material, 0);
+                                }
+                            }
+                        }
+                    }
+
+                    // 为参与 OC 的物体分配深度桶并按 (bucket, queue, material) 排序
+                    for (OcclusionBucketItem &item : ocItems)
+                    {
+                        item.bucket = OcclusionCuller::computeDepthBucket(
+                            item.distSq, minDistSq, maxDistSq, OcclusionCuller::kDefaultBucketCount);
+                    }
+                    std::sort(ocItems.begin(), ocItems.end(),
+                        [](const OcclusionBucketItem &a, const OcclusionBucketItem &b)
+                        {
+                            if (a.bucket != b.bucket)
+                            {
+                                return a.bucket < b.bucket;
+                            }
+                            if (a.queue != b.queue)
+                            {
+                                return a.queue < b.queue;
+                            }
+                            return a.material < b.material;
+                        });
+
+                    // Pass 1：按深度桶从近到远绘制 N / U / V（跳过 H）
+                    size_t idx = 0;
+                    while (idx < ocItems.size())
+                    {
+                        const uint32_t curBucket = ocItems[idx].bucket;
+                        const uint32_t curQueue = ocItems[idx].queue;
+                        Material *material = ocItems[idx].material;
+
+                        size_t groupEnd = idx + 1;
+                        while (groupEnd < ocItems.size()
+                            && ocItems[groupEnd].bucket == curBucket
+                            && ocItems[groupEnd].queue == curQueue
+                            && ocItems[groupEnd].material == material)
+                        {
+                            ++groupEnd;
+                        }
+
+                        bool hasPass1Item = false;
+                        for (size_t k = idx; k < groupEnd; ++k)
+                        {
+                            if (ocItems[k].ocClass != OcclusionClass::kPrevOccluded)
+                            {
+                                hasPass1Item = true;
+                                break;
+                            }
+                        }
+
+                        if (hasPass1Item)
+                        {
+                            TechniqueInstancePtr tech = material->getCurrentTechnique();
+                            PassInstance *pass = tech->getPassInstances().find(ShaderLab::kBuiltinLightModeForwardBase)->second;
+                            RenderState *renderState = pass->getPass()->getRenderState();
+                            if (renderState == nullptr)
+                            {
+                                renderState = tech->getTechnique()->getRenderState();
+                            }
+
+                            ensureMaterialCameraParams(material);
+                            setupRenderState(ctx, renderState, rasterizerOverride);
+                            setupShaders(ctx, material, pass);
+
+                            const uint32_t beforeBaseDraws = mFrameStats.totalDrawCalls;
+                            for (size_t k = idx; k < groupEnd; ++k)
+                            {
+                                if (ocItems[k].ocClass != OcclusionClass::kPrevOccluded)
+                                {
+                                    submitRenderable(ctx, ocItems[k].renderable, material, pass);
+                                }
+                            }
+                            mFrameStats.forwardDrawCalls += (mFrameStats.totalDrawCalls - beforeBaseDraws);
+
+                            if (mLightBatches.size() > 1)
+                            {
+                                const auto itrAddPass = tech->getPassInstances().find(ShaderLab::kBuiltinLightModeForwardAdd);
+                                if (itrAddPass != tech->getPassInstances().end() && itrAddPass->second != nullptr)
+                                {
+                                    PassInstance *addPass = itrAddPass->second;
+                                    RenderState *addRenderState = addPass->getPass()->getRenderState();
+                                    if (addRenderState == nullptr)
+                                    {
+                                        addRenderState = tech->getTechnique()->getRenderState();
+                                    }
+                                    setupForwardAddRenderState(ctx, addRenderState, rasterizerOverride);
+
+                                    for (size_t batchIdx = 1; batchIdx < mLightBatches.size(); ++batchIdx)
+                                    {
+                                        applyLightBatch(material, batchIdx);
+                                        setupShaders(ctx, material, addPass);
+                                        const uint32_t beforeAddDraws = mFrameStats.totalDrawCalls;
+                                        for (size_t k = idx; k < groupEnd; ++k)
+                                        {
+                                            if (ocItems[k].ocClass != OcclusionClass::kPrevOccluded)
+                                            {
+                                                submitRenderable(ctx, ocItems[k].renderable, material, addPass);
+                                            }
+                                        }
+                                        mFrameStats.forwardDrawCalls += (mFrameStats.totalDrawCalls - beforeAddDraws);
+                                    }
+                                    applyLightBatch(material, 0);
+                                }
+                            }
+                        }
+
+                        idx = groupEnd;
+                    }
+
+                    continue;
+                }
 
                 if (queue < ShaderLab::kBuiltinQueueTransparent)
                 {
@@ -1019,6 +1357,14 @@ namespace Tiny3D
             }
         }
 
+        if (ocActive && !ocFlushed)
+        {
+            openQueueSection(QueueSection::kOpaque);
+            flushOcclusionPasses(ctx, camera, cameraWorldPos, rasterizerOverride,
+                ocItems, noDepthWriteGroups, preparedMaterials);
+            ocFlushed = true;
+        }
+
         closeSection();
 
         if (drawSkybox && !skyboxDrawn)
@@ -1028,6 +1374,262 @@ namespace Tiny3D
         }
 
         return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void ForwardRenderPipeline::flushOcclusionPasses(
+        RHIContext *ctx,
+        Camera *camera,
+        const Vector4 &cameraWorldPos,
+        RasterizerOverride rasterizerOverride,
+        TArray<OcclusionBucketItem> &ocItems,
+        const TMap<uint32_t, RenderGroup> &noDepthWriteGroups,
+        TUnorderedSet<Material *> &preparedMaterials)
+    {
+        GPUProfiler *profiler = activeProfiler();
+
+        auto ensureMaterialCameraParams = [&](Material *material)
+        {
+            if (preparedMaterials.insert(material).second)
+            {
+                material->setTexture("shadowMap", mShadowMapRT->getDepthStencil()->getUUID());
+                setupForwardPassMatrices(ctx, material);
+                setupLights(ctx, material);
+                material->setVector("tiny3d_CameraWorldPos", cameraWorldPos);
+            }
+        };
+
+        if (!ocItems.empty())
+        {
+            // Pass 2：当前 RenderPass 原地发代理立方体查询（先 H，再 U / V）
+            mOcclusionCuller.issueProxyQueries(ctx, camera, ocItems, profiler);
+
+            // 按 (queue, material) 聚合 H 类项供 Pass 3 与可选 Validation Pass 共用
+            TArray<size_t> hIndices;
+            for (size_t i = 0; i < ocItems.size(); ++i)
+            {
+                if (ocItems[i].ocClass == OcclusionClass::kPrevOccluded && ocItems[i].query != nullptr)
+                {
+                    hIndices.push_back(i);
+                }
+            }
+
+            if (!hIndices.empty())
+            {
+                std::sort(hIndices.begin(), hIndices.end(),
+                    [&ocItems](size_t a, size_t b)
+                    {
+                        if (ocItems[a].queue != ocItems[b].queue)
+                        {
+                            return ocItems[a].queue < ocItems[b].queue;
+                        }
+                        if (ocItems[a].material != ocItems[b].material)
+                        {
+                            return ocItems[a].material < ocItems[b].material;
+                        }
+                        return ocItems[a].distSq < ocItems[b].distSq;
+                    });
+
+                {
+                    T3D_RHI_DEBUG_GROUP(ctx, "OC Pass3 H-Class");
+                    if (profiler != nullptr)
+                    {
+                        profiler->beginScope(ctx, "OC Pass3 H-Class");
+                    }
+
+                    size_t idx = 0;
+                    while (idx < hIndices.size())
+                    {
+                        const uint32_t curQueue = ocItems[hIndices[idx]].queue;
+                        Material *material = ocItems[hIndices[idx]].material;
+
+                        size_t groupEnd = idx + 1;
+                        while (groupEnd < hIndices.size()
+                            && ocItems[hIndices[groupEnd]].queue == curQueue
+                            && ocItems[hIndices[groupEnd]].material == material)
+                        {
+                            ++groupEnd;
+                        }
+
+                        TechniqueInstancePtr tech = material->getCurrentTechnique();
+                        PassInstance *pass = tech->getPassInstances().find(ShaderLab::kBuiltinLightModeForwardBase)->second;
+                        RenderState *renderState = pass->getPass()->getRenderState();
+                        if (renderState == nullptr)
+                        {
+                            renderState = tech->getTechnique()->getRenderState();
+                        }
+
+                        ensureMaterialCameraParams(material);
+                        setupRenderState(ctx, renderState, rasterizerOverride);
+                        setupShaders(ctx, material, pass);
+
+                        const uint32_t beforeBaseDraws = mFrameStats.totalDrawCalls;
+                        for (size_t k = idx; k < groupEnd; ++k)
+                        {
+                            const OcclusionBucketItem &item = ocItems[hIndices[k]];
+                            ctx->setPredication(item.query);
+                            submitRenderable(ctx, item.renderable, material, pass);
+                        }
+                        ctx->setPredication(nullptr);
+                        mFrameStats.forwardDrawCalls += (mFrameStats.totalDrawCalls - beforeBaseDraws);
+
+                        if (mLightBatches.size() > 1 && rasterizerOverride == RasterizerOverride::kNone)
+                        {
+                            const auto itrAddPass = tech->getPassInstances().find(ShaderLab::kBuiltinLightModeForwardAdd);
+                            if (itrAddPass != tech->getPassInstances().end() && itrAddPass->second != nullptr)
+                            {
+                                PassInstance *addPass = itrAddPass->second;
+                                RenderState *addRenderState = addPass->getPass()->getRenderState();
+                                if (addRenderState == nullptr)
+                                {
+                                    addRenderState = tech->getTechnique()->getRenderState();
+                                }
+                                setupForwardAddRenderState(ctx, addRenderState, rasterizerOverride);
+
+                                for (size_t batchIdx = 1; batchIdx < mLightBatches.size(); ++batchIdx)
+                                {
+                                    applyLightBatch(material, batchIdx);
+                                    setupShaders(ctx, material, addPass);
+                                    const uint32_t beforeAddDraws = mFrameStats.totalDrawCalls;
+                                    for (size_t k = idx; k < groupEnd; ++k)
+                                    {
+                                        const OcclusionBucketItem &item = ocItems[hIndices[k]];
+                                        ctx->setPredication(item.query);
+                                        submitRenderable(ctx, item.renderable, material, addPass);
+                                    }
+                                    ctx->setPredication(nullptr);
+                                    mFrameStats.forwardDrawCalls += (mFrameStats.totalDrawCalls - beforeAddDraws);
+                                }
+                                applyLightBatch(material, 0);
+                            }
+                        }
+
+                        idx = groupEnd;
+                    }
+
+                    if (profiler != nullptr)
+                    {
+                        profiler->endScope(ctx);
+                    }
+                }
+
+                // 可选的穿帮校验 Pass：对所有 H 类物体用真实网格以 kLess + 禁写深度/颜色再测一次
+                if (mOcclusionValidationEnabled)
+                {
+                    T3D_RHI_DEBUG_GROUP(ctx, "OC Validation Check");
+                    if (profiler != nullptr)
+                    {
+                        profiler->beginScope(ctx, "OC Validation Check");
+                    }
+
+                    size_t idx = 0;
+                    while (idx < hIndices.size())
+                    {
+                        const uint32_t curQueue = ocItems[hIndices[idx]].queue;
+                        Material *material = ocItems[hIndices[idx]].material;
+
+                        size_t groupEnd = idx + 1;
+                        while (groupEnd < hIndices.size()
+                            && ocItems[hIndices[groupEnd]].queue == curQueue
+                            && ocItems[hIndices[groupEnd]].material == material)
+                        {
+                            ++groupEnd;
+                        }
+
+                        TechniqueInstancePtr tech = material->getCurrentTechnique();
+                        PassInstance *pass = tech->getPassInstances().find(ShaderLab::kBuiltinLightModeForwardBase)->second;
+                        RenderState *renderState = pass->getPass()->getRenderState();
+                        if (renderState == nullptr)
+                        {
+                            renderState = tech->getTechnique()->getRenderState();
+                        }
+
+                        // 保留材质的 RasterizerState（如双面/剔除模式），仅覆盖深度和混合状态
+                        setupRenderState(ctx, renderState, rasterizerOverride);
+                        setupShaders(ctx, material, pass);
+
+                        if (mOcclusionCuller.beginValidationChecks(ctx))
+                        {
+                            for (size_t k = idx; k < groupEnd; ++k)
+                            {
+                                const OcclusionBucketItem &item = ocItems[hIndices[k]];
+                                RHIQuery *cq = mOcclusionCuller.beginObjectValidationQuery(ctx, camera, item.renderable);
+                                submitRenderable(ctx, item.renderable, material, pass);
+                                mOcclusionCuller.endObjectValidationQuery(ctx, camera, item.renderable, cq);
+                            }
+                        }
+
+                        idx = groupEnd;
+                    }
+
+                    mOcclusionCuller.endValidationChecks(ctx);
+
+                    if (profiler != nullptr)
+                    {
+                        profiler->endScope(ctx);
+                    }
+                }
+            }
+
+            mOcclusionCuller.recordCameraFrameStats(camera,
+                static_cast<uint32_t>(ocItems.size()),
+                static_cast<uint32_t>(hIndices.size()));
+        }
+
+        // 不写深度的 [2000, 3000) 物体在全部写深度不透明物体之后绘制
+        for (const auto &nqPair : noDepthWriteGroups)
+        {
+            for (const auto &ngPair : nqPair.second)
+            {
+                Material *material = ngPair.first;
+                const Renderables &renderables = ngPair.second;
+                TechniqueInstancePtr tech = material->getCurrentTechnique();
+                PassInstance *pass = tech->getPassInstances().find(ShaderLab::kBuiltinLightModeForwardBase)->second;
+                RenderState *renderState = pass->getPass()->getRenderState();
+                if (renderState == nullptr)
+                {
+                    renderState = tech->getTechnique()->getRenderState();
+                }
+                ensureMaterialCameraParams(material);
+                setupRenderState(ctx, renderState, rasterizerOverride);
+                setupShaders(ctx, material, pass);
+
+                const uint32_t beforeBaseDraws = mFrameStats.totalDrawCalls;
+                for (Renderable *r : renderables)
+                {
+                    submitRenderable(ctx, r, material, pass);
+                }
+                mFrameStats.forwardDrawCalls += (mFrameStats.totalDrawCalls - beforeBaseDraws);
+
+                if (mLightBatches.size() > 1 && rasterizerOverride == RasterizerOverride::kNone)
+                {
+                    const auto itrAddPass = tech->getPassInstances().find(ShaderLab::kBuiltinLightModeForwardAdd);
+                    if (itrAddPass != tech->getPassInstances().end() && itrAddPass->second != nullptr)
+                    {
+                        PassInstance *addPass = itrAddPass->second;
+                        RenderState *addRenderState = addPass->getPass()->getRenderState();
+                        if (addRenderState == nullptr)
+                        {
+                            addRenderState = tech->getTechnique()->getRenderState();
+                        }
+                        setupForwardAddRenderState(ctx, addRenderState, rasterizerOverride);
+                        for (size_t batchIdx = 1; batchIdx < mLightBatches.size(); ++batchIdx)
+                        {
+                            applyLightBatch(material, batchIdx);
+                            setupShaders(ctx, material, addPass);
+                            const uint32_t beforeAddDraws = mFrameStats.totalDrawCalls;
+                            for (Renderable *r : renderables)
+                            {
+                                submitRenderable(ctx, r, material, addPass);
+                            }
+                            mFrameStats.forwardDrawCalls += (mFrameStats.totalDrawCalls - beforeAddDraws);
+                        }
+                        applyLightBatch(material, 0);
+                    }
+                }
+            }
+        }
     }
 
     //--------------------------------------------------------------------------
@@ -1507,20 +2109,39 @@ namespace Tiny3D
 
     TResult ForwardRenderPipeline::setupWorldMatrix(RHIContext *ctx, Renderable *renderable, Material *material, PassInstance *pass)
     {
-        // Transform3DPtr xformNode = renderable->getGameObject()->getComponent<Transform3D>();
+        ShaderVariantInstance *vertexShader = (pass != nullptr) ? pass->getCurrentVertexShader() : nullptr;
+        if (vertexShader != nullptr)
+        {
+            const int32_t perDrawIdx = vertexShader->findConstantBufferIndex("Tiny3DPerDraw");
+            ConstantBufferRange ringRange;
+            if (perDrawIdx >= 0 && mOcclusionCuller.getPerDrawRange(renderable, ringRange))
+            {
+                uint32_t startSlot = 0;
+                vertexShader->updateConstantBuffersExcluding(static_cast<size_t>(perDrawIdx), startSlot);
+                const ConstantBuffers &origCBs = vertexShader->getConstantBuffers();
+                if (!origCBs.empty())
+                {
+                    mTmpVSConstantBuffers.assign(origCBs.begin(), origCBs.end());
+                    mTmpVSConstantBufferRanges.assign(origCBs.size(), ConstantBufferRange{});
+                    mTmpVSConstantBuffers[perDrawIdx] = mOcclusionCuller.getRingConstantBuffer();
+                    mTmpVSConstantBufferRanges[perDrawIdx] = ringRange;
+                    ctx->setVSConstantBuffers(startSlot, mTmpVSConstantBuffers, mTmpVSConstantBufferRanges);
+                }
+                return T3D_OK;
+            }
+        }
+
         Transform3D *xformNode = static_cast<Transform3D *>(renderable->getGameObject()->getTransformNode());
         if (xformNode != nullptr)
         {
             const Transform &xform = xformNode->getLocalToWorldTransform();
-            // ctx->setWorldTransform(xform.getAffineMatrix());
             material->setMatrix("tiny3d_ObjectToWorld", xform.getAffineMatrix());
             Matrix4 matWorld2Obj = xform.getAffineMatrix().inverse();
             material->setMatrix("tiny3d_WorldToObject", matWorld2Obj);
 
-            uint32_t startSlot = 0;
-            ShaderVariantInstance *vertexShader = pass->getCurrentVertexShader();
             if (vertexShader != nullptr)
             {
+                uint32_t startSlot = 0;
                 vertexShader->updateConstantBuffers(startSlot);
                 if (!vertexShader->getConstantBuffers().empty())
                 {
@@ -1529,6 +2150,46 @@ namespace Tiny3D
             }
         }
         return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void ForwardRenderPipeline::bindIdentityWorldMatrix(RHIContext *ctx, Material *material, PassInstance *pass)
+    {
+        ShaderVariantInstance *vertexShader = (pass != nullptr) ? pass->getCurrentVertexShader() : nullptr;
+        if (vertexShader != nullptr)
+        {
+            const int32_t perDrawIdx = vertexShader->findConstantBufferIndex("Tiny3DPerDraw");
+            ConstantBufferRange ringRange;
+            if (perDrawIdx >= 0 && mOcclusionCuller.getIdentityPerDrawRange(ringRange))
+            {
+                uint32_t startSlot = 0;
+                vertexShader->updateConstantBuffersExcluding(static_cast<size_t>(perDrawIdx), startSlot);
+                const ConstantBuffers &origCBs = vertexShader->getConstantBuffers();
+                if (!origCBs.empty())
+                {
+                    mTmpVSConstantBuffers.assign(origCBs.begin(), origCBs.end());
+                    mTmpVSConstantBufferRanges.assign(origCBs.size(), ConstantBufferRange{});
+                    mTmpVSConstantBuffers[perDrawIdx] = mOcclusionCuller.getRingConstantBuffer();
+                    mTmpVSConstantBufferRanges[perDrawIdx] = ringRange;
+                    ctx->setVSConstantBuffers(startSlot, mTmpVSConstantBuffers, mTmpVSConstantBufferRanges);
+                }
+                return;
+            }
+        }
+
+        material->setMatrix("tiny3d_ObjectToWorld", Matrix4::IDENTITY);
+        material->setMatrix("tiny3d_WorldToObject", Matrix4::IDENTITY);
+
+        if (vertexShader != nullptr)
+        {
+            uint32_t startSlot = 0;
+            vertexShader->updateConstantBuffers(startSlot);
+            if (!vertexShader->getConstantBuffers().empty())
+            {
+                ctx->setVSConstantBuffers(startSlot, vertexShader->getConstantBuffers());
+            }
+        }
     }
 
     //--------------------------------------------------------------------------
@@ -1933,6 +2594,17 @@ namespace Tiny3D
         for (const auto &camPair : mRenderQueue)
         {
             Camera *camera = camPair.first;
+            if (camera != nullptr && camera->isOcclusionCullingEnabled())
+            {
+                for (const auto &queuePair : camPair.second)
+                {
+                    for (const auto &groupPair : queuePair.second)
+                    {
+                        mFrameStats.unbatchedObjects += static_cast<uint32_t>(groupPair.second.size());
+                    }
+                }
+                continue;
+            }
             for (const auto &queuePair : camPair.second)
             {
                 const uint32_t queue = queuePair.first;
@@ -2064,19 +2736,7 @@ namespace Tiny3D
         const PreparedRenderGroup &prepared = itr->second;
 
         // 合批顶点已在 CPU 变换至世界空间，将模型矩阵设为单位矩阵并刷新 VS 常量缓冲
-        material->setMatrix("tiny3d_ObjectToWorld", Matrix4::IDENTITY);
-        material->setMatrix("tiny3d_WorldToObject", Matrix4::IDENTITY);
-
-        uint32_t startSlot = 0;
-        ShaderVariantInstance *vertexShader = pass->getCurrentVertexShader();
-        if (vertexShader != nullptr)
-        {
-            vertexShader->updateConstantBuffers(startSlot);
-            if (!vertexShader->getConstantBuffers().empty())
-            {
-                ctx->setVSConstantBuffers(startSlot, vertexShader->getConstantBuffers());
-            }
-        }
+        bindIdentityWorldMatrix(ctx, material, pass);
 
         ctx->setPrimitiveType(PrimitiveType::kTriangleList);
 

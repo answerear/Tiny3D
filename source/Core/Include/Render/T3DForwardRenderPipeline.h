@@ -29,6 +29,7 @@
 
 #include "T3DRenderPipeline.h"
 #include "Render/T3DGPUProfiler.h"
+#include "Render/T3DOcclusionCuller.h"
 #include "Kernel/T3DConstant.h"
 #include "Material/T3DPassInstance.h"
 #include "Material/T3DShaderConstantParam.h"
@@ -130,6 +131,18 @@ namespace Tiny3D
 
         /// GPU 分段计时开启时返回分析器实例，否则返回 nullptr
         GPUProfiler *getGPUProfiler() const override;
+
+        /// 设置是否开启遮挡剔除穿帮校验 Pass
+        void enableOcclusionCullingValidation(bool enabled) override { mOcclusionValidationEnabled = enabled; }
+
+        /// 返回遮挡剔除穿帮校验 Pass 开关状态
+        bool isOcclusionCullingValidationEnabled() const override { return mOcclusionValidationEnabled; }
+
+        /// 返回指定相机的遮挡剔除统计数据（未启用或暂无统计时返回 nullptr）
+        const OcclusionStats *getOcclusionStats(Camera *camera) const { return mOcclusionCuller.getStats(camera); }
+
+        /// 重置指定相机的周期性遮挡统计（保留累计校验帧数）
+        void resetOcclusionPeriodicStats(Camera *camera) { mOcclusionCuller.resetPeriodicStats(camera); }
 
     protected:
         /**
@@ -336,6 +349,22 @@ namespace Tiny3D
          * \remarks 每次绘制提交均会使 mFrameStats.totalDrawCalls 加 1
          */
         void submitRenderable(RHIContext *ctx, Renderable *renderable, Material *material, PassInstance *pass);
+
+        /// 将每帧渲染队列中出现的唯一 Renderable 与 OC 候选者收集并上传至 G-13 环形常量缓冲
+        void prepareFrameRingConstantBuffer(RHIContext *ctx);
+
+        /// 执行 Pass 2（原地代理查询）、Pass 3（H 类按材质分组条件补画）、不写深度不透明补画及可选校验 Pass
+        void flushOcclusionPasses(
+            RHIContext *ctx,
+            Camera *camera,
+            const Vector4 &cameraWorldPos,
+            RasterizerOverride rasterizerOverride,
+            TArray<OcclusionBucketItem> &ocItems,
+            const TMap<uint32_t, RenderGroup> &noDepthWriteGroups,
+            TUnorderedSet<Material *> &preparedMaterials);
+
+        /// 绑定单位矩阵常量（合批用），优先使用 G-13 环形 CB
+        void bindIdentityWorldMatrix(RHIContext *ctx, Material *material, PassInstance *pass);
 
         /**
          * \brief 计算用于透明队列深度排序的 Renderable 世界空间中心位置
@@ -633,6 +662,19 @@ namespace Tiny3D
         GPUProfilerPtr          mGPUProfiler {nullptr};
         /// GPU 分段计时是否处于开启状态
         bool                    mGPUProfilingEnabled {false};
+
+        /// 三阶段硬件遮挡剔除器与 G-13 环形常量缓冲管理器
+        OcclusionCuller         mOcclusionCuller {};
+        /// 是否开启遮挡剔除穿帮校验 Pass
+        bool                    mOcclusionValidationEnabled {false};
+
+        /// 复用的临时容器，避免每帧与每次绘制的堆分配
+        TArray<Renderable *>    mTmpUniqueRenderables {};
+        TArray<Renderable *>    mTmpOcProxyCandidates {};
+        TUnorderedSet<Renderable *> mTmpSeenRenderables {};
+        TUnorderedSet<Renderable *> mTmpSeenOcCandidates {};
+        ConstantBuffers         mTmpVSConstantBuffers {};
+        ConstantBufferRanges    mTmpVSConstantBufferRanges {};
     };
 }
 
