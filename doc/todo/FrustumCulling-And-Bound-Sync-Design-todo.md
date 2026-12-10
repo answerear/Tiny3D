@@ -2,12 +2,12 @@
 
 > **登记日期**：2026-12-08
 >
-> **状态**：📋 待实施（前置基础修复，独立自 `Pipeline-OcclusionCulling-And-OIT-Design-todo.md` 原模块一）
+> **状态**：📋 待实施（前置基础修复，独立自原合集中的视锥与变换同步部分）
 >
 > **定位**：解决引擎当前 `Transform3D`、`Camera`、`Bound` 家族与 `ForwardRenderPipeline::cull()` / `GameObject::frustumCulling()` 之间更新机制脱节导致的**视锥与包围体滞后一帧、父节点移动相机漏更新、静态物体每帧空转重算、节点摘除回调实参错误以及 `Bound` 启用开关重复冲突**问题，为后续遮挡剔除（OC）与常规场景渲染提供可靠的剔除基座。
 >
 > **下游依赖文档**：
-> - [`Pipeline-OcclusionCulling-And-OIT-Design-todo.md`](Pipeline-OcclusionCulling-And-OIT-Design-todo.md)（遮挡剔除依赖本方案提供的零滞后世界 AABB、视锥与有效 `Bound` 解析规则）
+> - [`Pipeline-OcclusionCulling-Design-todo.md`](Pipeline-OcclusionCulling-Design-todo.md)（遮挡剔除依赖本方案提供的零滞后世界 AABB、视锥与有效 `Bound` 解析规则）
 > - [`OcclusionCullingApp-Performance-Optimization-Plan-todo.md`](OcclusionCullingApp-Performance-Optimization-Plan-todo.md)（Stage 1 接入标准视锥剔除消除视锥外无效提交）
 >
 > **相关文件**：
