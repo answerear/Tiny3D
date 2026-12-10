@@ -31,26 +31,10 @@
 
 namespace Tiny3D
 {
-    enum class CityShader : uint32_t
-    {
-        /// World-space vertices, position / normal / color
-        kVS = 0,
-        /// Sun + hemisphere lighting with distance fog toward the sky color
-        kPS,
-    };
-
-    /// Name of the constant buffer both shaders read; GL matches uniform blocks by this name
-    extern const char *const kCityParamsName;
-    /// Name of the per-object constant buffer (G-13 offset binding target)
-    extern const char *const kObjectParamsName;
-
     /**
-     * \brief Compile and reflect one of the sample's shaders for the active renderer (D3D11 HLSL / GL 4.3 GLSL)
-     * \param [in] id : which shader
-     * \param [out] dummyShader : owner of the dummy pass the variant hangs on, keep it alive with the variant
-     * \return nullptr when the renderer has no source or compilation fails
+     * \brief 创建城市示例使用的标准材质 Shader（包含 ForwardBase Pass，对接 Tiny3DPerDraw / Tiny3DPerFrame / tiny3d_CameraParams）
      */
-    ShaderVariantPtr createCityShader(CityShader id, ShaderPtr &dummyShader);
+    ShaderPtr createCityShader();
 }
 
 

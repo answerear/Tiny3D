@@ -30,11 +30,7 @@
 
 
 /**
- * \brief Camera driving through a city block of towers, street lamps and cars
- * \remarks
- *   Exercises GPU queries (binary occlusion + predication, timestamps through the pipeline's
- *   GPUProfiler, pipeline statistics) and debug groups / resource names; see
- *   OcclusionCullingBehaviour. Direct3D11 and OpenGL 4 only.
+ * \brief 基于标准组件与 ForwardRenderPipeline 三阶段遮挡剔除的城市穿行示例
  */
 class OcclusionCullingApp : public SampleWindowApp
 {
@@ -46,6 +42,10 @@ protected:  /// from Tiny3D::Application
     TResult applicationDidFinishLaunching(int32_t argc, char *argv[]) override;
 
     void applicationWillTerminate() override;
+
+private:
+    Tiny3D::MaterialPtr mCityMaterial {nullptr};
+    TArray<Tiny3D::MeshPtr> mCityMeshes;
 };
 
 
