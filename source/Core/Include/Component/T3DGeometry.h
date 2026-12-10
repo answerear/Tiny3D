@@ -132,6 +132,12 @@ namespace Tiny3D
         TPROPERTY(RTTRFuncName="SubMesh", RTTRFuncType="setter")
         void setSubMesh(const String &name) { mSubMeshName = name; }
 
+        /// 设置是否直接复用共享材质（不克隆实例材质），需在 setMeshObject 前设置；配合 G-13 环形 CB 使用
+        void setUseSharedMaterial(bool useShared) { mUseSharedMaterial = useShared; }
+
+        /// 返回是否直接复用共享材质
+        bool isUseSharedMaterial() const { return mUseSharedMaterial; }
+
     protected:
         /// 默认构造
         Geometry() = default;
@@ -193,6 +199,8 @@ namespace Tiny3D
         MaterialPtr mSharedMaterial {nullptr};
         /// 是否动态合批（当前实现恒为 false）
         bool mIsDynamicBatch {false};
+        /// 是否直接复用共享源材质（不克隆独立 Material 实例）
+        bool mUseSharedMaterial {false};
     };
 }
 

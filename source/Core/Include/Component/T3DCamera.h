@@ -151,6 +151,14 @@ namespace Tiny3D
         TPROPERTY(RTTRFuncName="AllowHDR", RTTRFuncType="setter")
         void setAllowHDR(bool allow);
 
+        /// 返回是否启用 GPU 遮挡剔除（默认 false）
+        TPROPERTY(RTTRFuncName="OcclusionCulling", RTTRFuncType="getter", "TOOLTIP"="Enable hardware occlusion query + predication culling during forward rendering.")
+        bool isOcclusionCullingEnabled() const { return mOcclusionCullingEnabled; }
+
+        /// 设置是否启用 GPU 遮挡剔除
+        TPROPERTY(RTTRFuncName="OcclusionCulling", RTTRFuncType="setter")
+        void setOcclusionCullingEnabled(bool enabled) { mOcclusionCullingEnabled = enabled; }
+
         /// 返回 mOrder
         TPROPERTY(RTTRFuncName="Order", RTTRFuncType="getter")
         uint32_t getOrder() const { return mOrder; }
@@ -382,6 +390,8 @@ namespace Tiny3D
         bool    mOwnsSrcRenderTarget {false};
         /// 窗口相机是否请求浮点中间渲染纹理
         bool    mAllowHDR {false};
+        /// 是否启用 GPU 遮挡剔除
+        bool    mOcclusionCullingEnabled {false};
         
         /// 渲染顺序
         uint32_t    mOrder {0};

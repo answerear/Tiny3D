@@ -55,9 +55,9 @@ namespace Tiny3D
 
     void Geometry::onDestroy()
     {
-        if (!mIsDynamicBatch && mMaterial != nullptr)
+        if (!mIsDynamicBatch && !mUseSharedMaterial && mMaterial != nullptr && mMaterial != mSharedMaterial)
         {
-            // 不是动态合批，要自己卸载掉
+            // 非共享独立克隆副本由本组件卸载
             T3D_MATERIAL_MGR.unload(mMaterial);
             mMaterial = nullptr;
         }
@@ -104,6 +104,8 @@ namespace Tiny3D
 
             mMesh = other->mMesh;
             mSubMesh = other->mSubMesh;
+            mOcclusionCullable = other->mOcclusionCullable;
+            mUseSharedMaterial = other->mUseSharedMaterial;
         } while (false);
 
         return ret;
@@ -227,7 +229,7 @@ namespace Tiny3D
             mSubMeshName = "";
             mSharedMaterial = nullptr;
 
-            if (!mIsDynamicBatch && mMaterial != nullptr)
+            if (!mIsDynamicBatch && !mUseSharedMaterial && mMaterial != nullptr && mMaterial != mSharedMaterial)
             {
                 T3D_MATERIAL_MGR.unload(mMaterial);
                 mMaterial = nullptr;
@@ -243,6 +245,11 @@ namespace Tiny3D
             const auto &itr = submeshes.find(submesh->getName());
             if (itr != submeshes.end())
             {
+                if (!mIsDynamicBatch && !mUseSharedMaterial && mMaterial != nullptr && mMaterial != mSharedMaterial)
+                {
+                    T3D_MATERIAL_MGR.unload(mMaterial);
+                    mMaterial = nullptr;
+                }
                 mMesh = mesh;
                 mSubMesh = submesh;
                 mMeshUUID = mMesh->getUUID();
@@ -274,7 +281,7 @@ namespace Tiny3D
         {
             if (mMesh->getUUID() != mMeshUUID)
             {
-                if (!mIsDynamicBatch && mMaterial != nullptr)
+                if (!mIsDynamicBatch && !mUseSharedMaterial && mMaterial != nullptr && mMaterial != mSharedMaterial)
                 {
                     T3D_MATERIAL_MGR.unload(mMaterial);
                     mMaterial = nullptr;
@@ -365,10 +372,17 @@ namespace Tiny3D
 
         mSharedMaterial = material;
 
-        // 始终为每个实例克隆独立的 mMaterial，以便关闭动态合批或回退单物体绘制时各物体有独立常量缓冲；
-        // 开启合批时，管线通过 getSharedMaterial() 按共享源材质分组并合并 DrawCall。
         mIsDynamicBatch = false;
-        mMaterial = T3D_MATERIAL_MGR.clone(material);
+        if (mUseSharedMaterial)
+        {
+            mMaterial = material;
+        }
+        else
+        {
+            // 始终为每个实例克隆独立的 mMaterial，以便关闭动态合批或回退单物体绘制时各物体有独立常量缓冲；
+            // 开启合批时，管线通过 getSharedMaterial() 按共享源材质分组并合并 DrawCall。
+            mMaterial = T3D_MATERIAL_MGR.clone(material);
+        }
     }
 
     //--------------------------------------------------------------------------

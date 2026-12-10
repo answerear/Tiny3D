@@ -113,6 +113,14 @@ namespace Tiny3D
          * \param [in] bound : Bound 指针，可为 nullptr；本函数不取得所有权
          */
         void setRenderBound(Bound *bound) { mRenderBound = bound; }
+
+        /// 返回该对象是否允许参与 GPU 遮挡剔除（默认 true）
+        TPROPERTY(RTTRFuncName="OcclusionCullable", RTTRFuncType="getter")
+        bool isOcclusionCullable() const { return mOcclusionCullable; }
+
+        /// 设置该对象是否允许参与 GPU 遮挡剔除
+        TPROPERTY(RTTRFuncName="OcclusionCullable", RTTRFuncType="setter")
+        void setOcclusionCullable(bool cullable) { mOcclusionCullable = cullable; }
         
     protected:
         /// 默认构造，剔除包围体指针为空
@@ -127,6 +135,8 @@ namespace Tiny3D
     protected:
         /// 视锥剔除用包围体（不持有所有权，由 GameObject 组件表持有）
         Bound *mRenderBound {nullptr};
+        /// 是否允许参与 GPU 遮挡剔除
+        bool mOcclusionCullable {true};
     };
 }
 

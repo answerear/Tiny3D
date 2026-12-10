@@ -147,6 +147,12 @@ namespace Tiny3D
 
         /// 返回 GPU 分段计时器指针；基类默认实现固定返回 nullptr
         virtual GPUProfiler *getGPUProfiler() const { return nullptr; }
+
+        /// 设置是否开启遮挡剔除穿帮校验 Pass（默认 false）
+        virtual void enableOcclusionCullingValidation(bool enabled) { (void)enabled; }
+
+        /// 返回遮挡剔除穿帮校验开关状态（基类默认返回 false）
+        virtual bool isOcclusionCullingValidationEnabled() const { return false; }
         
 
     protected:

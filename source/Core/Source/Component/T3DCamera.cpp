@@ -370,6 +370,7 @@ namespace Tiny3D
             const Camera * other = static_cast<const Camera * const>(src);
             // 先拷 HDR 开关，setRenderTarget 建中间纹理时才会用对格式
             mAllowHDR = other->mAllowHDR;
+            mOcclusionCullingEnabled = other->mOcclusionCullingEnabled;
             setRenderTarget(other->mRenderTarget);
 
             mOrder = other->mOrder;
