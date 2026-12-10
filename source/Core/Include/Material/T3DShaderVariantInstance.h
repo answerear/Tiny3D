@@ -78,12 +78,31 @@ namespace Tiny3D
         uint32_t getPixelBufferStartSlot() const { return mPixelBufferStartSlot; }
 
         /**
-         * \brief 把每块 CPU 常量缓冲整块写回对应的 RHI 常量缓冲
+         * \brief 把每块脏的 CPU 常量缓冲写回对应的 RHI 常量缓冲并清脏标记
          * \param [out] startSlot : 这些 RHI 缓冲 binding 的最小值。一块都没有时为 uint32_t 的最大值
          * \return 调用成功返回 T3D_OK
-         * \note 不读取 writeData 的返回值，因此 T3D_OK 只表示函数走完了循环
          */
         TResult updateConstantBuffers(uint32_t &startSlot);
+
+        /**
+         * \brief 更新除 excludedIndex 之外仍为脏的常量缓冲块并清脏标记，同时返回最小 binding 槽位
+         * \param [in] excludedIndex : 跳过上传的块下标（例如已被环形 CB 替代的 Tiny3DPerDraw）
+         * \param [out] startSlot : 所有 RHI 缓冲 binding 的最小值
+         * \return 调用成功返回 T3D_OK
+         */
+        TResult updateConstantBuffersExcluding(size_t excludedIndex, uint32_t &startSlot);
+
+        /**
+         * \brief 按 cbuffer 名称查找其在 getConstantBuffers() 中的下标
+         * \param [in] cbufferName : cbuffer 名称（如 "Tiny3DPerDraw"）
+         * \return 找到返回非负下标，未找到返回 -1
+         */
+        int32_t findConstantBufferIndex(const String &cbufferName) const;
+
+        /**
+         * \brief 返回所有常量缓冲 binding 的最小值，无缓冲时返回 UINT32_MAX
+         */
+        uint32_t getConstantBufferStartSlot() const;
 
         /**
          * \brief 按名称把 bool 写入 cbuffer
@@ -385,6 +404,7 @@ namespace Tiny3D
          * \return 常量参数与其 cbuffer 都存在时返回 true。否则返回 false，且不改写 data 与 dataSize
          */
         bool getConstantBufferInfo(const String &name, uint8_t *&data, uint32_t &dataSize) const;
+        bool getConstantBufferInfo(const String &name, uint8_t *&data, uint32_t &dataSize, size_t *outBufferIndex) const;
 
         /**
          * \brief 按名称把字节拷入 cbuffer
@@ -397,11 +417,16 @@ namespace Tiny3D
         {
             uint8_t *dst = nullptr;
             uint32_t dstSize = 0;
-            if (getConstantBufferInfo(name, dst, dstSize))
+            size_t bufferIndex = 0;
+            if (getConstantBufferInfo(name, dst, dstSize, &bufferIndex))
             {
                 if (dstSize != dataSize)
                     return false;
                 memcpy(dst, data, dataSize);
+                if (bufferIndex < mConstBufferDirty.size())
+                {
+                    mConstBufferDirty[bufferIndex] = 1;
+                }
                 return true;
             }
             return false;
@@ -456,8 +481,12 @@ namespace Tiny3D
 
         /// cbuffer 名 → CPU Buffer。同一 cbuffer 里的常量共用一块
         ConstBuffersLUT mConstBuffersLUT {};
+        /// cbuffer 名 → mConstBuffers / mConstantBuffers 下标
+        TUnorderedMap<String, size_t> mConstBufferIndexLUT {};
         /// CPU 常量缓冲，与 mConstantBuffers 按下标对应。构造时按 16 字节对齐分配
         ConstBuffers mConstBuffers {};
+        /// 每块常量缓冲的脏标记，非 0 表示自上次上传后发生过修改
+        TArray<uint8_t> mConstBufferDirty {};
 
         /// 纹理名 → 槽位信息。构造时只登记带纹理的采样器参数
         TexturesLUT mTexturesLUT {};
@@ -508,11 +537,16 @@ namespace Tiny3D
     {
         uint8_t *dst = nullptr;
         uint32_t dstSize = 0;
-        if (getConstantBufferInfo(name, dst, dstSize))
+        size_t bufferIndex = 0;
+        if (getConstantBufferInfo(name, dst, dstSize, &bufferIndex))
         {
             if (dstSize == values.size() * sizeof(bool))
             {
                 std::copy(values.begin(), values.end(), (bool*)dst);
+                if (bufferIndex < mConstBufferDirty.size())
+                {
+                    mConstBufferDirty[bufferIndex] = 1;
+                }
             }
         }
     }

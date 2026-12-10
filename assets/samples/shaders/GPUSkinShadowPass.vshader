@@ -13,6 +13,10 @@ cbuffer Tiny3DPerDraw
 cbuffer Tiny3DPerFrame
 {
    row_major float4x4 tiny3d_MatrixLightSpaceVP;
+}
+
+cbuffer Tiny3DSkinning
+{
    row_major float4x4 tiny3d_BoneMatrices[kMaxBones];
 }
 

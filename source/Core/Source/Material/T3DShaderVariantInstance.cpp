@@ -87,7 +87,9 @@ namespace Tiny3D
             // D3D11 要求常量缓冲区大小是 16 字节的整数倍，否则 CreateBuffer 直接失败
             buffer.DataSize = (item.second.size + 15) & ~size_t(15);
             buffer.Data = T3D_POD_NEW_ARRAY(uint8_t, buffer.DataSize);
+            memset(buffer.Data, 0, buffer.DataSize);
             mConstBuffers.emplace_back(buffer);
+            mConstBufferDirty.push_back(1);
 
             // 创建 RHI 相关缓冲区对象
             ConstantBufferPtr cbuffer = T3D_RENDER_BUFFER_MGR.loadConstantBuffer(item.second.name, item.first, buffer, MemoryType::kVRAM, Usage::kDynamic, CPUAccessMode::kCPUWrite);
@@ -95,6 +97,7 @@ namespace Tiny3D
 
             // 创建 LUT，用于快速查找
             mConstBuffersLUT.emplace(item.second.name, buffer);
+            mConstBufferIndexLUT.emplace(item.second.name, mConstBuffers.size() - 1);
         }
 
         T3D_ASSERT(mConstantBuffers.size() == mConstBuffers.size());
@@ -234,6 +237,7 @@ namespace Tiny3D
                 buffer.Data = T3D_POD_NEW_ARRAY(uint8_t, buffer.DataSize);
                 memcpy(buffer.Data, itrBuf->Data, buffer.DataSize);
                 mConstBuffers.emplace_back(buffer);
+                mConstBufferDirty.push_back(1);
 
                 // 创建 RHI 相关缓冲区对象
                 ConstantBuffer *cb = *itrCBuf;
@@ -242,6 +246,7 @@ namespace Tiny3D
 
                 // 创建 LUT，用于快速查找
                 mConstBuffersLUT.emplace(cb->getName(), buffer);
+                mConstBufferIndexLUT.emplace(cb->getName(), mConstBuffers.size() - 1);
                 
                 ++itrBuf;
                 ++itrCBuf;
@@ -290,14 +295,18 @@ namespace Tiny3D
     TResult ShaderVariantInstance::updateConstantBuffers(uint32_t &startSlot)
     {
         T3D_ASSERT(mConstantBuffers.size() == mConstBuffers.size());
+        T3D_ASSERT(mConstBufferDirty.size() == mConstBuffers.size());
 
         startSlot = std::numeric_limits<uint32_t>::max();
         
         for (size_t i = 0; i < mConstBuffers.size(); ++i)
         {
-            const auto &buffer = mConstBuffers[i];
             const auto &cbuffer = mConstantBuffers[i];
-            cbuffer->writeData(0, buffer, true);
+            if (mConstBufferDirty[i] != 0)
+            {
+                cbuffer->writeData(0, mConstBuffers[i], true);
+                mConstBufferDirty[i] = 0;
+            }
             startSlot = std::min(startSlot, cbuffer->getBinding());
         }
 
@@ -306,20 +315,80 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    TResult ShaderVariantInstance::updateConstantBuffersExcluding(size_t excludedIndex, uint32_t &startSlot)
+    {
+        T3D_ASSERT(mConstantBuffers.size() == mConstBuffers.size());
+        T3D_ASSERT(mConstBufferDirty.size() == mConstBuffers.size());
+
+        startSlot = std::numeric_limits<uint32_t>::max();
+
+        for (size_t i = 0; i < mConstBuffers.size(); ++i)
+        {
+            const auto &cbuffer = mConstantBuffers[i];
+            if (i != excludedIndex && mConstBufferDirty[i] != 0)
+            {
+                cbuffer->writeData(0, mConstBuffers[i], true);
+                mConstBufferDirty[i] = 0;
+            }
+            startSlot = std::min(startSlot, cbuffer->getBinding());
+        }
+
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    int32_t ShaderVariantInstance::findConstantBufferIndex(const String &cbufferName) const
+    {
+        const auto itr = mConstBufferIndexLUT.find(cbufferName);
+        if (itr == mConstBufferIndexLUT.end())
+        {
+            return -1;
+        }
+        return static_cast<int32_t>(itr->second);
+    }
+
+    //--------------------------------------------------------------------------
+
+    uint32_t ShaderVariantInstance::getConstantBufferStartSlot() const
+    {
+        uint32_t startSlot = std::numeric_limits<uint32_t>::max();
+        for (const auto &cbuffer : mConstantBuffers)
+        {
+            startSlot = std::min(startSlot, cbuffer->getBinding());
+        }
+        return startSlot;
+    }
+
+    //--------------------------------------------------------------------------
+
     bool ShaderVariantInstance::getConstantBufferInfo(const String &name, uint8_t *&data, uint32_t &dataSize) const
+    {
+        return getConstantBufferInfo(name, data, dataSize, nullptr);
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool ShaderVariantInstance::getConstantBufferInfo(const String &name, uint8_t *&data, uint32_t &dataSize, size_t *outBufferIndex) const
     {
         bool ret = false;
 
         const auto it = mShaderVariant->getShaderConstantParams().find(name);
         if (it != mShaderVariant->getShaderConstantParams().end())
         {
-            const auto itr = mConstBuffersLUT.find(it->second->getCBufferName());
+            const String &cbName = it->second->getCBufferName();
+            const auto itr = mConstBuffersLUT.find(cbName);
             if (itr != mConstBuffersLUT.end())
             {
                 uint32_t offset = it->second->getDataOffset();
                 dataSize = it->second->getDataSize();
                 T3D_ASSERT(offset + dataSize <= itr->second.DataSize);
                 data = itr->second.Data + offset;
+                if (outBufferIndex != nullptr)
+                {
+                    const auto itrIdx = mConstBufferIndexLUT.find(cbName);
+                    *outBufferIndex = (itrIdx != mConstBufferIndexLUT.end()) ? itrIdx->second : SIZE_MAX;
+                }
                 ret = true;
             }
         }
