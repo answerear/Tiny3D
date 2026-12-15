@@ -48,9 +48,14 @@ namespace Tiny3D
 
     RHIThread::~RHIThread()
     {
-        for (auto &cmdList : mCommandLists)
+        for (int32_t i = 0; i < kMaxCommandLists; ++i)
         {
-            cmdList.clear();
+            for (RHICommand *cmd : mCommandLists[i])
+            {
+                cmd->~RHICommand();
+            }
+            mCommandLists[i].clear();
+            mArenas[i].release();
         }
     }
 
@@ -60,17 +65,101 @@ namespace Tiny3D
     {
         mHanldeCommandListIdx = 0;
         mEnqueueCommandListIdx = (mHanldeCommandListIdx + 1) % kMaxCommandLists;
-        mCommandLists.emplace_back();
-        mCommandLists.emplace_back();
+        for (int32_t i = 0; i < kMaxCommandLists; ++i)
+        {
+            mCommandLists[i].reserve(4096);
+        }
         mIsRunning = true;
         return true;
     }
 
     //--------------------------------------------------------------------------
 
+    void *RHIThread::CommandArena::allocate(size_t size, size_t alignment)
+    {
+        if (alignment == 0)
+        {
+            alignment = alignof(std::max_align_t);
+        }
+
+        while (mCurrentBlockIdx < mBlocks.size())
+        {
+            Block &block = mBlocks[mCurrentBlockIdx];
+            const uintptr_t base = reinterpret_cast<uintptr_t>(block.data);
+            const uintptr_t cur = base + block.used;
+            const uintptr_t aligned = (cur + alignment - 1) & ~(static_cast<uintptr_t>(alignment) - 1);
+            const size_t nextUsed = static_cast<size_t>(aligned - base) + size;
+            if (nextUsed <= block.capacity)
+            {
+                block.used = nextUsed;
+                return reinterpret_cast<void*>(aligned);
+            }
+            ++mCurrentBlockIdx;
+        }
+
+        const size_t minRequired = size + alignment;
+        const size_t blockCap = (minRequired > kDefaultBlockSize) ? minRequired : kDefaultBlockSize;
+        uint8_t *mem = new uint8_t[blockCap];
+
+        Block block;
+        block.data = mem;
+        block.capacity = blockCap;
+
+        const uintptr_t base = reinterpret_cast<uintptr_t>(block.data);
+        const uintptr_t aligned = (base + alignment - 1) & ~(static_cast<uintptr_t>(alignment) - 1);
+        block.used = static_cast<size_t>(aligned - base) + size;
+
+        mBlocks.push_back(block);
+        mCurrentBlockIdx = mBlocks.size() - 1;
+        return reinterpret_cast<void*>(aligned);
+    }
+
+    //--------------------------------------------------------------------------
+
+    void RHIThread::CommandArena::reset()
+    {
+        for (auto &block : mBlocks)
+        {
+            block.used = 0;
+        }
+        mCurrentBlockIdx = 0;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void RHIThread::CommandArena::release()
+    {
+        for (auto &block : mBlocks)
+        {
+            delete[] block.data;
+            block.data = nullptr;
+            block.capacity = 0;
+            block.used = 0;
+        }
+        mBlocks.clear();
+        mCurrentBlockIdx = 0;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void *RHIThread::allocateCommandMemory(size_t size, size_t alignment)
+    {
+        return mArenas[mEnqueueCommandListIdx].allocate(size, alignment);
+    }
+
+    //--------------------------------------------------------------------------
+
     void RHIThread::exchange()
     {
-        mCommandLists[mHanldeCommandListIdx].clear();
+        const int64_t startUs = DateTime::currentMicroSeconds();
+        auto &cmdList = mCommandLists[mHanldeCommandListIdx];
+        for (RHICommand *cmd : cmdList)
+        {
+            cmd->~RHICommand();
+        }
+        cmdList.clear();
+        mArenas[mHanldeCommandListIdx].reset();
+        mLastCommandClearUs = DateTime::currentMicroSeconds() - startUs;
         mHanldeCommandListIdx = mEnqueueCommandListIdx;
         mEnqueueCommandListIdx = (mHanldeCommandListIdx + 1) % kMaxCommandLists;
     }
@@ -103,10 +192,14 @@ namespace Tiny3D
             }
             
             // 循环执行 RHI 命令
-            for (auto &command : mCommandLists[mHanldeCommandListIdx])
+            const auto &cmdList = mCommandLists[mHanldeCommandListIdx];
+            const int64_t execStartUs = DateTime::currentMicroSeconds();
+            for (auto &command : cmdList)
             {
                 command->execute();
             }
+            mLastExecutedCommandCount.store(static_cast<uint32_t>(cmdList.size()), std::memory_order_relaxed);
+            mLastExecuteUs.store(DateTime::currentMicroSeconds() - execStartUs, std::memory_order_release);
             
             T3D_AGENT.resumeEngineThread();
         }
@@ -133,7 +226,7 @@ namespace Tiny3D
 
     TResult RHIThread::addCommand(RHICommand *command)
     {
-        mCommandLists[mEnqueueCommandListIdx].push_back(RHICommandPtr(command));
+        mCommandLists[mEnqueueCommandListIdx].push_back(command);
         return T3D_OK;
     }
 

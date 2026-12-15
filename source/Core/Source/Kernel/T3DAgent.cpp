@@ -58,6 +58,7 @@
 #include "Resource/T3DImageManager.h"
 #include "Resource/T3DAnimationManager.h"
 #include "Resource/T3DSkeletonManager.h"
+#include "SharedLibrary/T3DEnvironment.h"
 
 
 namespace Tiny3D
@@ -732,6 +733,8 @@ namespace Tiny3D
 
     void Agent::renderOneFrame(const PreEngineRender &preRender, const OnEngineRender &onRender, const PostEngineRender &postRender)
     {
+        const int64_t recordStartUs = DateTime::currentMicroSeconds();
+
         if (preRender != nullptr)
         {
             preRender();
@@ -772,6 +775,8 @@ namespace Tiny3D
 
         mRenderStateMgr->GC();
         mRenderBufferMgr->GC();
+
+        mPendingFrameTiming.mainRecordMs = static_cast<double>(DateTime::currentMicroSeconds() - recordStartUs) / 1000.0;
     }
 
     //--------------------------------------------------------------------------
@@ -827,7 +832,9 @@ namespace Tiny3D
 #if (T3D_ENABLE_RHI_THREAD)
         if (mRHIBatchInFlight)
         {
+            const int64_t waitStartUs = DateTime::currentMicroSeconds();
             mRHIEvent.wait();
+            mAccumulatedWaitRHIUs += DateTime::currentMicroSeconds() - waitStartUs;
             mRHIBatchInFlight = false;
         }
 #endif
@@ -890,6 +897,10 @@ namespace Tiny3D
 
     void Agent::beginFrame()
     {
+        mFrameStartUs = DateTime::currentMicroSeconds();
+        mAccumulatedWaitRHIUs = 0;
+        mPendingFrameTiming = FrameTimingStats {};
+
         mFPSCounter.beginFrame();
 
         // 每帧最先推进时间，保证本帧 update() 读到的 dt 已就绪
@@ -899,6 +910,7 @@ namespace Tiny3D
         }
 #if (T3D_ENABLE_RHI_THREAD)
         T3D_RHI_THREAD.resume();
+        mPendingFrameTiming.beginFrameClearMs = T3D_RHI_THREAD.getLastCommandClearMs();
         mRHIBatchInFlight = true;
 #endif
     }
@@ -907,6 +919,7 @@ namespace Tiny3D
 
     void Agent::update()
     {
+        const int64_t updateStartUs = DateTime::currentMicroSeconds();
         // 事件系统派发事件
         T3D_EVENT_MGR.dispatchEvent();
 
@@ -937,6 +950,8 @@ namespace Tiny3D
         {
             mUISystem->update();
         }
+
+        mPendingFrameTiming.mainUpdateMs = static_cast<double>(DateTime::currentMicroSeconds() - updateStartUs) / 1000.0;
     }
 
     //--------------------------------------------------------------------------
@@ -968,6 +983,17 @@ namespace Tiny3D
         runFrameEndTasks();
 
         mFPSCounter.tick();
+
+        mPendingFrameTiming.waitRHIMs = static_cast<double>(mAccumulatedWaitRHIUs) / 1000.0;
+#if (T3D_ENABLE_RHI_THREAD)
+        mPendingFrameTiming.rhiExecuteMs = T3D_RHI_THREAD.getLastExecuteMs();
+        mPendingFrameTiming.rhiCommandCount = T3D_RHI_THREAD.getLastCommandCount();
+#endif
+        if (mFrameStartUs > 0)
+        {
+            mPendingFrameTiming.cpuFrameMs = static_cast<double>(DateTime::currentMicroSeconds() - mFrameStartUs) / 1000.0;
+        }
+        mLastFrameTiming = mPendingFrameTiming;
     }
 
     //--------------------------------------------------------------------------
@@ -1316,7 +1342,17 @@ namespace Tiny3D
 
     TResult Agent::initObjectTracer()
     {
-        mObjTracer = T3D_NEW ObjectTracer(true);
+#if defined(T3D_ENABLE_OBJECT_TRACER)
+        bool enabled = (T3D_ENABLE_OBJECT_TRACER != 0);
+#else
+        bool enabled = false;
+#endif
+        if (Environment::has("T3D_OBJECT_TRACER"))
+        {
+            const String val = Environment::get("T3D_OBJECT_TRACER");
+            enabled = (!val.empty() && val != "0" && val != "false" && val != "FALSE");
+        }
+        mObjTracer = T3D_NEW ObjectTracer(enabled);
         return T3D_OK;
     }
     

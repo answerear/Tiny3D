@@ -36,7 +36,7 @@ namespace Tiny3D
     /**
      * \brief RHI 命令抽象基类，由 RHIThread 入队并在渲染线程循环中执行
      */
-    class T3D_ENGINE_API RHICommand : public Object
+    class T3D_ENGINE_API RHICommand
     {
     public:
         /// 默认虚析构

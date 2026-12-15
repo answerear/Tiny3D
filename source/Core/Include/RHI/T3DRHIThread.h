@@ -30,8 +30,6 @@
 #include "T3DPrerequisites.h"
 #include "T3DTypedef.h"
 #include "T3DRHICommand.h"
-#include <functional>
-#include <tuple>
 
 
 namespace Tiny3D
@@ -94,12 +92,29 @@ namespace Tiny3D
          */
         bool isRunning() const { return mIsRunning; }
 
+        /// 返回最近一次 exchange() 在主线程析构上一批命令耗时（ms）
+        double getLastCommandClearMs() const { return static_cast<double>(mLastCommandClearUs) / 1000.0; }
+
+        /// 返回最近一次 RHI 线程执行整批命令耗时（ms）
+        double getLastExecuteMs() const { return static_cast<double>(mLastExecuteUs.load(std::memory_order_acquire)) / 1000.0; }
+
+        /// 返回最近一次 RHI 线程执行的命令条数
+        uint32_t getLastCommandCount() const { return mLastExecutedCommandCount.load(std::memory_order_relaxed); }
+
         /**
          * \brief 把一条命令追加到当前入队队列
-         * \param [in] command : 交给 RHICommandPtr 后放入 mCommandLists[mEnqueueCommandListIdx]。不检查 nullptr
+         * \param [in] command : 由当前入队槽位 Arena 构造的命令指针，放入 mCommandLists[mEnqueueCommandListIdx]。不检查 nullptr
          * \return 固定返回 T3D_OK
          */
         TResult addCommand(RHICommand * command);
+
+        /**
+         * \brief 从当前入队槽位的线性内存区分配对齐内存
+         * \param [in] size : 请求字节数
+         * \param [in] alignment : 对齐要求（必须为 2 的幂）
+         * \return 指向满足对齐要求的内存块指针
+         */
+        void *allocateCommandMemory(size_t size, size_t alignment);
 
         /// run 在执行本批命令之前调用的无参回调。实现里用来在 RHI 线程上做一次性初始化，例如绑定 GL context
         using ThreadInitCallback = std::function<void()>;
@@ -187,7 +202,8 @@ namespace Tiny3D
 
             if (isRunning())
             {
-                command_type *cmd = T3D_NEW command_type(std::move(args)..., action);
+                void *mem = allocateCommandMemory(sizeof(command_type), alignof(command_type));
+                command_type *cmd = new (mem) command_type(std::move(args)..., action);
                 ret = addCommand(cmd);
             }
             else
@@ -221,11 +237,39 @@ namespace Tiny3D
             kMaxCommandLists = 2,
         };
 
+        /**
+         * \brief 双缓冲槽位各自使用的分页线性分配器
+         */
+        class CommandArena
+        {
+        public:
+            static constexpr size_t kDefaultBlockSize = 512 * 1024;
+
+            ~CommandArena() { release(); }
+
+            void *allocate(size_t size, size_t alignment);
+            void reset();
+            void release();
+
+        private:
+            struct Block
+            {
+                uint8_t *data = nullptr;
+                size_t capacity = 0;
+                size_t used = 0;
+            };
+
+            TArray<Block> mBlocks {};
+            size_t mCurrentBlockIdx {0};
+        };
+
         /// run 在此 wait。resume 与 stop 调用 trigger
         Event                           mEvent;
 
-        /// 两条命令链表。下标 mHanldeCommandListIdx 由 run 执行，下标 mEnqueueCommandListIdx 由 addCommand 写入
-        TArray<TList<RHICommandPtr>>    mCommandLists {};
+        /// 两条命令列表。下标 mHanldeCommandListIdx 由 run 执行，下标 mEnqueueCommandListIdx 由 addCommand 写入
+        TArray<RHICommand*>             mCommandLists[kMaxCommandLists] {};
+        /// 两条命令列表对应的分页线性内存区
+        CommandArena                    mArenas[kMaxCommandLists] {};
         /// run 正在执行的队列下标。init 设为 0，exchange 再改
         int32_t                         mHanldeCommandListIdx {0};
         /// addCommand 写入的队列下标。init 设为 1，exchange 再改
@@ -234,6 +278,12 @@ namespace Tiny3D
         bool                            mIsRunning {false};
         /// 下一次 run 被唤醒且仍在运行时、执行命令之前调用的回调，调用后置空
         ThreadInitCallback              mThreadInitCallback;
+        /// 最近一次 exchange() 清空命令表耗时（微秒）
+        int64_t                         mLastCommandClearUs {0};
+        /// 最近一次 RHI 线程执行整批命令耗时（微秒）
+        std::atomic<int64_t>            mLastExecuteUs {0};
+        /// 最近一次 RHI 线程执行的命令条数
+        std::atomic<uint32_t>           mLastExecutedCommandCount {0};
     };
 
     #define T3D_RHI_THREAD      (RHIThread::getInstance())

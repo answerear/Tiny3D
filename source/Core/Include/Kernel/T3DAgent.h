@@ -48,6 +48,20 @@ namespace Tiny3D
     using FrameEndTask = TFunction<void()>;
 
     /**
+     * \brief 主线程与 RHI 线程单帧分项耗时快照（单位：毫秒）
+     */
+    struct T3D_ENGINE_API FrameTimingStats
+    {
+        double   cpuFrameMs {0.0};        ///< 整帧墙钟耗时（beginFrame 到 endFrame 结束，ms）
+        double   beginFrameClearMs {0.0}; ///< beginFrame 中 RHIThread::exchange() 析构上一批命令耗时（ms）
+        double   mainUpdateMs {0.0};      ///< 主线程 update() 耗时（ms）
+        double   mainRecordMs {0.0};      ///< 主线程 renderOneFrame()（剔除 + 渲染录制 + swapBuffers 入队 + GC）耗时（ms）
+        double   waitRHIMs {0.0};         ///< waitRHIBatch() 等待 RHI 线程执行完成耗时（ms）
+        double   rhiExecuteMs {0.0};      ///< RHI 线程执行上一批命令耗时（ms）
+        uint32_t rhiCommandCount {0};     ///< 上一批 RHI 命令条数
+    };
+
+    /**
      * \brief 编辑器主循环注入回调（供 runForEditor 使用）
      * \remarks update 在 Agent::update 之后、渲染之前调用；
      *          preRender / onRender / postRender 分别在 RHI beginRender 前、
@@ -384,6 +398,9 @@ namespace Tiny3D
         /// 重置 FPS 统计（平均、最高、最低与帧计数清零）
         void resetFPSStats() { mFPSCounter.reset(); }
 
+        /// 获取最近一个完整帧的主线程 / RHI 线程分项耗时统计
+        const FrameTimingStats &getFrameTimingStats() const { return mLastFrameTiming; }
+
     protected:
         /**
          * \brief 初始化平台路径、CRC、Application、日志、事件、ObjectTracer 与各 Manager
@@ -581,6 +598,10 @@ namespace Tiny3D
         Time                   *mTime {nullptr};                    ///< 全局时间单例
         Input                  *mInput {nullptr};                   ///< 全局输入单例
         FPSCounter              mFPSCounter {};                     ///< 帧率统计器
+        FrameTimingStats        mPendingFrameTiming {};             ///< 当前帧正在采集的分项耗时
+        FrameTimingStats        mLastFrameTiming {};                ///< 最近完整一帧的分项耗时快照
+        int64_t                 mFrameStartUs {0};                  ///< 当前帧 beginFrame 起始微秒时间戳
+        int64_t                 mAccumulatedWaitRHIUs {0};          ///< 当前帧累计 waitRHIBatch 微秒耗时
         bool                    mIsPlaying {true};                  ///< 播放态标志
 
         RunnableThread          mRHIThread {};                      ///< RHI 工作线程

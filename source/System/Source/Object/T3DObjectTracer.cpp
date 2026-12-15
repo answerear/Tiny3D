@@ -71,7 +71,7 @@ namespace Tiny3D
 
     void ObjectTracer::dumpMemoryInfo() const
     {
-        if (mIsEnabled)
+        if (mIsEnabled.load(std::memory_order_relaxed))
         {
             printInfo("Dump memory leak =================================>\n");
 
@@ -100,7 +100,7 @@ namespace Tiny3D
 
     void ObjectTracer::captureTypeNames()
     {
-        if (!mIsEnabled)
+        if (!mIsEnabled.load(std::memory_order_relaxed))
         {
             return;
         }

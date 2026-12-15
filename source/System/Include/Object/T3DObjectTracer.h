@@ -29,6 +29,7 @@
 
 #include "T3DSystemPrerequisites.h"
 #include "Object/T3DObject.h"
+#include <atomic>
 
 
 namespace Tiny3D
@@ -63,7 +64,7 @@ namespace Tiny3D
          * @brief   获取内存跟踪是否打开
          * @return  返回内存跟踪器工作状态.
          */
-        bool isTracingEnabled() const { return mIsEnabled; }
+        bool isTracingEnabled() const { return mIsEnabled.load(std::memory_order_relaxed); }
 
         /**
          * @fn  void ObjectTracer::dumpMemoryInfo() const;
@@ -100,8 +101,12 @@ namespace Tiny3D
          */
         void addObject(Object *object)
         {
+            if (!mIsEnabled.load(std::memory_order_relaxed))
+            {
+                return;
+            }
             ScopeLock lock(&mMutex);
-            if (mIsEnabled)
+            if (mIsEnabled.load(std::memory_order_relaxed))
                 mObjects.insert(object);
         }
 
@@ -112,8 +117,12 @@ namespace Tiny3D
          */
         void removeObject(Object *object)
         {
+            if (!mIsEnabled.load(std::memory_order_relaxed))
+            {
+                return;
+            }
             ScopeLock lock(&mMutex);
-            if (mIsEnabled)
+            if (mIsEnabled.load(std::memory_order_relaxed))
             {
                 mObjects.erase(object);
                 if (!mTypeNames.empty())
@@ -146,7 +155,7 @@ namespace Tiny3D
         typedef TMap<Object*, String>   TypeNames;
 
         Mutex   mMutex {};
-        bool    mIsEnabled {true}; /**< 是否开启了内存跟踪 */
+        std::atomic<bool> mIsEnabled {false}; /**< 是否开启了内存跟踪 */
         Objects mObjects {};    /**< 对象集合 */
 
         TypeNames   mTypeNames {}; /**< 卸载插件前抓下来的类型名，见 captureTypeNames */

@@ -216,7 +216,6 @@ namespace Tiny3D
     T3D_DECLARE_SMART_PTR(RHIRenderTexture);
     T3D_DECLARE_SMART_PTR(RHIShader);
     T3D_DECLARE_SMART_PTR(RHIThread);
-    T3D_DECLARE_SMART_PTR(RHICommand);
 
 #if defined(T3D_OS_DESKTOP)
     T3D_DECLARE_SMART_PTR(Meta);
