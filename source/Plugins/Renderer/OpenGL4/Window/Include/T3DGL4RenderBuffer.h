@@ -45,6 +45,7 @@ namespace Tiny3D
         /// VAO 当前按哪个 VS 输入签名、哪个版本的顶点缓冲表配置，两者都没变时 draw 不用重设
         uint32_t AppliedSignature {0};
         uint32_t AppliedBufferRevision {0};
+        bool AllMatchedAttribsBound {false};
         /// 已与本声明对照过 VS 输入的 program，每对只校验一次
         TSet<GLuint> ValidatedPrograms;
     protected:

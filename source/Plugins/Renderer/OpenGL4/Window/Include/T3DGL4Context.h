@@ -88,6 +88,7 @@ namespace Tiny3D
 
         RHIVertexBufferPtr createVertexBuffer(VertexBuffer *buffer) override;
         TResult setVertexBuffers(uint32_t startSlot, const VertexBuffers &buffers, const VertexStrides &strides, const VertexOffsets &offsets) override;
+        TResult setVertexBuffer(uint32_t slot, VertexBuffer *buffer, uint32_t stride, uint32_t offset) override;
 
         RHIIndexBufferPtr createIndexBuffer(IndexBuffer *buffer) override;
         TResult setIndexBuffer(IndexBuffer *buffer) override;
@@ -102,36 +103,42 @@ namespace Tiny3D
         RHIShaderPtr createVertexShader(ShaderVariant *shader) override;
         TResult setVertexShader(ShaderVariant *shader) override;
         TResult setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
+        TResult setVSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range = ConstantBufferRange()) override;
         TResult setVSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources = TextureSubresources()) override;
         TResult setVSSamplers(uint32_t startSlot, const Samplers &samplers) override;
 
         RHIShaderPtr createPixelShader(ShaderVariant *shader) override;
         TResult setPixelShader(ShaderVariant *shader) override;
         TResult setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
+        TResult setPSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range = ConstantBufferRange()) override;
         TResult setPSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources = TextureSubresources()) override;
         TResult setPSSamplers(uint32_t startSlot, const Samplers &samplers) override;
 
         RHIShaderPtr createHullShader(ShaderVariant *shader) override;
         TResult setHullShader(ShaderVariant *shader) override;
         TResult setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
+        TResult setHSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range = ConstantBufferRange()) override;
         TResult setHSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources = TextureSubresources()) override;
         TResult setHSSamplers(uint32_t startSlot, const Samplers &samplers) override;
 
         RHIShaderPtr createDomainShader(ShaderVariant *shader) override;
         TResult setDomainShader(ShaderVariant *shader) override;
         TResult setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
+        TResult setDSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range = ConstantBufferRange()) override;
         TResult setDSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources = TextureSubresources()) override;
         TResult setDSSamplers(uint32_t startSlot, const Samplers &samplers) override;
 
         RHIShaderPtr createGeometryShader(ShaderVariant *shader) override;
         TResult setGeometryShader(ShaderVariant *shader) override;
         TResult setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
+        TResult setGSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range = ConstantBufferRange()) override;
         TResult setGSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources = TextureSubresources()) override;
         TResult setGSSamplers(uint32_t startSlot, const Samplers &samplers) override;
 
         RHIShaderPtr createComputeShader(ShaderVariant *shader) override;
         TResult setComputeShader(ShaderVariant *shader) override;
         TResult setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
+        TResult setCSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range = ConstantBufferRange()) override;
         TResult setCSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources = TextureSubresources()) override;
         TResult setCSSamplers(uint32_t startSlot, const Samplers &samplers) override;
 
@@ -222,6 +229,10 @@ namespace Tiny3D
 
         TResult stageConstantBuffers(TextureUnitStage stage, uint32_t startSlot, const ConstantBuffers &buffers,
             const ConstantBufferRanges &ranges, const char *func);
+        TResult stageConstantBuffer(TextureUnitStage stage, uint32_t slot, ConstantBuffer *buffer,
+            const ConstantBufferRange &range, const char *func);
+        void stagePendingUBOSlot(TextureUnitStage stage, uint32_t slot, ConstantBuffer *buffer,
+            const ConstantBufferRange &range);
         TResult bindPixelBuffers(TextureUnitStage stage, uint32_t startSlot, const PixelBuffers &buffers,
             const TextureSubresources &subresources, const char *func);
         TResult bindSamplers(TextureUnitStage stage, uint32_t startSlot, const Samplers &samplers);
@@ -483,6 +494,14 @@ namespace Tiny3D
 
         /// 当前激活的 graphics GL Program（归 mGraphicsProgramCache 所有，不能单独删除）
         GLuint  mCurrentProgram {0};
+        /// 当前真正在 GL 上下文激活的 program（避免同 program 重复调用 glUseProgram）
+        GLuint  mActiveGLProgram {0};
+        /// 纹理绑定缓存状态（仅当纹理/采样器变化或外部绑定纹理操作破坏 GL_TEXTURE0 时置脏）
+        GLuint  mLastTextureBoundProgram {0};
+        bool    mTexturesDirty {true};
+        /// SSBO 绑定缓存状态
+        GLuint  mLastSSBOBoundProgram {0};
+        bool    mSSBODirty {true};
         /// 当前各阶段 shader 句柄，draw 前据此查找 program
         GraphicsProgramKey mStageShaders {};
         /// shader 组合 -> 已链接的 program，链接失败记为 0 以免每帧重复链接。
@@ -500,6 +519,8 @@ namespace Tiny3D
         {
             /// cbuffer 名
             String      name;
+            /// name 哈希，加速逐帧/换 program 匹配
+            size_t      nameHash {0};
             /// 引用该 block 的阶段，按 TextureUnitStage 置位
             uint32_t    stageMask {0};
             /// 已报过多个阶段绑了不同 buffer 的警告
@@ -566,24 +587,37 @@ namespace Tiny3D
         GLint   mMaxVertexAttribs {0};
         struct PendingUBO
         {
-            String  name;
-            GLuint  ubo {0};
+            String   name;
+            size_t   nameHash {0};
+            GLuint   ubo {0};
             uint32_t offset {0};
             uint32_t size {0};
-            size_t  bufferSize {0};
+            size_t   bufferSize {0};
+            bool     valid {false};
         };
-        /// 延迟绑定 UBO：各阶段 CB 槽位 -> cbuffer 名与 GL buffer handle。
+        static constexpr uint32_t kInitialConstantBufferSlots = 16;
+        /// 延迟绑定 UBO：各阶段 CB 槽位固定槽位数组 -> cbuffer 名与 GL buffer handle。
         /// GL 只能按 cbuffer 名把 UBO 对到 program 的 block 上，槽位用于覆盖与解绑；
         /// draw / dispatch 前 link 后按 block 名在本管线的各阶段里查找并统一绑定
-        TMap<uint32_t, PendingUBO> mPendingUBOs[kTexStageCount];
-        /// mPendingUBOs 的修订号，内容有变化时递增
-        uint32_t mPendingUBORevision {0};
-        /// 上一次真正执行 UBO 绑定时的 program 与修订号。
-        /// glBindBufferBase(GL_UNIFORM_BUFFER) 是 context 状态而非 program 状态，
-        /// graphics 与 compute 两个 program 会抢同一批 binding point，
-        /// 所以换 program 或换 UBO 都必须重绑，只有两者都没变才能跳过。
+        TArray<PendingUBO> mPendingUBOs[kTexStageCount];
+        /// 各阶段槽位 0..31 自上次绑定以来发生值变化（ubo/offset/size）的脏掩码
+        uint32_t mUBODirtyMask[kTexStageCount] {};
+        /// 槽位 >= 32 发生更新时退回全量绑定
+        bool     mUBOHighSlotDirty {false};
+        /// 槽位有效性、cbuffer 名称或各阶段 ShaderVariant 变化时置 true，触发重新解析各 block 来源
+        bool     mUBOStructureDirty {true};
+        /// 上一次真正执行 UBO 绑定时的 program；glBindBufferBase(GL_UNIFORM_BUFFER) 是 context 全局状态，
+        /// graphics 与 compute 会共用同一批 binding point，因此切换 program 时必须重新绑定
         GLuint   mUBOBoundProgram {0};
-        uint32_t mUBOBoundRevision {0};
+        struct BoundProgramBlock
+        {
+            uint8_t  resolvedStage {0};
+            uint32_t resolvedSlot {0};
+            bool     hasResolved {false};
+            bool     multiStage {false};
+        };
+        /// 与 mUBOBoundProgram 的 blocks 一一对应的来源缓存，供同 program 逐物体只重绑脏槽位
+        TArray<BoundProgramBlock> mBoundProgramBlocks;
         /// shader 组合是否变化（set*Shader 换了句柄后置 true，draw 前查缓存后置 false）
         bool    mProgramDirty {false};
 

@@ -84,6 +84,10 @@ namespace Tiny3D
 
     GL4Context::GL4Context()
     {
+        for (uint32_t stage = 0; stage < kTexStageCount; ++stage)
+        {
+            mPendingUBOs[stage].resize(kInitialConstantBufferSlots);
+        }
     }
 
     //--------------------------------------------------------------------------
@@ -109,7 +113,9 @@ namespace Tiny3D
             mStageTextureSubs[stage].clear();
             mStageSamplers[stage].clear();
             mStageSRVs[stage].clear();
+            mPendingUBOs[stage].clear();
         }
+        mBoundProgramBlocks.clear();
         mCSUAVs.clear();
         mPSUAVs.clear();
         mLegacySSBOs.clear();
@@ -2328,7 +2334,8 @@ namespace Tiny3D
         auto lambda = [this](uint32_t startSlot, const VertexBuffers &buffers, const VertexStrides &strides, const VertexOffsets &offsets)
         {
             const size_t endSlot = startSlot + buffers.size();
-            if (mVertexBufferBindings.size() < endSlot)
+            bool changed = (mVertexBufferBindings.size() < endSlot);
+            if (changed)
             {
                 mVertexBufferBindings.resize(endSlot);
             }
@@ -2336,15 +2343,63 @@ namespace Tiny3D
             for (size_t i = 0; i < buffers.size(); ++i)
             {
                 VertexBufferBinding &binding = mVertexBufferBindings[startSlot + i];
-                binding.buffer = buffers[i];
-                binding.stride = (i < strides.size()) ? strides[i] : 0;
-                binding.offset = (i < offsets.size()) ? offsets[i] : 0;
+                const uint32_t stride = (i < strides.size()) ? strides[i] : 0;
+                const uint32_t offset = (i < offsets.size()) ? offsets[i] : 0;
+                if (binding.buffer != buffers[i] || binding.stride != stride || binding.offset != offset)
+                {
+                    binding.buffer = buffers[i];
+                    binding.stride = stride;
+                    binding.offset = offset;
+                    changed = true;
+                }
             }
-            ++mVertexBufferRevision;
+            if (changed)
+            {
+                ++mVertexBufferRevision;
+            }
             return T3D_OK;
         };
 
         return ENQUEUE_UNIQUE_COMMAND(lambda, startSlot, buffers, strides, offsets);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GL4Context::setVertexBuffer(uint32_t slot, VertexBuffer *buffer, uint32_t stride, uint32_t offset)
+    {
+        constexpr uint32_t kMaxVertexBufferSlots = 32;
+        if (slot >= kMaxVertexBufferSlots)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "setVertexBuffer: slot [%u] exceeds %u vertex buffer slots !",
+                slot, kMaxVertexBufferSlots);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        auto lambda = [this](uint32_t slot, const VertexBufferPtr &buffer, uint32_t stride, uint32_t offset)
+        {
+            bool changed = false;
+            if (mVertexBufferBindings.size() <= slot)
+            {
+                mVertexBufferBindings.resize(static_cast<size_t>(slot) + 1);
+                changed = true;
+            }
+
+            VertexBufferBinding &binding = mVertexBufferBindings[slot];
+            if (binding.buffer != buffer || binding.stride != stride || binding.offset != offset)
+            {
+                binding.buffer = buffer;
+                binding.stride = stride;
+                binding.offset = offset;
+                changed = true;
+            }
+            if (changed)
+            {
+                ++mVertexBufferRevision;
+            }
+            return T3D_OK;
+        };
+
+        return ENQUEUE_UNIQUE_COMMAND(lambda, slot, VertexBufferPtr(buffer), stride, offset);
     }
 
     //--------------------------------------------------------------------------
@@ -3362,6 +3417,11 @@ namespace Tiny3D
         return stageConstantBuffers(kTexStageVS, startSlot, buffers, ranges, "setVSConstantBuffers");
     }
 
+    TResult GL4Context::setVSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range)
+    {
+        return stageConstantBuffer(kTexStageVS, slot, buffer, range, "setVSConstantBuffer");
+    }
+
     TResult GL4Context::setVSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
     {
         return bindPixelBuffers(kTexStageVS, startSlot, buffers, subresources, "setVSPixelBuffers");
@@ -3440,6 +3500,11 @@ namespace Tiny3D
         return stageConstantBuffers(kTexStagePS, startSlot, buffers, ranges, "setPSConstantBuffers");
     }
 
+    TResult GL4Context::setPSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range)
+    {
+        return stageConstantBuffer(kTexStagePS, slot, buffer, range, "setPSConstantBuffer");
+    }
+
     TResult GL4Context::setPSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
     {
         return bindPixelBuffers(kTexStagePS, startSlot, buffers, subresources, "setPSPixelBuffers");
@@ -3482,6 +3547,11 @@ namespace Tiny3D
         return stageConstantBuffers(kTexStageHS, startSlot, buffers, ranges, "setHSConstantBuffers");
     }
 
+    TResult GL4Context::setHSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range)
+    {
+        return stageConstantBuffer(kTexStageHS, slot, buffer, range, "setHSConstantBuffer");
+    }
+
     TResult GL4Context::setHSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
     {
         return bindPixelBuffers(kTexStageHS, startSlot, buffers, subresources, "setHSPixelBuffers");
@@ -3522,6 +3592,11 @@ namespace Tiny3D
     TResult GL4Context::setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
         return stageConstantBuffers(kTexStageDS, startSlot, buffers, ranges, "setDSConstantBuffers");
+    }
+
+    TResult GL4Context::setDSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range)
+    {
+        return stageConstantBuffer(kTexStageDS, slot, buffer, range, "setDSConstantBuffer");
     }
 
     TResult GL4Context::setDSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
@@ -3602,6 +3677,11 @@ namespace Tiny3D
         return stageConstantBuffers(kTexStageGS, startSlot, buffers, ranges, "setGSConstantBuffers");
     }
 
+    TResult GL4Context::setGSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range)
+    {
+        return stageConstantBuffer(kTexStageGS, slot, buffer, range, "setGSConstantBuffer");
+    }
+
     TResult GL4Context::setGSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
     {
         return bindPixelBuffers(kTexStageGS, startSlot, buffers, subresources, "setGSPixelBuffers");
@@ -3646,6 +3726,10 @@ namespace Tiny3D
         {
             auto lambda = [this]()
             {
+                if (mCurrentCSVariant != nullptr)
+                {
+                    mUBOStructureDirty = true;
+                }
                 mCurrentCSVariant = nullptr;
                 mCurrentComputeShader = 0;
                 mCurrentComputeProgram = 0;
@@ -3657,6 +3741,10 @@ namespace Tiny3D
 
         auto lambda = [this](const ShaderVariantPtr &variant)
         {
+            if (mCurrentCSVariant != variant)
+            {
+                mUBOStructureDirty = true;
+            }
             mCurrentCSVariant = variant;
 
             const GLuint shaderHandle = getGLShaderHandle(variant.get());
@@ -3674,6 +3762,11 @@ namespace Tiny3D
     TResult GL4Context::setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
         return stageConstantBuffers(kTexStageCS, startSlot, buffers, ranges, "setCSConstantBuffers");
+    }
+
+    TResult GL4Context::setCSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range)
+    {
+        return stageConstantBuffer(kTexStageCS, slot, buffer, range, "setCSConstantBuffer");
     }
 
     TResult GL4Context::setCSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
@@ -3793,6 +3886,7 @@ namespace Tiny3D
             {
                 block.name = block.name.substr(5);
             }
+            block.nameHash = std::hash<String>{}(block.name);
 
             // 只认真正读这个 block 的阶段：其他阶段槽位上残留的同名 CB（比如上一个 PS 留下的）
             // D3D11 下不会被读到，GL 这里也不能让它顶掉本阶段的 CB
@@ -3823,6 +3917,7 @@ namespace Tiny3D
         }
 
         glUseProgram(program);
+        mActiveGLProgram = program;
         setupSamplerBindings(program, isCompute);
         setupStorageBlockBindings(program, isCompute);
         if (!isCompute)
@@ -3892,7 +3987,11 @@ namespace Tiny3D
 
         // 即使 program 没变也要走一遍：中间若夹了 dispatch，compute program 会把
         // 同一批 UNIFORM_BUFFER binding point 抢走，不重绑就会读到 compute 的 CB。
-        glUseProgram(mCurrentProgram);
+        if (mActiveGLProgram != mCurrentProgram)
+        {
+            glUseProgram(mCurrentProgram);
+            mActiveGLProgram = mCurrentProgram;
+        }
         bindPendingUniformBlocks(mCurrentProgram, false);
         bindPendingTextures(mCurrentProgram);
         bindPendingStorageBuffers(mCurrentProgram);
@@ -3944,7 +4043,11 @@ namespace Tiny3D
             return T3D_ERR_GL4_LINK_PROGRAM;
         }
 
-        glUseProgram(mCurrentComputeProgram);
+        if (mActiveGLProgram != mCurrentComputeProgram)
+        {
+            glUseProgram(mCurrentComputeProgram);
+            mActiveGLProgram = mCurrentComputeProgram;
+        }
         bindPendingUniformBlocks(mCurrentComputeProgram, true);
         bindPendingTextures(mCurrentComputeProgram);
         bindPendingStorageBuffers(mCurrentComputeProgram);
@@ -3969,6 +4072,7 @@ namespace Tiny3D
 
                 const void *offset = reinterpret_cast<const void*>((uintptr_t)(startIndex * mIndexSize));
 
+#if defined(T3D_DEBUG)
                 // Safety check: verify EBO is bound before issuing indexed draw
                 GLint boundEBO = 0;
                 glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &boundEBO);
@@ -3978,6 +4082,7 @@ namespace Tiny3D
                     ret = T3D_ERR_GL4_INVALID_USAGE;
                     break;
                 }
+#endif
 
                 glDrawElementsBaseVertex(mPrimitiveType, indexCount, mIndexType, offset, baseVertex);
 
@@ -4276,6 +4381,7 @@ namespace Tiny3D
         UnorderedAccessBuffers &table = isPS ? mPSUAVs : mCSUAVs;
         TMap<uint32_t, GLuint> &images = isPS ? mBoundPSImages : mBoundCSImages;
         TMap<uint32_t, GLuint> &otherImages = isPS ? mBoundCSImages : mBoundPSImages;
+        mSSBODirty = true;
 
         // image unit 是全局的，槽位被另一个阶段占着时不去动它
         auto unbindImage = [&](uint32_t slot)
@@ -4523,6 +4629,7 @@ namespace Tiny3D
             if (mCurrentProgram != 0)
             {
                 glUseProgram(mCurrentProgram);
+                mActiveGLProgram = mCurrentProgram;
             }
 
             GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::dispatch");
@@ -4567,6 +4674,7 @@ namespace Tiny3D
             if (mCurrentProgram != 0)
             {
                 glUseProgram(mCurrentProgram);
+                mActiveGLProgram = mCurrentProgram;
             }
 
             GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::dispatchIndirect");
@@ -5099,6 +5207,11 @@ namespace Tiny3D
                 mComputeProgramDirty = false;
 
                 glUseProgram(0);
+                mActiveGLProgram = 0;
+                mLastTextureBoundProgram = 0;
+                mTexturesDirty = true;
+                mLastSSBOBoundProgram = 0;
+                mSSBODirty = true;
                 glBindVertexArray(0);
                 glBindBuffer(GL_ARRAY_BUFFER, 0);
                 glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
@@ -5122,13 +5235,24 @@ namespace Tiny3D
 
                 mCurrentProgram = 0;
                 mStageShaders.fill(0);
-                for (auto &slots : mPendingUBOs)
+                for (uint32_t stage = 0; stage < kTexStageCount; ++stage)
                 {
-                    slots.clear();
+                    for (auto &entry : mPendingUBOs[stage])
+                    {
+                        entry.valid = false;
+                        entry.name.clear();
+                        entry.nameHash = 0;
+                        entry.ubo = 0;
+                        entry.offset = 0;
+                        entry.size = 0;
+                        entry.bufferSize = 0;
+                    }
+                    mUBODirtyMask[stage] = 0;
                 }
-                mPendingUBORevision = 0;
+                mUBOHighSlotDirty = false;
+                mUBOStructureDirty = true;
                 mUBOBoundProgram = 0;
-                mUBOBoundRevision = 0;
+                mBoundProgramBlocks.clear();
                 mProgramDirty = false;
                 mProgramLinkFailed = false;
                 mCurrentVAO = 0;
@@ -6118,20 +6242,152 @@ namespace Tiny3D
 
     void GL4Context::bindPendingUniformBlocks(GLuint program, bool isCompute)
     {
+        bool anyDirty = mUBOStructureDirty || mUBOHighSlotDirty;
+        if (!anyDirty)
+        {
+            for (uint32_t s = 0; s < kTexStageCount; ++s)
+            {
+                if (mUBODirtyMask[s] != 0)
+                {
+                    anyDirty = true;
+                    break;
+                }
+            }
+        }
+
         // program 和 UBO 集合都没变就没什么可做的。每次 draw / dispatch 都重跑一遍
-        // glGetActiveUniformBlockName 既费时又会刷屏，而 binding point 上的绑定还在。
-        if (program == mUBOBoundProgram && mPendingUBORevision == mUBOBoundRevision)
+        // 既费时又会刷屏，而 binding point 上的绑定还在。
+        if (program == mUBOBoundProgram && !anyDirty)
         {
             return;
         }
 
-        mUBOBoundProgram = program;
-        mUBOBoundRevision = mPendingUBORevision;
-
         auto itNames = mProgramUBONames.find(program);
         if (itNames == mProgramUBONames.end())
         {
+            mUBOBoundProgram = program;
+            mUBOStructureDirty = false;
+            mUBOHighSlotDirty = false;
+            for (uint32_t s = 0; s < kTexStageCount; ++s)
+            {
+                mUBODirtyMask[s] = 0;
+            }
+            mBoundProgramBlocks.clear();
             return;
+        }
+
+        TArray<ProgramUBO> &blocks = itNames->second;
+
+        auto bindSlotToPoint = [](GLuint bindingPoint, const PendingUBO *found)
+        {
+            if (found != nullptr)
+            {
+                if (found->offset == 0 && found->size == 0)
+                {
+                    glBindBufferBase(GL_UNIFORM_BUFFER, bindingPoint, found->ubo);
+                }
+                else
+                {
+                    const GLsizeiptr bindSize = (found->size > 0)
+                        ? static_cast<GLsizeiptr>(found->size)
+                        : static_cast<GLsizeiptr>(found->bufferSize - found->offset);
+                    glBindBufferRange(GL_UNIFORM_BUFFER, bindingPoint, found->ubo,
+                        static_cast<GLintptr>(found->offset), bindSize);
+                }
+            }
+            else
+            {
+                // 与 D3D11 槽位为空时一致，不留上一个 program 的 UBO。
+                glBindBufferBase(GL_UNIFORM_BUFFER, bindingPoint, 0);
+            }
+        };
+
+        // 同 program 且仅已有槽位的值（ubo/offset/size）更新时，按脏掩码 O(1) 只重绑变化槽位
+        if (program == mUBOBoundProgram && !mUBOStructureDirty && !mUBOHighSlotDirty
+            && mBoundProgramBlocks.size() == blocks.size())
+        {
+            for (size_t i = 0; i < blocks.size(); ++i)
+            {
+                const BoundProgramBlock &b = mBoundProgramBlocks[i];
+                if (!b.multiStage && b.hasResolved)
+                {
+                    if (b.resolvedSlot < 32 && (mUBODirtyMask[b.resolvedStage] & (1u << b.resolvedSlot)) != 0)
+                    {
+                        const PendingUBO &entry = mPendingUBOs[b.resolvedStage][b.resolvedSlot];
+                        bindSlotToPoint(static_cast<GLuint>(i), entry.valid ? &entry : nullptr);
+                    }
+                    continue;
+                }
+
+                // 多阶段共用同名块或尚未命中槽位时，若对应阶段有脏位则按单块重解析
+                bool stageTouched = false;
+                for (uint32_t s = 0; s < kTexStageCount; ++s)
+                {
+                    if ((blocks[i].stageMask & (1u << s)) != 0 && mUBODirtyMask[s] != 0)
+                    {
+                        stageTouched = true;
+                        break;
+                    }
+                }
+                if (!stageTouched)
+                {
+                    continue;
+                }
+
+                struct StageVariant { TextureUnitStage stage; ShaderVariant *variant; };
+                const StageVariant graphicsStages[] = {
+                    { kTexStagePS, mCurrentPSVariant.get() },
+                    { kTexStageVS, mCurrentVSVariant.get() },
+                    { kTexStageGS, mCurrentGSVariant.get() },
+                    { kTexStageHS, mCurrentHSVariant.get() },
+                    { kTexStageDS, mCurrentDSVariant.get() },
+                };
+                const StageVariant computeStages[] = {
+                    { kTexStageCS, mCurrentCSVariant.get() },
+                };
+                const StageVariant *stages = isCompute ? computeStages : graphicsStages;
+                const size_t stageCount = isCompute ? std::size(computeStages) : std::size(graphicsStages);
+
+                const PendingUBO *found = nullptr;
+                for (size_t s = 0; s < stageCount; ++s)
+                {
+                    const uint32_t stage = static_cast<uint32_t>(stages[s].stage);
+                    if (stages[s].variant == nullptr || (blocks[i].stageMask & (1u << stage)) == 0)
+                    {
+                        continue;
+                    }
+                    const TArray<PendingUBO> &slots = mPendingUBOs[stage];
+                    for (uint32_t slotIdx = 0; slotIdx < static_cast<uint32_t>(slots.size()); ++slotIdx)
+                    {
+                        const PendingUBO &entry = slots[slotIdx];
+                        if (entry.valid && entry.nameHash == blocks[i].nameHash && entry.name == blocks[i].name)
+                        {
+                            found = &entry;
+                            break;
+                        }
+                    }
+                    if (found != nullptr)
+                    {
+                        break;
+                    }
+                }
+                bindSlotToPoint(static_cast<GLuint>(i), found);
+            }
+
+            for (uint32_t s = 0; s < kTexStageCount; ++s)
+            {
+                mUBODirtyMask[s] = 0;
+            }
+            GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::bindPendingUniformBlocks(fast)");
+            return;
+        }
+
+        mUBOBoundProgram = program;
+        mUBOStructureDirty = false;
+        mUBOHighSlotDirty = false;
+        for (uint32_t s = 0; s < kTexStageCount; ++s)
+        {
+            mUBODirtyMask[s] = 0;
         }
 
         // compute program 只看 CS 设置的 CB，graphics program 只看当前挂了 shader 且读这个 block 的图形阶段。
@@ -6154,11 +6410,13 @@ namespace Tiny3D
         const StageVariant *stages = isCompute ? computeStages : graphicsStages;
         const size_t stageCount = isCompute ? std::size(computeStages) : std::size(graphicsStages);
 
+        mBoundProgramBlocks.resize(blocks.size());
+
         // block i 在 linkProgram 里已经固定绑到 binding point i
-        TArray<ProgramUBO> &blocks = itNames->second;
         for (size_t i = 0; i < blocks.size(); ++i)
         {
             const String &cbufferName = blocks[i].name;
+            const size_t cbufferHash = blocks[i].nameHash;
             const PendingUBO *found = nullptr;
             uint32_t foundStage = 0;
             uint32_t foundSlot = 0;
@@ -6170,20 +6428,22 @@ namespace Tiny3D
                     continue;
                 }
 
-                for (const auto &item : mPendingUBOs[stage])
+                const TArray<PendingUBO> &slots = mPendingUBOs[stage];
+                for (uint32_t slotIdx = 0; slotIdx < static_cast<uint32_t>(slots.size()); ++slotIdx)
                 {
-                    if (item.second.name != cbufferName)
+                    const PendingUBO &entry = slots[slotIdx];
+                    if (!entry.valid || entry.nameHash != cbufferHash || entry.name != cbufferName)
                     {
                         continue;
                     }
 
                     if (found == nullptr)
                     {
-                        found = &item.second;
+                        found = &entry;
                         foundStage = stage;
-                        foundSlot = item.first;
+                        foundSlot = slotIdx;
                     }
-                    else if ((item.second.ubo != found->ubo || item.second.offset != found->offset || item.second.size != found->size)
+                    else if ((entry.ubo != found->ubo || entry.offset != found->offset || entry.size != found->size)
                         && !blocks[i].conflictWarned)
                     {
                         // 每个 program 的每个 block 只报一次，否则每次 draw 都会刷屏
@@ -6191,37 +6451,24 @@ namespace Tiny3D
                         T3D_LOG_WARNING(LOG_TAG_GL4RENDERER,
                             "cbuffer '%s' is set to different buffers/ranges by stage %u slot %u and stage %u slot %u, "
                             "GL links it as one block; use the former",
-                            cbufferName.c_str(), foundStage, foundSlot, stage, item.first);
+                            cbufferName.c_str(), foundStage, foundSlot, stage, slotIdx);
                     }
                     break;
                 }
             }
 
-            if (found != nullptr)
+            BoundProgramBlock &boundBlock = mBoundProgramBlocks[i];
+            boundBlock.resolvedStage = static_cast<uint8_t>(foundStage);
+            boundBlock.resolvedSlot = foundSlot;
+            boundBlock.hasResolved = (found != nullptr);
+            const uint32_t mask = blocks[i].stageMask;
+            boundBlock.multiStage = (mask != 0 && (mask & (mask - 1)) != 0);
+
+            bindSlotToPoint(static_cast<GLuint>(i), found);
+            if (found == nullptr && blocks[i].stageMask != 0)
             {
-                if (found->offset == 0 && found->size == 0)
-                {
-                    glBindBufferBase(GL_UNIFORM_BUFFER, static_cast<GLuint>(i), found->ubo);
-                }
-                else
-                {
-                    const GLsizeiptr bindSize = (found->size > 0)
-                        ? static_cast<GLsizeiptr>(found->size)
-                        : static_cast<GLsizeiptr>(found->bufferSize - found->offset);
-                    glBindBufferRange(GL_UNIFORM_BUFFER, static_cast<GLuint>(i), found->ubo,
-                        static_cast<GLintptr>(found->offset), bindSize);
-                }
-            }
-            else
-            {
-                // 与 D3D11 槽位为空时一致，不留上一个 program 的 UBO。
-                // std140 块没被任何阶段读取时仍然 active（stageMask 为 0），不需要缓冲
-                glBindBufferBase(GL_UNIFORM_BUFFER, static_cast<GLuint>(i), 0);
-                if (blocks[i].stageMask != 0)
-                {
-                    T3D_LOG_WARNING(LOG_TAG_GL4RENDERER,
-                        "No pending UBO for cbuffer '%s'", cbufferName.c_str());
-                }
+                T3D_LOG_WARNING(LOG_TAG_GL4RENDERER,
+                    "No pending UBO for cbuffer '%s'", cbufferName.c_str());
             }
         }
 
@@ -6534,6 +6781,13 @@ namespace Tiny3D
 
     void GL4Context::bindPendingTextures(GLuint program)
     {
+        if (!mTexturesDirty && mLastTextureBoundProgram == program)
+        {
+            return;
+        }
+        mTexturesDirty = false;
+        mLastTextureBoundProgram = program;
+
         const auto itr = mProgramSamplerUnits.find(program);
         if (itr == mProgramSamplerUnits.end() || itr->second.empty())
         {
@@ -6882,6 +7136,70 @@ namespace Tiny3D
             return;
         }
 
+        // 快速路径：当同一顶点声明与当前 shader signature 已匹配过且全部有效属性已启用、
+        // 且所有涉及的 VB 槽位均有效时，跳过 glDisableVertexAttribArray、语义遍历和 glEnableVertexAttribArray/glVertexAttribDivisor，
+        // 仅重绑变化后的 VBO 指针。
+        if (decl->AppliedSignature == signature && signature != 0 && decl->AllMatchedAttribsBound)
+        {
+            const TArray<GL4VertexDeclaration::Attribute> &attributes = decl->Attributes;
+            bool canFastBind = (decl->AttribLocations.size() == attributes.size());
+            if (canFastBind)
+            {
+                for (size_t a = 0; a < attributes.size(); ++a)
+                {
+                    if (decl->AttribLocations[a] < 0)
+                    {
+                        continue;
+                    }
+                    const uint32_t slot = attributes[a].slot;
+                    if (slot >= mVertexBufferBindings.size()
+                        || mVertexBufferBindings[slot].buffer == nullptr
+                        || mVertexBufferBindings[slot].buffer->getRHIResource() == nullptr)
+                    {
+                        canFastBind = false;
+                        break;
+                    }
+                }
+            }
+            if (canFastBind)
+            {
+                GLuint lastBoundVB = 0;
+                for (size_t a = 0; a < attributes.size(); ++a)
+                {
+                    const GLint location = decl->AttribLocations[a];
+                    if (location < 0)
+                    {
+                        continue;
+                    }
+                    const GL4VertexDeclaration::Attribute &attrib = attributes[a];
+                    const VertexBufferBinding &binding = mVertexBufferBindings[attrib.slot];
+                    const GLuint vbHandle = static_cast<GL4VertexBuffer*>(binding.buffer->getRHIResource().get())->GLBuffer;
+                    if (vbHandle != lastBoundVB)
+                    {
+                        glBindBuffer(GL_ARRAY_BUFFER, vbHandle);
+                        lastBoundVB = vbHandle;
+                    }
+                    const GLuint loc = static_cast<GLuint>(location);
+                    const GLint size = GL4Mapping::getVertexAttribSize(attrib.type);
+                    const GLenum type = GL4Mapping::getVertexAttribType(attrib.type);
+                    const GLsizei stride = static_cast<GLsizei>(binding.stride);
+                    const void *pointer = reinterpret_cast<const void*>(
+                        static_cast<uintptr_t>(binding.offset) + static_cast<uintptr_t>(attrib.offset));
+                    if (GL4Mapping::isIntegerAttrib(attrib.type))
+                    {
+                        glVertexAttribIPointer(loc, size, type, stride, pointer);
+                    }
+                    else
+                    {
+                        glVertexAttribPointer(loc, size, type, GL4Mapping::getVertexAttribNormalized(attrib.type), stride, pointer);
+                    }
+                }
+                decl->AppliedBufferRevision = mVertexBufferRevision;
+                GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::applyVertexLayout(fast)");
+                return;
+            }
+        }
+
         if (mMaxVertexAttribs == 0)
         {
             glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &mMaxVertexAttribs);
@@ -6895,6 +7213,7 @@ namespace Tiny3D
 
         const TArray<GL4VertexDeclaration::Attribute> &attributes = decl->Attributes;
         decl->AttribLocations.assign(attributes.size(), -1);
+        bool allMatchedBound = true;
 
         for (size_t a = 0; a < attributes.size(); ++a)
         {
@@ -6929,11 +7248,13 @@ namespace Tiny3D
 
             if (attrib.slot >= mVertexBufferBindings.size())
             {
+                allMatchedBound = false;
                 continue;
             }
             const VertexBufferBinding &binding = mVertexBufferBindings[attrib.slot];
             if (binding.buffer == nullptr || binding.buffer->getRHIResource() == nullptr)
             {
+                allMatchedBound = false;
                 continue;
             }
 
@@ -6970,6 +7291,7 @@ namespace Tiny3D
 
         decl->AppliedBufferRevision = mVertexBufferRevision;
         decl->AppliedSignature = signature;
+        decl->AllMatchedAttribsBound = allMatchedBound;
 
         GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::applyVertexLayout");
     }
@@ -7108,6 +7430,13 @@ namespace Tiny3D
 
     void GL4Context::bindPendingStorageBuffers(GLuint program)
     {
+        if (!mSSBODirty && mLastSSBOBoundProgram == program)
+        {
+            return;
+        }
+        mSSBODirty = false;
+        mLastSSBOBoundProgram = program;
+
         const auto itr = mProgramStorageBlocks.find(program);
         if (itr == mProgramStorageBlocks.end() || itr->second.empty())
         {
@@ -7165,6 +7494,104 @@ namespace Tiny3D
             mLegacySSBOs.resize(slot + 1);
         }
         mLegacySSBOs[slot] = buffer;
+        mSSBODirty = true;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void GL4Context::stagePendingUBOSlot(TextureUnitStage stage, uint32_t slot, ConstantBuffer *buffer,
+        const ConstantBufferRange &range)
+    {
+        TArray<PendingUBO> &slots = mPendingUBOs[stage];
+        if (slot >= slots.size())
+        {
+            slots.resize(slot + 1);
+        }
+
+        if (buffer == nullptr || buffer->getRHIResource() == nullptr)
+        {
+            if (slots[slot].valid)
+            {
+                slots[slot].valid = false;
+                slots[slot].name.clear();
+                slots[slot].nameHash = 0;
+                slots[slot].ubo = 0;
+                slots[slot].offset = 0;
+                slots[slot].size = 0;
+                slots[slot].bufferSize = 0;
+                mUBOStructureDirty = true;
+            }
+            return;
+        }
+
+        const String &name = buffer->getName();
+        const GLuint ubo = static_cast<GL4ConstantBuffer*>(buffer->getRHIResource().get())->GLBuffer;
+        const size_t bufSize = buffer->getGPUSizeInBytes();
+
+        PendingUBO &cur = slots[slot];
+        if (cur.valid && cur.name == name)
+        {
+            if (cur.ubo != ubo || cur.offset != range.offset || cur.size != range.size || cur.bufferSize != bufSize)
+            {
+                cur.ubo = ubo;
+                cur.offset = range.offset;
+                cur.size = range.size;
+                cur.bufferSize = bufSize;
+                if (slot < 32)
+                {
+                    mUBODirtyMask[stage] |= (1u << slot);
+                }
+                else
+                {
+                    mUBOHighSlotDirty = true;
+                }
+            }
+            return;
+        }
+
+        const size_t nameHash = std::hash<String>{}(name);
+        // GL 按 cbuffer 名绑定，同一阶段的同名 CB 只保留最后设置的槽位
+        for (uint32_t idx = 0; idx < static_cast<uint32_t>(slots.size()); ++idx)
+        {
+            if (idx != slot && slots[idx].valid && slots[idx].nameHash == nameHash && slots[idx].name == name)
+            {
+                slots[idx].valid = false;
+                slots[idx].name.clear();
+                slots[idx].nameHash = 0;
+                slots[idx].ubo = 0;
+                slots[idx].offset = 0;
+                slots[idx].size = 0;
+                slots[idx].bufferSize = 0;
+            }
+        }
+
+        cur.name = name;
+        cur.nameHash = nameHash;
+        cur.ubo = ubo;
+        cur.offset = range.offset;
+        cur.size = range.size;
+        cur.bufferSize = bufSize;
+        cur.valid = true;
+        mUBOStructureDirty = true;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GL4Context::stageConstantBuffer(TextureUnitStage stage, uint32_t slot, ConstantBuffer *buffer,
+        const ConstantBufferRange &range, const char *func)
+    {
+        if (!mCapabilities.checkConstantBufferRange(LOG_TAG_GL4RENDERER, func, slot, buffer, range, false))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        auto lambda = [this](TextureUnitStage stage, uint32_t slot, const ConstantBufferPtr &buffer, ConstantBufferRange range)
+        {
+            stagePendingUBOSlot(stage, slot, buffer.get(), range);
+            return T3D_OK;
+        };
+
+        return ENQUEUE_UNIQUE_COMMAND(lambda, stage, slot, ConstantBufferPtr(buffer), range);
     }
 
     //--------------------------------------------------------------------------
@@ -7186,55 +7613,10 @@ namespace Tiny3D
 
         auto lambda = [this](TextureUnitStage stage, uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
         {
-            TMap<uint32_t, PendingUBO> &slots = mPendingUBOs[stage];
-            bool changed = false;
-
             for (uint32_t i = 0; i < buffers.size(); ++i)
             {
-                const uint32_t slot = startSlot + i;
-
-                if (buffers[i] == nullptr || buffers[i]->getRHIResource() == nullptr)
-                {
-                    changed |= (slots.erase(slot) > 0);
-                    continue;
-                }
-
-                const String &name = buffers[i]->getName();
-                const GLuint ubo = static_cast<GL4ConstantBuffer*>(
-                    buffers[i]->getRHIResource().get())->GLBuffer;
                 const ConstantBufferRange range = (i < ranges.size()) ? ranges[i] : ConstantBufferRange{};
-                const size_t bufSize = buffers[i]->getGPUSizeInBytes();
-
-                // GL 按 cbuffer 名绑定，同一阶段的同名 CB 只保留最后设置的槽位
-                for (auto itr = slots.begin(); itr != slots.end(); )
-                {
-                    if (itr->first != slot && itr->second.name == name)
-                    {
-                        itr = slots.erase(itr);
-                        changed = true;
-                    }
-                    else
-                    {
-                        ++itr;
-                    }
-                }
-
-                auto itr = slots.find(slot);
-                if (itr == slots.end()
-                    || itr->second.name != name
-                    || itr->second.ubo != ubo
-                    || itr->second.offset != range.offset
-                    || itr->second.size != range.size
-                    || itr->second.bufferSize != bufSize)
-                {
-                    slots[slot] = PendingUBO{name, ubo, range.offset, range.size, bufSize};
-                    changed = true;
-                }
-            }
-
-            if (changed)
-            {
-                ++mPendingUBORevision;
+                stagePendingUBOSlot(stage, startSlot + i, buffers[i].get(), range);
             }
 
             return T3D_OK;
@@ -7300,6 +7682,7 @@ namespace Tiny3D
                 textures[startSlot + i] = buffers[i];
                 subs[startSlot + i] = subresources.empty() ? TextureSubresource() : subresources[i];
             }
+            mTexturesDirty = true;
             return T3D_OK;
         };
 
@@ -7327,6 +7710,7 @@ namespace Tiny3D
             {
                 bound[startSlot + i] = samplers[i];
             }
+            mTexturesDirty = true;
             return T3D_OK;
         };
 
@@ -7378,6 +7762,7 @@ namespace Tiny3D
                         setLegacyStorageBuffer(slot, nullptr);
                         glActiveTexture(GL_TEXTURE0 + toTextureUnit(stage, slot));
                         glBindTexture(GL_TEXTURE_BUFFER, glSB->GLTextureBuffer);
+                        mTexturesDirty = true;
                         continue;
                     }
                 }
@@ -7441,6 +7826,10 @@ namespace Tiny3D
         // 这样调用方可以按任意顺序设置各阶段（比如先 PS 后 VS）
         auto lambda = [this, stage](const ShaderVariantPtr &variant, ShaderVariantPtr *slot)
         {
+            if (*slot != variant)
+            {
+                mUBOStructureDirty = true;
+            }
             *slot = variant;
 
             const GLuint shaderHandle = getGLShaderHandle(variant.get());
@@ -7961,6 +8350,7 @@ namespace Tiny3D
             mTexUnitUsed[stage] = 0;
         }
         glActiveTexture(GL_TEXTURE0);
+        mTexturesDirty = true;
     }
 
     //--------------------------------------------------------------------------
