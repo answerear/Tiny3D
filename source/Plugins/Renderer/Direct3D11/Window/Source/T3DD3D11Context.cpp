@@ -2698,11 +2698,19 @@ namespace Tiny3D
     
     TResult D3D11Context::setVertexBuffers(uint32_t startSlot, const VertexBuffers &buffers, const VertexStrides &strides, const VertexOffsets &offsets)
     {
+        if (static_cast<uint64_t>(startSlot) + buffers.size() > D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT)
+        {
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "setVertexBuffers : slots [%u, %llu) exceed %u vertex buffer slots !",
+                startSlot, static_cast<unsigned long long>(startSlot) + buffers.size(),
+                D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         auto lambda = [this](uint32_t startSlot, const VertexBuffers &buffers, const VertexStrides &strides, const VertexOffsets &offsets)
         {
             TResult ret = T3D_OK;
 
-            TArray<ID3D11Buffer*> vbuffers(buffers.size());
+            ID3D11Buffer *vbuffers[D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT] = {};
             for (uint32_t i = 0; i < buffers.size(); ++i)
             {
                 const auto &vb = buffers[i];
@@ -2710,12 +2718,41 @@ namespace Tiny3D
                     ? smart_pointer_cast<D3D11VertexBuffer>(vb->getRHIResource())->D3DBuffer : nullptr;
             }
 
-            mD3DDeviceContext->IASetVertexBuffers(startSlot, (UINT)buffers.size(), vbuffers.data(), strides.data(), offsets.data());
+            mD3DDeviceContext->IASetVertexBuffers(startSlot, (UINT)buffers.size(), vbuffers, strides.data(), offsets.data());
 
             return ret;
         };
         
         return ENQUEUE_UNIQUE_COMMAND(lambda, startSlot, buffers, strides, offsets);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult D3D11Context::setVertexBuffer(uint32_t slot, VertexBuffer *buffer, uint32_t stride, uint32_t offset)
+    {
+        if (slot >= D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT)
+        {
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "setVertexBuffer : slot [%u] exceeds %u vertex buffer slots !",
+                slot, D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        D3D11VertexBufferPtr d3dVB;
+        if (buffer != nullptr && buffer->getRHIResource() != nullptr)
+        {
+            d3dVB = smart_pointer_cast<D3D11VertexBuffer>(buffer->getRHIResource());
+        }
+
+        auto lambda = [this](uint32_t slot, const D3D11VertexBufferPtr &d3dVB, uint32_t stride, uint32_t offset)
+        {
+            ID3D11Buffer *d3dBuf = (d3dVB != nullptr) ? d3dVB->D3DBuffer : nullptr;
+            const UINT uStride = static_cast<UINT>(stride);
+            const UINT uOffset = static_cast<UINT>(offset);
+            mD3DDeviceContext->IASetVertexBuffers(slot, 1, &d3dBuf, &uStride, &uOffset);
+            return T3D_OK;
+        };
+
+        return ENQUEUE_UNIQUE_COMMAND(lambda, slot, d3dVB, stride, offset);
     }
 
     //--------------------------------------------------------------------------
@@ -3875,6 +3912,14 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    TResult D3D11Context::setVSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range)
+    {
+        return setConstantBuffer(&ID3D11DeviceContext::VSSetConstantBuffers, &ID3D11DeviceContext1::VSSetConstantBuffers1,
+            slot, buffer, range, "setVSConstantBuffer");
+    }
+
+    //--------------------------------------------------------------------------
+
     TResult D3D11Context::setVSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
     {
         return setPixelBuffers(&ID3D11DeviceContext::VSSetShaderResources, startSlot, buffers, subresources, "setVSPixelBuffers");
@@ -3967,6 +4012,14 @@ namespace Tiny3D
     {
         return setConstantBuffers(&ID3D11DeviceContext::PSSetConstantBuffers, &ID3D11DeviceContext1::PSSetConstantBuffers1,
             startSlot, buffers, ranges, "setPSConstantBuffers");
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult D3D11Context::setPSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range)
+    {
+        return setConstantBuffer(&ID3D11DeviceContext::PSSetConstantBuffers, &ID3D11DeviceContext1::PSSetConstantBuffers1,
+            slot, buffer, range, "setPSConstantBuffer");
     }
 
     //--------------------------------------------------------------------------
@@ -4066,6 +4119,14 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    TResult D3D11Context::setHSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range)
+    {
+        return setConstantBuffer(&ID3D11DeviceContext::HSSetConstantBuffers, &ID3D11DeviceContext1::HSSetConstantBuffers1,
+            slot, buffer, range, "setHSConstantBuffer");
+    }
+
+    //--------------------------------------------------------------------------
+
     TResult D3D11Context::setHSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
     {
         return setPixelBuffers(&ID3D11DeviceContext::HSSetShaderResources, startSlot, buffers, subresources, "setHSPixelBuffers");
@@ -4151,6 +4212,14 @@ namespace Tiny3D
     {
         return setConstantBuffers(&ID3D11DeviceContext::DSSetConstantBuffers, &ID3D11DeviceContext1::DSSetConstantBuffers1,
             startSlot, buffers, ranges, "setDSConstantBuffers");
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult D3D11Context::setDSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range)
+    {
+        return setConstantBuffer(&ID3D11DeviceContext::DSSetConstantBuffers, &ID3D11DeviceContext1::DSSetConstantBuffers1,
+            slot, buffer, range, "setDSConstantBuffer");
     }
 
     //--------------------------------------------------------------------------
@@ -4244,6 +4313,14 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    TResult D3D11Context::setGSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range)
+    {
+        return setConstantBuffer(&ID3D11DeviceContext::GSSetConstantBuffers, &ID3D11DeviceContext1::GSSetConstantBuffers1,
+            slot, buffer, range, "setGSConstantBuffer");
+    }
+
+    //--------------------------------------------------------------------------
+
     TResult D3D11Context::setGSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
     {
         return setPixelBuffers(&ID3D11DeviceContext::GSSetShaderResources, startSlot, buffers, subresources, "setGSPixelBuffers");
@@ -4329,6 +4406,14 @@ namespace Tiny3D
     {
         return setConstantBuffers(&ID3D11DeviceContext::CSSetConstantBuffers, &ID3D11DeviceContext1::CSSetConstantBuffers1,
             startSlot, buffers, ranges, "setCSConstantBuffers");
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult D3D11Context::setCSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range)
+    {
+        return setConstantBuffer(&ID3D11DeviceContext::CSSetConstantBuffers, &ID3D11DeviceContext1::CSSetConstantBuffers1,
+            slot, buffer, range, "setCSConstantBuffer");
     }
 
     //--------------------------------------------------------------------------
@@ -7264,10 +7349,10 @@ namespace Tiny3D
             uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
         {
             const uint32_t count = static_cast<uint32_t>(buffers.size());
-            TArray<ID3D11Buffer*> cbuffers(count, nullptr);
-            TArray<UINT> firstConstants(count, 0);
-            TArray<UINT> numConstants(count, 0);
-            TArray<uint8_t> hasOffset(count, 0);
+            ID3D11Buffer *cbuffers[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] = {};
+            UINT firstConstants[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] = {};
+            UINT numConstants[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] = {};
+            uint8_t hasOffset[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] = {};
             bool anyOffset = false;
 
             for (uint32_t i = 0; i < count; ++i)
@@ -7292,7 +7377,7 @@ namespace Tiny3D
 
             if (!anyOffset || mD3DDeviceContext1 == nullptr)
             {
-                (mD3DDeviceContext->*setConstantBuffers)(startSlot, count, cbuffers.data());
+                (mD3DDeviceContext->*setConstantBuffers)(startSlot, count, cbuffers);
             }
             else
             {
@@ -7310,11 +7395,11 @@ namespace Tiny3D
                     if (isOffsetRun != 0)
                     {
                         (mD3DDeviceContext1->*setConstantBuffers1)(startSlot + i, runCount,
-                            cbuffers.data() + i, firstConstants.data() + i, numConstants.data() + i);
+                            cbuffers + i, firstConstants + i, numConstants + i);
                     }
                     else
                     {
-                        (mD3DDeviceContext->*setConstantBuffers)(startSlot + i, runCount, cbuffers.data() + i);
+                        (mD3DDeviceContext->*setConstantBuffers)(startSlot + i, runCount, cbuffers + i);
                     }
                     i = j;
                 }
@@ -7323,6 +7408,61 @@ namespace Tiny3D
         };
 
         return ENQUEUE_UNIQUE_COMMAND(lambda, setConstantBuffers, setConstantBuffers1, startSlot, buffers, ranges);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult D3D11Context::setConstantBuffer(SetConstantBuffers setConstantBuffers, SetConstantBuffers1 setConstantBuffers1,
+        uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range, const char *func)
+    {
+        if (slot >= D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT)
+        {
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "%s : slot [%u] exceeds %u constant buffer slots !",
+                func, slot, D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (!mCapabilities.checkConstantBufferRange(LOG_TAG_D3D11RENDERER, func, slot, buffer, range, true))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        D3D11ConstantBufferPtr d3dCB;
+        UINT firstConstant = 0;
+        UINT numConstants = 0;
+        bool hasOffset = false;
+
+        if (buffer != nullptr && buffer->getRHIResource() != nullptr)
+        {
+            d3dCB = smart_pointer_cast<D3D11ConstantBuffer>(buffer->getRHIResource());
+            if (!range.isDefault())
+            {
+                const size_t bufSize = buffer->getGPUSizeInBytes();
+                const size_t effectiveSize = (range.size > 0)
+                    ? static_cast<size_t>(range.size)
+                    : (bufSize - static_cast<size_t>(range.offset));
+                firstConstant = static_cast<UINT>(range.offset / 16);
+                numConstants = static_cast<UINT>(effectiveSize / 16);
+                hasOffset = true;
+            }
+        }
+
+        auto lambda = [this](SetConstantBuffers setConstantBuffers, SetConstantBuffers1 setConstantBuffers1,
+            uint32_t slot, const D3D11ConstantBufferPtr &d3dCB, UINT firstConstant, UINT numConstants, bool hasOffset)
+        {
+            ID3D11Buffer *d3dBuf = (d3dCB != nullptr) ? d3dCB->D3DBuffer : nullptr;
+            if (!hasOffset || mD3DDeviceContext1 == nullptr)
+            {
+                (mD3DDeviceContext->*setConstantBuffers)(slot, 1, &d3dBuf);
+            }
+            else
+            {
+                (mD3DDeviceContext1->*setConstantBuffers1)(slot, 1, &d3dBuf, &firstConstant, &numConstants);
+            }
+            return T3D_OK;
+        };
+
+        return ENQUEUE_UNIQUE_COMMAND(lambda, setConstantBuffers, setConstantBuffers1, slot, d3dCB, firstConstant, numConstants, hasOffset);
     }
 
     //--------------------------------------------------------------------------

@@ -215,6 +215,7 @@ namespace Tiny3D
          * \return 调用成功返回 T3D_OK
          */
         TResult setVertexBuffers(uint32_t startSlot, const VertexBuffers &buffers, const VertexStrides &strides, const VertexOffsets &offsets) override;
+        TResult setVertexBuffer(uint32_t slot, VertexBuffer *buffer, uint32_t stride, uint32_t offset) override;
 
         /**
          * \brief 创建 RHI 索引缓冲对象
@@ -295,6 +296,9 @@ namespace Tiny3D
         TResult setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
             const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
 
+        TResult setVSConstantBuffer(uint32_t slot, ConstantBuffer *buffer,
+            const ConstantBufferRange &range = ConstantBufferRange()) override;
+
         /**
          * \brief 设置 vs 的像素缓冲区
          * \param [in] startSlot : 像素缓冲区的插槽，对应 shader 中像素寄存器索引
@@ -341,6 +345,9 @@ namespace Tiny3D
          */
         TResult setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
             const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
+
+        TResult setPSConstantBuffer(uint32_t slot, ConstantBuffer *buffer,
+            const ConstantBufferRange &range = ConstantBufferRange()) override;
 
         /**
          * \brief 设置 ps 的像素缓冲区
@@ -389,6 +396,9 @@ namespace Tiny3D
         TResult setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
             const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
 
+        TResult setHSConstantBuffer(uint32_t slot, ConstantBuffer *buffer,
+            const ConstantBufferRange &range = ConstantBufferRange()) override;
+
         /**
          * \brief 设置 hs 的像素缓冲区
          * \param [in] startSlot : 像素缓冲区的插槽，对应 shader 中像素寄存器索引
@@ -427,6 +437,9 @@ namespace Tiny3D
          */
         TResult setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
             const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
+
+        TResult setDSConstantBuffer(uint32_t slot, ConstantBuffer *buffer,
+            const ConstantBufferRange &range = ConstantBufferRange()) override;
 
         /**
          * \brief 设置 ds 的像素缓冲区
@@ -467,6 +480,9 @@ namespace Tiny3D
         TResult setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
             const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
 
+        TResult setGSConstantBuffer(uint32_t slot, ConstantBuffer *buffer,
+            const ConstantBufferRange &range = ConstantBufferRange()) override;
+
         /**
          * \brief 设置 gs 的像素缓冲区
          * \param [in] startSlot : 像素缓冲区的插槽，对应 shader 中像素寄存器索引
@@ -505,6 +521,9 @@ namespace Tiny3D
          */
         TResult setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
             const ConstantBufferRanges &ranges = ConstantBufferRanges()) override;
+
+        TResult setCSConstantBuffer(uint32_t slot, ConstantBuffer *buffer,
+            const ConstantBufferRange &range = ConstantBufferRange()) override;
 
         /**
          * \brief 设置 cs 的像素缓冲区
@@ -1044,6 +1063,9 @@ namespace Tiny3D
         
         TResult setConstantBuffers(SetConstantBuffers setConstantBuffers, SetConstantBuffers1 setConstantBuffers1,
             uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges, const char *func);
+
+        TResult setConstantBuffer(SetConstantBuffers setConstantBuffers, SetConstantBuffers1 setConstantBuffers1,
+            uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range, const char *func);
 
         TResult createRenderWindow(D3D11RenderWindow *pD3DRenderWindow, uint32_t w, uint32_t h, uint32_t MSAACount, uint32_t MSAAQuality);
 
