@@ -36,7 +36,8 @@ namespace Tiny3D
      * \remarks 回调为 protected，由友元 ForwardRenderPipeline 调用。管线只取该相机自身
      *          GameObject 上 isActiveAndEnabled() 的实例，不遍历场景树。
      *          onPreRender 在清屏与 setRenderTarget 之前；onPostRender 在场景 pass 的
-     *          endPass 之后、UI 与效果链之前。
+     *          endPass 之后、UI 与效果链之前。相机位姿与投影参数应在 onUpdate() /
+     *          onLateUpdate() 中修改，onPreRender() 中仅应调整视口、清屏等渲染参数。
      */
     TCLASS()
     class T3D_ENGINE_API CameraBehaviour : public Behaviour
