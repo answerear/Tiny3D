@@ -76,6 +76,19 @@ namespace Tiny3D
         TPROPERTY(RTTRFuncName="Is16Bits", RTTRFuncType="getter")
         bool is16Bits() const { return mIs16Bits; }
 
+        /// 设置共享顶点缓冲内的子范围（非索引或共享 VB 时使用，vertexCount == 0 表示整段 VB）
+        void setVertexRange(uint32_t startVertex, uint32_t vertexCount)
+        {
+            mVertexStart = startVertex;
+            mVertexCount = vertexCount;
+        }
+
+        /// 返回子网格在共享顶点缓冲中的起始顶点下标
+        uint32_t getVertexStart() const { return mVertexStart; }
+
+        /// 返回子网格在共享顶点缓冲中的顶点数（0 表示使用完整顶点缓冲）
+        uint32_t getVertexCount() const { return mVertexCount; }
+
         /// 返回图元类型 mPriType
         TPROPERTY(RTTRFuncName="PrimitiveType", RTTRFuncType="getter")
         PrimitiveType getPrimitiveType() const { return mPriType; }
@@ -150,6 +163,10 @@ namespace Tiny3D
         
         /// 材质 UUID。本类 generateRenderResource 不按它加载材质
         UUID    mMaterialUUID {UUID::INVALID};
+
+        /// 共享顶点缓冲时的起始顶点下标与顶点数（0 表示整段顶点缓冲）
+        uint32_t mVertexStart {0};
+        uint32_t mVertexCount {0};
     };
 }
 

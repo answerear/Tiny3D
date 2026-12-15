@@ -101,24 +101,27 @@ namespace Tiny3D
             //     }
             // }
             
-            // 索引缓冲区
-            IndexType indexType;
-            uint32_t indexCount;
-            if (mIs16Bits)
+            // 索引缓冲区（mIndices 为空时走非索引绘制，不创建 IB）
+            if (mIndices.Data != nullptr && mIndices.DataSize > 0)
             {
-                indexType = IndexType::E_IT_16BITS;
-                indexCount = mIndices.DataSize / sizeof(uint16_t);
-            }
-            else
-            {
-                indexType = IndexType::E_IT_32BITS;
-                indexCount = mIndices.DataSize / sizeof(uint32_t);
-            }
-            
-            mIB = T3D_RENDER_BUFFER_MGR.loadIndexBuffer(indexType, indexCount, mIndices, MemoryType::kVRAM, Usage::kImmutable, CPUAccessMode::kCPUNone);
-            if (mIB != nullptr)
-            {
-                mIB->setDebugName(getName() + " IB");
+                IndexType indexType;
+                uint32_t indexCount;
+                if (mIs16Bits)
+                {
+                    indexType = IndexType::E_IT_16BITS;
+                    indexCount = mIndices.DataSize / sizeof(uint16_t);
+                }
+                else
+                {
+                    indexType = IndexType::E_IT_32BITS;
+                    indexCount = mIndices.DataSize / sizeof(uint32_t);
+                }
+
+                mIB = T3D_RENDER_BUFFER_MGR.loadIndexBuffer(indexType, indexCount, mIndices, MemoryType::kVRAM, Usage::kImmutable, CPUAccessMode::kCPUNone);
+                if (mIB != nullptr)
+                {
+                    mIB->setDebugName(getName() + " IB");
+                }
             }
         } while (false);
         

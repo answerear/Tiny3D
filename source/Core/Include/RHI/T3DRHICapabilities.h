@@ -343,6 +343,10 @@ namespace Tiny3D
          *         对应槽位缓冲为空、offset 未按 constantBufferOffsetAlignment 对齐、
          *         范围越界或 size 不满足要求时，打错误日志并返回 false
          */
+        bool checkConstantBufferRange(const char *tag, const char *func,
+            uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range,
+            bool require256ByteSizeAlignment = false) const;
+
         bool checkConstantBufferRanges(const char *tag, const char *func,
             const ConstantBuffers &buffers, const ConstantBufferRanges &ranges,
             bool require256ByteSizeAlignment = false) const;

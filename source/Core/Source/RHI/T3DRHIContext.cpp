@@ -25,6 +25,8 @@
 
 #include "RHI/T3DRHIContext.h"
 #include "Render/T3DRenderTarget.h"
+#include "Render/T3DConstantBuffer.h"
+#include "Render/T3DVertexBuffer.h"
 // #include "Render/T3DRenderWindow.h"
 // #include "Render/T3DBlendState.h"
 // #include "Render/T3DDepthStencilState.h"
@@ -136,6 +138,94 @@ namespace Tiny3D
         (void)buffer;
         (void)value;
         T3D_RHI_UNSUPPORTED(supportsUnorderedAccess);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult RHIContext::setVSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range)
+    {
+        ConstantBuffers cbs(1, buffer);
+        if (range.isDefault())
+        {
+            return setVSConstantBuffers(slot, cbs);
+        }
+        ConstantBufferRanges ranges(1, range);
+        return setVSConstantBuffers(slot, cbs, ranges);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult RHIContext::setPSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range)
+    {
+        ConstantBuffers cbs(1, buffer);
+        if (range.isDefault())
+        {
+            return setPSConstantBuffers(slot, cbs);
+        }
+        ConstantBufferRanges ranges(1, range);
+        return setPSConstantBuffers(slot, cbs, ranges);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult RHIContext::setHSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range)
+    {
+        ConstantBuffers cbs(1, buffer);
+        if (range.isDefault())
+        {
+            return setHSConstantBuffers(slot, cbs);
+        }
+        ConstantBufferRanges ranges(1, range);
+        return setHSConstantBuffers(slot, cbs, ranges);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult RHIContext::setDSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range)
+    {
+        ConstantBuffers cbs(1, buffer);
+        if (range.isDefault())
+        {
+            return setDSConstantBuffers(slot, cbs);
+        }
+        ConstantBufferRanges ranges(1, range);
+        return setDSConstantBuffers(slot, cbs, ranges);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult RHIContext::setGSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range)
+    {
+        ConstantBuffers cbs(1, buffer);
+        if (range.isDefault())
+        {
+            return setGSConstantBuffers(slot, cbs);
+        }
+        ConstantBufferRanges ranges(1, range);
+        return setGSConstantBuffers(slot, cbs, ranges);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult RHIContext::setCSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range)
+    {
+        ConstantBuffers cbs(1, buffer);
+        if (range.isDefault())
+        {
+            return setCSConstantBuffers(slot, cbs);
+        }
+        ConstantBufferRanges ranges(1, range);
+        return setCSConstantBuffers(slot, cbs, ranges);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult RHIContext::setVertexBuffer(uint32_t slot, VertexBuffer *buffer, uint32_t stride, uint32_t offset)
+    {
+        VertexBuffers vbs(1, buffer);
+        VertexStrides strides(1, stride);
+        VertexOffsets offsets(1, offset);
+        return setVertexBuffers(slot, vbs, strides, offsets);
     }
 
     //--------------------------------------------------------------------------

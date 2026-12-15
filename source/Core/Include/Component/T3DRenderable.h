@@ -101,6 +101,12 @@ namespace Tiny3D
          */
         virtual const VertexOffsets &getVertexOffsets() const = 0;
 
+        /// 返回非索引绘制在共享顶点缓冲中的起始顶点下标（默认 0）
+        virtual uint32_t getVertexStart() const { return 0; }
+
+        /// 返回非索引绘制的顶点数（0 表示使用整个顶点缓冲）
+        virtual uint32_t getVertexCount() const { return 0; }
+
         /**
          * \brief 返回视锥剔除使用的 Bound
          * \return 已设置的 Bound；未设置时为 nullptr

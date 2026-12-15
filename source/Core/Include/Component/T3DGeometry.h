@@ -97,6 +97,12 @@ namespace Tiny3D
          */
         const VertexOffsets &getVertexOffsets() const override;
 
+        /// 返回 SubMesh 记录的起始顶点下标
+        uint32_t getVertexStart() const override;
+
+        /// 返回 SubMesh 记录的顶点数（0 表示使用整段 VB）
+        uint32_t getVertexCount() const override;
+
         /// 返回当前绑定的 Mesh；未绑定时为 nullptr
         Mesh *getMeshObject() const { return mMesh; }
 

@@ -219,6 +219,20 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    uint32_t Geometry::getVertexStart() const
+    {
+        return (mSubMesh != nullptr) ? mSubMesh->getVertexStart() : 0;
+    }
+
+    //--------------------------------------------------------------------------
+
+    uint32_t Geometry::getVertexCount() const
+    {
+        return (mSubMesh != nullptr) ? mSubMesh->getVertexCount() : 0;
+    }
+
+    //--------------------------------------------------------------------------
+
     void Geometry::setMeshObject(Mesh *mesh, SubMesh *submesh)
     {
         if (mesh == nullptr || submesh == nullptr)

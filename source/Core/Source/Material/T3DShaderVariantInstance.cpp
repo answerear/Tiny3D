@@ -338,6 +338,20 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    bool ShaderVariantInstance::hasDirtyConstantBuffersExcluding(size_t excludedIndex) const
+    {
+        for (size_t i = 0; i < mConstBufferDirty.size(); ++i)
+        {
+            if (i != excludedIndex && mConstBufferDirty[i] != 0)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    //--------------------------------------------------------------------------
+
     int32_t ShaderVariantInstance::findConstantBufferIndex(const String &cbufferName) const
     {
         const auto itr = mConstBufferIndexLUT.find(cbufferName);

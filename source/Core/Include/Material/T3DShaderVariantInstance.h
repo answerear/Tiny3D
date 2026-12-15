@@ -93,6 +93,11 @@ namespace Tiny3D
         TResult updateConstantBuffersExcluding(size_t excludedIndex, uint32_t &startSlot);
 
         /**
+         * \brief 判断除 excludedIndex 之外是否仍有脏常量缓冲块
+         */
+        bool hasDirtyConstantBuffersExcluding(size_t excludedIndex) const;
+
+        /**
          * \brief 按 cbuffer 名称查找其在 getConstantBuffers() 中的下标
          * \param [in] cbufferName : cbuffer 名称（如 "Tiny3DPerDraw"）
          * \return 找到返回非负下标，未找到返回 -1

@@ -531,6 +531,68 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    bool RHICapabilities::checkConstantBufferRange(const char *tag, const char *func,
+        uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range,
+        bool require256ByteSizeAlignment) const
+    {
+        if (range.isDefault())
+        {
+            return true;
+        }
+
+        if (buffer == nullptr)
+        {
+            T3D_LOG_ERROR(tag, "%s : slot [%u] is null but has non-default range [%u, %u] !",
+                func, slot, range.offset, range.size);
+            return false;
+        }
+
+        if (!supportsConstantBufferOffset)
+        {
+            T3D_LOG_ERROR(tag, "%s : constant buffer offset binding is not supported on this device !", func);
+            return false;
+        }
+
+        if (constantBufferOffsetAlignment > 0 && (range.offset % constantBufferOffsetAlignment) != 0)
+        {
+            T3D_LOG_ERROR(tag, "%s : slot [%u] offset [%u] is not aligned to %u bytes !",
+                func, slot, range.offset, constantBufferOffsetAlignment);
+            return false;
+        }
+
+        const size_t bufSize = buffer->getGPUSizeInBytes();
+        if (range.offset >= bufSize)
+        {
+            T3D_LOG_ERROR(tag, "%s : slot [%u] offset [%u] exceeds buffer size [%zu] !",
+                func, slot, range.offset, bufSize);
+            return false;
+        }
+
+        const size_t effectiveSize = (range.size > 0)
+            ? static_cast<size_t>(range.size)
+            : (bufSize - static_cast<size_t>(range.offset));
+        if (effectiveSize == 0 || static_cast<size_t>(range.offset) + effectiveSize > bufSize)
+        {
+            T3D_LOG_ERROR(tag, "%s : slot [%u] range [%u, +%zu) exceeds buffer size [%zu] !",
+                func, slot, range.offset, effectiveSize, bufSize);
+            return false;
+        }
+
+        if (require256ByteSizeAlignment)
+        {
+            if ((effectiveSize % 256) != 0 || effectiveSize > 65536)
+            {
+                T3D_LOG_ERROR(tag, "%s : slot [%u] size [%zu] must be a non-zero multiple of 256 and <= 65536 bytes !",
+                    func, slot, effectiveSize);
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    //--------------------------------------------------------------------------
+
     bool RHICapabilities::checkConstantBufferRanges(const char *tag, const char *func,
         const ConstantBuffers &buffers, const ConstantBufferRanges &ranges,
         bool require256ByteSizeAlignment) const
@@ -549,58 +611,10 @@ namespace Tiny3D
 
         for (size_t i = 0; i < ranges.size(); ++i)
         {
-            const ConstantBufferRange &range = ranges[i];
-            if (range.isDefault())
+            if (!checkConstantBufferRange(tag, func, static_cast<uint32_t>(i),
+                buffers[i].get(), ranges[i], require256ByteSizeAlignment))
             {
-                continue;
-            }
-
-            if (buffers[i] == nullptr)
-            {
-                T3D_LOG_ERROR(tag, "%s : slot [%zu] is null but has non-default range [%u, %u] !",
-                    func, i, range.offset, range.size);
                 return false;
-            }
-
-            if (!supportsConstantBufferOffset)
-            {
-                T3D_LOG_ERROR(tag, "%s : constant buffer offset binding is not supported on this device !", func);
-                return false;
-            }
-
-            if (constantBufferOffsetAlignment > 0 && (range.offset % constantBufferOffsetAlignment) != 0)
-            {
-                T3D_LOG_ERROR(tag, "%s : slot [%zu] offset [%u] is not aligned to %u bytes !",
-                    func, i, range.offset, constantBufferOffsetAlignment);
-                return false;
-            }
-
-            const size_t bufSize = buffers[i]->getGPUSizeInBytes();
-            if (range.offset >= bufSize)
-            {
-                T3D_LOG_ERROR(tag, "%s : slot [%zu] offset [%u] exceeds buffer size [%zu] !",
-                    func, i, range.offset, bufSize);
-                return false;
-            }
-
-            const size_t effectiveSize = (range.size > 0)
-                ? static_cast<size_t>(range.size)
-                : (bufSize - static_cast<size_t>(range.offset));
-            if (effectiveSize == 0 || static_cast<size_t>(range.offset) + effectiveSize > bufSize)
-            {
-                T3D_LOG_ERROR(tag, "%s : slot [%zu] range [%u, +%zu) exceeds buffer size [%zu] !",
-                    func, i, range.offset, effectiveSize, bufSize);
-                return false;
-            }
-
-            if (require256ByteSizeAlignment)
-            {
-                if ((effectiveSize % 256) != 0 || effectiveSize > 65536)
-                {
-                    T3D_LOG_ERROR(tag, "%s : slot [%zu] size [%zu] must be a non-zero multiple of 256 and <= 65536 bytes !",
-                        func, i, effectiveSize);
-                    return false;
-                }
             }
         }
 

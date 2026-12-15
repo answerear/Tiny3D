@@ -292,6 +292,9 @@ namespace Tiny3D
          */
         virtual TResult setVertexBuffers(uint32_t startSlot, const VertexBuffers &buffers, const VertexStrides &strides, const VertexOffsets &offsets) = 0;
 
+        /// 绑定单个顶点缓冲流（热路径免去 3 个 TArray 构造与拷贝）
+        virtual TResult setVertexBuffer(uint32_t slot, VertexBuffer *buffer, uint32_t stride, uint32_t offset);
+
         /**
          * \brief 创建 RHI 索引缓冲对象
          * \param [in] buffer : 引擎索引缓冲对象（须非空）
@@ -378,6 +381,10 @@ namespace Tiny3D
         virtual TResult setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
             const ConstantBufferRanges &ranges = ConstantBufferRanges()) = 0;
 
+        /// 设置顶点着色器阶段单个槽位的常量缓冲（热路径免去 TArray 构造与拷贝）
+        virtual TResult setVSConstantBuffer(uint32_t slot, ConstantBuffer *buffer,
+            const ConstantBufferRange &range = ConstantBufferRange());
+
         /**
          * \brief 设置顶点着色器阶段的像素缓冲（SRV）数组
          * \param [in] startSlot : 起始槽位索引
@@ -430,6 +437,10 @@ namespace Tiny3D
          */
         virtual TResult setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
             const ConstantBufferRanges &ranges = ConstantBufferRanges()) = 0;
+
+        /// 设置像素着色器阶段单个槽位的常量缓冲
+        virtual TResult setPSConstantBuffer(uint32_t slot, ConstantBuffer *buffer,
+            const ConstantBufferRange &range = ConstantBufferRange());
 
         /**
          * \brief 设置像素着色器阶段的像素缓冲（SRV）数组，子资源约束同 setVSPixelBuffers
@@ -505,6 +516,10 @@ namespace Tiny3D
         virtual TResult setHSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
             const ConstantBufferRanges &ranges = ConstantBufferRanges()) = 0;
 
+        /// 设置曲面细分控制着色器阶段单个槽位的常量缓冲
+        virtual TResult setHSConstantBuffer(uint32_t slot, ConstantBuffer *buffer,
+            const ConstantBufferRange &range = ConstantBufferRange());
+
         /**
          * \brief 设置曲面细分控制（Hull）着色器阶段的像素缓冲（SRV）数组，子资源约束同 setVSPixelBuffers
          * \param [in] startSlot : 起始槽位索引
@@ -551,6 +566,10 @@ namespace Tiny3D
          */
         virtual TResult setDSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
             const ConstantBufferRanges &ranges = ConstantBufferRanges()) = 0;
+
+        /// 设置曲面细分计算着色器阶段单个槽位的常量缓冲
+        virtual TResult setDSConstantBuffer(uint32_t slot, ConstantBuffer *buffer,
+            const ConstantBufferRange &range = ConstantBufferRange());
 
         /**
          * \brief 设置曲面细分计算（Domain）着色器阶段的像素缓冲（SRV）数组，子资源约束同 setVSPixelBuffers
@@ -599,6 +618,10 @@ namespace Tiny3D
         virtual TResult setGSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
             const ConstantBufferRanges &ranges = ConstantBufferRanges()) = 0;
 
+        /// 设置几何着色器阶段单个槽位的常量缓冲
+        virtual TResult setGSConstantBuffer(uint32_t slot, ConstantBuffer *buffer,
+            const ConstantBufferRange &range = ConstantBufferRange());
+
         /**
          * \brief 设置几何着色器阶段的像素缓冲（SRV）数组，子资源约束同 setVSPixelBuffers
          * \param [in] startSlot : 起始槽位索引
@@ -645,6 +668,10 @@ namespace Tiny3D
          */
         virtual TResult setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
             const ConstantBufferRanges &ranges = ConstantBufferRanges()) = 0;
+
+        /// 设置计算着色器阶段单个槽位的常量缓冲
+        virtual TResult setCSConstantBuffer(uint32_t slot, ConstantBuffer *buffer,
+            const ConstantBufferRange &range = ConstantBufferRange());
 
         /**
          * \brief 设置计算着色器阶段的像素缓冲（SRV）数组，子资源约束同 setVSPixelBuffers
