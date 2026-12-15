@@ -675,6 +675,27 @@ namespace Tiny3D
         TUnorderedSet<Renderable *> mTmpSeenOcCandidates {};
         ConstantBuffers         mTmpVSConstantBuffers {};
         ConstantBufferRanges    mTmpVSConstantBufferRanges {};
+
+        /// 管线层冗余状态过滤缓存（在 Pass 起止 / OC 代理查询 / 天空盒 / reset 处失效）
+        void invalidateRHIStateCache();
+        void setCachedBlendState(RHIContext *ctx, BlendState *state);
+        void setCachedDepthStencilState(RHIContext *ctx, DepthStencilState *state);
+        void setCachedRasterizerState(RHIContext *ctx, RasterizerState *state);
+        void setCachedPrimitiveType(RHIContext *ctx, PrimitiveType primitive);
+        void setCachedVertexDeclaration(RHIContext *ctx, VertexDeclaration *decl);
+        void setCachedVertexBuffer(RHIContext *ctx, VertexBuffer *vb, uint32_t stride, uint32_t offset);
+
+        BlendState             *mCachedBlendState {nullptr};
+        DepthStencilState      *mCachedDepthStencilState {nullptr};
+        RasterizerState        *mCachedRasterizerState {nullptr};
+        VertexDeclaration      *mCachedVertexDecl {nullptr};
+        VertexBuffer           *mCachedVertexBuffer {nullptr};
+        uint32_t                mCachedVertexStride {0};
+        uint32_t                mCachedVertexOffset {0};
+        PrimitiveType           mCachedPrimitiveType {PrimitiveType::kTriangleList};
+        bool                    mHasCachedPrimitiveType {false};
+        bool                    mHasCachedVertexDecl {false};
+        bool                    mHasCachedVertexBuffer {false};
     };
 }
 

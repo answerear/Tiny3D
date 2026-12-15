@@ -1036,6 +1036,14 @@ void main()
             return true;
         }
 
+        if (state.visibility == OcclusionVisibility::kUnknown
+            || state.visibilityFrame == 0
+            || state.visibilityFrame + kMaxHistoryAge < mFrameIndex)
+        {
+            outClass = OcclusionClass::kUnknownDraw;
+            return true;
+        }
+
         if (state.visibility == OcclusionVisibility::kOccluded)
         {
             outClass = OcclusionClass::kPrevOccluded;
@@ -1100,23 +1108,13 @@ void main()
         ctx->setBlendState(mProxyBlendState.get());
         ctx->setPrimitiveType(PrimitiveType::kTriangleList);
         ctx->setVertexDeclaration(mProxyVertexDecl.get());
-
-        VertexBuffers vbs(1, mProxyCubeVB.get());
-        VertexStrides strides(1, sizeof(Vector3));
-        VertexOffsets offsets(1, 0);
-        ctx->setVertexBuffers(0, vbs, strides, offsets);
+        ctx->setVertexBuffer(0, mProxyCubeVB.get(), sizeof(Vector3), 0);
 
         const uint32_t curSlot = static_cast<uint32_t>(mFrameIndex % mQueryRingSize);
         const bool useRing = isRingConstantBufferReady();
 
         // Tiny3DPerFrame 在整个代理 Pass 中不变，仅需绑定槽位 1 一次
-        {
-            ConstantBuffers frameCBs(1, mProxyPerFrameCB.get());
-            ctx->setVSConstantBuffers(1, frameCBs);
-        }
-
-        ConstantBuffers drawCBs(1, useRing ? mRingCB.get() : mProxyFallbackPerDrawCB.get());
-        ConstantBufferRanges drawRanges(1);
+        ctx->setVSConstantBuffer(1, mProxyPerFrameCB.get());
 
         auto submitProxyForItem = [&](OcclusionBucketItem &item)
         {
@@ -1149,9 +1147,7 @@ void main()
             ConstantBufferRange proxyRange;
             if (useRing && getProxyPerDrawRange(item.renderable, proxyRange))
             {
-                drawCBs[0] = mRingCB.get();
-                drawRanges[0] = proxyRange;
-                ctx->setVSConstantBuffers(0, drawCBs, drawRanges);
+                ctx->setVSConstantBuffer(0, mRingCB.get(), proxyRange);
             }
             else
             {
@@ -1163,8 +1159,7 @@ void main()
                 mProxyFallbackPerDrawCB->writeData(0, buf, true);
                 buf.Data = nullptr;
 
-                drawCBs[0] = mProxyFallbackPerDrawCB.get();
-                ctx->setVSConstantBuffers(0, drawCBs);
+                ctx->setVSConstantBuffer(0, mProxyFallbackPerDrawCB.get());
             }
 
             if (T3D_SUCCEEDED(ctx->beginQuery(query)))

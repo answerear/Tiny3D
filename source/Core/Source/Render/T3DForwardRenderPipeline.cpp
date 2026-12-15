@@ -564,6 +564,7 @@ namespace Tiny3D
         mShadowMapFlipped = ctx->isProjectionFlipped();
 
         ctx->beginPass();
+        invalidateRHIStateCache();
 
         const auto itr = mRenderQueue.find(camera);
 
@@ -625,6 +626,7 @@ namespace Tiny3D
         
         ctx->endPass();
         ctx->reset();
+        invalidateRHIStateCache();
         
         return T3D_OK;
     }
@@ -683,6 +685,7 @@ namespace Tiny3D
         }
 
         ctx->beginPass();
+        invalidateRHIStateCache();
 
         const bool isSkyboxClear = (clearFlags == Camera::ClearFlags::kSkybox);
         bool drawSkybox = isSkyboxClear;
@@ -1404,6 +1407,7 @@ namespace Tiny3D
         {
             // Pass 2：当前 RenderPass 原地发代理立方体查询（先 H，再 U / V）
             mOcclusionCuller.issueProxyQueries(ctx, camera, ocItems, profiler);
+            invalidateRHIStateCache();
 
             // 按 (queue, material) 聚合 H 类项供 Pass 3 与可选 Validation Pass 共用
             TArray<size_t> hIndices;
@@ -1551,6 +1555,7 @@ namespace Tiny3D
 
                         if (mOcclusionCuller.beginValidationChecks(ctx))
                         {
+                            invalidateRHIStateCache();
                             for (size_t k = idx; k < groupEnd; ++k)
                             {
                                 const OcclusionBucketItem &item = ocItems[hIndices[k]];
@@ -1564,6 +1569,7 @@ namespace Tiny3D
                     }
 
                     mOcclusionCuller.endValidationChecks(ctx);
+                    invalidateRHIStateCache();
 
                     if (profiler != nullptr)
                     {
@@ -1730,20 +1736,14 @@ namespace Tiny3D
         setupRenderState(ctx, renderState);
         setupShaders(ctx, skyboxMaterial, pass);
 
-        ctx->setPrimitiveType(PrimitiveType::kTriangleList);
-        ctx->setVertexDeclaration(mSkyboxVertexDecl);
-
-        VertexBuffers vbs;
-        vbs.push_back(mSkyboxVB);
-        VertexStrides strides;
-        strides.push_back(sizeof(Vector3));
-        VertexOffsets offsets;
-        offsets.push_back(0);
-        ctx->setVertexBuffers(0, vbs, strides, offsets);
+        setCachedPrimitiveType(ctx, PrimitiveType::kTriangleList);
+        setCachedVertexDeclaration(ctx, mSkyboxVertexDecl);
+        ctx->setVertexBuffer(0, mSkyboxVB.get(), sizeof(Vector3), 0);
 
         ctx->render(3, 0);
         mFrameStats.totalDrawCalls++;
         mFrameStats.forwardDrawCalls++;
+        invalidateRHIStateCache();
 
         return T3D_OK;
     }
@@ -2027,17 +2027,17 @@ namespace Tiny3D
 
             if (blendState != nullptr)
             {
-                ctx->setBlendState(blendState);
+                setCachedBlendState(ctx, blendState);
             }
 
             if (depthStencilState != nullptr)
             {
-                ctx->setDepthStencilState(depthStencilState);
+                setCachedDepthStencilState(ctx, depthStencilState);
             }
 
             if (rasterState != nullptr)
             {
-                ctx->setRasterizerState(rasterState);
+                setCachedRasterizerState(ctx, rasterState);
             }
         }
 
@@ -2091,15 +2091,15 @@ namespace Tiny3D
 
         if (addBlend != nullptr)
         {
-            ctx->setBlendState(addBlend.get());
+            setCachedBlendState(ctx, addBlend.get());
         }
         if (addDepth != nullptr)
         {
-            ctx->setDepthStencilState(addDepth.get());
+            setCachedDepthStencilState(ctx, addDepth.get());
         }
         if (addRaster != nullptr)
         {
-            ctx->setRasterizerState(addRaster.get());
+            setCachedRasterizerState(ctx, addRaster.get());
         }
 
         return T3D_OK;
@@ -2116,16 +2116,24 @@ namespace Tiny3D
             ConstantBufferRange ringRange;
             if (perDrawIdx >= 0 && mOcclusionCuller.getPerDrawRange(renderable, ringRange))
             {
-                uint32_t startSlot = 0;
-                vertexShader->updateConstantBuffersExcluding(static_cast<size_t>(perDrawIdx), startSlot);
                 const ConstantBuffers &origCBs = vertexShader->getConstantBuffers();
-                if (!origCBs.empty())
+                if (static_cast<size_t>(perDrawIdx) < origCBs.size() && origCBs[perDrawIdx] != nullptr)
                 {
-                    mTmpVSConstantBuffers.assign(origCBs.begin(), origCBs.end());
-                    mTmpVSConstantBufferRanges.assign(origCBs.size(), ConstantBufferRange{});
-                    mTmpVSConstantBuffers[perDrawIdx] = mOcclusionCuller.getRingConstantBuffer();
-                    mTmpVSConstantBufferRanges[perDrawIdx] = ringRange;
-                    ctx->setVSConstantBuffers(startSlot, mTmpVSConstantBuffers, mTmpVSConstantBufferRanges);
+                    if (vertexShader->hasDirtyConstantBuffersExcluding(static_cast<size_t>(perDrawIdx)))
+                    {
+                        uint32_t startSlot = 0;
+                        vertexShader->updateConstantBuffersExcluding(static_cast<size_t>(perDrawIdx), startSlot);
+                        mTmpVSConstantBuffers.assign(origCBs.begin(), origCBs.end());
+                        mTmpVSConstantBufferRanges.assign(origCBs.size(), ConstantBufferRange{});
+                        mTmpVSConstantBuffers[perDrawIdx] = mOcclusionCuller.getRingConstantBuffer();
+                        mTmpVSConstantBufferRanges[perDrawIdx] = ringRange;
+                        ctx->setVSConstantBuffers(startSlot, mTmpVSConstantBuffers, mTmpVSConstantBufferRanges);
+                    }
+                    else
+                    {
+                        ctx->setVSConstantBuffer(origCBs[perDrawIdx]->getBinding(),
+                            mOcclusionCuller.getRingConstantBuffer(), ringRange);
+                    }
                 }
                 return T3D_OK;
             }
@@ -2163,16 +2171,24 @@ namespace Tiny3D
             ConstantBufferRange ringRange;
             if (perDrawIdx >= 0 && mOcclusionCuller.getIdentityPerDrawRange(ringRange))
             {
-                uint32_t startSlot = 0;
-                vertexShader->updateConstantBuffersExcluding(static_cast<size_t>(perDrawIdx), startSlot);
                 const ConstantBuffers &origCBs = vertexShader->getConstantBuffers();
-                if (!origCBs.empty())
+                if (static_cast<size_t>(perDrawIdx) < origCBs.size() && origCBs[perDrawIdx] != nullptr)
                 {
-                    mTmpVSConstantBuffers.assign(origCBs.begin(), origCBs.end());
-                    mTmpVSConstantBufferRanges.assign(origCBs.size(), ConstantBufferRange{});
-                    mTmpVSConstantBuffers[perDrawIdx] = mOcclusionCuller.getRingConstantBuffer();
-                    mTmpVSConstantBufferRanges[perDrawIdx] = ringRange;
-                    ctx->setVSConstantBuffers(startSlot, mTmpVSConstantBuffers, mTmpVSConstantBufferRanges);
+                    if (vertexShader->hasDirtyConstantBuffersExcluding(static_cast<size_t>(perDrawIdx)))
+                    {
+                        uint32_t startSlot = 0;
+                        vertexShader->updateConstantBuffersExcluding(static_cast<size_t>(perDrawIdx), startSlot);
+                        mTmpVSConstantBuffers.assign(origCBs.begin(), origCBs.end());
+                        mTmpVSConstantBufferRanges.assign(origCBs.size(), ConstantBufferRange{});
+                        mTmpVSConstantBuffers[perDrawIdx] = mOcclusionCuller.getRingConstantBuffer();
+                        mTmpVSConstantBufferRanges[perDrawIdx] = ringRange;
+                        ctx->setVSConstantBuffers(startSlot, mTmpVSConstantBuffers, mTmpVSConstantBufferRanges);
+                    }
+                    else
+                    {
+                        ctx->setVSConstantBuffer(origCBs[perDrawIdx]->getBinding(),
+                            mOcclusionCuller.getRingConstantBuffer(), ringRange);
+                    }
                 }
                 return;
             }
@@ -2738,16 +2754,12 @@ namespace Tiny3D
         // 合批顶点已在 CPU 变换至世界空间，将模型矩阵设为单位矩阵并刷新 VS 常量缓冲
         bindIdentityWorldMatrix(ctx, material, pass);
 
-        ctx->setPrimitiveType(PrimitiveType::kTriangleList);
+        setCachedPrimitiveType(ctx, PrimitiveType::kTriangleList);
 
         for (const DynamicBatchDrawItem &batch : prepared.batches)
         {
-            ctx->setVertexDeclaration(batch.vertexDecl);
-
-            VertexBuffers vbs(1, batch.vb);
-            VertexStrides strides(1, batch.stride);
-            VertexOffsets offsets(1, 0);
-            ctx->setVertexBuffers(0, vbs, strides, offsets);
+            setCachedVertexDeclaration(ctx, batch.vertexDecl);
+            setCachedVertexBuffer(ctx, batch.vb.get(), batch.stride, 0);
             ctx->setIndexBuffer(batch.ib);
             ctx->render(batch.indexCount, 0, 0);
             mFrameStats.totalDrawCalls++;
@@ -2761,19 +2773,109 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    void ForwardRenderPipeline::invalidateRHIStateCache()
+    {
+        mCachedBlendState = nullptr;
+        mCachedDepthStencilState = nullptr;
+        mCachedRasterizerState = nullptr;
+        mCachedVertexDecl = nullptr;
+        mCachedVertexBuffer = nullptr;
+        mCachedVertexStride = 0;
+        mCachedVertexOffset = 0;
+        mHasCachedPrimitiveType = false;
+        mHasCachedVertexDecl = false;
+        mHasCachedVertexBuffer = false;
+    }
+
+    void ForwardRenderPipeline::setCachedBlendState(RHIContext *ctx, BlendState *state)
+    {
+        if (state != mCachedBlendState)
+        {
+            mCachedBlendState = state;
+            ctx->setBlendState(state);
+        }
+    }
+
+    void ForwardRenderPipeline::setCachedDepthStencilState(RHIContext *ctx, DepthStencilState *state)
+    {
+        if (state != mCachedDepthStencilState)
+        {
+            mCachedDepthStencilState = state;
+            ctx->setDepthStencilState(state);
+        }
+    }
+
+    void ForwardRenderPipeline::setCachedRasterizerState(RHIContext *ctx, RasterizerState *state)
+    {
+        if (state != mCachedRasterizerState)
+        {
+            mCachedRasterizerState = state;
+            ctx->setRasterizerState(state);
+        }
+    }
+
+    void ForwardRenderPipeline::setCachedPrimitiveType(RHIContext *ctx, PrimitiveType primitive)
+    {
+        if (!mHasCachedPrimitiveType || primitive != mCachedPrimitiveType)
+        {
+            mCachedPrimitiveType = primitive;
+            mHasCachedPrimitiveType = true;
+            ctx->setPrimitiveType(primitive);
+        }
+    }
+
+    void ForwardRenderPipeline::setCachedVertexDeclaration(RHIContext *ctx, VertexDeclaration *decl)
+    {
+        if (!mHasCachedVertexDecl || decl != mCachedVertexDecl)
+        {
+            mCachedVertexDecl = decl;
+            mHasCachedVertexDecl = true;
+            ctx->setVertexDeclaration(decl);
+        }
+    }
+
+    void ForwardRenderPipeline::setCachedVertexBuffer(RHIContext *ctx, VertexBuffer *vb, uint32_t stride, uint32_t offset)
+    {
+        if (!mHasCachedVertexBuffer
+            || vb != mCachedVertexBuffer
+            || stride != mCachedVertexStride
+            || offset != mCachedVertexOffset)
+        {
+            mCachedVertexBuffer = vb;
+            mCachedVertexStride = stride;
+            mCachedVertexOffset = offset;
+            mHasCachedVertexBuffer = true;
+            ctx->setVertexBuffer(0, vb, stride, offset);
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
     void ForwardRenderPipeline::submitRenderable(RHIContext *ctx, Renderable *renderable, Material *material, PassInstance *pass)
     {
         // 设置渲染对象的世界变换
         setupWorldMatrix(ctx, renderable, material, pass);
 
         // 设置渲染图元类型
-        ctx->setPrimitiveType(renderable->getPrimitiveType());
+        setCachedPrimitiveType(ctx, renderable->getPrimitiveType());
 
         // 设置 vertex declaration
-        ctx->setVertexDeclaration(renderable->getVertexDeclaration());
+        setCachedVertexDeclaration(ctx, renderable->getVertexDeclaration());
 
-        // 设置 vertex buffer
-        ctx->setVertexBuffers(0, renderable->getVertexBuffers(), renderable->getVertexStrides(), renderable->getVertexOffsets());
+        // 设置 vertex buffer（单流走缓存 + 零堆分配单槽位路径）
+        const VertexBuffers &vbs = renderable->getVertexBuffers();
+        const VertexStrides &strides = renderable->getVertexStrides();
+        const VertexOffsets &offsets = renderable->getVertexOffsets();
+        if (vbs.size() == 1 && strides.size() == 1 && offsets.size() == 1)
+        {
+            setCachedVertexBuffer(ctx, vbs[0].get(), strides[0], offsets[0]);
+        }
+        else
+        {
+            mHasCachedVertexBuffer = false;
+            mCachedVertexBuffer = nullptr;
+            ctx->setVertexBuffers(0, vbs, strides, offsets);
+        }
 
         IndexBuffer *ib = renderable->getIndexBuffer();
         if (ib != nullptr)
@@ -2787,9 +2889,11 @@ namespace Tiny3D
         else
         {
             VertexBuffer *vb = renderable->getVertexBuffers().front();
+            const uint32_t vertexCount = renderable->getVertexCount();
+            const uint32_t startVertex = renderable->getVertexStart();
 
-            // 没有索引缓冲区，直接 render
-            ctx->render(vb->getVertexCount(), 0);
+            // 没有索引缓冲区，直接非索引 render（支持共享 VB 子范围）
+            ctx->render((vertexCount > 0) ? vertexCount : vb->getVertexCount(), startVertex);
             mFrameStats.totalDrawCalls++;
         }
     }
@@ -3223,19 +3327,14 @@ namespace Tiny3D
         setupShaders(ctx, material, pass);
 
         ctx->beginPass();
-        ctx->setPrimitiveType(PrimitiveType::kTriangleList);
-        ctx->setVertexDeclaration(mPostProcessVertexDecl);
-
-        VertexBuffers vbs;
-        vbs.push_back(mSkyboxVB);
-        VertexStrides strides;
-        strides.push_back(sizeof(Vector3));
-        VertexOffsets offsets;
-        offsets.push_back(0);
-        ctx->setVertexBuffers(0, vbs, strides, offsets);
+        invalidateRHIStateCache();
+        setCachedPrimitiveType(ctx, PrimitiveType::kTriangleList);
+        setCachedVertexDeclaration(ctx, mPostProcessVertexDecl);
+        ctx->setVertexBuffer(0, mSkyboxVB.get(), sizeof(Vector3), 0);
         ctx->render(3, 0);
         ctx->endPass();
         ctx->reset();
+        invalidateRHIStateCache();
 
         return T3D_OK;
     }

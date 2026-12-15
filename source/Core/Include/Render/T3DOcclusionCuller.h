@@ -107,6 +107,7 @@ namespace Tiny3D
         static constexpr uint32_t kDefaultBucketCount = 12;
         static constexpr uint32_t kProxyBoxVertexCount = 36;
         static constexpr uint64_t kCheckSampleTolerance = 16;
+        static constexpr uint64_t kMaxHistoryAge = 8;
 
         OcclusionCuller() = default;
         ~OcclusionCuller() { destroy(); }
