@@ -82,6 +82,14 @@ namespace Tiny3D
         Real mLogTimer {0.0f};
         uint32_t mLogFrames {0};
         double mCpuFrameMs {0.0};
+        uint32_t mTimingFrames {0};
+        double mExactCpuFrameMs {0.0};
+        double mBeginFrameClearMs {0.0};
+        double mMainUpdateMs {0.0};
+        double mMainRecordMs {0.0};
+        double mWaitRHIMs {0.0};
+        double mRHIExecuteMs {0.0};
+        uint64_t mRHICommandCount {0};
     };
 }
 

@@ -88,6 +88,20 @@ namespace Tiny3D
 
         mCpuFrameMs += dtMs;
         mLogFrames++;
+
+        const FrameTimingStats &timing = T3D_AGENT.getFrameTimingStats();
+        if (timing.cpuFrameMs > 0.0)
+        {
+            mExactCpuFrameMs += timing.cpuFrameMs;
+            mBeginFrameClearMs += timing.beginFrameClearMs;
+            mMainUpdateMs += timing.mainUpdateMs;
+            mMainRecordMs += timing.mainRecordMs;
+            mWaitRHIMs += timing.waitRHIMs;
+            mRHIExecuteMs += timing.rhiExecuteMs;
+            mRHICommandCount += timing.rhiCommandCount;
+            mTimingFrames++;
+        }
+
         mLogTimer += dtMs / 1000.0f;
         if (mLogTimer >= kLogInterval)
         {
@@ -201,6 +215,21 @@ namespace Tiny3D
                 cpuMs);
         }
 
+        if (mTimingFrames > 0)
+        {
+            const double tf = static_cast<double>(mTimingFrames);
+            T3D_LOG_INFO(LOG_TAG_APP,
+                "OcclusionCulling :   Threads - CPU %.3f ms (clear %.3f, update %.3f, record %.3f, waitRHI %.3f), "
+                "RHI exec %.3f ms (%.0f cmds)",
+                mExactCpuFrameMs / tf,
+                mBeginFrameClearMs / tf,
+                mMainUpdateMs / tf,
+                mMainRecordMs / tf,
+                mWaitRHIMs / tf,
+                mRHIExecuteMs / tf,
+                static_cast<double>(mRHICommandCount) / tf);
+        }
+
         GPUProfiler *profiler = (fwd != nullptr) ? fwd->getGPUProfiler() : nullptr;
         if (profiler != nullptr && profiler->isSupported() && profiler->getResolvedFrameIndex() > 0)
         {
@@ -244,5 +273,13 @@ namespace Tiny3D
 
         mCpuFrameMs = 0.0;
         mLogFrames = 0;
+        mTimingFrames = 0;
+        mExactCpuFrameMs = 0.0;
+        mBeginFrameClearMs = 0.0;
+        mMainUpdateMs = 0.0;
+        mMainRecordMs = 0.0;
+        mWaitRHIMs = 0.0;
+        mRHIExecuteMs = 0.0;
+        mRHICommandCount = 0;
     }
 }

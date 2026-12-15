@@ -291,7 +291,7 @@ void main()
         renderState->setBlendDesc(BlendDesc());
         renderState->setDepthStencilDesc(DepthStencilDesc());
         RasterizerDesc rasterDesc;
-        rasterDesc.CullMode = CullingMode::kNone;
+        rasterDesc.CullMode = CullingMode::kBack;
         renderState->setRasterizerDesc(rasterDesc);
         pass->setRenderState(renderState);
 

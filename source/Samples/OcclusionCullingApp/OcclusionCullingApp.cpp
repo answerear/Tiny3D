@@ -93,7 +93,8 @@ namespace
         };
         for (const Quad &q : quads)
         {
-            const int order[6] = { q.a, q.b, q.cc, q.a, q.cc, q.d };
+            // Tiny3D 左手系默认正面为顺时针（FrontAnticlockwise == false），按 CW 绕序生成外侧面
+            const int order[6] = { q.a, q.cc, q.b, q.a, q.d, q.cc };
             for (int idx : order)
             {
                 vertices.push_back({ c[idx], q.n, color });
@@ -124,10 +125,10 @@ namespace
         }
     }
 
-    MeshPtr createCityMesh(const String &meshName, const Tiny3D::UUID &materialUUID, const TArray<CityVertex> &verts)
+    MeshPtr createCityAtlasMesh(const String &meshName, const TArray<CityVertex> &verts, SubMeshes &&subMeshes)
     {
         const uint32_t vertCount = static_cast<uint32_t>(verts.size());
-        if (vertCount == 0 || vertCount > 65535u)
+        if (vertCount == 0 || subMeshes.empty())
         {
             return nullptr;
         }
@@ -149,20 +150,6 @@ namespace
         vertexBuffers[0] = vb;
         VertexStrides strides(1, sizeof(CityVertex));
         VertexOffsets offsets(1, 0);
-
-        Buffer ib;
-        ib.DataSize = sizeof(uint16_t) * vertCount;
-        ib.Data = T3D_POD_NEW_ARRAY(uint8_t, ib.DataSize);
-        uint16_t *idxPtr = reinterpret_cast<uint16_t *>(ib.Data);
-        for (uint32_t i = 0; i < vertCount; ++i)
-        {
-            idxPtr[i] = static_cast<uint16_t>(i);
-        }
-
-        const String subName = "SubMesh0";
-        SubMeshPtr submesh = SubMesh::create(subName, materialUUID, PrimitiveType::kTriangleList, std::move(ib), true);
-        SubMeshes subMeshes;
-        subMeshes.emplace(subName, submesh);
 
         return T3D_MESH_MGR.createMesh(meshName, std::move(attributes),
             std::move(vertexBuffers), std::move(strides), std::move(offsets), std::move(subMeshes));
@@ -210,6 +197,28 @@ TResult OcclusionCullingApp::applicationDidFinishLaunching(int32_t argc, char *a
 
     Transform3D *root = scene->getRootTransform();
 
+    // S3-2：所有城市网格合并进单一共享非索引顶点缓冲（CityAtlas），每个物件只记录 SubMesh 的 (vertexStart, vertexCount)
+    TArray<CityVertex> allCityVerts;
+    allCityVerts.reserve(260000);
+    SubMeshes citySubMeshes;
+    struct PendingCityGeom
+    {
+        String      subName;
+        GeometryPtr geom;
+    };
+    TArray<PendingCityGeom> pendingGeoms;
+    pendingGeoms.reserve(1530);
+
+    auto appendCitySubMesh = [&](const String &subName, const TArray<CityVertex> &verts)
+    {
+        const uint32_t startVert = static_cast<uint32_t>(allCityVerts.size());
+        const uint32_t countVert = static_cast<uint32_t>(verts.size());
+        allCityVerts.insert(allCityVerts.end(), verts.begin(), verts.end());
+        SubMeshPtr submesh = SubMesh::create(subName, mCityMaterial->getUUID(), PrimitiveType::kTriangleList, Buffer(), false);
+        submesh->setVertexRange(startVert, countVert);
+        citySubMeshes.emplace(subName, submesh);
+    };
+
     // 1. 地面（不参与遮挡剔除，Pass 1 最前直画写入深度）
     {
         TArray<CityVertex> ground;
@@ -235,18 +244,19 @@ TResult OcclusionCullingApp::applicationDidFinishLaunching(int32_t argc, char *a
             }
         }
 
-        MeshPtr groundMesh = createCityMesh("CityGround", mCityMaterial->getUUID(), ground);
-        if (groundMesh != nullptr)
+        if (!ground.empty())
         {
-            mCityMeshes.push_back(groundMesh);
-            GameObjectPtr go = GameObject::create("CityGround");
+            const String groundSubName = "CityGround";
+            appendCitySubMesh(groundSubName, ground);
+
+            GameObjectPtr go = GameObject::create(groundSubName);
             Transform3DPtr xform = go->addComponent<Transform3D>();
             root->addChild(xform);
 
             GeometryPtr geom = go->addComponent<Geometry>();
             geom->setUseSharedMaterial(true);
             geom->setOcclusionCullable(false);
-            geom->setMeshObject(groundMesh.get(), groundMesh->getSubMesh("SubMesh0"));
+            pendingGeoms.push_back({ groundSubName, geom });
         }
     }
 
@@ -282,13 +292,8 @@ TResult OcclusionCullingApp::applicationDidFinishLaunching(int32_t argc, char *a
         ss << prefix << "_" << objectCount++;
         const String objName = ss.str();
 
-        MeshPtr mesh = createCityMesh(objName, mCityMaterial->getUUID(), objVerts);
+        appendCitySubMesh(objName, objVerts);
         objVerts.clear();
-        if (mesh == nullptr)
-        {
-            return;
-        }
-        mCityMeshes.push_back(mesh);
 
         GameObjectPtr go = GameObject::create(objName);
         Transform3DPtr xform = go->addComponent<Transform3D>();
@@ -298,7 +303,7 @@ TResult OcclusionCullingApp::applicationDidFinishLaunching(int32_t argc, char *a
         GeometryPtr geom = go->addComponent<Geometry>();
         geom->setUseSharedMaterial(true);
         geom->setOcclusionCullable(true);
-        geom->setMeshObject(mesh.get(), mesh->getSubMesh("SubMesh0"));
+        pendingGeoms.push_back({ objName, geom });
 
         AabbBoundPtr bound = go->addComponent<AabbBound>();
         const Vector3 localMin = minPos - origin;
@@ -559,6 +564,17 @@ TResult OcclusionCullingApp::applicationDidFinishLaunching(int32_t argc, char *a
         }
     }
 
+    MeshPtr cityAtlas = createCityAtlasMesh("CityAtlas", allCityVerts, std::move(citySubMeshes));
+    if (cityAtlas == nullptr)
+    {
+        return T3D_ERR_RES_LOAD_FAILED;
+    }
+    mCityMeshes.push_back(cityAtlas);
+    for (const PendingCityGeom &item : pendingGeoms)
+    {
+        item.geom->setMeshObject(cityAtlas.get(), cityAtlas->getSubMesh(item.subName));
+    }
+
     // 3. 相机与标准 FrustumBound + OC 开关
     GameObjectPtr camGO = GameObject::create("Camera");
     Transform3DPtr camXform = camGO->addComponent<Transform3D>();
@@ -585,23 +601,35 @@ TResult OcclusionCullingApp::applicationDidFinishLaunching(int32_t argc, char *a
     behaviour->setObjectCount(objectCount);
 
     bool checkCulling = false;
+    bool gpuProfiling = true;
     for (int32_t i = 1; i < argc; ++i)
     {
-        if (argv[i] != nullptr && strcmp(argv[i], "--check-culling") == 0)
+        if (argv[i] == nullptr)
+        {
+            continue;
+        }
+        if (strcmp(argv[i], "--check-culling") == 0)
         {
             checkCulling = true;
+        }
+        else if (strcmp(argv[i], "--no-gpu-profiling") == 0)
+        {
+            gpuProfiling = false;
         }
     }
 
     RenderPipeline *pipeline = T3D_AGENT.getRenderPipeline();
     if (pipeline != nullptr)
     {
-        pipeline->enableGPUProfiling(true);
+        pipeline->enableGPUProfiling(gpuProfiling);
         pipeline->enableOcclusionCullingValidation(checkCulling);
     }
 
-    T3D_LOG_INFO(LOG_TAG_APP, "OcclusionCulling : built standard scene with %u cullable city objects + ground, OC enabled, validation %s.",
-        objectCount, checkCulling ? "ON (--check-culling)" : "OFF");
+    T3D_LOG_INFO(LOG_TAG_APP,
+        "OcclusionCulling : built standard scene with %u cullable city objects + ground, OC enabled, validation %s, GPU profiling %s.",
+        objectCount,
+        checkCulling ? "ON (--check-culling)" : "OFF",
+        gpuProfiling ? "ON" : "OFF (disabled via --no-gpu-profiling)");
     return T3D_OK;
 }
 
