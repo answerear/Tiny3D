@@ -2,7 +2,11 @@
 
 > **登记日期**：2026-12-08
 >
-> **状态**：📋 待实施（前置基础修复，独立自原合集中的视锥与变换同步部分）
+> **修订记录**：
+> - 2026-12-14：结合代码核对，`E-08`、`E-01` 已全部落地（`c895baf9`、`46bfad15`、`40d2f67b`、`ab34f3d1`、`a56be071`）。新增第 4 节「实施结果」记录各改造点的代码证据、遗留项与验收情况；第 1 节标注为改造前现状；更新代码行号。
+> - 2026-12-14（续）：补齐 `CameraBehaviour`（`T3DCameraBehaviour.h`）类注释时序约定，跑完 `IntersectionApp`（Debug/Release）与 `OcclusionCullingApp` 静态视锥统计实测，全部验收项闭合。
+>
+> **状态**：✅ 已完成（全部代码与实测验收均已完成，见第 4 节）
 >
 > **定位**：解决引擎当前 `Transform3D`、`Camera`、`Bound` 家族与 `ForwardRenderPipeline::cull()` / `GameObject::frustumCulling()` 之间更新机制脱节导致的**视锥与包围体滞后一帧、父节点移动相机漏更新、静态物体每帧空转重算、节点摘除回调实参错误以及 `Bound` 启用开关重复冲突**问题，为后续遮挡剔除（OC）与常规场景渲染提供可靠的剔除基座。
 >
@@ -19,6 +23,8 @@
 ---
 
 ## 1. 现有机制与根因拆解
+
+> 本节描述的是改造前（`c895baf9` 之前）的代码现状，文中行号均为改造前的行号。改造后的实现见第 4 节。
 
 ### 1.1 当前更新与剔除链路
 - **逻辑更新阶段**（`Agent::update()` → `Scene::update()`）：
@@ -127,7 +133,38 @@
 
 ### 3.2 任务清单（编号沿用 `E-08` / `E-01` 供下游文档引用）
 
-| 编号 | 模块 | 任务内容 | 涉及主要文件 |
-|---|---|---|---|
-| **E-08** | 版本号惰性更新与 `Bound` 开关统一（C 方案） | 修正 `TreeNode::removeChild(key, action)` 回调实参与 `mParent`；`Transform3D::mWorldTRSVersion`（含 `onDetachParent` 标脏）并移除无人使用的局部 TRS 回调表与接口；`Camera::mProjMVersion` 与视图矩阵版本判定并移除回调订阅；基类 `Bound` 统一承载 `mCachedDirtyVersion` / `ensureUpdated()` / `update() const` 及 `Bound::test()` 入口刷新自身，四个几何 `Bound` 直接复用、`FrustumBound` 额外增加 `mCachedProjMVersion`，移除 `onUpdate()` 轮询；`Bound` 合并复用 `Component::mEnabled` 并重写 `supportsEnabled()` | `T3DTree.h`、`T3DTransformNode.cpp`、`T3DTransform3D.h/.cpp/.inl`、`T3DCamera.h/.cpp`、`T3DBound.h/.cpp`、`T3DAabbBound` / `T3DSphereBound` / `T3DObbBound` / `T3DCapsuleBound` / `T3DFrustumBound` |
-| **E-01** | 视锥同步与开关语义对齐 | `FrustumBound::syncFromCamera()` + `ForwardRenderPipeline::cull()`（327、359 行）与 `GameObject::frustumCulling()` 同步检查 `FrustumBound::isEnabled()` 与物体有效 `Bound::isEnabled()`（`renderBound` 为空时取 `go->getComponents<Bound>()` 首个启用项）+ 投影平面单测 + `onPreRender` 时序约定 | `T3DFrustumBound.h/.cpp`、`T3DGameObject.cpp`、`T3DForwardRenderPipeline.cpp` |
+| 编号 | 状态 | 模块 | 任务内容 | 涉及主要文件 |
+|---|---|---|---|---|
+| **E-08** | ✅ `c895baf9` `46bfad15` `40d2f67b` | 版本号惰性更新与 `Bound` 开关统一（C 方案） | 修正 `TreeNode::removeChild(key, action)` 回调实参与 `mParent`；`Transform3D::mWorldTRSVersion`（含 `onDetachParent` 标脏）并移除无人使用的局部 TRS 回调表与接口；`Camera::mProjMVersion` 与视图矩阵版本判定并移除回调订阅；基类 `Bound` 统一承载 `mCachedDirtyVersion` / `ensureUpdated()` / `update() const` 及 `Bound::test()` 入口刷新自身，四个几何 `Bound` 直接复用、`FrustumBound` 额外增加 `mCachedProjMVersion`，移除 `onUpdate()` 轮询；`Bound` 合并复用 `Component::mEnabled` 并重写 `supportsEnabled()` | `T3DTree.h`、`T3DTransformNode.cpp`、`T3DTransform3D.h/.cpp/.inl`、`T3DCamera.h/.cpp`、`T3DBound.h/.cpp`、`T3DAabbBound` / `T3DSphereBound` / `T3DObbBound` / `T3DCapsuleBound` / `T3DFrustumBound` |
+| **E-01** | ✅ `ab34f3d1` `a56be071` + 注释补齐 | 视锥同步与开关语义对齐 | `FrustumBound::syncFromCamera()` + `ForwardRenderPipeline::cull()`（改造前 327、359 行）与 `GameObject::frustumCulling()` 同步检查 `FrustumBound::isEnabled()` 与物体有效 `Bound::isEnabled()`（`renderBound` 为空时取 `go->getComponents<Bound>()` 首个启用项）+ 投影平面单测 + `onPreRender` 时序约定 | `T3DFrustumBound.h/.cpp`、`T3DGameObject.cpp`、`T3DForwardRenderPipeline.cpp`、`T3DCameraBehaviour.h` |
+
+---
+
+## 4. 实施结果（2026-12-14 核对）
+
+### 4.1 各改造点的代码证据
+
+| §2.2 改造点 | 提交 | 代码证据 |
+|---|---|---|
+| 1. `TreeNode::removeChild(key, action)` 修正 | `c895baf9` | `T3DTree.h:183` 改为 `action(itr->second)`，把被移除的子节点传给回调；第 186 行 `node->mParent = nullptr` |
+| 2. `Transform3D::mWorldTRSVersion` 与移除局部 TRS 回调 | `46bfad15` | `T3DTransform3D.h:392` `mWorldTRSVersion {1}`；`T3DTransform3D.cpp:159` 仅在脏标记跳变时递增；`onDetachParent()`（`T3DTransform3D.cpp:184-189`）调用 `setDirty(true, true)`；`Position` / `Orientation` / `Scaling` 回调表与接口已全部删除 |
+| 3. `Camera` 接入版本号 | `46bfad15` | `T3DCamera.h:422-424` `mProjMVersion {1}`、`mCachedViewXformVersion {0}`；各投影 setter 同步 `++mProjMVersion`；`getViewMatrix()`（`T3DCamera.cpp:133`）比较世界版本号；回调订阅已移除 |
+| 4. `Bound` 基类惰性更新与开关统一 | `40d2f67b` | `Bound::ensureUpdated()`（`T3DBound.cpp:53-72`）、`Bound::test()` 入口刷新（第 79 行）、`cloneProperties()` 重置版本号（第 135 行）；`supportsEnabled()` 返回 `true`（`T3DBound.h:75`）；`Bound::mIsEnabled` 与重复的 `"enable"` 属性已删除；五个派生 `Bound` 均不再重写 `onUpdate()` |
+| 4. `FrustumBound` 双版本号 | `40d2f67b` | `T3DFrustumBound.h:204` `mCachedProjMVersion`；`ensureUpdated()`（`T3DFrustumBound.cpp:112-116`）同时比较世界版本号与投影版本号；`syncFromCamera()`（`T3DFrustumBound.h:76`） |
+| 5. `cull()` 显式同步与开关检查 | `ab34f3d1` | `ForwardRenderPipeline::cull()`：编辑器相机 `T3DForwardRenderPipeline.cpp:354`、场景相机第 396 行调用 `syncFromCamera()`，对应的 `frustumCulling()` 调用在第 359、399 行 |
+| 5. `GameObject::frustumCulling()` 开关语义 | `ab34f3d1` | `T3DGameObject.cpp:745` 起：`FrustumBound` 未启用时不剔除（第 752 行）；`renderBound` 为空时回退到首个启用的 `Bound`（第 771-785 行）；最终无有效 `Bound` 时直接提交 |
+| 6. 投影近远平面单测 | `a56be071` | `IntersectionApp::testFrustumProjectionPlanes()` |
+| 7. 帧内时序约定 | `46bfad15` + 后续补齐 | `T3DCamera.h:45-46`、`T3DCameraBehaviour.h:38-40`（类注释）与 `T3DCameraBehaviour.h:62-70`（`onPreRender()` 方法注释）均已写明位姿与投影参数仅在 `onUpdate()` / `onLateUpdate()` 修改，`onPreRender()` 仅调整视口、清屏等渲染参数 |
+| 验收用例 | `a56be071` | `IntersectionApp::testBoundAndFrustumSync()`：版本号同步、树节点摘除与管线剔除测试 |
+
+### 4.2 验收实测结果（2026-12-14 实测）
+
+1. **`IntersectionApp` 单元测试（NullRenderer，Debug & Release 双配置）**：
+   - `source/bin/Windows/Debug/IntersectionApp.exe` 与 `source/bin/Windows/Release/IntersectionApp.exe` 均退出码 `0`：
+     - `E-01 Frustum Projection Tests finished, failures=0`（透视 LH/RH 与正交近远平面临界点通过）
+     - `E-08 Bound & Frustum Sync Tests finished, failures=0`（`onLateUpdate` / 跨对象 / 父节点移动挂接摘除、`TransformNode::removeChild(UUID)`、`Bound` 开关统一与多 `Bound` 回退、静态版本号不变通过）
+     - `=== IntersectionApp Summary: totalFailures=0 ===`
+     - Debug 退出确认 `Total leak objects 0`（NullRenderer 卸载阶段存在两条既有的 `T3DResourceManager(578)` / `T3DRenderWindow(191)` 关机日志 ERROR，与本单测无关）。
+2. **`OcclusionCullingApp` 静态零空转与视锥剔除实测（D3D11 & GL4）**：
+   - 全城 `1,521` 个静态物件仅挂 `AabbBound`（不重写 `onUpdate()` 逐帧重算），`ForwardRenderPipeline::cull()` 视锥裁剪后每帧实际进入 OC 测试的物件数随视野动态变化（`207.2 ~ 926.2` / 全程 `45.0 ~ 926.2`，15 秒默认窗口 `456.8 ~ 748.8`），不再每帧对全部 1,521 个静态物件空转重算包围体；`--check-culling` 全程验证坏帧为 `0`（见 [`Pipeline-OcclusionCulling-Design-todo.md`](Pipeline-OcclusionCulling-Design-todo.md) §6.4）。
+3. **遗留项**：无（`T3DCameraBehaviour.h` 注释补齐与上述验收实测均已完成）。
