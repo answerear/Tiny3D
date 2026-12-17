@@ -18,12 +18,12 @@
 
 ## 0. 结论
 
-**G-01～G-13、G-15 在 D3D11 / GL4 上已落地**（各条「待做」与其它后端缺口见对应条目）。RHI 的执行层与资源描述层已足以支撑：前向渲染、方向光 / 点光阴影、HDR + Bloom + 色调映射、sRGB / BC 纹理、Compute 逐级 mip、软粒子、遮挡查询、GPU Profiler、调试标注、双源混合、PS UAV OIT、环形常量缓冲按偏移绑定、Flip 交换链、CPU 到 GPU 的纹理子区域 / 任意行距更新。
+**G-01～G-13、G-15、G-16 在 D3D11 / GL4 上已落地**（各条「待做」与其它后端缺口见对应条目）。RHI 的执行层与资源描述层已足以支撑：前向渲染、方向光 / 点光阴影、HDR + Bloom + 色调映射、sRGB / BC 纹理、Compute 逐级 mip、软粒子、遮挡查询、GPU Profiler、调试标注、双源混合、PS UAV OIT、环形常量缓冲按偏移绑定、Flip 交换链、CPU 到 GPU 的纹理子区域 / 任意行距更新、按附件带 Alpha 及矩形区域清除颜色。
 
 当前卡点不在「格式 / 子资源 / 查询这些大块能力还没有」，而在三类工作：
 
 1. **已完成条目上的尾巴**：sRGB 后缓冲（G-02 / G-09）、SampleMask（G-10）、普通纹理的运行时 mip（G-04）、`.hdr` / `.exr` 导入与 BC6H（G-01 / G-02）、Cubemap 带缩放 blit（G-14）；
-2. **2026-12-16 复查新发现的缺口（G-16～G-20）**：按附件清颜色、设备丢失、Reversed-Z、子资源拷贝 / Min-Max 采样器、保守光栅化与多视口等；
+2. **2026-12-16 复查新发现的缺口（G-17～G-20）**：设备丢失、Reversed-Z、子资源拷贝 / Min-Max 采样器、保守光栅化与多视口等；
 3. **引擎层与验证层**：内置材质仍是 Blinn-Phong（`Tiny3D-Capability-Status-todo.md` GAP-05），只有 `ForwardRenderPipeline`；`CascadedShadowApp` / `ReflectionProbeApp` 尚未创建，若干 Sample 只带 HLSL / GLSL，不满足 §7.1 第 8 条「跨后端可降级」。
 
 D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / 引擎描述。条目默认是**跨后端改动**：先扩接口与能力位，再让各后端跟进。
@@ -40,7 +40,7 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 | 点光源阴影 + 渲染纹理 mip | ✅ RHI 可用（PointLightShadowApp） | 监控屏幕场景未做完；Vulkan 等后端缺降级路径 |
 | CSM / 反射探针 / IBL | ⚠️ RHI 已具备数组 / Cube / mip | `CascadedShadowApp`、`ReflectionProbeApp` 未建；G-14；分层渲染 Sample 未做 |
 | SSAO / SSR / TAA / 运动模糊 | ⚠️ RHI 格式与子资源已够 | 缺效果实现；Hi-Z 还需要 G-19 的 Min/Max 采样器或子资源拷贝更顺手 |
-| 延迟渲染 G-Buffer | ⚠️ RHI 格式与 MRT 已够 | 缺延迟管线；`clearColor` 不能按附件、Alpha 写死为 1（G-16） |
+| 延迟渲染 G-Buffer | ⚠️ RHI 格式、MRT 与按附件清颜色（G-16）已够 | 缺延迟管线 |
 | 软粒子、贴花（边测深度边采样深度） | ✅ 可用（D3D11、GL4） | — |
 | GPU 性能分析、RenderDoc 分组、遮挡剔除原语 | ✅ 可用（D3D11、GL4） | G-08 缺 RenderDoc 截图；遮挡 Sample 宜改用上一帧结果 |
 | 字体 / 图集 / 流式纹理 CPU 更新 | ✅ 可用（D3D11、GL4；Vulkan / GLES3 / Metal 已实现未运行） | G-15（各后端差异见对应条目） |
@@ -253,7 +253,8 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 
 | 项目     | 内容                                                                                                         |
 | ------ | ---------------------------------------------------------------------------------------------------------- |
-| **状态** | ❌ 缺失                                                                                                       |
+| **状态** | ✅ 已完成（D3D11、GL4 编译并运行验证；Vulkan / Console / Null 后端已编译；GLES3 / Metal 已实现但本机未编译）                                                                                                                                                                                                                                                                                            |
+| **实现** | 1) **RHI 接口与类型**：`T3DRenderConstant.h` 新增 `ClearRect { int32_t x, y; uint32_t width, height; bool isEmpty() const; }`（像素坐标，左上角原点、Y 轴向下）。`T3DRHIContext.h/.cpp` 将 `clearColor(const ColorRGB &)` 升级为 `clearColor(const ColorRGBA &)`（利用 `ColorRGBA(const ColorRGB &)` 隐式构造，保留全部既有 `ColorRGB` 调用点零改动兼容且 alpha 默认 `1.0f`），并新增 `clearColor(uint32_t attachmentIndex, const ColorRGBA &color)`、`clearColor(const ColorArray &colors)`（基类默认逐槽转发）与 `clearColorRect(uint32_t attachmentIndex, const ColorRGBA &color, const ClearRect &rect)`（基类默认走 `T3D_RHI_UNSUPPORTED(supportsClearColorRect)`）； 2) **能力位与统一校验**：`T3DRHICapabilities.h/.cpp` 新增 `bool supportsClearColorRect` 及统一静态校验 `checkClearColorAttachment`（空 RT 返回 `T3D_ERR_INVALID_POINTER`、越界返回 `T3D_ERR_OUT_OF_BOUND`）、`checkClearColorArray`（超长返回 `T3D_ERR_OUT_OF_BOUND`）、`checkClearColorRect`（负起点返回 `T3D_ERR_INVALID_PARAM`，按附件所选 mip / 窗口尺寸裁剪，空矩形或完全出界时输出 0 尺寸且返回 `T3D_OK`）； 3) **D3D11**：`fillCapabilities()` 通过 `ID3D11DeviceContext1` + `D3D11_FEATURE_DATA_D3D11_OPTIONS::ClearView` 探测填充 `supportsClearColorRect`。`clearColor` 保留真实 `color.alpha()`，不再写死 `1.0f`，按附件 `TextureSubresource` 索引获取 RTV 并支持局部长度 `ColorArray` 与空槽跳过；`clearColorRect` 通过 `ID3D11DeviceContext1::ClearView(rtv, clr, &d3dRect, 1)` 执行矩形清除。Console 后端同步签名； 4) **GL4 / GLES3**：`supportsClearColorRect = true`。升级 `ClearMaskGuard`：使用 `glGetBooleani_v(GL_COLOR_WRITEMASK, i, ...)` / `glColorMaski` 保存恢复全部 `T3D_MAX_RENDER_TARGET` 个颜色写掩码（兼容 `IndependentBlendEnable`），并支持临时开启/恢复 `GL_SCISSOR_TEST` 与 `glScissor`；按附件像素格式区分浮点/归一化（`glClearBufferfv`）与无符号整数（`glClearBufferuiv`），`clearColorRect` 按 `mRenderingToFBO` 自动处理 Y 轴翻转。GL4 Console 同步签名； 5) **Vulkan / Metal / Null**：Vulkan 将 `mClearColor` 扩为 `ColorRGBA mClearColors[T3D_MAX_RENDER_TARGET]`，保留真实 alpha 与整数/浮点 `VkClearColorValue` 区分，`clearColorAttachmentImpl` 修复原 `vkCmdClearColorImage` 写死 mip 0 / slice 0 的问题（改用 `TextureSubresource::resolve`），并在活跃 render pass 内走 `vkCmdClearAttachments`；Metal 将单附件清除状态扩展为 `T3D_MAX_RENDER_TARGET` 数组并保留真实 alpha；Vulkan / Metal 暂保持 `supportsClearColorRect = false`；Null 与 Vulkan Console 同步签名。 **验证**：`T3DCore`、`T3DCoreEditor`、`D3D11Renderer`、`D3D11RendererConsole`、`GL4Renderer`、`GL4RendererConsole`、`VKRenderer`、`VKRendererConsole`、`NullRenderer`、`OITApp`、`ComputeApp`、`HDRApp`、`TextureUpdateApp` Debug 编译通过。在 `OITApp` 中接入 G-16 验证：`OITBehaviour` 改为 `clearColor(0, ColorRGBA(..., 0.0f))`，并在 `OITApp` 第 2 帧对 3 附件 MRT（`R8G8B8A8` + `R16G16B16A16_FLOAT` + `R32_UINT`）+ `mipmaps=2` 渲染纹理 + 深度 RT 执行一次性 GPU 读回与负向契约自检（整目标带 `alpha=0`、单附件透明黑 / HDR 负值 + `alpha=0.25` / `R32_UINT`、`IndependentBlend` `ColorMask=0` + scissor 下 `ColorArray` 批量清除、局部 `ColorArray` 保留尾附件、`clearColorRect` 覆盖 3 种格式与 mip 1 8×8 越界裁剪、全部负向契约与 depth-only RT 行为），D3D11 与 GL4 均 `PASS=22, FAIL=0, SKIP=0`，逐像素 `mismatched=0`，正常退出无泄漏、无报错。 **待做**：Vulkan 与 Metal 的 `clearColorRect`（`vkCmdClearAttachments` 矩形 / Metal 局部 quad 或按能力位拒绝）；Vulkan 仅编译通过未运行验证；GLES3 与 Metal 本机未编译、未运行 |
 | **现状** | `clearColor` 参数是 `ColorRGB`；D3D11 实现写死 `clr[3] = 1.0f`，并对所有颜色附件使用同一个颜色（`D3D11Context::clearColor`）         |
 | **缺少** | 1) 带 Alpha 的清除色（`ColorRGBA`）； 2) 按颜色附件分别指定清除值； 3)（可选）按矩形清除（D3D11.1 `ClearView`）                            |
 | **影响** | G-Buffer 各附件要清成不同默认值、OIT 累积缓冲要清成 alpha 0、UI 合成要透明背景，都做不了                                                   |
@@ -325,14 +326,14 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 | 3 | G-08 + G-07 | 工具链能力。**已完成**（D3D11、GL4 运行验证，其余后端见对应条目） |
 | 4 | G-06、G-09 | 各自独立。**已完成**：G-06（D3D11、GL4）；G-09（D3D11，sRGB 后缓冲见待做） |
 | 5 | G-10～G-13 | **已完成**（D3D11、GL4 为主；SampleMask、其它后端见各条待做） |
-| 6 | G-15、G-16 | **优先**。纹理更新有错行风险；按附件清颜色堵住延迟 / OIT / UI。改动面相对独立，应插到验证 Sample 之前 |
+| 6 | G-15、G-16 | **已完成**（D3D11、GL4 编译并运行验证；其它后端见各条待做） |
 | 7 | G-17 | 设备丢失可检测。改动小、保护现有全部 D3D11 Sample |
 | 8 | G-14 + G-19 | 与 `ReflectionProbeApp` / Hi-Z 一起做；子资源拷贝与 Cube blit 共用设计 |
 | 9 | G-18 | Reversed-Z。影响投影与深度后处理，需单独回归阴影与软粒子 |
 | 10 | G-20 各子项 | 按需拆开；Conservative 至少先做到「不支持就拒绝」 |
 | 11 | 已完成条目的尾巴 | sRGB 后缓冲、SampleMask、普通纹理 `generateMips`、HDRI / BC6H、`CascadedShadowApp` / `ReflectionProbeApp`、§7.1 第 8 条跨后端降级 |
 
-验证方案见 §7。G-15 已有独立可视化 Sample `TextureUpdateApp`（见 §7.2 / §7.3）；G-16～G-20 的专用 Sample 尚未规划，能挂到现有 Sample 的优先挂（例如 G-16 可挂 OIT / 延迟试验，G-14 / G-19 挂 `ReflectionProbeApp`）。
+验证方案见 §7。G-15 已有独立可视化 Sample `TextureUpdateApp`（见 §7.2 / §7.3）；G-16 已挂入 `OITApp`（含 22 项读回与负向契约自检）；G-17～G-20 的专用 Sample 尚未规划，能挂到现有 Sample 的优先挂（例如 G-14 / G-19 挂 `ReflectionProbeApp`）。
 
 ---
 
@@ -364,7 +365,7 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 | `ReflectionProbeApp` | 汽车展厅，转台上的汽车和金属展品 | G-02、G-03、G-04、G-14（+ G-19） | ❌ 未建 |
 | `SoftParticleApp` | 夜间营地，篝火、烟雾、帐篷 | G-06 | ✅ 已有 |
 | `OcclusionCullingApp` | 高楼林立的城市街区，相机沿街行驶 | G-07、G-08、G-09、G-13 | ✅ 已有；RmlUi 面板与 RenderDoc 截图未做 |
-| `OITApp` | 酒吧吧台，玻璃杯、彩色酒瓶、玻璃展柜 | G-10、G-11、G-12（G-16 可挂） | ✅ 已有 |
+| `OITApp` | 酒吧吧台，玻璃杯、彩色酒瓶、玻璃展柜 | G-10、G-11、G-12、G-16 | ✅ 已有（含 G-16 读回与负向契约自检） |
 | `TextureUpdateApp` | 6 展台动态纹理数字展厅（2D 动态看板、多 Mip 局部画布、BC3 块更新、2DArray 切页、3D 体积切片、Cubemap 双反射球） | G-15（+ GPU 读回冒烟） | ✅ 已有（D3D11 / GL4 实机与读回自检通过） |
 
 ### 7.3 各 Sample 的场景与检查点
@@ -565,6 +566,7 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 | G-07 | `OcclusionCullingApp` | 各 Pass 的 timestamp 之和与 CPU 侧测得的 GPU 帧时间处于同一量级。**已实现**：顶层分组之和与整帧 GPU 时间相差 < 0.01 ms；同时打出 pipeline statistics 与可见数量 |
 | G-13 | `OcclusionCullingApp` | 同一帧中，按偏移绑定路径和旧路径的 CPU 提交耗时对比。**已实现**：D3D11 `22.680 ms` vs `47.685 ms`（2.10x）；GL4 `20.277 ms` vs `46.676 ms`（2.30x） |
 | G-15 | `TextureUpdateApp` | 第 2 帧对 6 座展台（含 Booth 1 `kDynamic -> blitTo -> map`、多 Mip、BC3、2DArray、3D、Cubemap）及原 `TextureApp` 61×37 读回冒烟做逐字节 GPU 读回校验与引擎层负向校验。**已实现**：D3D11 18/18 PASS、GL4 17/17 PASS，全部 `mismatched=0`（纯 RHI `writeBuffer` 拒绝纹理契约归位 `ComputeApp` `K37`） |
+| G-16 | `OITApp` | 第 2 帧对 3 附件 MRT（`RGBA8`、`RGBA16F`、`R32_UINT`）+ `mipmaps=2` 渲染纹理 + depth-only RT 做逐像素 GPU 读回与负向契约自检，覆盖带 Alpha 整目标清除、单附件独立清除、`ColorMask=0` + scissor 下 `ColorArray` 批量/局部清除、`clearColorRect` 多格式及 mip 1 越界裁剪、越界/负起点/空矩形契约。**已实现**：D3D11 22/22 PASS、GL4 22/22 PASS，全部 `mismatched=0` |
 
 ### 7.5 场景资源从哪来
 
