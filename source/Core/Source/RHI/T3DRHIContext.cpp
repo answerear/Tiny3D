@@ -142,6 +142,31 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    TResult RHIContext::clearColor(const ColorArray &colors)
+    {
+        for (uint32_t i = 0; i < static_cast<uint32_t>(colors.size()); ++i)
+        {
+            const TResult ret = clearColor(i, colors[i]);
+            if (T3D_FAILED(ret))
+            {
+                return ret;
+            }
+        }
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult RHIContext::clearColorRect(uint32_t attachmentIndex, const ColorRGBA &color, const ClearRect &rect)
+    {
+        (void)attachmentIndex;
+        (void)color;
+        (void)rect;
+        T3D_RHI_UNSUPPORTED(supportsClearColorRect);
+    }
+
+    //--------------------------------------------------------------------------
+
     TResult RHIContext::setVSConstantBuffer(uint32_t slot, ConstantBuffer *buffer, const ConstantBufferRange &range)
     {
         ConstantBuffers cbs(1, buffer);

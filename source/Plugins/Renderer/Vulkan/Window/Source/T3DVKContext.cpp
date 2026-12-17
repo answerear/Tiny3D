@@ -1039,7 +1039,7 @@ namespace Tiny3D
 
             // Provide clear values for LOAD_OP_CLEAR attachments (color + depth)
             VkClearValue clearValues[2] {};
-            clearValues[0].color = {{mClearColor.red(), mClearColor.green(), mClearColor.blue(), 1.0f}};
+            clearValues[0].color = {{mClearColors[0].red(), mClearColors[0].green(), mClearColors[0].blue(), mClearColors[0].alpha()}};
             clearValues[1].depthStencil = {1.0f, 0};
             renderPassInfo.clearValueCount = 2;
             renderPassInfo.pClearValues = clearValues;
@@ -1165,7 +1165,19 @@ namespace Tiny3D
             uint32_t clearValueCount = 0;
             if (hasColor && !depthOnly)
             {
-                clearValues[clearValueCount].color = {{mClearColor.red(), mClearColor.green(), mClearColor.blue(), 1.0f}};
+                const RenderTexturePtr &colorRT = mCurrentRenderTarget->getRenderTexture();
+                const PixelBuffer2D *pb2d = static_cast<const PixelBuffer2D *>(colorRT->getPixelBuffer());
+                if (PixelFormatUtil::isIntegerFormat(pb2d->getDescriptor().format))
+                {
+                    clearValues[clearValueCount].color.uint32[0] = mClearColors[0].red() > 0.0f ? static_cast<uint32_t>(mClearColors[0].red()) : 0u;
+                    clearValues[clearValueCount].color.uint32[1] = mClearColors[0].green() > 0.0f ? static_cast<uint32_t>(mClearColors[0].green()) : 0u;
+                    clearValues[clearValueCount].color.uint32[2] = mClearColors[0].blue() > 0.0f ? static_cast<uint32_t>(mClearColors[0].blue()) : 0u;
+                    clearValues[clearValueCount].color.uint32[3] = mClearColors[0].alpha() > 0.0f ? static_cast<uint32_t>(mClearColors[0].alpha()) : 0u;
+                }
+                else
+                {
+                    clearValues[clearValueCount].color = {{mClearColors[0].red(), mClearColors[0].green(), mClearColors[0].blue(), mClearColors[0].alpha()}};
+                }
                 clearValueCount++;
             }
             if (depthFormat != VK_FORMAT_UNDEFINED)
@@ -1835,60 +1847,175 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult VKContext::clearColor(const ColorRGB &color)
+    namespace
     {
-        TResult ret = T3D_OK;
+        VkClearColorValue makeVkClearColorValue(PixelFormat format, const ColorRGBA &color)
+        {
+            VkClearColorValue value {};
+            if (PixelFormatUtil::isIntegerFormat(format))
+            {
+                value.uint32[0] = color.red() > 0.0f ? static_cast<uint32_t>(color.red()) : 0u;
+                value.uint32[1] = color.green() > 0.0f ? static_cast<uint32_t>(color.green()) : 0u;
+                value.uint32[2] = color.blue() > 0.0f ? static_cast<uint32_t>(color.blue()) : 0u;
+                value.uint32[3] = color.alpha() > 0.0f ? static_cast<uint32_t>(color.alpha()) : 0u;
+            }
+            else
+            {
+                value.float32[0] = color.red();
+                value.float32[1] = color.green();
+                value.float32[2] = color.blue();
+                value.float32[3] = color.alpha();
+            }
+            return value;
+        }
+    }
 
-        if (mCurrentRenderTarget == nullptr)
-            return ret;
+    //--------------------------------------------------------------------------
 
-        mClearColor = color;
+    TResult VKContext::clearColorAttachmentImpl(uint32_t attachmentIndex, const ColorRGBA &color)
+    {
+        if (mCurrentRenderTarget == nullptr || attachmentIndex >= T3D_MAX_RENDER_TARGET)
+            return T3D_OK;
 
-        RenderTargetPtr renderTarget = mCurrentRenderTarget;
-
-        if (renderTarget == nullptr)
-            return ret;
+        mClearColors[attachmentIndex] = color;
 
         VkCommandBuffer cmdBuf = mVkCommandBuffers[mCurrentFrame];
+        const bool isWindow = (mCurrentRenderTarget->getType() == RenderTarget::Type::E_RT_WINDOW);
 
-        if (renderTarget->getType() == RenderTarget::Type::E_RT_WINDOW)
+        PixelFormat format = PixelFormat::E_PF_R8G8B8A8;
+        if (!isWindow)
         {
-            // Clear back buffer — it's already in TRANSFER_DST layout
-            VKRenderWindow *vkWin = static_cast<VKRenderWindow *>(renderTarget->getRenderWindow()->getRHIRenderWindow());
+            const RenderTexturePtr &rt = mCurrentRenderTarget->getRenderTexture(attachmentIndex);
+            if (rt == nullptr || rt->getPixelBuffer() == nullptr)
+                return T3D_OK;
+            format = static_cast<const PixelBuffer2D *>(rt->getPixelBuffer())->getDescriptor().format;
+        }
+
+        const VkClearColorValue clearVal = makeVkClearColorValue(format, color);
+
+        if (mRenderPassActive)
+        {
+            VkClearAttachment attachment {};
+            attachment.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            attachment.colorAttachment = attachmentIndex;
+            attachment.clearValue.color = clearVal;
+
+            VkClearRect rect {};
+            rect.rect.offset = {0, 0};
+            rect.rect.extent = mCurrentPassExtent;
+            rect.baseArrayLayer = 0;
+            rect.layerCount = 1;
+            vkCmdClearAttachments(cmdBuf, 1, &attachment, 1, &rect);
+            return T3D_OK;
+        }
+
+        if (isWindow)
+        {
+            VKRenderWindow *vkWin = static_cast<VKRenderWindow *>(mCurrentRenderTarget->getRenderWindow()->getRHIRenderWindow());
             VkImage image = vkWin->VkSwapChainImages[vkWin->VkCurrentImageIndex];
 
-            VkClearColorValue clearColor = {{color.red(), color.green(), color.blue(), 1.0f}};
             VkImageSubresourceRange range {};
             range.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
             range.levelCount = 1;
             range.layerCount = 1;
-            vkCmdClearColorImage(cmdBuf, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clearColor, 1, &range);
+            vkCmdClearColorImage(cmdBuf, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clearVal, 1, &range);
         }
         else
         {
-            // Clear render texture(s)
-            for (uint32_t i = 0; i < renderTarget->getNumOfRenderTextures(); ++i)
+            const RenderTexturePtr &rt = mCurrentRenderTarget->getRenderTexture(attachmentIndex);
+            VKPixelBuffer2D *vkPB = static_cast<VKPixelBuffer2D *>(rt->getPixelBuffer()->getRHIResource().get());
+            const PixelBuffer2DDesc &desc = static_cast<const PixelBuffer2D *>(rt->getPixelBuffer())->getDescriptor();
+
+            TextureSubresource resolved {};
+            if (!mCurrentRenderTarget->getColorSubresource(attachmentIndex).resolve(desc.mipmaps, desc.arraySize, resolved))
             {
-                const RenderTexturePtr &rt = renderTarget->getRenderTexture(i);
-                VKPixelBuffer2D *vkPB = static_cast<VKPixelBuffer2D *>(rt->getPixelBuffer()->getRHIResource().get());
-
-                // Transition to TRANSFER_DST using tracked layout
-                insertImageBarrier(cmdBuf, vkPB->VkTex,
-                    vkPB->VkCurrentLayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                    0, VK_ACCESS_TRANSFER_WRITE_BIT,
-                    VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
-                vkPB->VkCurrentLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-
-                VkClearColorValue clearColor = {{color.red(), color.green(), color.blue(), 1.0f}};
-                VkImageSubresourceRange range {};
-                range.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-                range.levelCount = 1;
-                range.layerCount = 1;
-                vkCmdClearColorImage(cmdBuf, vkPB->VkTex, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clearColor, 1, &range);
+                resolved.mipLevel = 0;
+                resolved.mipCount = 1;
+                resolved.firstSlice = 0;
+                resolved.sliceCount = 1;
             }
+
+            // Transition to TRANSFER_DST using tracked layout
+            insertImageBarrier(cmdBuf, vkPB->VkTex,
+                vkPB->VkCurrentLayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                0, VK_ACCESS_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+            vkPB->VkCurrentLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+
+            VkImageSubresourceRange range {};
+            range.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            range.baseMipLevel = resolved.mipLevel;
+            range.levelCount = 1;
+            range.baseArrayLayer = resolved.firstSlice;
+            range.layerCount = resolved.sliceCount;
+            vkCmdClearColorImage(cmdBuf, vkPB->VkTex, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clearVal, 1, &range);
         }
 
-        return ret;
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult VKContext::clearColor(const ColorRGBA &color)
+    {
+        if (mCurrentRenderTarget == nullptr)
+            return T3D_OK;
+
+        const uint32_t count = RHICapabilities::getColorOutputCount(mCurrentRenderTarget.get());
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const TResult ret = clearColorAttachmentImpl(i, color);
+            if (T3D_FAILED(ret))
+                return ret;
+        }
+
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult VKContext::clearColor(uint32_t attachmentIndex, const ColorRGBA &color)
+    {
+        if (mCurrentRenderTarget == nullptr)
+            return T3D_OK;
+
+        const TResult checkRet = RHICapabilities::checkClearColorAttachment(
+            LOG_TAG_VKRENDERER, "clearColor", mCurrentRenderTarget.get(), attachmentIndex);
+        if (T3D_FAILED(checkRet))
+            return checkRet;
+
+        return clearColorAttachmentImpl(attachmentIndex, color);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult VKContext::clearColor(const ColorArray &colors)
+    {
+        if (mCurrentRenderTarget == nullptr || colors.empty())
+            return T3D_OK;
+
+        const uint32_t colorCount = static_cast<uint32_t>(colors.size());
+        const TResult checkRet = RHICapabilities::checkClearColorArray(
+            LOG_TAG_VKRENDERER, "clearColor", mCurrentRenderTarget.get(), colorCount);
+        if (T3D_FAILED(checkRet))
+            return checkRet;
+
+        for (uint32_t i = 0; i < colorCount; ++i)
+        {
+            const TResult attachRet = RHICapabilities::checkClearColorAttachment(
+                LOG_TAG_VKRENDERER, "clearColor", mCurrentRenderTarget.get(), i);
+            if (T3D_FAILED(attachRet))
+                return attachRet;
+        }
+
+        for (uint32_t i = 0; i < colorCount; ++i)
+        {
+            const TResult ret = clearColorAttachmentImpl(i, colors[i]);
+            if (T3D_FAILED(ret))
+                return ret;
+        }
+
+        return T3D_OK;
     }
 
     //--------------------------------------------------------------------------

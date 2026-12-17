@@ -40,7 +40,9 @@ namespace Tiny3D
         TResult resetRenderTarget() override;
         TResult setViewport(const Viewport &viewport) override;
         TResult setScissorRect(int32_t x, int32_t y, uint32_t width, uint32_t height) override;
-        TResult clearColor(const ColorRGB &color) override;
+        using RHIContext::clearColor;
+        TResult clearColor(const ColorRGBA &color) override;
+        TResult clearColor(uint32_t attachmentIndex, const ColorRGBA &color) override;
         TResult clearDepth(Real depth) override;
         TResult clearDepthStencil(Real depth, uint32_t stencil) override;
         TResult clearStencil(uint32_t stencil) override;

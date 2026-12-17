@@ -68,7 +68,9 @@ namespace Tiny3D
         TResult resetRenderTarget() override;
         TResult setViewport(const Viewport &viewport) override;
         TResult setScissorRect(int32_t x, int32_t y, uint32_t width, uint32_t height) override;
-        TResult clearColor(const ColorRGB &color) override;
+        TResult clearColor(const ColorRGBA &color) override;
+        TResult clearColor(uint32_t attachmentIndex, const ColorRGBA &color) override;
+        TResult clearColor(const ColorArray &colors) override;
         TResult clearDepth(Real depth) override;
         TResult clearDepthStencil(Real depth, uint32_t stencil) override;
         TResult clearStencil(uint32_t stencil) override;
@@ -288,8 +290,13 @@ namespace Tiny3D
         /// Current swapchain image index (set by beginRender/acquireNextImage)
         uint32_t            mCurrentImageIndex {0};
 
-        /// Current clear color (set by clearColor, used by clear operations)
-        ColorRGB            mClearColor;
+        /// Current clear colors per attachment (set by clearColor, used by clear operations)
+        ColorRGBA           mClearColors[T3D_MAX_RENDER_TARGET] {
+            ColorRGBA::BLACK, ColorRGBA::BLACK, ColorRGBA::BLACK, ColorRGBA::BLACK,
+            ColorRGBA::BLACK, ColorRGBA::BLACK, ColorRGBA::BLACK, ColorRGBA::BLACK
+        };
+
+        TResult clearColorAttachmentImpl(uint32_t attachmentIndex, const ColorRGBA &color);
 
         //----------------------------------------------------------------------
         // Cached render state descriptors (for pipeline creation)

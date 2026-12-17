@@ -65,7 +65,10 @@ namespace Tiny3D
 
         TResult setScissorRect(int32_t x, int32_t y, uint32_t width, uint32_t height) override;
 
-        TResult clearColor(const ColorRGB &color) override;
+        TResult clearColor(const ColorRGBA &color) override;
+        TResult clearColor(uint32_t attachmentIndex, const ColorRGBA &color) override;
+        TResult clearColor(const ColorArray &colors) override;
+        TResult clearColorRect(uint32_t attachmentIndex, const ColorRGBA &color, const ClearRect &rect) override;
 
         TResult clearDepth(Real depth) override;
 
@@ -313,14 +316,19 @@ namespace Tiny3D
         struct ClearMaskGuard
         {
             explicit ClearMaskGuard(GLbitfield mask);
+            ClearMaskGuard(GLbitfield mask, GLint scissorX, GLint scissorY, GLsizei scissorW, GLsizei scissorH);
             ~ClearMaskGuard();
 
+            void saveMasks();
+
             GLbitfield  mMask {0};
-            GLboolean   mColorMask[4] {GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE};
+            GLboolean   mColorMasks[T3D_MAX_RENDER_TARGET][4] {};
             GLboolean   mDepthMask {GL_TRUE};
             GLint       mStencilMaskFront {~0};
             GLint       mStencilMaskBack {~0};
             GLboolean   mScissorEnabled {GL_FALSE};
+            GLboolean   mRestoreScissorBox {GL_FALSE};
+            GLint       mScissorBox[4] {0, 0, 0, 0};
         };
 
         /**

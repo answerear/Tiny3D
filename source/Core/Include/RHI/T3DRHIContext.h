@@ -168,12 +168,44 @@ namespace Tiny3D
         virtual TResult setScissorRect(int32_t x, int32_t y, uint32_t width, uint32_t height) = 0;
         
         /**
-         * \brief 使用指定颜色清除当前颜色缓冲
-         * \param [in] color : 清除颜色（Alpha 分量固定为 1.0f）
+         * \brief 使用指定 RGBA 颜色清除当前渲染目标的全部颜色附件
+         * \param [in] color : 清除颜色（保留 Alpha 分量；传入 ColorRGB 时隐式转换为 Alpha = 1.0f）
          * \return 调用成功返回 T3D_OK
-         * \remarks D3D11 与 Vulkan 在 mCurrentRenderTarget 为 nullptr 时直接返回 T3D_OK；GL4 与 GLES3 清除当前绑定帧缓冲并临时屏蔽裁剪测试与写掩码限制
+         * \remarks D3D11 与 Vulkan 在 mCurrentRenderTarget 为 nullptr 时直接返回 T3D_OK；
+         *          GL4 与 GLES3 清除当前绑定帧缓冲并临时屏蔽裁剪测试与各附件写掩码限制；
+         *          对无符号整数格式的颜色附件，各后端将各分量按非负截断转换为无符号整数后清除
          */
-        virtual TResult clearColor(const ColorRGB &color) = 0;
+        virtual TResult clearColor(const ColorRGBA &color) = 0;
+
+        /**
+         * \brief 使用指定 RGBA 颜色清除当前渲染目标的单个颜色附件
+         * \param [in] attachmentIndex : 颜色附件下标（窗口型仅支持 0；纹理型须小于 getNumOfRenderTextures()）
+         * \param [in] color : 清除颜色（保留 Alpha 分量）
+         * \return 调用成功返回 T3D_OK；attachmentIndex 越界返回 T3D_ERR_OUT_OF_BOUND；
+         *         对应附件资源为空返回 T3D_ERR_INVALID_POINTER
+         * \remarks 当前渲染目标为 nullptr 时直接返回 T3D_OK
+         */
+        virtual TResult clearColor(uint32_t attachmentIndex, const ColorRGBA &color) = 0;
+
+        /**
+         * \brief 按数组顺序为当前渲染目标的多个颜色附件分别指定 RGBA 清除色
+         * \param [in] colors : 各附件的清除颜色数组（colors[i] 对应附件 i），长度须不超过当前颜色附件总数；为空时直接返回 T3D_OK
+         * \return 调用成功返回 T3D_OK；colors.size() 超出颜色附件总数返回 T3D_ERR_OUT_OF_BOUND
+         * \remarks 基类默认逐项转发至 clearColor(i, colors[i])；各后端可覆写以合并为单次命令提交
+         */
+        virtual TResult clearColor(const ColorArray &colors);
+
+        /**
+         * \brief 使用指定 RGBA 颜色清除当前渲染目标单个颜色附件的指定像素矩形区域（可选能力）
+         * \param [in] attachmentIndex : 颜色附件下标
+         * \param [in] color : 清除颜色（保留 Alpha 分量）
+         * \param [in] rect : 像素矩形区域（左上角原点、Y 轴向下）；width 或 height 为 0 时为空操作，超出边界自动裁剪
+         * \return 调用成功返回 T3D_OK；后端不支持时返回 T3D_ERR_NOT_IMPLEMENT；
+         *         attachmentIndex 越界返回 T3D_ERR_OUT_OF_BOUND；rect.x < 0 或 rect.y < 0 返回 T3D_ERR_INVALID_PARAM
+         * \remarks 依赖 RHICapabilities::supportsClearColorRect。D3D11 使用 ID3D11DeviceContext1::ClearView；
+         *          GL4 与 GLES3 通过临时开启 GL_SCISSOR_TEST + glClearBuffer* 实现
+         */
+        virtual TResult clearColorRect(uint32_t attachmentIndex, const ColorRGBA &color, const ClearRect &rect);
 
         /**
          * \brief 使用指定深度值清除当前深度缓冲

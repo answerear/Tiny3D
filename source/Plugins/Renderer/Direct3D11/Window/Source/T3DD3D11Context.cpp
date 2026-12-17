@@ -271,18 +271,21 @@ namespace Tiny3D
         // ClearUnorderedAccessView* 与 UAV 一起从 FL 11.0 起可用
         mCapabilities.supportsUnorderedAccessClear = hasFullCompute;
 
-        // D3D11.1 常量缓冲偏移绑定与动态 CB NO_OVERWRITE 均取决于 WDDM 1.2+ 驱动特性位，不能只看 ID3D11DeviceContext1
+        // D3D11.1 常量缓冲偏移绑定、动态 CB NO_OVERWRITE 与 ClearView 均取决于 WDDM 1.2+ 驱动特性位，不能只看 ID3D11DeviceContext1
         D3D11_FEATURE_DATA_D3D11_OPTIONS d3d11Options {};
         if (SUCCEEDED(mD3DDevice->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS, &d3d11Options, sizeof(d3d11Options))))
         {
             mCapabilities.supportsConstantBufferOffset = (mD3DDeviceContext1 != nullptr)
                 && (d3d11Options.ConstantBufferOffsetting != FALSE);
             mCapabilities.supportsConstantBufferNoOverwrite = (d3d11Options.MapNoOverwriteOnDynamicConstantBuffer != FALSE);
+            mCapabilities.supportsClearColorRect = (mD3DDeviceContext1 != nullptr)
+                && (d3d11Options.ClearView != FALSE);
         }
         else
         {
             mCapabilities.supportsConstantBufferOffset = false;
             mCapabilities.supportsConstantBufferNoOverwrite = false;
+            mCapabilities.supportsClearColorRect = false;
         }
         mCapabilities.constantBufferOffsetAlignment = mCapabilities.supportsConstantBufferOffset ? 256u : 0u;
 
@@ -2084,7 +2087,7 @@ namespace Tiny3D
     
     //--------------------------------------------------------------------------
     
-    TResult D3D11Context::clearColor(const ColorRGB &color)
+    TResult D3D11Context::clearColor(const ColorRGBA &color)
     {
         TResult ret = T3D_OK;
 
@@ -2108,16 +2111,164 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult D3D11Context::clearColor(RenderWindow *window, const ColorRGB &color)
+    TResult D3D11Context::clearColor(uint32_t attachmentIndex, const ColorRGBA &color)
+    {
+        if (mCurrentRenderTarget == nullptr)
+            return T3D_OK;
+
+        const TResult checkRet = RHICapabilities::checkClearColorAttachment(
+            LOG_TAG_D3D11RENDERER, "clearColor", mCurrentRenderTarget.get(), attachmentIndex);
+        if (T3D_FAILED(checkRet))
+        {
+            return checkRet;
+        }
+
+        if (mCurrentRenderTarget->getType() == RenderTarget::Type::E_RT_WINDOW)
+        {
+            return clearColor(mCurrentRenderTarget->getRenderWindow(), color);
+        }
+
+        D3D11PixelBuffer2DPtr pixelBuffer = smart_pointer_cast<D3D11PixelBuffer2D>(
+            mCurrentRenderTarget->getRenderTexture(attachmentIndex)->getPixelBuffer()->getRHIResource());
+        const TextureSubresource sub = mCurrentRenderTarget->getColorSubresource(attachmentIndex);
+
+        auto lambda = [this](const D3D11PixelBuffer2DPtr &pD3DPixelBuffer, const TextureSubresource &sub, const ColorRGBA &color)
+        {
+            const float clr[4] = { color.red(), color.green(), color.blue(), color.alpha() };
+            ID3D11RenderTargetView *rtv = getD3DRTView(pD3DPixelBuffer.get(), sub, "clearColor");
+            if (rtv != nullptr)
+            {
+                mD3DDeviceContext->ClearRenderTargetView(rtv, clr);
+            }
+            return T3D_OK;
+        };
+        return ENQUEUE_UNIQUE_COMMAND(lambda, pixelBuffer, sub, color);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult D3D11Context::clearColor(const ColorArray &colors)
+    {
+        if (mCurrentRenderTarget == nullptr || colors.empty())
+            return T3D_OK;
+
+        const uint32_t colorCount = static_cast<uint32_t>(colors.size());
+        const TResult checkRet = RHICapabilities::checkClearColorArray(
+            LOG_TAG_D3D11RENDERER, "clearColor", mCurrentRenderTarget.get(), colorCount);
+        if (T3D_FAILED(checkRet))
+        {
+            return checkRet;
+        }
+
+        if (mCurrentRenderTarget->getType() == RenderTarget::Type::E_RT_WINDOW)
+        {
+            return clearColor(mCurrentRenderTarget->getRenderWindow(), colors[0]);
+        }
+
+        using D3D11PixelBuffers = TArray<D3D11PixelBuffer2DPtr>;
+        D3D11PixelBuffers pixelBuffers(colorCount, nullptr);
+        TextureSubresources subs(colorCount);
+        for (uint32_t i = 0; i < colorCount; ++i)
+        {
+            const TResult attachRet = RHICapabilities::checkClearColorAttachment(
+                LOG_TAG_D3D11RENDERER, "clearColor", mCurrentRenderTarget.get(), i);
+            if (T3D_FAILED(attachRet))
+            {
+                return attachRet;
+            }
+            pixelBuffers[i] = smart_pointer_cast<D3D11PixelBuffer2D>(
+                mCurrentRenderTarget->getRenderTexture(i)->getPixelBuffer()->getRHIResource());
+            subs[i] = mCurrentRenderTarget->getColorSubresource(i);
+        }
+
+        auto lambda = [this](const D3D11PixelBuffers &pD3DPixelBuffers, const TextureSubresources &subs, const ColorArray &colors)
+        {
+            for (size_t i = 0; i < pD3DPixelBuffers.size(); ++i)
+            {
+                if (pD3DPixelBuffers[i] == nullptr)
+                    continue;
+                ID3D11RenderTargetView *rtv = getD3DRTView(pD3DPixelBuffers[i].get(), subs[i], "clearColor");
+                if (rtv != nullptr)
+                {
+                    const float clr[4] = { colors[i].red(), colors[i].green(), colors[i].blue(), colors[i].alpha() };
+                    mD3DDeviceContext->ClearRenderTargetView(rtv, clr);
+                }
+            }
+            return T3D_OK;
+        };
+        return ENQUEUE_UNIQUE_COMMAND(lambda, pixelBuffers, subs, colors);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult D3D11Context::clearColorRect(uint32_t attachmentIndex, const ColorRGBA &color, const ClearRect &rect)
+    {
+        if (!mCapabilities.supportsClearColorRect)
+        {
+            T3D_RHI_UNSUPPORTED(supportsClearColorRect);
+        }
+
+        if (mCurrentRenderTarget == nullptr)
+            return T3D_OK;
+
+        uint32_t cx = 0, cy = 0, cw = 0, ch = 0, targetH = 0;
+        const TResult checkRet = RHICapabilities::checkClearColorRect(
+            LOG_TAG_D3D11RENDERER, "clearColorRect", mCurrentRenderTarget.get(), attachmentIndex, rect,
+            cx, cy, cw, ch, targetH);
+        if (T3D_FAILED(checkRet))
+        {
+            return checkRet;
+        }
+        if (cw == 0 || ch == 0)
+        {
+            return T3D_OK;
+        }
+
+        D3D11_RECT d3dRect {};
+        d3dRect.left = static_cast<LONG>(cx);
+        d3dRect.top = static_cast<LONG>(cy);
+        d3dRect.right = static_cast<LONG>(cx + cw);
+        d3dRect.bottom = static_cast<LONG>(cy + ch);
+
+        if (mCurrentRenderTarget->getType() == RenderTarget::Type::E_RT_WINDOW)
+        {
+            D3D11RenderWindow *pD3DRenderWindow = static_cast<D3D11RenderWindow*>(
+                mCurrentRenderTarget->getRenderWindow()->getRHIRenderWindow());
+            auto lambda = [this](const D3D11RenderWindowPtr &pD3DRenderWindow, const ColorRGBA &color, D3D11_RECT d3dRect)
+            {
+                const float clr[4] = { color.red(), color.green(), color.blue(), color.alpha() };
+                mD3DDeviceContext1->ClearView(pD3DRenderWindow->D3DRTView, clr, &d3dRect, 1);
+                return T3D_OK;
+            };
+            return ENQUEUE_UNIQUE_COMMAND(lambda, D3D11RenderWindowPtr(pD3DRenderWindow), color, d3dRect);
+        }
+
+        D3D11PixelBuffer2DPtr pixelBuffer = smart_pointer_cast<D3D11PixelBuffer2D>(
+            mCurrentRenderTarget->getRenderTexture(attachmentIndex)->getPixelBuffer()->getRHIResource());
+        const TextureSubresource sub = mCurrentRenderTarget->getColorSubresource(attachmentIndex);
+
+        auto lambda = [this](const D3D11PixelBuffer2DPtr &pD3DPixelBuffer, const TextureSubresource &sub,
+            const ColorRGBA &color, D3D11_RECT d3dRect)
+        {
+            ID3D11RenderTargetView *rtv = getD3DRTView(pD3DPixelBuffer.get(), sub, "clearColorRect");
+            if (rtv != nullptr)
+            {
+                const float clr[4] = { color.red(), color.green(), color.blue(), color.alpha() };
+                mD3DDeviceContext1->ClearView(rtv, clr, &d3dRect, 1);
+            }
+            return T3D_OK;
+        };
+        return ENQUEUE_UNIQUE_COMMAND(lambda, pixelBuffer, sub, color, d3dRect);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult D3D11Context::clearColor(RenderWindow *window, const ColorRGBA &color)
     {
         D3D11RenderWindow *pD3DRenderWindow = static_cast<D3D11RenderWindow*>(window->getRHIRenderWindow());
-        auto lambda = [this](const D3D11RenderWindowPtr &pD3DRenderWindow, const ColorRGB &color)
+        auto lambda = [this](const D3D11RenderWindowPtr &pD3DRenderWindow, const ColorRGBA &color)
         {
-            float clr[4];
-            clr[0] = color.red();
-            clr[1] = color.green();
-            clr[2] = color.blue();
-            clr[3] = 1.0f;
+            const float clr[4] = { color.red(), color.green(), color.blue(), color.alpha() };
             mD3DDeviceContext->ClearRenderTargetView(pD3DRenderWindow->D3DRTView, clr);
             return T3D_OK;
         };
@@ -2126,7 +2277,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult D3D11Context::clearColor(RenderTarget *renderTarget, const ColorRGB &color)
+    TResult D3D11Context::clearColor(RenderTarget *renderTarget, const ColorRGBA &color)
     {
         using D3D11PixelBuffers = TArray<D3D11PixelBuffer2DPtr>;
         const uint32_t numOfTextures = renderTarget->getNumOfRenderTextures();
@@ -2134,19 +2285,21 @@ namespace Tiny3D
         TextureSubresources subs(numOfTextures);
         for (uint32_t i = 0; i < numOfTextures; ++i)
         {
-            pixelBuffers[i] = smart_pointer_cast<D3D11PixelBuffer2D>(renderTarget->getRenderTexture(i)->getPixelBuffer()->getRHIResource());
+            const RenderTexturePtr &rt = renderTarget->getRenderTexture(i);
+            if (rt != nullptr && rt->getPixelBuffer() != nullptr)
+            {
+                pixelBuffers[i] = smart_pointer_cast<D3D11PixelBuffer2D>(rt->getPixelBuffer()->getRHIResource());
+            }
             subs[i] = renderTarget->getColorSubresource(i);
         }
         
-        auto lambda = [this](const D3D11PixelBuffers &pD3DPixelBuffers, const TextureSubresources &subs, const ColorRGB &color)
+        auto lambda = [this](const D3D11PixelBuffers &pD3DPixelBuffers, const TextureSubresources &subs, const ColorRGBA &color)
         {
-            float clr[4];
-            clr[0] = color.red();
-            clr[1] = color.green();
-            clr[2] = color.blue();
-            clr[3] = 1.0f;
+            const float clr[4] = { color.red(), color.green(), color.blue(), color.alpha() };
             for (size_t i = 0; i < pD3DPixelBuffers.size(); ++i)
             {
+                if (pD3DPixelBuffers[i] == nullptr)
+                    continue;
                 // 与绑定时同一个视图，只清所选的 mip / 层
                 ID3D11RenderTargetView *rtv = getD3DRTView(pD3DPixelBuffers[i].get(), subs[i], "clearColor");
                 if (rtv != nullptr)

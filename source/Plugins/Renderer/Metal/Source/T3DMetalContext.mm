@@ -206,8 +206,9 @@ namespace Tiny3D
         id<MTLCommandBuffer>        cmd {nil};
         id<MTLRenderCommandEncoder> encoder {nil};
         id<MTLTexture>              windowDepthTex {nil};
-        id<MTLTexture>              currentColor {nil};
-        id<MTLTexture>              currentResolve {nil};
+        id<MTLTexture>              currentColors[T3D_MAX_RENDER_TARGET] {nil};
+        id<MTLTexture>              currentResolves[T3D_MAX_RENDER_TARGET] {nil};
+        uint32_t                    currentColorCount {0};
         id<MTLTexture>              currentDepth {nil};
         id<MTLDepthStencilState>    defaultDSS {nil};
 
@@ -229,16 +230,35 @@ namespace Tiny3D
         /// setBlendConstant 设置的混合常量，每个新 encoder 都要重新设置
         float                       blendConstant[4] {0.0f, 0.0f, 0.0f, 0.0f};
 
-        MTLClearColor               clearColor {0.0, 0.0, 0.0, 1.0};
+        MTLClearColor               clearColors[T3D_MAX_RENDER_TARGET] {};
         double                      clearDepth {1.0};
         uint32_t                    clearStencil {0};
-        bool                        pendingColorClear {false};
+        bool                        pendingColorClears[T3D_MAX_RENDER_TARGET] {};
         bool                        pendingDepthClear {false};
         bool                        pendingStencilClear {false};
 
-        MTLPixelFormat              colorFormat {MTLPixelFormatBGRA8Unorm};
+        MTLPixelFormat              colorFormats[T3D_MAX_RENDER_TARGET] {};
+        uint32_t                    activeColorAttachmentCount {0};
         MTLPixelFormat              depthFormat {MTLPixelFormatInvalid};
         MTLPixelFormat              stencilFormat {MTLPixelFormatInvalid};
+
+        bool hasPendingColorClear() const
+        {
+            for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
+            {
+                if (pendingColorClears[i])
+                    return true;
+            }
+            return false;
+        }
+
+        void clearPendingColorFlags()
+        {
+            for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
+            {
+                pendingColorClears[i] = false;
+            }
+        }
 
         std::unordered_map<uint64_t, id<MTLRenderPipelineState>> psoCache;
 
@@ -463,10 +483,10 @@ namespace Tiny3D
         width = 0;
         height = 0;
 
-        if (mImpl->currentColor != nil)
+        if (mImpl->currentColorCount > 0 && mImpl->currentColors[0] != nil)
         {
-            width = (uint32_t)mImpl->currentColor.width;
-            height = (uint32_t)mImpl->currentColor.height;
+            width = (uint32_t)mImpl->currentColors[0].width;
+            height = (uint32_t)mImpl->currentColors[0].height;
             return;
         }
 
@@ -498,11 +518,17 @@ namespace Tiny3D
             return T3D_ERR_INVALID_POINTER;
         }
 
-        id<MTLTexture> colorTex = mImpl->currentColor;
-        id<MTLTexture> resolveTex = mImpl->currentResolve;
+        id<MTLTexture> colorTexs[T3D_MAX_RENDER_TARGET] {nil};
+        id<MTLTexture> resolveTexs[T3D_MAX_RENDER_TARGET] {nil};
+        uint32_t colorCount = mImpl->currentColorCount;
+        for (uint32_t i = 0; i < colorCount && i < T3D_MAX_RENDER_TARGET; ++i)
+        {
+            colorTexs[i] = mImpl->currentColors[i];
+            resolveTexs[i] = mImpl->currentResolves[i];
+        }
         id<MTLTexture> depthTex = mImpl->currentDepth;
 
-        if (colorTex == nil
+        if (colorCount == 0
             && (mImpl->currentRT == nullptr
                 || mImpl->currentRT->getType() == RenderTarget::Type::E_RT_WINDOW))
         {
@@ -521,10 +547,11 @@ namespace Tiny3D
                 T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "nextDrawable returned nil !");
                 return T3D_ERR_METAL_DRAWABLE;
             }
-            colorTex = drawable.texture;
+            colorTexs[0] = drawable.texture;
+            colorCount = 1;
         }
 
-        if (colorTex == nil && depthTex == nil)
+        if ((colorCount == 0 || colorTexs[0] == nil) && depthTex == nil)
         {
             return T3D_ERR_INVALID_POINTER;
         }
@@ -532,8 +559,8 @@ namespace Tiny3D
         if (depthTex == nil && mImpl->window != nullptr && mImpl->currentRT != nullptr
             && mImpl->currentRT->getType() == RenderTarget::Type::E_RT_WINDOW)
         {
-            const uint32_t w = (uint32_t)colorTex.width;
-            const uint32_t h = (uint32_t)colorTex.height;
+            const uint32_t w = (uint32_t)colorTexs[0].width;
+            const uint32_t h = (uint32_t)colorTexs[0].height;
             if (mImpl->windowDepthTex == nil
                 || mImpl->windowDepthTex.width != w
                 || mImpl->windowDepthTex.height != h)
@@ -549,26 +576,29 @@ namespace Tiny3D
         }
 
         MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-        if (colorTex != nil)
+        mImpl->activeColorAttachmentCount = colorCount;
+        for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
         {
-            pass.colorAttachments[0].texture = colorTex;
-            pass.colorAttachments[0].loadAction = mImpl->pendingColorClear
+            mImpl->colorFormats[i] = MTLPixelFormatInvalid;
+        }
+        for (uint32_t i = 0; i < colorCount && i < T3D_MAX_RENDER_TARGET; ++i)
+        {
+            if (colorTexs[i] == nil)
+                continue;
+            pass.colorAttachments[i].texture = colorTexs[i];
+            pass.colorAttachments[i].loadAction = mImpl->pendingColorClears[i]
                 ? MTLLoadActionClear : MTLLoadActionLoad;
-            pass.colorAttachments[0].clearColor = mImpl->clearColor;
-            if (resolveTex != nil && colorTex.sampleCount > 1)
+            pass.colorAttachments[i].clearColor = mImpl->clearColors[i];
+            if (resolveTexs[i] != nil && colorTexs[i].sampleCount > 1)
             {
-                pass.colorAttachments[0].storeAction = MTLStoreActionMultisampleResolve;
-                pass.colorAttachments[0].resolveTexture = resolveTex;
+                pass.colorAttachments[i].storeAction = MTLStoreActionMultisampleResolve;
+                pass.colorAttachments[i].resolveTexture = resolveTexs[i];
             }
             else
             {
-                pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+                pass.colorAttachments[i].storeAction = MTLStoreActionStore;
             }
-            mImpl->colorFormat = colorTex.pixelFormat;
-        }
-        else
-        {
-            mImpl->colorFormat = MTLPixelFormatInvalid;
+            mImpl->colorFormats[i] = colorTexs[i].pixelFormat;
         }
 
         if (depthTex != nil)
@@ -600,7 +630,7 @@ namespace Tiny3D
             mImpl->stencilFormat = MTLPixelFormatInvalid;
         }
 
-        mImpl->pendingColorClear = false;
+        mImpl->clearPendingColorFlags();
         mImpl->pendingDepthClear = false;
         mImpl->pendingStencilClear = false;
 
@@ -677,12 +707,18 @@ namespace Tiny3D
             return T3D_ERR_INVALID_POINTER;
         }
 
+        uint64_t colorFmtHash = mImpl->activeColorAttachmentCount;
+        for (uint32_t i = 0; i < mImpl->activeColorAttachmentCount && i < T3D_MAX_RENDER_TARGET; ++i)
+        {
+            colorFmtHash ^= ((uint64_t)mImpl->colorFormats[i] + 0x9e3779b9u + (colorFmtHash << 6) + (colorFmtHash >> 2));
+        }
+
         const uint64_t key =
             ((uint64_t)(uintptr_t)mImpl->vs->getNativeObject() << 1)
             ^ (uint64_t)(uintptr_t)mImpl->ps->getNativeObject()
             ^ ((uint64_t)(uintptr_t)mImpl->blendState.get() << 8)
             ^ ((uint64_t)(uintptr_t)mImpl->vertexDecl.get() << 16)
-            ^ ((uint64_t)mImpl->colorFormat << 24)
+            ^ (colorFmtHash << 24)
             ^ ((uint64_t)mImpl->depthFormat << 32)
             ^ ((uint64_t)mImpl->stencilFormat << 40);
 
@@ -697,22 +733,30 @@ namespace Tiny3D
             MTLRenderPipelineDescriptor *desc = [[MTLRenderPipelineDescriptor alloc] init];
             desc.vertexFunction = (__bridge id<MTLFunction>)mImpl->vs->getNativeObject();
             desc.fragmentFunction = (__bridge id<MTLFunction>)mImpl->ps->getNativeObject();
-            desc.colorAttachments[0].pixelFormat = mImpl->colorFormat;
+            for (uint32_t i = 0; i < mImpl->activeColorAttachmentCount && i < T3D_MAX_RENDER_TARGET; ++i)
+            {
+                desc.colorAttachments[i].pixelFormat = mImpl->colorFormats[i];
+            }
             desc.depthAttachmentPixelFormat = mImpl->depthFormat;
             desc.stencilAttachmentPixelFormat = mImpl->stencilFormat;
 
             if (mImpl->blendState != nullptr)
             {
-                const BlendDesc::RTBlendDesc &rt = mImpl->blendState->getDesc().RenderTargetStates[0];
-                MTLRenderPipelineColorAttachmentDescriptor *ca = desc.colorAttachments[0];
-                ca.blendingEnabled = rt.BlendEnable;
-                ca.sourceRGBBlendFactor = MetalMapBlendFactor(rt.SrcBlend);
-                ca.destinationRGBBlendFactor = MetalMapBlendFactor(rt.DestBlend);
-                ca.rgbBlendOperation = MetalMapBlendOp(rt.BlendOp);
-                ca.sourceAlphaBlendFactor = MetalMapBlendFactor(rt.SrcBlendAlpha);
-                ca.destinationAlphaBlendFactor = MetalMapBlendFactor(rt.DstBlendAlpha);
-                ca.alphaBlendOperation = MetalMapBlendOp(rt.BlendOpAlpha);
-                ca.writeMask = (MTLColorWriteMask)rt.ColorMask;
+                const BlendDesc &blendDesc = mImpl->blendState->getDesc();
+                for (uint32_t i = 0; i < mImpl->activeColorAttachmentCount && i < T3D_MAX_RENDER_TARGET; ++i)
+                {
+                    const BlendDesc::RTBlendDesc &rt = blendDesc.IndependentBlendEnable
+                        ? blendDesc.RenderTargetStates[i] : blendDesc.RenderTargetStates[0];
+                    MTLRenderPipelineColorAttachmentDescriptor *ca = desc.colorAttachments[i];
+                    ca.blendingEnabled = rt.BlendEnable;
+                    ca.sourceRGBBlendFactor = MetalMapBlendFactor(rt.SrcBlend);
+                    ca.destinationRGBBlendFactor = MetalMapBlendFactor(rt.DestBlend);
+                    ca.rgbBlendOperation = MetalMapBlendOp(rt.BlendOp);
+                    ca.sourceAlphaBlendFactor = MetalMapBlendFactor(rt.SrcBlendAlpha);
+                    ca.destinationAlphaBlendFactor = MetalMapBlendFactor(rt.DstBlendAlpha);
+                    ca.alphaBlendOperation = MetalMapBlendOp(rt.BlendOpAlpha);
+                    ca.writeMask = (MTLColorWriteMask)rt.ColorMask;
+                }
             }
 
             if (mImpl->vertexDecl != nullptr)
@@ -951,8 +995,12 @@ namespace Tiny3D
         endEncoder();
 
         mImpl->currentRT = renderTarget;
-        mImpl->currentColor = nil;
-        mImpl->currentResolve = nil;
+        for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
+        {
+            mImpl->currentColors[i] = nil;
+            mImpl->currentResolves[i] = nil;
+        }
+        mImpl->currentColorCount = 0;
         mImpl->currentDepth = nil;
 
         if (renderTarget == nullptr)
@@ -968,12 +1016,17 @@ namespace Tiny3D
         }
         else if (renderTarget->getNumOfRenderTextures() > 0)
         {
-            RenderTexture *color = renderTarget->getRenderTexture();
-            mImpl->currentColor = GetNativeTexture(color);
-            MetalPixelBuffer2D *pb = GetMetalPB2D(color);
-            if (pb != nullptr && pb->getResolveNative() != nullptr)
+            const uint32_t numRT = std::min<uint32_t>(renderTarget->getNumOfRenderTextures(), T3D_MAX_RENDER_TARGET);
+            mImpl->currentColorCount = numRT;
+            for (uint32_t i = 0; i < numRT; ++i)
             {
-                mImpl->currentResolve = (__bridge id<MTLTexture>)pb->getResolveNative();
+                RenderTexture *color = renderTarget->getRenderTexture(i);
+                mImpl->currentColors[i] = GetNativeTexture(color);
+                MetalPixelBuffer2D *pb = GetMetalPB2D(color);
+                if (pb != nullptr && pb->getResolveNative() != nullptr)
+                {
+                    mImpl->currentResolves[i] = (__bridge id<MTLTexture>)pb->getResolveNative();
+                }
             }
         }
 
@@ -991,8 +1044,12 @@ namespace Tiny3D
     {
         endEncoder();
         mImpl->currentRT = nullptr;
-        mImpl->currentColor = nil;
-        mImpl->currentResolve = nil;
+        for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
+        {
+            mImpl->currentColors[i] = nil;
+            mImpl->currentResolves[i] = nil;
+        }
+        mImpl->currentColorCount = 0;
         mImpl->currentDepth = nil;
         return T3D_OK;
     }
@@ -1027,10 +1084,75 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult MetalContext::clearColor(const ColorRGB &color)
+    TResult MetalContext::clearColor(const ColorRGBA &color)
     {
-        mImpl->clearColor = MTLClearColorMake(color.red(), color.green(), color.blue(), 1.0);
-        mImpl->pendingColorClear = true;
+        const uint32_t count = (mImpl->currentRT != nullptr)
+            ? std::min<uint32_t>(RHICapabilities::getColorOutputCount(mImpl->currentRT), T3D_MAX_RENDER_TARGET)
+            : 1u;
+        const MTLClearColor mtlColor = MTLClearColorMake(color.red(), color.green(), color.blue(), color.alpha());
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            mImpl->clearColors[i] = mtlColor;
+            mImpl->pendingColorClears[i] = true;
+        }
+        endEncoder();
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult MetalContext::clearColor(uint32_t attachmentIndex, const ColorRGBA &color)
+    {
+        if (mImpl->currentRT == nullptr)
+        {
+            return T3D_OK;
+        }
+
+        const TResult checkRet = RHICapabilities::checkClearColorAttachment(
+            LOG_TAG_METALRENDERER, "clearColor", mImpl->currentRT, attachmentIndex);
+        if (T3D_FAILED(checkRet))
+        {
+            return checkRet;
+        }
+
+        mImpl->clearColors[attachmentIndex] = MTLClearColorMake(color.red(), color.green(), color.blue(), color.alpha());
+        mImpl->pendingColorClears[attachmentIndex] = true;
+        endEncoder();
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult MetalContext::clearColor(const ColorArray &colors)
+    {
+        if (mImpl->currentRT == nullptr || colors.empty())
+        {
+            return T3D_OK;
+        }
+
+        const uint32_t colorCount = static_cast<uint32_t>(colors.size());
+        const TResult checkRet = RHICapabilities::checkClearColorArray(
+            LOG_TAG_METALRENDERER, "clearColor", mImpl->currentRT, colorCount);
+        if (T3D_FAILED(checkRet))
+        {
+            return checkRet;
+        }
+
+        for (uint32_t i = 0; i < colorCount; ++i)
+        {
+            const TResult attachRet = RHICapabilities::checkClearColorAttachment(
+                LOG_TAG_METALRENDERER, "clearColor", mImpl->currentRT, i);
+            if (T3D_FAILED(attachRet))
+            {
+                return attachRet;
+            }
+        }
+
+        for (uint32_t i = 0; i < colorCount; ++i)
+        {
+            mImpl->clearColors[i] = MTLClearColorMake(colors[i].red(), colors[i].green(), colors[i].blue(), colors[i].alpha());
+            mImpl->pendingColorClears[i] = true;
+        }
         endEncoder();
         return T3D_OK;
     }
@@ -1866,7 +1988,7 @@ namespace Tiny3D
         }
 
         // blit 前必须结束当前 render encoder，否则源纹理仍被绑定为 color attachment
-        if (mImpl->pendingColorClear || mImpl->pendingDepthClear || mImpl->pendingStencilClear)
+        if (mImpl->hasPendingColorClear() || mImpl->pendingDepthClear || mImpl->pendingStencilClear)
         {
             TResult ret = ensureEncoder();
             if (T3D_FAILED(ret))
@@ -2119,7 +2241,7 @@ namespace Tiny3D
 
         mImpl->cmd = [mImpl->queue commandBuffer];
         mImpl->encoder = nil;
-        mImpl->pendingColorClear = false;
+        mImpl->clearPendingColorFlags();
         mImpl->pendingDepthClear = false;
         mImpl->pendingStencilClear = false;
         return T3D_OK;

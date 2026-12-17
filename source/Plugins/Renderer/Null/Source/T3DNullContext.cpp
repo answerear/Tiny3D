@@ -103,7 +103,14 @@ namespace Tiny3D
     
     //--------------------------------------------------------------------------
     
-    TResult NullContext::clearColor(const ColorRGB &color)
+    TResult NullContext::clearColor(const ColorRGBA &color)
+    {
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult NullContext::clearColor(uint32_t attachmentIndex, const ColorRGBA &color)
     {
         return T3D_OK;
     }

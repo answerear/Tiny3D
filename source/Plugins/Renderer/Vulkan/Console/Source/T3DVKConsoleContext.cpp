@@ -95,7 +95,14 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult VKConsoleContext::clearColor(const ColorRGB &color)
+    TResult VKConsoleContext::clearColor(const ColorRGBA &color)
+    {
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult VKConsoleContext::clearColor(uint32_t attachmentIndex, const ColorRGBA &color)
     {
         return T3D_OK;
     }

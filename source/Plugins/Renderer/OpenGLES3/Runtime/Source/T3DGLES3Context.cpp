@@ -125,6 +125,7 @@ namespace Tiny3D
         mCapabilities.supportsReadback = true;
         mCapabilities.supportsConstantBufferOffset = true;
         mCapabilities.supportsConstantBufferNoOverwrite = true;
+        mCapabilities.supportsClearColorRect = true;
         if (eglGetCurrentContext() != EGL_NO_CONTEXT)
         {
             GLint uboAlign = 256;
@@ -1022,19 +1023,21 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    GLES3Context::ClearMaskGuard::ClearMaskGuard(GLbitfield mask)
-        : mMask(mask)
+    void GLES3Context::ClearMaskGuard::saveMasks()
     {
-        // scissor 对所有 buffer bit 都生效，写掩码则各管各的
-        mScissorEnabled = glIsEnabled(GL_SCISSOR_TEST);
-        if (mScissorEnabled)
-        {
-            glDisable(GL_SCISSOR_TEST);
-        }
-
         if (mMask & GL_COLOR_BUFFER_BIT)
         {
-            glGetBooleanv(GL_COLOR_WRITEMASK, mColorMask);
+            if (mIndexedBlend)
+            {
+                for (GLuint i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
+                {
+                    glGetBooleani_v(GL_COLOR_WRITEMASK, i, mColorMasks[i]);
+                }
+            }
+            else
+            {
+                glGetBooleanv(GL_COLOR_WRITEMASK, mColorMask);
+            }
             glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         }
 
@@ -1054,6 +1057,39 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    GLES3Context::ClearMaskGuard::ClearMaskGuard(GLbitfield mask, bool indexedBlend)
+        : mMask(mask)
+        , mIndexedBlend(indexedBlend)
+    {
+        // scissor 对所有 buffer bit 都生效，写掩码则各管各的
+        mScissorEnabled = glIsEnabled(GL_SCISSOR_TEST);
+        if (mScissorEnabled)
+        {
+            glDisable(GL_SCISSOR_TEST);
+        }
+        saveMasks();
+    }
+
+    //--------------------------------------------------------------------------
+
+    GLES3Context::ClearMaskGuard::ClearMaskGuard(GLbitfield mask, bool indexedBlend,
+        GLint scissorX, GLint scissorY, GLsizei scissorW, GLsizei scissorH)
+        : mMask(mask)
+        , mIndexedBlend(indexedBlend)
+        , mRestoreScissorBox(GL_TRUE)
+    {
+        mScissorEnabled = glIsEnabled(GL_SCISSOR_TEST);
+        glGetIntegerv(GL_SCISSOR_BOX, mScissorBox);
+        if (!mScissorEnabled)
+        {
+            glEnable(GL_SCISSOR_TEST);
+        }
+        glScissor(scissorX, scissorY, scissorW, scissorH);
+        saveMasks();
+    }
+
+    //--------------------------------------------------------------------------
+
     GLES3Context::ClearMaskGuard::~ClearMaskGuard()
     {
         if (mMask & GL_STENCIL_BUFFER_BIT)
@@ -1069,35 +1105,236 @@ namespace Tiny3D
 
         if (mMask & GL_COLOR_BUFFER_BIT)
         {
-            glColorMask(mColorMask[0], mColorMask[1], mColorMask[2], mColorMask[3]);
+            if (mIndexedBlend)
+            {
+                for (GLuint i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
+                {
+                    glColorMaski(i, mColorMasks[i][0], mColorMasks[i][1], mColorMasks[i][2], mColorMasks[i][3]);
+                }
+            }
+            else
+            {
+                glColorMask(mColorMask[0], mColorMask[1], mColorMask[2], mColorMask[3]);
+            }
+        }
+
+        if (mRestoreScissorBox)
+        {
+            glScissor(mScissorBox[0], mScissorBox[1], mScissorBox[2], mScissorBox[3]);
         }
 
         if (mScissorEnabled)
         {
             glEnable(GL_SCISSOR_TEST);
         }
+        else if (mRestoreScissorBox)
+        {
+            glDisable(GL_SCISSOR_TEST);
+        }
     }
 
     //--------------------------------------------------------------------------
 
-    TResult GLES3Context::clearColor(const ColorRGB &color)
+    namespace
     {
-        auto lambda = [this](ColorRGB color)
+        PixelFormat getGLES3AttachmentPixelFormat(const RenderTarget *rt, uint32_t index)
         {
-            TResult ret = T3D_OK;
-
-            do
+            if (rt == nullptr || rt->getType() == RenderTarget::Type::E_RT_WINDOW)
             {
-                ClearMaskGuard guard(GL_COLOR_BUFFER_BIT);
-                glClearColor(color.red(), color.green(), color.blue(), 1.0f);
+                return PixelFormat::E_PF_R8G8B8A8;
+            }
+            const RenderTexturePtr &tex = rt->getRenderTexture(index);
+            if (tex == nullptr || tex->getPixelBuffer() == nullptr)
+            {
+                return PixelFormat::E_PF_UNKNOWN;
+            }
+            return static_cast<const PixelBuffer2D*>(tex->getPixelBuffer())->getDescriptor().format;
+        }
+
+        void clearGLES3ColorBuffer(GLint drawBuffer, PixelFormat format, const ColorRGBA &color)
+        {
+            if (PixelFormatUtil::isIntegerFormat(format))
+            {
+                const GLuint uclr[4] = {
+                    color.red() > 0.0f ? static_cast<GLuint>(color.red()) : 0u,
+                    color.green() > 0.0f ? static_cast<GLuint>(color.green()) : 0u,
+                    color.blue() > 0.0f ? static_cast<GLuint>(color.blue()) : 0u,
+                    color.alpha() > 0.0f ? static_cast<GLuint>(color.alpha()) : 0u
+                };
+                glClearBufferuiv(GL_COLOR, drawBuffer, uclr);
+            }
+            else
+            {
+                const GLfloat clr[4] = { color.red(), color.green(), color.blue(), color.alpha() };
+                glClearBufferfv(GL_COLOR, drawBuffer, clr);
+            }
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GLES3Context::clearColor(const ColorRGBA &color)
+    {
+        const bool indexedBlend = supportsIndexedBlend();
+        if (mCurrentRenderTarget == nullptr)
+        {
+            auto lambda = [this](ColorRGBA color, bool indexedBlend)
+            {
+                ClearMaskGuard guard(GL_COLOR_BUFFER_BIT, indexedBlend);
+                glClearColor(color.red(), color.green(), color.blue(), color.alpha());
                 glClear(GL_COLOR_BUFFER_BIT);
                 GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::clearColor");
-            } while (false);
+                return T3D_OK;
+            };
+            return ENQUEUE_UNIQUE_COMMAND(lambda, color, indexedBlend);
+        }
 
-            return ret;
+        if (mCurrentRenderTarget->getType() == RenderTarget::Type::E_RT_WINDOW)
+        {
+            auto lambda = [this](ColorRGBA color, bool indexedBlend)
+            {
+                ClearMaskGuard guard(GL_COLOR_BUFFER_BIT, indexedBlend);
+                clearGLES3ColorBuffer(0, PixelFormat::E_PF_R8G8B8A8, color);
+                GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::clearColor");
+                return T3D_OK;
+            };
+            return ENQUEUE_UNIQUE_COMMAND(lambda, color, indexedBlend);
+        }
+
+        const uint32_t numRT = std::min<uint32_t>(mCurrentRenderTarget->getNumOfRenderTextures(), T3D_MAX_RENDER_TARGET);
+        if (numRT == 0)
+        {
+            return T3D_OK;
+        }
+
+        TArray<PixelFormat> formats(numRT, PixelFormat::E_PF_UNKNOWN);
+        for (uint32_t i = 0; i < numRT; ++i)
+        {
+            formats[i] = getGLES3AttachmentPixelFormat(mCurrentRenderTarget.get(), i);
+        }
+
+        auto lambda = [this](TArray<PixelFormat> formats, ColorRGBA color, bool indexedBlend)
+        {
+            ClearMaskGuard guard(GL_COLOR_BUFFER_BIT, indexedBlend);
+            for (uint32_t i = 0; i < static_cast<uint32_t>(formats.size()); ++i)
+            {
+                if (formats[i] == PixelFormat::E_PF_UNKNOWN)
+                    continue;
+                clearGLES3ColorBuffer(static_cast<GLint>(i), formats[i], color);
+            }
+            GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::clearColor");
+            return T3D_OK;
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, color);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, formats, color, indexedBlend);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GLES3Context::clearColor(uint32_t attachmentIndex, const ColorRGBA &color)
+    {
+        if (mCurrentRenderTarget == nullptr)
+            return T3D_OK;
+
+        const TResult checkRet = RHICapabilities::checkClearColorAttachment(
+            LOG_TAG_GLES3RENDERER, "clearColor", mCurrentRenderTarget.get(), attachmentIndex);
+        if (T3D_FAILED(checkRet))
+        {
+            return checkRet;
+        }
+
+        const PixelFormat format = getGLES3AttachmentPixelFormat(mCurrentRenderTarget.get(), attachmentIndex);
+        const bool indexedBlend = supportsIndexedBlend();
+        auto lambda = [this](GLint drawBuffer, PixelFormat format, ColorRGBA color, bool indexedBlend)
+        {
+            ClearMaskGuard guard(GL_COLOR_BUFFER_BIT, indexedBlend);
+            clearGLES3ColorBuffer(drawBuffer, format, color);
+            GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::clearColor(attachment)");
+            return T3D_OK;
+        };
+        return ENQUEUE_UNIQUE_COMMAND(lambda, static_cast<GLint>(attachmentIndex), format, color, indexedBlend);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GLES3Context::clearColor(const ColorArray &colors)
+    {
+        if (mCurrentRenderTarget == nullptr || colors.empty())
+            return T3D_OK;
+
+        const uint32_t colorCount = static_cast<uint32_t>(colors.size());
+        const TResult checkRet = RHICapabilities::checkClearColorArray(
+            LOG_TAG_GLES3RENDERER, "clearColor", mCurrentRenderTarget.get(), colorCount);
+        if (T3D_FAILED(checkRet))
+        {
+            return checkRet;
+        }
+
+        TArray<PixelFormat> formats(colorCount, PixelFormat::E_PF_UNKNOWN);
+        for (uint32_t i = 0; i < colorCount; ++i)
+        {
+            const TResult attachRet = RHICapabilities::checkClearColorAttachment(
+                LOG_TAG_GLES3RENDERER, "clearColor", mCurrentRenderTarget.get(), i);
+            if (T3D_FAILED(attachRet))
+            {
+                return attachRet;
+            }
+            formats[i] = getGLES3AttachmentPixelFormat(mCurrentRenderTarget.get(), i);
+        }
+
+        const bool indexedBlend = supportsIndexedBlend();
+        auto lambda = [this](TArray<PixelFormat> formats, ColorArray colors, bool indexedBlend)
+        {
+            ClearMaskGuard guard(GL_COLOR_BUFFER_BIT, indexedBlend);
+            for (uint32_t i = 0; i < static_cast<uint32_t>(formats.size()); ++i)
+            {
+                clearGLES3ColorBuffer(static_cast<GLint>(i), formats[i], colors[i]);
+            }
+            GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::clearColor(array)");
+            return T3D_OK;
+        };
+        return ENQUEUE_UNIQUE_COMMAND(lambda, formats, colors, indexedBlend);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GLES3Context::clearColorRect(uint32_t attachmentIndex, const ColorRGBA &color, const ClearRect &rect)
+    {
+        if (mCurrentRenderTarget == nullptr)
+            return T3D_OK;
+
+        uint32_t cx = 0, cy = 0, cw = 0, ch = 0, targetH = 0;
+        const TResult checkRet = RHICapabilities::checkClearColorRect(
+            LOG_TAG_GLES3RENDERER, "clearColorRect", mCurrentRenderTarget.get(), attachmentIndex, rect,
+            cx, cy, cw, ch, targetH);
+        if (T3D_FAILED(checkRet))
+        {
+            return checkRet;
+        }
+        if (cw == 0 || ch == 0)
+        {
+            return T3D_OK;
+        }
+
+        const PixelFormat format = getGLES3AttachmentPixelFormat(mCurrentRenderTarget.get(), attachmentIndex);
+        const bool indexedBlend = supportsIndexedBlend();
+        const GLint glX = static_cast<GLint>(cx);
+        const GLint glY = mRenderingToFBO
+            ? static_cast<GLint>(cy)
+            : static_cast<GLint>(targetH - (cy + ch));
+        const GLsizei glW = static_cast<GLsizei>(cw);
+        const GLsizei glH = static_cast<GLsizei>(ch);
+
+        auto lambda = [this](GLint drawBuffer, PixelFormat format, ColorRGBA color, bool indexedBlend,
+            GLint glX, GLint glY, GLsizei glW, GLsizei glH)
+        {
+            ClearMaskGuard guard(GL_COLOR_BUFFER_BIT, indexedBlend, glX, glY, glW, glH);
+            clearGLES3ColorBuffer(drawBuffer, format, color);
+            GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::clearColorRect");
+            return T3D_OK;
+        };
+        return ENQUEUE_UNIQUE_COMMAND(lambda, static_cast<GLint>(attachmentIndex), format, color, indexedBlend,
+            glX, glY, glW, glH);
     }
 
     //--------------------------------------------------------------------------

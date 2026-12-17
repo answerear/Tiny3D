@@ -112,11 +112,29 @@ namespace Tiny3D
         TResult setScissorRect(int32_t x, int32_t y, uint32_t width, uint32_t height) override;
         
         /**
-         * \brief 用指定颜色填充渲染目标的 framebuffer
-         * \param [in] color : 渲染颜色 
+         * \brief 用指定 RGBA 颜色填充渲染目标的全部颜色附件
+         * \param [in] color : 清除颜色（保留 Alpha 分量）
          * \return 调用成功返回 T3D_OK
          */
-        TResult clearColor(const ColorRGB &color) override;
+        TResult clearColor(const ColorRGBA &color) override;
+
+        /**
+         * \brief 用指定 RGBA 颜色填充渲染目标的单个颜色附件
+         * \param [in] attachmentIndex : 颜色附件下标
+         * \param [in] color : 清除颜色（保留 Alpha 分量）
+         * \return 调用成功返回 T3D_OK
+         */
+        TResult clearColor(uint32_t attachmentIndex, const ColorRGBA &color) override;
+
+        /**
+         * \brief 按颜色数组批量清除多个颜色附件
+         */
+        TResult clearColor(const ColorArray &colors) override;
+
+        /**
+         * \brief 用指定 RGBA 颜色清除单个颜色附件的像素矩形区域（ID3D11DeviceContext1::ClearView）
+         */
+        TResult clearColorRect(uint32_t attachmentIndex, const ColorRGBA &color, const ClearRect &rect) override;
 
         /**
          * @brief 用指定深度值填充渲染目标的 depth buffer
@@ -846,10 +864,10 @@ namespace Tiny3D
         /// 用 CheckFormatSupport 查询单个格式的 PixelFormatSupportFlags
         uint32_t queryFormatSupport(PixelFormat format, bool hasFullCompute) const;
         
-        TResult clearColor(RenderWindow *window, const ColorRGB &color);
+        TResult clearColor(RenderWindow *window, const ColorRGBA &color);
 
         /// 清除纹理型渲染目标的颜色附件，用当前渲染目标上各附件所选的子资源
-        TResult clearColor(RenderTarget *renderTarget, const ColorRGB &color);
+        TResult clearColor(RenderTarget *renderTarget, const ColorRGBA &color);
 
         /**
          * \brief 清除当前渲染目标的深度模板附件，clearDepth 与 clearDepthStencil 共用

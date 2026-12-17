@@ -282,6 +282,7 @@ namespace Tiny3D
             mCapabilities.supportsConstantBufferNoOverwrite = true;
             mCapabilities.constantBufferOffsetAlignment = (uboAlign > 0) ? static_cast<uint32_t>(uboAlign) : 1u;
         }
+        mCapabilities.supportsClearColorRect = true;
 
         if (has43)
         {

@@ -91,7 +91,9 @@ namespace Tiny3D
          * \param [in] color : 渲染颜色 
          * \return 调用成功返回 T3D_OK
          */
-        TResult clearColor(const ColorRGB &color) override;
+        using RHIContext::clearColor;
+        TResult clearColor(const ColorRGBA &color) override;
+        TResult clearColor(uint32_t attachmentIndex, const ColorRGBA &color) override;
 
         /**
          * @brief 用指定深度值填充渲染目标的 depth buffer
