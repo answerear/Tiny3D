@@ -5241,6 +5241,136 @@ namespace
         RenderTargetPtr         mColorRT;
         ReadbackHandle          mHandle {};
     };
+
+    /**
+     * \brief G-15 纯 RHI 层负向契约回归（由原 TextureApp 剥离归位）
+     * \remarks
+     *   1. ctx->writeBuffer 必须拒绝纹理 PixelBuffer 资源（强制走 updateTexture）；
+     *   2. ctx->updateTexture 拒绝 Usage::kImmutable、越界 TextureBox / mip / slice 与过小 rowPitch；
+     *   3. D3D11 后端 Usage::kDynamic 纹理拒绝局部 TextureBox（Map(WRITE_DISCARD) 语义）。
+     */
+    class CaseTextureUpdateRHIContract : public ComputeCase
+    {
+    public:
+        const char *getName() const override { return "K37 texture update RHI contract"; }
+        uint32_t getRequiredCaps() const override { return 0; }
+        uint32_t getBackendMask() const override { return kBackendD3D11 | kBackendGL4; }
+
+        TResult setup() override
+        {
+            static PixelBuffer2DDesc sDesc = []()
+            {
+                PixelBuffer2DDesc d;
+                d.width = 16;
+                d.height = 16;
+                d.mipmaps = 2;
+                d.arraySize = 1;
+                d.format = PixelFormat::E_PF_R8G8B8A8;
+                return d;
+            }();
+            static PixelBuffer2DDesc sDynDesc = []()
+            {
+                PixelBuffer2DDesc d;
+                d.width = 16;
+                d.height = 16;
+                d.mipmaps = 1;
+                d.arraySize = 1;
+                d.format = PixelFormat::E_PF_R8G8B8A8;
+                return d;
+            }();
+
+            auto &mgr = T3D_RENDER_BUFFER_MGR;
+            mStaticPB = mgr.loadPixelBuffer2D(&sDesc, MemoryType::kVRAM, Usage::kStatic, kCPUNone);
+            mImmutablePB = mgr.loadPixelBuffer2D(&sDesc, MemoryType::kVRAM, Usage::kImmutable, kCPUNone);
+            mDynamicPB = mgr.loadPixelBuffer2D(&sDynDesc, MemoryType::kVRAM, Usage::kDynamic, kCPUWrite);
+
+            if (mStaticPB == nullptr || mImmutablePB == nullptr || mDynamicPB == nullptr)
+            {
+                APP_LOG_DEBUG("[%s] FAILED : failed to allocate PixelBuffer2D resources", getName());
+                return T3D_ERR_FAIL;
+            }
+            return T3D_OK;
+        }
+
+        TResult record() override
+        {
+            mFailures = 0;
+            RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
+            if (ctx == nullptr)
+            {
+                ++mFailures;
+                return T3D_ERR_FAIL;
+            }
+
+            const size_t byteSize = 16u * 16u * 4u;
+            Buffer writeBuf = allocBytes(byteSize);
+            std::memset(writeBuf.Data, 0x5A, byteSize);
+            const TextureBox fullBox{};
+
+            // 1. writeBuffer 拒绝纹理 PixelBuffer 资源
+            if (T3D_SUCCEEDED(ctx->writeBuffer(mStaticPB.get(), writeBuf, false, 0)))
+            {
+                APP_LOG_DEBUG("[%s] FAILED : writeBuffer unexpectedly accepted PixelBuffer2D", getName());
+                ++mFailures;
+            }
+
+            // 2. updateTexture 拒绝 Usage::kImmutable
+            if (T3D_SUCCEEDED(ctx->updateTexture(mImmutablePB.get(), 0, 0, fullBox, writeBuf.Data, 0, 0)))
+            {
+                APP_LOG_DEBUG("[%s] FAILED : updateTexture unexpectedly accepted Usage::kImmutable", getName());
+                ++mFailures;
+            }
+
+            // 3. updateTexture 拒绝越界 box / mip / slice 与过小 rowPitch
+            const TextureBox oobBox{12, 0, 0, 8, 8, 1};
+            if (T3D_SUCCEEDED(ctx->updateTexture(mStaticPB.get(), 0, 0, oobBox, writeBuf.Data, 0, 0)))
+            {
+                APP_LOG_DEBUG("[%s] FAILED : updateTexture accepted out-of-bounds TextureBox", getName());
+                ++mFailures;
+            }
+            if (T3D_SUCCEEDED(ctx->updateTexture(mStaticPB.get(), 4, 0, fullBox, writeBuf.Data, 0, 0)))
+            {
+                APP_LOG_DEBUG("[%s] FAILED : updateTexture accepted out-of-range mipLevel", getName());
+                ++mFailures;
+            }
+            if (T3D_SUCCEEDED(ctx->updateTexture(mStaticPB.get(), 0, 2, fullBox, writeBuf.Data, 0, 0)))
+            {
+                APP_LOG_DEBUG("[%s] FAILED : updateTexture accepted out-of-range arraySlice", getName());
+                ++mFailures;
+            }
+            if (T3D_SUCCEEDED(ctx->updateTexture(mStaticPB.get(), 0, 0, fullBox, writeBuf.Data, 32, 0)))
+            {
+                APP_LOG_DEBUG("[%s] FAILED : updateTexture accepted rowPitch smaller than tight row bytes", getName());
+                ++mFailures;
+            }
+
+            // 4. D3D11 kDynamic 拒绝局部 TextureBox（Map(WRITE_DISCARD) 语义）
+            if (currentBackendBit() == kBackendD3D11)
+            {
+                const TextureBox partialBox{0, 0, 0, 8, 8, 1};
+                if (T3D_SUCCEEDED(ctx->updateTexture(mDynamicPB.get(), 0, 0, partialBox, writeBuf.Data, 0, 0)))
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : D3D11 updateTexture accepted partial TextureBox on Usage::kDynamic", getName());
+                    ++mFailures;
+                }
+            }
+
+            writeBuf.release();
+
+            return T3D_OK;
+        }
+
+        TResult verify() override
+        {
+            return (mFailures == 0) ? T3D_OK : T3D_ERR_FAIL;
+        }
+
+    private:
+        PixelBuffer2DPtr    mStaticPB;
+        PixelBuffer2DPtr    mImmutablePB;
+        PixelBuffer2DPtr    mDynamicPB;
+        uint32_t            mFailures {0};
+    };
 }
 
 
@@ -5282,6 +5412,7 @@ void buildComputeCases(std::vector<ComputeCasePtr> &cases)
     cases.emplace_back(new CaseReadbackStagingPool());
     cases.emplace_back(new CaseLargeReadback());
     cases.emplace_back(new CaseColorOnlyNoDepth());
+    cases.emplace_back(new CaseTextureUpdateRHIContract());
 }
 
 uint32_t currentBackendBit()
