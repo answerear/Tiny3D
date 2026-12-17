@@ -86,7 +86,7 @@ namespace Tiny3D
                 + (p1 * 3.0f - p0 - p2 * 3.0f + p3) * t3) * 0.5f;
         }
 
-        const ColorRGB kClearColor(0.02f, 0.02f, 0.025f);
+        const ColorRGBA kClearColor(0.02f, 0.02f, 0.025f, 0.0f);
         const Vector3 kAmbient(0.12f, 0.1f, 0.09f);
 
         const Vector3 kLampPos[3] = { { -3.4f, 2.55f, 1.6f }, { -0.75f, 2.55f, 1.6f }, { 1.9f, 2.55f, 1.6f } };
@@ -1008,7 +1008,7 @@ namespace Tiny3D
         glassData[16] = static_cast<float>(mOITCapacity);
         uploadCb(mGlassCB.get(), glassData, sizeof(glassData));
 
-        ctx->clearColor(kClearColor);
+        ctx->clearColor(0, kClearColor);
         ctx->clearDepthStencil(1.0f, 0);
         // Outside the pass: Vulkan cannot clear an image inside a render pass, and the UAV is unbound after reset()
         if (mOIT && mUseUAVClear)

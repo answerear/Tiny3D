@@ -45,7 +45,58 @@ public:
 protected:  /// from Tiny3D::Application
     TResult applicationDidFinishLaunching(int32_t argc, char *argv[]) override;
 
+    void onRender() override;
+
+    void onPostRender() override;
+
     void applicationWillTerminate() override;
+
+private:
+    struct ClearColorSelfCheck
+    {
+        bool initialized {false};
+        bool enqueued {false};
+        bool completed {false};
+        uint32_t frameCount {0};
+
+        Tiny3D::RenderTexturePtr rtRGBA8;
+        Tiny3D::RenderTexturePtr rtRGBA16F;
+        Tiny3D::RenderTexturePtr rtR32U;
+        Tiny3D::RenderTexturePtr rtMip;
+        Tiny3D::RenderTexturePtr rtDepth;
+        Tiny3D::RenderTargetPtr mrtTarget;
+        Tiny3D::RenderTargetPtr mip1Target;
+        Tiny3D::RenderTargetPtr depthOnlyTarget;
+        Tiny3D::BlendStatePtr maskedBlend;
+
+        Tiny3D::ReadbackHandle rbAllRGBA8;
+        Tiny3D::ReadbackHandle rbAllRGBA16F;
+        Tiny3D::ReadbackHandle rbPerAttach0;
+        Tiny3D::ReadbackHandle rbPerAttach1;
+        Tiny3D::ReadbackHandle rbPerAttach2;
+        Tiny3D::ReadbackHandle rbArray0;
+        Tiny3D::ReadbackHandle rbArray1;
+        Tiny3D::ReadbackHandle rbArray2;
+        Tiny3D::ReadbackHandle rbPartial0;
+        Tiny3D::ReadbackHandle rbPartial1;
+        Tiny3D::ReadbackHandle rbPartial2;
+        Tiny3D::ReadbackHandle rbRectRGBA8;
+        Tiny3D::ReadbackHandle rbRectRGBA16F;
+        Tiny3D::ReadbackHandle rbRectR32U;
+        Tiny3D::ReadbackHandle rbRectMip1;
+
+        bool testedRect {false};
+        uint32_t passCount {0};
+        uint32_t failCount {0};
+        uint32_t skipCount {0};
+
+        void releaseResources();
+    };
+
+    void enqueueClearColorSelfCheck();
+    void verifyClearColorSelfCheck();
+
+    ClearColorSelfCheck mClearCheck;
 };
 
 
