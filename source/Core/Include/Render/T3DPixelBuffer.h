@@ -51,6 +51,19 @@ namespace Tiny3D
         PixelBuffer(const Buffer &buffer, MemoryType memType, Usage usage, uint32_t accMode,
             uint32_t gpuAccess = kGPUNone);
 
+        /**
+         * \brief 从 CPU 更新本像素缓冲指定 mip / slice 的全部或子区域像素数据
+         * \param [in] mipLevel : 目标 mip 层级
+         * \param [in] arraySlice : 目标数组切片（Cubemap 为 face 号，3D 纹理须为 0）
+         * \param [in] box : 更新子区域（全 0 表示整层）
+         * \param [in] data : CPU 源像素数据指针
+         * \param [in] rowPitch : 源行距（字节），0 表示紧凑排列
+         * \param [in] depthPitch : 源切片距（字节），0 表示紧凑排列
+         * \return 没有活动 RHI 上下文时返回 T3D_ERR_INVALID_POINTER；否则转发 RHIContext::updateTexture 的结果
+         */
+        TResult update(uint32_t mipLevel, uint32_t arraySlice, const TextureBox &box,
+            const void *data, uint32_t rowPitch = 0, uint32_t depthPitch = 0);
+
     protected:
         /// 默认析构，基类会释放 CPU 镜像
         ~PixelBuffer() override = default;

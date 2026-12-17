@@ -4233,17 +4233,26 @@ namespace Tiny3D
             return T3D_ERR_INVALID_POINTER;
         }
 
+        auto rhiRes = renderBuffer->getRHIResource();
+        const RHIResource::ResourceType resType = rhiRes->getResourceType();
+        if (resType == RHIResource::ResourceType::kPixelBuffer1D
+            || resType == RHIResource::ResourceType::kPixelBuffer2D
+            || resType == RHIResource::ResourceType::kPixelBuffer3D
+            || resType == RHIResource::ResourceType::kPixelBufferCubemap)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "writeBuffer : texture resources are not supported, use updateTexture() instead !");
+            return T3D_ERR_GLES3_UNSUPPORTED_OPERATION;
+        }
+
         if (buffer.Data == nullptr || buffer.DataSize == 0)
         {
             T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "writeBuffer : source buffer data is null or empty !");
             return T3D_ERR_INVALID_PARAM;
         }
 
-        auto rhiRes = renderBuffer->getRHIResource();
-        bool isTexture = false;
         const size_t totalBufferSize = renderBuffer->getGPUSizeInBytes();
 
-        switch (rhiRes->getResourceType())
+        switch (resType)
         {
         case RHIResource::ResourceType::kVertexBuffer:
         case RHIResource::ResourceType::kIndexBuffer:
@@ -4262,14 +4271,6 @@ namespace Tiny3D
                 return T3D_ERR_OUT_OF_BOUND;
             }
             break;
-        case RHIResource::ResourceType::kPixelBuffer2D:
-            if (dstOffset != 0)
-            {
-                T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "writeBuffer(texture) : non-zero dstOffset [%zu] is not supported !", dstOffset);
-                return T3D_ERR_INVALID_PARAM;
-            }
-            isTexture = true;
-            break;
         default:
             T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "Unsupported resource type for writeBuffer");
             return T3D_ERR_GLES3_INVALID_USAGE;
@@ -4279,47 +4280,6 @@ namespace Tiny3D
         ownedBuffer.DataSize = buffer.DataSize;
         ownedBuffer.Data = T3D_POD_NEW_ARRAY(uint8_t, buffer.DataSize);
         memcpy(ownedBuffer.Data, buffer.Data, buffer.DataSize);
-
-        if (isTexture)
-        {
-            PixelBuffer2D *pb = static_cast<PixelBuffer2D*>(renderBuffer);
-            const auto &desc = pb->getDescriptor();
-            const GLenum pixelFmt  = GLES3Mapping::get(desc.format);
-            const GLenum pixelType = GLES3Mapping::getPixelType(desc.format);
-            const GLsizei texW = static_cast<GLsizei>(desc.width);
-            const GLsizei texH = static_cast<GLsizei>(desc.height);
-            const uint32_t bpp = GLES3Mapping::getBytesPerPixel(desc.format);
-            const size_t expected = static_cast<size_t>(texW) * static_cast<size_t>(texH) * bpp;
-            if (bpp == 0 || ownedBuffer.DataSize < expected)
-            {
-                T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER,
-                    "writeBuffer(texture) : size mismatch, data=%zu expected>=%zu bpp=%u %ux%u",
-                    ownedBuffer.DataSize, expected, bpp, desc.width, desc.height);
-                T3D_POD_SAFE_DELETE_ARRAY(ownedBuffer.Data);
-                return T3D_ERR_INVALID_PARAM;
-            }
-
-            GLES3PixelBuffer2DPtr glTex = static_cast<GLES3PixelBuffer2D*>(rhiRes.get());
-
-            auto lambda = [this](const GLES3PixelBuffer2DPtr &glTex, Buffer ownedBuffer,
-                GLsizei texW, GLsizei texH, GLenum pixelFmt, GLenum pixelType)
-            {
-                TResult ret = T3D_OK;
-
-                do
-                {
-                    glBindTexture(GL_TEXTURE_2D, glTex->GLTexture);
-                    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, texW, texH, pixelFmt, pixelType, ownedBuffer.Data);
-                    glBindTexture(GL_TEXTURE_2D, 0);
-                    GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::writeBuffer(texture)");
-                } while (false);
-
-                T3D_POD_SAFE_DELETE_ARRAY(ownedBuffer.Data);
-                return ret;
-            };
-
-            return ENQUEUE_UNIQUE_COMMAND(lambda, glTex, ownedBuffer, texW, texH, pixelFmt, pixelType);
-        }
 
         // No DSA in GLES3 — use explicit bind/unbind with GL_COPY_WRITE_BUFFER
         // to avoid disturbing VAO state
@@ -4387,6 +4347,133 @@ namespace Tiny3D
         };
 
         return ENQUEUE_UNIQUE_COMMAND(lambda, rhiResPtr, ownedBuffer, discardWholeBuffer, dstOffset, totalBufferSize);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GLES3Context::updateTexture(PixelBuffer *buffer, uint32_t mipLevel, uint32_t arraySlice,
+        const TextureBox &box, const void *data, uint32_t rowPitch, uint32_t depthPitch)
+    {
+        TextureUpdateInfo info;
+        TResult ret = mCapabilities.checkUpdateTexture(LOG_TAG_GLES3RENDERER, "updateTexture",
+            buffer, mipLevel, arraySlice, box, data, rowPitch, depthPitch, info);
+        if (T3D_FAILED(ret))
+        {
+            return ret;
+        }
+
+        if (info.isCompressed)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "updateTexture : compressed format [%s] is not supported on GLES3 !",
+                PixelFormatUtil::getName(info.format));
+            return T3D_ERR_GLES3_UNSUPPORTED_OPERATION;
+        }
+
+        if (!info.isCubemap && arraySlice > 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "updateTexture : texture array slices are not supported on GLES3 !");
+            return T3D_ERR_GLES3_UNSUPPORTED_OPERATION;
+        }
+
+        const GLenum pixelFmt = GLES3Mapping::get(info.format);
+        const GLenum pixelType = GLES3Mapping::getPixelType(info.format);
+
+        Buffer ownedBuffer;
+        RHICapabilities::packTextureUpdateData(info, data, ownedBuffer);
+
+        if (GLES3Mapping::isBGRAFormat(info.format))
+        {
+            const uint32_t bpp = (info.format == PixelFormat::E_PF_B8G8R8) ? 3u : 4u;
+            for (size_t i = 0; i + 2 < ownedBuffer.DataSize; i += bpp)
+            {
+                std::swap(ownedBuffer.Data[i], ownedBuffer.Data[i + 2]);
+            }
+        }
+
+        auto lambda = [this](const PixelBufferPtr &pixelBuffer, Buffer ownedBuffer,
+            uint32_t mipLevel, uint32_t arraySlice, TextureUpdateInfo info,
+            GLenum pixelFmt, GLenum pixelType) -> TResult
+        {
+            TResult ret = T3D_OK;
+
+            GLuint glTex = 0;
+            GLenum glTarget = GL_TEXTURE_2D;
+
+            const RHIResourcePtr &rhiRes = pixelBuffer->getRHIResource();
+            switch (rhiRes->getResourceType())
+            {
+            case RHIResource::ResourceType::kPixelBuffer1D:
+                glTex = static_cast<GLES3PixelBuffer1D *>(rhiRes.get())->GLTexture;
+                glTarget = GL_TEXTURE_2D;
+                break;
+            case RHIResource::ResourceType::kPixelBuffer2D:
+                glTex = static_cast<GLES3PixelBuffer2D *>(rhiRes.get())->GLTexture;
+                glTarget = GL_TEXTURE_2D;
+                break;
+            case RHIResource::ResourceType::kPixelBuffer3D:
+                glTex = static_cast<GLES3PixelBuffer3D *>(rhiRes.get())->GLTexture;
+                glTarget = GL_TEXTURE_3D;
+                break;
+            case RHIResource::ResourceType::kPixelBufferCubemap:
+                glTex = static_cast<GLES3PixelBufferCubemap *>(rhiRes.get())->GLTexture;
+                glTarget = GL_TEXTURE_CUBE_MAP;
+                break;
+            default:
+                break;
+            }
+
+            if (glTex == 0)
+            {
+                T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "updateTexture : underlying GLES3 texture is null !");
+                ownedBuffer.release();
+                return T3D_ERR_INVALID_POINTER;
+            }
+
+            GLint prevUnpackAlign = 4;
+            glGetIntegerv(GL_UNPACK_ALIGNMENT, &prevUnpackAlign);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+
+            glBindTexture(glTarget, glTex);
+            if (glTarget == GL_TEXTURE_2D)
+            {
+                glTexSubImage2D(GL_TEXTURE_2D, static_cast<GLint>(mipLevel),
+                    static_cast<GLint>(info.offsetX), static_cast<GLint>(info.offsetY),
+                    static_cast<GLsizei>(info.copyWidth), static_cast<GLsizei>(info.copyHeight),
+                    pixelFmt, pixelType, ownedBuffer.Data);
+            }
+            else if (glTarget == GL_TEXTURE_CUBE_MAP)
+            {
+                glTexSubImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + arraySlice, static_cast<GLint>(mipLevel),
+                    static_cast<GLint>(info.offsetX), static_cast<GLint>(info.offsetY),
+                    static_cast<GLsizei>(info.copyWidth), static_cast<GLsizei>(info.copyHeight),
+                    pixelFmt, pixelType, ownedBuffer.Data);
+            }
+            else if (glTarget == GL_TEXTURE_3D)
+            {
+                glTexSubImage3D(GL_TEXTURE_3D, static_cast<GLint>(mipLevel),
+                    static_cast<GLint>(info.offsetX), static_cast<GLint>(info.offsetY),
+                    static_cast<GLint>(info.offsetZ),
+                    static_cast<GLsizei>(info.copyWidth), static_cast<GLsizei>(info.copyHeight),
+                    static_cast<GLsizei>(info.copyDepth),
+                    pixelFmt, pixelType, ownedBuffer.Data);
+            }
+
+            GLint maxLevel = 0;
+            glGetTexParameteriv(glTarget, GL_TEXTURE_MAX_LEVEL, &maxLevel);
+            if (static_cast<GLint>(mipLevel) > maxLevel)
+            {
+                glTexParameteri(glTarget, GL_TEXTURE_MAX_LEVEL, static_cast<GLint>(mipLevel));
+            }
+
+            glBindTexture(glTarget, 0);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, prevUnpackAlign);
+            ownedBuffer.release();
+            GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::updateTexture");
+            return ret;
+        };
+
+        return ENQUEUE_UNIQUE_COMMAND(lambda, PixelBufferPtr(buffer), ownedBuffer,
+            mipLevel, arraySlice, info, pixelFmt, pixelType);
     }
 
     //--------------------------------------------------------------------------

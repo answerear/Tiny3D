@@ -944,15 +944,32 @@ namespace Tiny3D
         virtual TResult generateMips(PixelBuffer *buffer) = 0;
 
         /**
-         * \brief 将 CPU 侧 Buffer 数据写入 GPU 渲染缓冲或纹理资源
-         * \param [in] renderBuffer : 目标 GPU 资源
+         * \brief 将 CPU 侧 Buffer 数据写入 GPU 线性渲染缓冲（VB / IB / CB / StructuredBuffer）
+         * \param [in] renderBuffer : 目标 GPU 线性缓冲
          * \param [in] buffer : CPU 侧源数据（Data 与 DataSize）
          * \param [in] discardWholeBuffer : 为 true 时表示丢弃原有缓冲内容并重写（D3D11 使用 MAP_WRITE_DISCARD，GL4/GLES3 使用 glNamedBufferData/glBufferData）；为 false 时使用局部更新（D3D11 使用 MAP_WRITE_NO_OVERWRITE，GL4/GLES3 使用 SubData）
-         * \param [in] dstOffset : 目标缓冲起始字节偏移；discardWholeBuffer 为 true 或目标为纹理时须为 0
-         * \return 调用成功返回 T3D_OK；用途不匹配、dstOffset 与 discardWholeBuffer 冲突或参数越界时返回对应错误码
-         * \remarks D3D11 要求 Usage::kDynamic；GL4 禁止写入 Usage::kImmutable 与 MSAA 纹理，且对普通缓冲和纹理做越界/最小字节校验；GLES3 仅支持线性缓冲和二维纹理；Vulkan 当前通过宿主可见内存映射写入常量、顶点与索引缓冲
+         * \param [in] dstOffset : 目标缓冲起始字节偏移；discardWholeBuffer 为 true 时须为 0
+         * \return 调用成功返回 T3D_OK；用途不匹配、目标为纹理、dstOffset 与 discardWholeBuffer 冲突或参数越界时返回对应错误码
+         * \remarks 本接口仅用于线性缓冲，更新纹理请使用 updateTexture()。D3D11 要求 Usage::kDynamic；GL4 与 GLES3 禁止写入 Usage::kImmutable；Vulkan 通过宿主可见内存映射写入
          */
         virtual TResult writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer = false, size_t dstOffset = 0) = 0;
+
+        /**
+         * \brief 从 CPU 更新纹理指定 mip / 数组切片的全部或子区域像素数据
+         * \param [in] buffer : 目标像素缓冲（1D / 2D / 3D / Cubemap，不能为 Usage::kImmutable 或 MSAA 或深度格式）
+         * \param [in] mipLevel : 目标 mip 层级
+         * \param [in] arraySlice : 目标数组切片（Cubemap 为 cubeIndex * 6 + face，3D 纹理须为 0）
+         * \param [in] box : 更新子区域（全 0 表示整层 mip）
+         * \param [in] data : CPU 侧源像素数据指针
+         * \param [in] rowPitch : 源数据行步距（字节）；0 表示按更新区域宽度紧凑排列
+         * \param [in] depthPitch : 源数据 2D 切片步距（字节）；0 表示按 srcRowPitch * rowCount 紧凑排列
+         * \return 调用成功返回 T3D_OK；参数非法或越界返回对应错误码
+         * \remarks D3D11 中 Usage::kStatic 走 UpdateSubresource（支持子区域与任意 mip/slice），
+         *          Usage::kDynamic 走 Map(WRITE_DISCARD) 并按硬件 RowPitch 逐行拷贝（仅支持整层 mip 0 / slice 0）。
+         *          GL4/GLES3 走 glTexSubImage* / glCompressedTexSubImage*；Vulkan 走 staging 缓冲 + vkCmdCopyBufferToImage；Metal 走 replaceRegion
+         */
+        virtual TResult updateTexture(PixelBuffer *buffer, uint32_t mipLevel, uint32_t arraySlice,
+            const TextureBox &box, const void *data, uint32_t rowPitch = 0, uint32_t depthPitch = 0) = 0;
 
         /**
          * \brief 发起线性缓冲（VB / IB / CB / StructuredBuffer）的 GPU 到 CPU 异步读回请求

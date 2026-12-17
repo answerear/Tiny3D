@@ -635,6 +635,279 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    TResult RHICapabilities::checkUpdateTexture(const char *tag, const char *func, PixelBuffer *buffer,
+        uint32_t mipLevel, uint32_t arraySlice, const TextureBox &box,
+        const void *data, uint32_t rowPitch, uint32_t depthPitch, TextureUpdateInfo &out) const
+    {
+        if (buffer == nullptr || buffer->getRHIResource() == nullptr)
+        {
+            T3D_LOG_ERROR(tag, "%s : pixel buffer is null or has no RHI resource !", func);
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        if (data == nullptr)
+        {
+            T3D_LOG_ERROR(tag, "%s : source pixel data is null !", func);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (buffer->getUsage() == Usage::kImmutable)
+        {
+            T3D_LOG_ERROR(tag, "%s : cannot update Usage::kImmutable texture !", func);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        TextureUpdateInfo info;
+        uint32_t width = 1;
+        uint32_t height = 1;
+        uint32_t depth = 1;
+        uint32_t sampleCount = 1;
+
+        switch (buffer->getType())
+        {
+        case RenderResource::Type::kPixelBuffer1D:
+            {
+                const PixelBuffer1DDesc &desc = static_cast<const PixelBuffer1D *>(buffer)->getDescriptor();
+                info.format = desc.format;
+                info.dimension = 1;
+                info.mipLevels = std::max<uint32_t>(1, desc.mipmaps);
+                info.arraySize = std::max<uint32_t>(1, desc.arraySize);
+                info.isArray = (info.arraySize > 1);
+                width = desc.width;
+            }
+            break;
+        case RenderResource::Type::kPixelBuffer2D:
+            {
+                const PixelBuffer2DDesc &desc = static_cast<const PixelBuffer2D *>(buffer)->getDescriptor();
+                info.format = desc.format;
+                info.dimension = 2;
+                info.mipLevels = std::max<uint32_t>(1, desc.mipmaps);
+                info.arraySize = std::max<uint32_t>(1, desc.arraySize);
+                info.isArray = (info.arraySize > 1);
+                width = desc.width;
+                height = desc.height;
+                sampleCount = std::max<uint32_t>(1, desc.sampleDesc.Count);
+            }
+            break;
+        case RenderResource::Type::kPixelBuffer3D:
+            {
+                const PixelBuffer3DDesc &desc = static_cast<const PixelBuffer3D *>(buffer)->getDescriptor();
+                info.format = desc.format;
+                info.dimension = 3;
+                info.mipLevels = std::max<uint32_t>(1, desc.mipmaps);
+                info.arraySize = 1;
+                width = desc.width;
+                height = desc.height;
+                depth = desc.depth;
+            }
+            break;
+        case RenderResource::Type::kPixelBufferCubemap:
+            {
+                const PixelBuffer2DDesc &desc = static_cast<const PixelBufferCubemap *>(buffer)->getDescriptor();
+                info.format = desc.format;
+                info.dimension = 2;
+                info.isCubemap = true;
+                info.mipLevels = std::max<uint32_t>(1, desc.mipmaps);
+                info.arraySize = std::max<uint32_t>(PixelBufferCubemap::FACE_COUNT, desc.arraySize);
+                info.isArray = (info.arraySize > PixelBufferCubemap::FACE_COUNT);
+                width = desc.width;
+                height = desc.height;
+                sampleCount = std::max<uint32_t>(1, desc.sampleDesc.Count);
+            }
+            break;
+        default:
+            T3D_LOG_ERROR(tag, "%s : unsupported pixel buffer type [%u] !",
+                func, static_cast<uint32_t>(buffer->getType()));
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (sampleCount > 1)
+        {
+            T3D_LOG_ERROR(tag, "%s : cannot update multisample (%ux) texture from CPU !", func, sampleCount);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (info.format == PixelFormat::E_PF_UNKNOWN || PixelFormatUtil::isDepthFormat(info.format))
+        {
+            T3D_LOG_ERROR(tag, "%s : format [%s] cannot be updated from CPU !",
+                func, PixelFormatUtil::getName(info.format));
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (mipLevel >= info.mipLevels)
+        {
+            T3D_LOG_ERROR(tag, "%s : mipLevel [%u] exceeds mipLevels [%u] !", func, mipLevel, info.mipLevels);
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        if (arraySlice >= info.arraySize)
+        {
+            T3D_LOG_ERROR(tag, "%s : arraySlice [%u] exceeds arraySize [%u] !", func, arraySlice, info.arraySize);
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        info.mipWidth = std::max<uint32_t>(1, width >> mipLevel);
+        info.mipHeight = std::max<uint32_t>(1, height >> mipLevel);
+        info.mipDepth = std::max<uint32_t>(1, depth >> mipLevel);
+
+        if (box.isFullSubresource())
+        {
+            info.offsetX = 0;
+            info.offsetY = 0;
+            info.offsetZ = 0;
+            info.copyWidth = info.mipWidth;
+            info.copyHeight = info.mipHeight;
+            info.copyDepth = info.mipDepth;
+        }
+        else
+        {
+            if (info.dimension == 1 && (box.y != 0 || box.z != 0 || (box.height != 0 && box.height != 1) || (box.depth != 0 && box.depth != 1)))
+            {
+                T3D_LOG_ERROR(tag, "%s : invalid 1D TextureBox (y=%u, z=%u, h=%u, d=%u) !",
+                    func, box.y, box.z, box.height, box.depth);
+                return T3D_ERR_INVALID_PARAM;
+            }
+            if (info.dimension == 2 && (box.z != 0 || (box.depth != 0 && box.depth != 1)))
+            {
+                T3D_LOG_ERROR(tag, "%s : invalid 2D TextureBox (z=%u, d=%u) !", func, box.z, box.depth);
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            info.offsetX = box.x;
+            info.offsetY = box.y;
+            info.offsetZ = box.z;
+            info.copyWidth = box.width;
+            info.copyHeight = (info.dimension == 1 && box.height == 0) ? 1u : box.height;
+            info.copyDepth = (info.dimension < 3 && box.depth == 0) ? 1u : box.depth;
+
+            if (info.copyWidth == 0 || info.copyHeight == 0 || info.copyDepth == 0)
+            {
+                T3D_LOG_ERROR(tag, "%s : partial TextureBox dimensions must be non-zero (%u x %u x %u) !",
+                    func, info.copyWidth, info.copyHeight, info.copyDepth);
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            if (static_cast<uint64_t>(info.offsetX) + info.copyWidth > info.mipWidth
+                || static_cast<uint64_t>(info.offsetY) + info.copyHeight > info.mipHeight
+                || static_cast<uint64_t>(info.offsetZ) + info.copyDepth > info.mipDepth)
+            {
+                T3D_LOG_ERROR(tag, "%s : TextureBox [%u+%u, %u+%u, %u+%u] exceeds mip [%u x %u x %u] !",
+                    func, info.offsetX, info.copyWidth, info.offsetY, info.copyHeight, info.offsetZ, info.copyDepth,
+                    info.mipWidth, info.mipHeight, info.mipDepth);
+                return T3D_ERR_OUT_OF_BOUND;
+            }
+        }
+
+        info.isCompressed = PixelFormatUtil::isCompressed(info.format);
+        if (info.isCompressed)
+        {
+            const uint32_t blockSize = PixelFormatUtil::getBlockSize(info.format);
+            if ((info.offsetX % blockSize) != 0 || (info.offsetY % blockSize) != 0)
+            {
+                T3D_LOG_ERROR(tag, "%s : compressed box offset (%u, %u) must be a multiple of block size %u !",
+                    func, info.offsetX, info.offsetY, blockSize);
+                return T3D_ERR_INVALID_PARAM;
+            }
+            if ((info.offsetX + info.copyWidth < info.mipWidth && (info.copyWidth % blockSize) != 0)
+                || (info.offsetY + info.copyHeight < info.mipHeight && (info.copyHeight % blockSize) != 0))
+            {
+                T3D_LOG_ERROR(tag, "%s : compressed partial box size (%u x %u) must be a multiple of block size %u !",
+                    func, info.copyWidth, info.copyHeight, blockSize);
+                return T3D_ERR_INVALID_PARAM;
+            }
+        }
+
+        const size_t tightRowPitch = PixelFormatUtil::getRowPitch(info.format, info.copyWidth);
+        const uint32_t rowCount = PixelFormatUtil::getRowCount(info.format, info.copyHeight);
+        const size_t tightSlicePitch = PixelFormatUtil::getSliceSize(info.format, info.copyWidth, info.copyHeight);
+        if (tightRowPitch == 0 || rowCount == 0 || tightSlicePitch == 0)
+        {
+            T3D_LOG_ERROR(tag, "%s : format [%s] has zero byte size !",
+                func, PixelFormatUtil::getName(info.format));
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        info.rowCount = rowCount;
+        info.tightRowPitch = static_cast<uint32_t>(tightRowPitch);
+        info.tightSlicePitch = static_cast<uint32_t>(tightSlicePitch);
+        info.srcRowPitch = (rowPitch == 0) ? info.tightRowPitch : rowPitch;
+
+        if (info.srcRowPitch < info.tightRowPitch)
+        {
+            T3D_LOG_ERROR(tag, "%s : rowPitch [%u] is smaller than tight row bytes [%u] !",
+                func, info.srcRowPitch, info.tightRowPitch);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const uint64_t minSliceBytes = static_cast<uint64_t>(info.srcRowPitch) * info.rowCount;
+        if (depthPitch == 0)
+        {
+            if (minSliceBytes > UINT32_MAX)
+            {
+                T3D_LOG_ERROR(tag, "%s : slice pitch [%llu] exceeds uint32_t range !",
+                    func, static_cast<unsigned long long>(minSliceBytes));
+                return T3D_ERR_INVALID_PARAM;
+            }
+            info.srcDepthPitch = static_cast<uint32_t>(minSliceBytes);
+        }
+        else
+        {
+            info.srcDepthPitch = depthPitch;
+        }
+
+        if (info.copyDepth > 1 && info.srcDepthPitch < minSliceBytes)
+        {
+            T3D_LOG_ERROR(tag, "%s : depthPitch [%u] is smaller than slice bytes [%llu] !",
+                func, info.srcDepthPitch, static_cast<unsigned long long>(minSliceBytes));
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        info.tightTotalBytes = tightSlicePitch * info.copyDepth;
+        info.isFullSubresource = (info.offsetX == 0 && info.offsetY == 0 && info.offsetZ == 0
+            && info.copyWidth == info.mipWidth && info.copyHeight == info.mipHeight && info.copyDepth == info.mipDepth);
+
+        out = info;
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void RHICapabilities::packTextureUpdateData(const TextureUpdateInfo &info, const void *data, Buffer &dst)
+    {
+        dst.release();
+        dst.DataSize = info.tightTotalBytes;
+        dst.Data = T3D_POD_NEW_ARRAY(uint8_t, dst.DataSize);
+
+        const uint8_t *srcBase = static_cast<const uint8_t *>(data);
+        if (info.srcRowPitch == info.tightRowPitch
+            && (info.copyDepth <= 1 || info.srcDepthPitch == info.tightSlicePitch))
+        {
+            memcpy(dst.Data, srcBase, dst.DataSize);
+            return;
+        }
+
+        for (uint32_t z = 0; z < info.copyDepth; ++z)
+        {
+            const uint8_t *srcSlice = srcBase + static_cast<size_t>(z) * info.srcDepthPitch;
+            uint8_t *dstSlice = dst.Data + static_cast<size_t>(z) * info.tightSlicePitch;
+            if (info.srcRowPitch == info.tightRowPitch)
+            {
+                memcpy(dstSlice, srcSlice, info.tightSlicePitch);
+            }
+            else
+            {
+                for (uint32_t y = 0; y < info.rowCount; ++y)
+                {
+                    memcpy(dstSlice + static_cast<size_t>(y) * info.tightRowPitch,
+                        srcSlice + static_cast<size_t>(y) * info.srcRowPitch,
+                        info.tightRowPitch);
+                }
+            }
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
     void RHICapabilities::logFormatSupport(const char *tag) const
     {
         // 一个字母一位，不支持的位打 '-'，列宽固定方便在日志里对齐比较

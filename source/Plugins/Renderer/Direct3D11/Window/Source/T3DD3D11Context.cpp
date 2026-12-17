@@ -6194,6 +6194,24 @@ namespace Tiny3D
                 break;
             }
 
+            const RHIResource::ResourceType resType = renderBuffer->getRHIResource()->getResourceType();
+            if (resType == RHIResource::ResourceType::kPixelBuffer1D
+                || resType == RHIResource::ResourceType::kPixelBuffer2D
+                || resType == RHIResource::ResourceType::kPixelBuffer3D
+                || resType == RHIResource::ResourceType::kPixelBufferCubemap)
+            {
+                ret = T3D_ERR_D3D11_UNSUPPORTED_OPERATION;
+                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "writeBuffer : texture resources are not supported, use updateTexture() instead !");
+                break;
+            }
+
+            if (buffer.Data == nullptr || buffer.DataSize == 0)
+            {
+                ret = T3D_ERR_INVALID_PARAM;
+                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "writeBuffer : source buffer data is null or empty !");
+                break;
+            }
+
             if (renderBuffer->getUsage() != Usage::kDynamic)
             {
                 ret = T3D_ERR_D3D11_INVALID_USAGE;
@@ -6274,6 +6292,175 @@ namespace Tiny3D
         } while (false);
         
         return ret;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult D3D11Context::updateTexture(PixelBuffer *buffer, uint32_t mipLevel, uint32_t arraySlice,
+        const TextureBox &box, const void *data, uint32_t rowPitch, uint32_t depthPitch)
+    {
+        TextureUpdateInfo info;
+        TResult ret = mCapabilities.checkUpdateTexture(LOG_TAG_D3D11RENDERER, "updateTexture",
+            buffer, mipLevel, arraySlice, box, data, rowPitch, depthPitch, info);
+        if (T3D_FAILED(ret))
+        {
+            return ret;
+        }
+
+        const bool isDynamicUsage = (buffer->getUsage() == Usage::kDynamic
+            && (buffer->getCPUAccessMode() & kCPUWrite) != 0);
+        if (isDynamicUsage && (mipLevel != 0 || arraySlice != 0 || !info.isFullSubresource))
+        {
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER,
+                "updateTexture : Usage::kDynamic texture uses Map(WRITE_DISCARD) and only supports "
+                "full mip 0 / slice 0 update (got mip=%u slice=%u full=%d); use Usage::kStatic for partial updates !",
+                mipLevel, arraySlice, info.isFullSubresource ? 1 : 0);
+            return T3D_ERR_D3D11_INVALID_USAGE;
+        }
+
+        Buffer ownedBuffer;
+        RHICapabilities::packTextureUpdateData(info, data, ownedBuffer);
+
+        auto lambda = [this](const PixelBufferPtr &pixelBuffer, Buffer ownedBuffer,
+            uint32_t mipLevel, uint32_t arraySlice, TextureUpdateInfo info) -> TResult
+        {
+            TResult ret = T3D_OK;
+
+            do
+            {
+                ID3D11Resource *pD3DResource = getD3DResource(pixelBuffer.get());
+                if (pD3DResource == nullptr)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "updateTexture : failed to retrieve underlying D3D11 texture !");
+                    ret = T3D_ERR_INVALID_POINTER;
+                    break;
+                }
+
+                D3D11_RESOURCE_DIMENSION resDim = D3D11_RESOURCE_DIMENSION_UNKNOWN;
+                pD3DResource->GetType(&resDim);
+
+                D3D11_USAGE d3dUsage = D3D11_USAGE_DEFAULT;
+                UINT d3dCPUAccess = 0;
+                switch (resDim)
+                {
+                case D3D11_RESOURCE_DIMENSION_TEXTURE1D:
+                    {
+                        D3D11_TEXTURE1D_DESC desc;
+                        static_cast<ID3D11Texture1D *>(pD3DResource)->GetDesc(&desc);
+                        d3dUsage = desc.Usage;
+                        d3dCPUAccess = desc.CPUAccessFlags;
+                    }
+                    break;
+                case D3D11_RESOURCE_DIMENSION_TEXTURE2D:
+                    {
+                        D3D11_TEXTURE2D_DESC desc;
+                        static_cast<ID3D11Texture2D *>(pD3DResource)->GetDesc(&desc);
+                        d3dUsage = desc.Usage;
+                        d3dCPUAccess = desc.CPUAccessFlags;
+                    }
+                    break;
+                case D3D11_RESOURCE_DIMENSION_TEXTURE3D:
+                    {
+                        D3D11_TEXTURE3D_DESC desc;
+                        static_cast<ID3D11Texture3D *>(pD3DResource)->GetDesc(&desc);
+                        d3dUsage = desc.Usage;
+                        d3dCPUAccess = desc.CPUAccessFlags;
+                    }
+                    break;
+                default:
+                    T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "updateTexture : unexpected D3D11 resource dimension [%d] !",
+                        static_cast<int32_t>(resDim));
+                    ret = T3D_ERR_INVALID_PARAM;
+                    break;
+                }
+
+                if (T3D_FAILED(ret))
+                {
+                    break;
+                }
+
+                const UINT subresource = D3D11CalcSubresource(mipLevel, arraySlice, info.mipLevels);
+
+                if (d3dUsage == D3D11_USAGE_DYNAMIC || d3dUsage == D3D11_USAGE_STAGING)
+                {
+                    if ((d3dCPUAccess & D3D11_CPU_ACCESS_WRITE) == 0)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "updateTexture : staging/dynamic texture lacks D3D11_CPU_ACCESS_WRITE !");
+                        ret = T3D_ERR_D3D11_INVALID_USAGE;
+                        break;
+                    }
+                    if (!info.isFullSubresource)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "updateTexture : Map-based update requires a full subresource !");
+                        ret = T3D_ERR_D3D11_INVALID_USAGE;
+                        break;
+                    }
+
+                    const D3D11_MAP mapType = (d3dUsage == D3D11_USAGE_DYNAMIC)
+                        ? D3D11_MAP_WRITE_DISCARD
+                        : D3D11_MAP_WRITE;
+                    D3D11_MAPPED_SUBRESOURCE mapped;
+                    memset(&mapped, 0, sizeof(mapped));
+
+                    HRESULT hr = mD3DDeviceContext->Map(pD3DResource, subresource, mapType, 0, &mapped);
+                    if (FAILED(hr))
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "updateTexture : Map failed ! DX ERROR [%d]", hr);
+                        ret = T3D_ERR_D3D11_MAP_RESOURCE;
+                        break;
+                    }
+
+                    for (uint32_t z = 0; z < info.copyDepth; ++z)
+                    {
+                        const uint8_t *srcSlice = ownedBuffer.Data + static_cast<size_t>(z) * info.tightSlicePitch;
+                        uint8_t *dstSlice = static_cast<uint8_t *>(mapped.pData) + static_cast<size_t>(z) * mapped.DepthPitch;
+                        for (uint32_t y = 0; y < info.rowCount; ++y)
+                        {
+                            memcpy(dstSlice + static_cast<size_t>(y) * mapped.RowPitch,
+                                srcSlice + static_cast<size_t>(y) * info.tightRowPitch,
+                                info.tightRowPitch);
+                        }
+                    }
+
+                    mD3DDeviceContext->Unmap(pD3DResource, subresource);
+                }
+                else if (d3dUsage == D3D11_USAGE_DEFAULT)
+                {
+                    if (info.isFullSubresource)
+                    {
+                        mD3DDeviceContext->UpdateSubresource(pD3DResource, subresource, nullptr,
+                            ownedBuffer.Data, info.tightRowPitch, info.tightSlicePitch);
+                    }
+                    else
+                    {
+                        const uint32_t blockSize = info.isCompressed ? PixelFormatUtil::getBlockSize(info.format) : 1u;
+                        const uint32_t boxWidth = (info.copyWidth + blockSize - 1) / blockSize * blockSize;
+                        const uint32_t boxHeight = (info.copyHeight + blockSize - 1) / blockSize * blockSize;
+
+                        D3D11_BOX d3dBox;
+                        d3dBox.left = info.offsetX;
+                        d3dBox.right = info.offsetX + boxWidth;
+                        d3dBox.top = info.offsetY;
+                        d3dBox.bottom = info.offsetY + boxHeight;
+                        d3dBox.front = info.offsetZ;
+                        d3dBox.back = info.offsetZ + info.copyDepth;
+
+                        mD3DDeviceContext->UpdateSubresource(pD3DResource, subresource, &d3dBox,
+                            ownedBuffer.Data, info.tightRowPitch, info.tightSlicePitch);
+                    }
+                }
+                else
+                {
+                    T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "updateTexture : D3D11_USAGE_IMMUTABLE texture cannot be updated !");
+                    ret = T3D_ERR_D3D11_INVALID_USAGE;
+                }
+            } while (false);
+
+            ownedBuffer.release();
+            return ret;
+        };
+
+        return ENQUEUE_UNIQUE_COMMAND(lambda, PixelBufferPtr(buffer), ownedBuffer, mipLevel, arraySlice, info);
     }
 
     //--------------------------------------------------------------------------

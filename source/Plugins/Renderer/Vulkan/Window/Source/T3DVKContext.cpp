@@ -4262,6 +4262,17 @@ namespace Tiny3D
                 break;
             }
 
+            const RHIResource::ResourceType resType = renderBuffer->getRHIResource()->getResourceType();
+            if (resType == RHIResource::ResourceType::kPixelBuffer1D
+                || resType == RHIResource::ResourceType::kPixelBuffer2D
+                || resType == RHIResource::ResourceType::kPixelBuffer3D
+                || resType == RHIResource::ResourceType::kPixelBufferCubemap)
+            {
+                T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "writeBuffer : texture resources are not supported, use updateTexture() instead !");
+                ret = T3D_ERR_INVALID_PARAM;
+                break;
+            }
+
             if (discardWholeBuffer && dstOffset != 0)
             {
                 T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "writeBuffer : dstOffset [%zu] must be 0 when discardWholeBuffer is true !", dstOffset);
@@ -4309,6 +4320,138 @@ namespace Tiny3D
         } while (false);
 
         return ret;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult VKContext::updateTexture(PixelBuffer *buffer, uint32_t mipLevel, uint32_t arraySlice,
+        const TextureBox &box, const void *data, uint32_t rowPitch, uint32_t depthPitch)
+    {
+        TextureUpdateInfo info;
+        TResult ret = mCapabilities.checkUpdateTexture(LOG_TAG_VKRENDERER, "updateTexture",
+            buffer, mipLevel, arraySlice, box, data, rowPitch, depthPitch, info);
+        if (T3D_FAILED(ret))
+        {
+            return ret;
+        }
+
+        if (mRenderPassActive)
+        {
+            T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "updateTexture : cannot copy buffer to image inside an active render pass !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        VkImage image = VK_NULL_HANDLE;
+        VkImageLayout *layout = nullptr;
+        uint32_t actualLayers = 1;
+
+        const RHIResourcePtr &rhiRes = buffer->getRHIResource();
+        switch (rhiRes->getResourceType())
+        {
+        case RHIResource::ResourceType::kPixelBuffer2D:
+            {
+                VKPixelBuffer2D *pb = static_cast<VKPixelBuffer2D *>(rhiRes.get());
+                image = pb->VkTex;
+                layout = &pb->VkCurrentLayout;
+                actualLayers = pb->VkLayers;
+            }
+            break;
+        case RHIResource::ResourceType::kPixelBufferCubemap:
+            {
+                VKPixelBufferCubemap *pb = static_cast<VKPixelBufferCubemap *>(rhiRes.get());
+                image = pb->VkTex;
+                layout = &pb->VkCurrentLayout;
+                actualLayers = PixelBufferCubemap::FACE_COUNT;
+            }
+            break;
+        default:
+            T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "updateTexture : 1D and 3D textures are not implemented on Vulkan !");
+            return T3D_ERR_NOT_IMPLEMENT;
+        }
+
+        if (image == VK_NULL_HANDLE || layout == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "updateTexture : underlying VkImage is null !");
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        if (arraySlice >= actualLayers)
+        {
+            T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "updateTexture : arraySlice [%u] exceeds VkLayers [%u] !",
+                arraySlice, actualLayers);
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        Buffer packed;
+        RHICapabilities::packTextureUpdateData(info, data, packed);
+
+        VkBuffer stagingBuffer = VK_NULL_HANDLE;
+        VkDeviceMemory stagingBufferMemory = VK_NULL_HANDLE;
+        ret = createVkBuffer(static_cast<VkDeviceSize>(packed.DataSize),
+            VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+            stagingBuffer, stagingBufferMemory);
+        if (T3D_FAILED(ret))
+        {
+            packed.release();
+            T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "updateTexture : failed to create staging buffer !");
+            return ret;
+        }
+
+        void *mapped = nullptr;
+        VkResult vkResult = vkMapMemory(mVkDevice, stagingBufferMemory, 0,
+            static_cast<VkDeviceSize>(packed.DataSize), 0, &mapped);
+        if (vkResult != VK_SUCCESS)
+        {
+            packed.release();
+            vkDestroyBuffer(mVkDevice, stagingBuffer, nullptr);
+            vkFreeMemory(mVkDevice, stagingBufferMemory, nullptr);
+            T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "updateTexture : vkMapMemory failed [%d] !", vkResult);
+            return T3D_ERR_VK_MAP_MEMORY;
+        }
+        memcpy(mapped, packed.Data, packed.DataSize);
+        vkUnmapMemory(mVkDevice, stagingBufferMemory);
+        packed.release();
+
+        VkCommandBuffer cmdBuf = beginSingleTimeCommands();
+        const VkImageLayout previous = *layout;
+
+        insertImageBarrier(cmdBuf, image, previous, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+
+        VkBufferImageCopy region {};
+        region.bufferOffset = 0;
+        region.bufferRowLength = 0;
+        region.bufferImageHeight = 0;
+        region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        region.imageSubresource.mipLevel = mipLevel;
+        region.imageSubresource.baseArrayLayer = arraySlice;
+        region.imageSubresource.layerCount = 1;
+        region.imageOffset = {
+            static_cast<int32_t>(info.offsetX),
+            static_cast<int32_t>(info.offsetY),
+            static_cast<int32_t>(info.offsetZ)
+        };
+        region.imageExtent = { info.copyWidth, info.copyHeight, info.copyDepth };
+
+        vkCmdCopyBufferToImage(cmdBuf, stagingBuffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+
+        const VkImageLayout restored = (previous == VK_IMAGE_LAYOUT_UNDEFINED
+            || previous == VK_IMAGE_LAYOUT_PREINITIALIZED)
+            ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : previous;
+        insertImageBarrier(cmdBuf, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, restored,
+            VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+
+        endSingleTimeCommands(cmdBuf);
+        *layout = restored;
+
+        vkDestroyBuffer(mVkDevice, stagingBuffer, nullptr);
+        vkFreeMemory(mVkDevice, stagingBufferMemory, nullptr);
+        return T3D_OK;
     }
 
     //--------------------------------------------------------------------------

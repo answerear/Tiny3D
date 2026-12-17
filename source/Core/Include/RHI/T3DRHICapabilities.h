@@ -48,6 +48,38 @@ namespace Tiny3D
     };
 
     /**
+     * \brief updateTexture 校验通过后交给后端的解析参数
+     * \remarks 偏移与尺寸均以纹素为单位；rowCount 与 tightRowPitch 按块计算
+     *          （非压缩格式块大小为 1）。srcRowPitch 与 srcDepthPitch 已解析默认值。
+     */
+    struct TextureUpdateInfo
+    {
+        PixelFormat format {PixelFormat::E_PF_UNKNOWN};
+        uint32_t    dimension {2};          ///< 1, 2 或 3
+        bool        isCubemap {false};
+        bool        isArray {false};
+        bool        isCompressed {false};
+        uint32_t    mipLevels {1};
+        uint32_t    arraySize {1};          ///< Cube 时为总面数（6 * cubeCount）
+        uint32_t    mipWidth {1};
+        uint32_t    mipHeight {1};
+        uint32_t    mipDepth {1};
+        uint32_t    offsetX {0};
+        uint32_t    offsetY {0};
+        uint32_t    offsetZ {0};
+        uint32_t    copyWidth {1};
+        uint32_t    copyHeight {1};
+        uint32_t    copyDepth {1};
+        uint32_t    rowCount {1};           ///< 拷贝行数（压缩格式为块行数）
+        uint32_t    tightRowPitch {0};      ///< 紧凑单行字节数
+        uint32_t    tightSlicePitch {0};    ///< 紧凑单个 2D 切片字节数
+        uint32_t    srcRowPitch {0};        ///< 调用方行距（0 已回填为 tightRowPitch）
+        uint32_t    srcDepthPitch {0};      ///< 调用方切片距（0 已回填为 srcRowPitch * rowCount）
+        size_t      tightTotalBytes {0};    ///< tightSlicePitch * copyDepth
+        bool        isFullSubresource {false};
+    };
+
+    /**
      * \brief 像素格式用途位，按位或后写入 RHICapabilities::formatSupport
      * \remarks 各位独立。logFormatSupport 按 T、F、R、B、M、D、U、Y 的顺序打印这 8 位，未置位的打印 '-'。
      *          GL 在没有 ARB_internalformat_query2 的回退路径上，整数颜色格式有渲染目标位，没有线性过滤和混合位。
@@ -358,6 +390,34 @@ namespace Tiny3D
          * \return supportsQuery 为 true 时返回 true。否则打警告日志并返回 false，日志带 getQueryTypeName(type)
          */
         bool checkQueryType(const char *tag, QueryType type) const;
+
+        /**
+         * \brief 检查 updateTexture 的目标资源、子区域、格式与行/切片步距
+         * \param [in] tag : 错误日志标签
+         * \param [in] func : 写入日志的调用方函数名
+         * \param [in] buffer : 目标像素缓冲
+         * \param [in] mipLevel : 目标 mip 级别
+         * \param [in] arraySlice : 目标数组切片（Cube 为面号，3D 须为 0）
+         * \param [in] box : 目标更新区域（全 0 表示整层）
+         * \param [in] data : CPU 源像素指针
+         * \param [in] rowPitch : 源行距（字节），0 表示按 tightRowPitch 紧凑排列
+         * \param [in] depthPitch : 源切片距（字节），0 表示按 srcRowPitch * rowCount 紧凑排列
+         * \param [out] out : 通过校验时写入解析后的子区域与步距信息
+         * \return 通过返回 T3D_OK；空指针返回 T3D_ERR_INVALID_POINTER；
+         *         越界返回 T3D_ERR_OUT_OF_BOUND；其余非法参数返回 T3D_ERR_INVALID_PARAM
+         */
+        TResult checkUpdateTexture(const char *tag, const char *func, PixelBuffer *buffer,
+            uint32_t mipLevel, uint32_t arraySlice, const TextureBox &box,
+            const void *data, uint32_t rowPitch, uint32_t depthPitch, TextureUpdateInfo &out) const;
+
+        /**
+         * \brief 把调用方传入的像素数据按 tightRowPitch / tightSlicePitch 紧凑打包到 dst
+         * \param [in] info : 由 checkUpdateTexture 输出的解析参数
+         * \param [in] data : 调用方原始像素指针
+         * \param [out] dst : 新分配的紧凑缓冲区，调用方负责释放
+         * \remarks 适用于跨越线程边界向 RHI 线程传参或后端要求紧凑布局（GL/VK）的上传路径
+         */
+        static void packTextureUpdateData(const TextureUpdateInfo &info, const void *data, Buffer &dst);
 
         /**
          * \brief 把 formatSupport 按格式打到日志

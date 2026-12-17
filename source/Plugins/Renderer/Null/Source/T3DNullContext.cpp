@@ -656,6 +656,14 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    TResult NullContext::updateTexture(PixelBuffer *buffer, uint32_t mipLevel, uint32_t arraySlice,
+        const TextureBox &box, const void *data, uint32_t rowPitch, uint32_t depthPitch)
+    {
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
     ReadbackHandle NullContext::map(RenderBuffer *src, size_t offset, size_t size)
     {
         T3D_RHI_UNSUPPORTED_VALUE(supportsReadback, ReadbackHandle::invalid());

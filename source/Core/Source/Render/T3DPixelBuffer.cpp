@@ -40,6 +40,20 @@ namespace Tiny3D
     {
         
     }
+
+    //--------------------------------------------------------------------------
+
+    TResult PixelBuffer::update(uint32_t mipLevel, uint32_t arraySlice, const TextureBox &box,
+        const void *data, uint32_t rowPitch /* = 0 */, uint32_t depthPitch /* = 0 */)
+    {
+        RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
+        if (ctx == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_ENGINE, "PixelBuffer::update : no active RHI context !");
+            return T3D_ERR_INVALID_POINTER;
+        }
+        return ctx->updateTexture(this, mipLevel, arraySlice, box, data, rowPitch, depthPitch);
+    }
     
     //--------------------------------------------------------------------------
 

@@ -487,6 +487,28 @@ namespace Tiny3D
     const uint32_t kKeepUAVCounter = 0xFFFFFFFFu;
 
     /**
+     * \brief CPU 更新纹理子区域时使用的三维区域框
+     * \remarks x / y / z / width / height / depth 全为 0 时表示更新目标 mip 的整层；
+     *          部分更新时 x / y / z 为起始纹素偏移，width / height / depth 为更新尺寸。
+     *          对 1D 纹理，y / z 须为 0，height / depth 为 0 或 1；
+     *          对 2D / Cube 纹理，z 须为 0，depth 为 0 或 1。
+     */
+    struct TextureBox
+    {
+        uint32_t x {0};
+        uint32_t y {0};
+        uint32_t z {0};
+        uint32_t width {0};
+        uint32_t height {0};
+        uint32_t depth {0};
+
+        bool isFullSubresource() const
+        {
+            return x == 0 && y == 0 && z == 0 && width == 0 && height == 0 && depth == 0;
+        }
+    };
+
+    /**
      * \brief GPU 读回时选择的纹理子区域
      * \remarks size 全 0 表示读取对应 mip / slice 的整层。offset / size 单位为纹素，
      *          按源资源维度解释（1D 仅用 x，2D 用 x/y，3D 用 x/y/z）。

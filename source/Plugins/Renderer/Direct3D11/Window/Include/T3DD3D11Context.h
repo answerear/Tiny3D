@@ -745,6 +745,20 @@ namespace Tiny3D
         TResult writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer = false, size_t dstOffset = 0) override;
 
         /**
+         * \brief 从 CPU 更新纹理指定 mip / 数组切片的全部或子区域像素数据
+         * \param [in] buffer : 目标像素缓冲
+         * \param [in] mipLevel : 目标 mip 层级
+         * \param [in] arraySlice : 目标数组切片（Cube 为面号，3D 须为 0）
+         * \param [in] box : 更新子区域（全 0 表示整层）
+         * \param [in] data : CPU 源像素数据指针
+         * \param [in] rowPitch : 源行距（字节），0 表示紧凑排列
+         * \param [in] depthPitch : 源切片距（字节），0 表示紧凑排列
+         * \return 调用成功返回 T3D_OK
+         */
+        TResult updateTexture(PixelBuffer *buffer, uint32_t mipLevel, uint32_t arraySlice,
+            const TextureBox &box, const void *data, uint32_t rowPitch = 0, uint32_t depthPitch = 0) override;
+
+        /**
          * \brief 发起线性缓冲的 GPU→CPU 读回，只把 Copy→staging 录进命令流
          * \param [in] src : 源缓冲，必须是 VB / IB / CB / StructuredBuffer 且带 kCPURead
          * \param [in] offset : 起始字节偏移

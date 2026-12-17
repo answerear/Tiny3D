@@ -2029,6 +2029,16 @@ namespace Tiny3D
             return T3D_ERR_INVALID_POINTER;
         }
 
+        const RenderResource::Type type = renderBuffer->getType();
+        if (type == RenderResource::Type::kPixelBuffer1D
+            || type == RenderResource::Type::kPixelBuffer2D
+            || type == RenderResource::Type::kPixelBuffer3D
+            || type == RenderResource::Type::kPixelBufferCubemap)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "writeBuffer : texture resources are not supported, use updateTexture() instead !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         if (discardWholeBuffer && dstOffset != 0)
         {
             return T3D_ERR_INVALID_PARAM;
@@ -2040,25 +2050,55 @@ namespace Tiny3D
             return T3D_ERR_METAL_BUFFER;
         }
 
-        const RenderResource::Type type = renderBuffer->getType();
-        if (type == RenderResource::Type::kPixelBuffer2D)
-        {
-            if (dstOffset != 0)
-            {
-                return T3D_ERR_INVALID_PARAM;
-            }
-            id<MTLTexture> tex = (__bridge id<MTLTexture>)native;
-            PixelBuffer2D *pb = static_cast<PixelBuffer2D *>(renderBuffer);
-            uploadTexture2D(tex, buffer, pb->getDescriptor().format);
-            return T3D_OK;
-        }
-
         id<MTLBuffer> mtlBuffer = (__bridge id<MTLBuffer>)native;
         if (dstOffset + buffer.DataSize > (size_t)mtlBuffer.length)
         {
             return T3D_ERR_OUT_OF_BOUND;
         }
         memcpy(static_cast<uint8_t *>([mtlBuffer contents]) + dstOffset, buffer.Data, buffer.DataSize);
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult MetalContext::updateTexture(PixelBuffer *buffer, uint32_t mipLevel, uint32_t arraySlice,
+        const TextureBox &box, const void *data, uint32_t rowPitch, uint32_t depthPitch)
+    {
+        TextureUpdateInfo info;
+        TResult ret = mCapabilities.checkUpdateTexture(LOG_TAG_METALRENDERER, "updateTexture",
+            buffer, mipLevel, arraySlice, box, data, rowPitch, depthPitch, info);
+        if (T3D_FAILED(ret))
+        {
+            return ret;
+        }
+
+        void *native = buffer->getRHIResource()->getNativeObject();
+        if (native == nullptr)
+        {
+            return T3D_ERR_METAL_BUFFER;
+        }
+
+        id<MTLTexture> tex = (__bridge id<MTLTexture>)native;
+        if (info.dimension == 1)
+        {
+            MTLRegion region = MTLRegionMake1D(info.offsetX, info.copyWidth);
+            [tex replaceRegion:region mipmapLevel:mipLevel slice:arraySlice
+                withBytes:data bytesPerRow:0 bytesPerImage:0];
+        }
+        else if (info.dimension == 2)
+        {
+            MTLRegion region = MTLRegionMake2D(info.offsetX, info.offsetY, info.copyWidth, info.copyHeight);
+            [tex replaceRegion:region mipmapLevel:mipLevel slice:arraySlice
+                withBytes:data bytesPerRow:info.srcRowPitch bytesPerImage:0];
+        }
+        else
+        {
+            MTLRegion region = MTLRegionMake3D(info.offsetX, info.offsetY, info.offsetZ,
+                info.copyWidth, info.copyHeight, info.copyDepth);
+            [tex replaceRegion:region mipmapLevel:mipLevel slice:0
+                withBytes:data bytesPerRow:info.srcRowPitch bytesPerImage:info.srcDepthPitch];
+        }
+
         return T3D_OK;
     }
 

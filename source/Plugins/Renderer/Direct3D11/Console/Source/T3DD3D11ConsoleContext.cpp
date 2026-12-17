@@ -126,6 +126,7 @@ namespace Tiny3D
     TResult D3D11ConsoleContext::copyBuffer(RenderBuffer *src, RenderBuffer *dst, size_t srcOffset, size_t size, size_t dstOffset) { return T3D_OK; }
     TResult D3D11ConsoleContext::generateMips(PixelBuffer *buffer) { return T3D_OK; }
     TResult D3D11ConsoleContext::writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer, size_t dstOffset) { return T3D_OK; }
+    TResult D3D11ConsoleContext::updateTexture(PixelBuffer *buffer, uint32_t mipLevel, uint32_t arraySlice, const TextureBox &box, const void *data, uint32_t rowPitch, uint32_t depthPitch) { return T3D_OK; }
     ReadbackHandle D3D11ConsoleContext::map(RenderBuffer *src, size_t offset, size_t size) { T3D_RHI_UNSUPPORTED_VALUE(supportsReadback, ReadbackHandle::invalid()); }
     ReadbackHandle D3D11ConsoleContext::map(RenderBuffer *src, const ReadbackRegion &region) { T3D_RHI_UNSUPPORTED_VALUE(supportsReadback, ReadbackHandle::invalid()); }
     TResult D3D11ConsoleContext::unmap(ReadbackHandle handle, Buffer &dst) { T3D_RHI_UNSUPPORTED(supportsReadback); }

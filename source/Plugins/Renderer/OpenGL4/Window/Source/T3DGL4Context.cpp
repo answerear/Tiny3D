@@ -5872,6 +5872,17 @@ namespace Tiny3D
             return T3D_ERR_INVALID_POINTER;
         }
 
+        auto rhiRes = renderBuffer->getRHIResource();
+        const RHIResource::ResourceType resType = rhiRes->getResourceType();
+        if (resType == RHIResource::ResourceType::kPixelBuffer1D
+            || resType == RHIResource::ResourceType::kPixelBuffer2D
+            || resType == RHIResource::ResourceType::kPixelBuffer3D
+            || resType == RHIResource::ResourceType::kPixelBufferCubemap)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "writeBuffer : texture resources are not supported, use updateTexture() instead !");
+            return T3D_ERR_GL4_UNSUPPORTED_OPERATION;
+        }
+
         if (buffer.Data == nullptr || buffer.DataSize == 0)
         {
             T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "writeBuffer : source buffer data is null or empty !");
@@ -5884,9 +5895,6 @@ namespace Tiny3D
             return T3D_ERR_GL4_INVALID_USAGE;
         }
 
-        auto rhiRes = renderBuffer->getRHIResource();
-        const RHIResource::ResourceType resType = rhiRes->getResourceType();
-        bool isTexture = false;
         const size_t totalBufferSize = renderBuffer->getGPUSizeInBytes();
 
         switch (resType)
@@ -5908,222 +5916,9 @@ namespace Tiny3D
                 return T3D_ERR_OUT_OF_BOUND;
             }
             break;
-        case RHIResource::ResourceType::kPixelBuffer1D:
-        case RHIResource::ResourceType::kPixelBuffer2D:
-        case RHIResource::ResourceType::kPixelBuffer3D:
-        case RHIResource::ResourceType::kPixelBufferCubemap:
-            if (dstOffset != 0)
-            {
-                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "writeBuffer(texture) : non-zero dstOffset [%zu] is not supported !", dstOffset);
-                return T3D_ERR_INVALID_PARAM;
-            }
-            isTexture = true;
-            break;
         default:
             T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "Unsupported resource type for writeBuffer");
             return T3D_ERR_GL4_INVALID_USAGE;
-        }
-
-        if (isTexture)
-        {
-            uint32_t dimension = 2;
-            uint32_t width = 1;
-            uint32_t height = 1;
-            uint32_t depth = 1;
-            uint32_t mipLevels = 1;
-            uint32_t arraySize = 1;
-            PixelFormat format = PixelFormat::E_PF_UNKNOWN;
-
-            switch (resType)
-            {
-            case RHIResource::ResourceType::kPixelBuffer1D:
-                {
-                    const auto &desc = static_cast<PixelBuffer1D*>(renderBuffer)->getDescriptor();
-                    dimension = 1;
-                    width = desc.width;
-                    mipLevels = std::max<uint32_t>(1, desc.mipmaps);
-                    arraySize = std::max<uint32_t>(1, desc.arraySize);
-                    format = desc.format;
-                }
-                break;
-            case RHIResource::ResourceType::kPixelBuffer2D:
-                {
-                    const auto &desc = static_cast<PixelBuffer2D*>(renderBuffer)->getDescriptor();
-                    GL4PixelBuffer2D *glTex = static_cast<GL4PixelBuffer2D*>(rhiRes.get());
-                    if (glTex->GLMSAACount > 1)
-                    {
-                        T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "writeBuffer : cannot write to an MSAA texture !");
-                        return T3D_ERR_GL4_UNSUPPORTED_OPERATION;
-                    }
-                    dimension = 2;
-                    width = desc.width;
-                    height = desc.height;
-                    mipLevels = std::max<uint32_t>(1, desc.mipmaps);
-                    arraySize = std::max<uint32_t>(1, desc.arraySize);
-                    format = desc.format;
-                }
-                break;
-            case RHIResource::ResourceType::kPixelBuffer3D:
-                {
-                    const auto &desc = static_cast<PixelBuffer3D*>(renderBuffer)->getDescriptor();
-                    dimension = 3;
-                    width = desc.width;
-                    height = desc.height;
-                    depth = desc.depth;
-                    mipLevels = std::max<uint32_t>(1, desc.mipmaps);
-                    arraySize = 1;
-                    format = desc.format;
-                }
-                break;
-            case RHIResource::ResourceType::kPixelBufferCubemap:
-                {
-                    const auto &desc = static_cast<PixelBufferCubemap*>(renderBuffer)->getDescriptor();
-                    dimension = 4; // cubemap
-                    width = desc.width;
-                    height = desc.height;
-                    mipLevels = std::max<uint32_t>(1, desc.mipmaps);
-                    arraySize = std::max<uint32_t>(PixelBufferCubemap::FACE_COUNT, desc.arraySize);
-                    format = desc.format;
-                }
-                break;
-            default:
-                break;
-            }
-
-            const uint32_t bpp = GL4Mapping::getBytesPerPixel(format);
-            const size_t sliceMip0Bytes = static_cast<size_t>(width) * height * depth * bpp;
-            const size_t minRequiredBytes = sliceMip0Bytes * arraySize;
-            if (bpp == 0 || width == 0 || height == 0 || depth == 0 || buffer.DataSize < minRequiredBytes)
-            {
-                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER,
-                    "writeBuffer(texture) : invalid format or insufficient data size=%zu expected>=%zu bpp=%u %ux%ux%u slices=%u",
-                    buffer.DataSize, minRequiredBytes, bpp, width, height, depth, arraySize);
-                return T3D_ERR_INVALID_PARAM;
-            }
-
-            const GLenum pixelFmt = GL4Mapping::get(format);
-            const GLenum pixelType = GL4Mapping::getPixelType(format);
-
-            Buffer ownedBuffer;
-            ownedBuffer.DataSize = buffer.DataSize;
-            ownedBuffer.Data = T3D_POD_NEW_ARRAY(uint8_t, buffer.DataSize);
-            memcpy(ownedBuffer.Data, buffer.Data, buffer.DataSize);
-
-            auto lambda = [this](const RHIResourcePtr &rhiRes, Buffer ownedBuffer,
-                uint32_t dimension, uint32_t width, uint32_t height, uint32_t depth,
-                uint32_t mipLevels, uint32_t arraySize, uint32_t bpp,
-                GLenum pixelFmt, GLenum pixelType)
-            {
-                TResult ret = T3D_OK;
-
-                GLint prevUnpackAlign = 4;
-                glGetIntegerv(GL_UNPACK_ALIGNMENT, &prevUnpackAlign);
-                glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-
-                GLuint glTex = 0;
-                GLenum glTarget = GL_TEXTURE_2D;
-
-                switch (rhiRes->getResourceType())
-                {
-                case RHIResource::ResourceType::kPixelBuffer1D:
-                    {
-                        GL4PixelBuffer1D *pb1 = static_cast<GL4PixelBuffer1D*>(rhiRes.get());
-                        glTex = pb1->GLTexture;
-                        glTarget = pb1->GLTarget;
-                    }
-                    break;
-                case RHIResource::ResourceType::kPixelBuffer2D:
-                    {
-                        GL4PixelBuffer2D *pb2 = static_cast<GL4PixelBuffer2D*>(rhiRes.get());
-                        glTex = pb2->GLTexture;
-                        glTarget = pb2->GLTarget;
-                    }
-                    break;
-                case RHIResource::ResourceType::kPixelBuffer3D:
-                    {
-                        GL4PixelBuffer3D *pb3 = static_cast<GL4PixelBuffer3D*>(rhiRes.get());
-                        glTex = pb3->GLTexture;
-                        glTarget = GL_TEXTURE_3D;
-                    }
-                    break;
-                case RHIResource::ResourceType::kPixelBufferCubemap:
-                    {
-                        GL4PixelBufferCubemap *pbCube = static_cast<GL4PixelBufferCubemap*>(rhiRes.get());
-                        glTex = pbCube->GLTexture;
-                        glTarget = pbCube->GLTarget;
-                    }
-                    break;
-                default:
-                    break;
-                }
-
-                if (glTex != 0)
-                {
-                    size_t singleSliceFullChain = 0;
-                    for (uint32_t level = 0; level < mipLevels; ++level)
-                    {
-                        const uint32_t mipW = std::max<uint32_t>(1, width >> level);
-                        const uint32_t mipH = (dimension >= 2) ? std::max<uint32_t>(1, height >> level) : 1;
-                        const uint32_t mipD = (dimension == 3) ? std::max<uint32_t>(1, depth >> level) : 1;
-                        singleSliceFullChain += static_cast<size_t>(mipW) * mipH * mipD * bpp;
-                    }
-                    const bool uploadFullChain = (mipLevels > 1 && ownedBuffer.DataSize >= singleSliceFullChain * arraySize);
-                    const uint32_t uploadMips = uploadFullChain ? mipLevels : 1;
-
-                    // 用 DSA 上传，不经过 bind 点，避免把当前纹理单元上已绑定的纹理换成 0
-                    size_t offset = 0;
-
-                    for (uint32_t slice = 0; slice < arraySize; ++slice)
-                    {
-                        for (uint32_t level = 0; level < uploadMips; ++level)
-                        {
-                            const uint32_t mipW = std::max<uint32_t>(1, width >> level);
-                            const uint32_t mipH = (dimension >= 2) ? std::max<uint32_t>(1, height >> level) : 1;
-                            const uint32_t mipD = (dimension == 3) ? std::max<uint32_t>(1, depth >> level) : 1;
-                            const size_t levelSize = static_cast<size_t>(mipW) * mipH * mipD * bpp;
-                            if (offset + levelSize > ownedBuffer.DataSize)
-                            {
-                                break;
-                            }
-
-                            const uint8_t *srcPtr = ownedBuffer.Data + offset;
-                            if (glTarget == GL_TEXTURE_1D)
-                            {
-                                glTextureSubImage1D(glTex, level, 0, mipW, pixelFmt, pixelType, srcPtr);
-                            }
-                            else if (glTarget == GL_TEXTURE_1D_ARRAY)
-                            {
-                                glTextureSubImage2D(glTex, level, 0, slice, mipW, 1, pixelFmt, pixelType, srcPtr);
-                            }
-                            else if (glTarget == GL_TEXTURE_2D)
-                            {
-                                glTextureSubImage2D(glTex, level, 0, 0, mipW, mipH, pixelFmt, pixelType, srcPtr);
-                            }
-                            else if (glTarget == GL_TEXTURE_2D_ARRAY || glTarget == GL_TEXTURE_CUBE_MAP_ARRAY
-                                || glTarget == GL_TEXTURE_CUBE_MAP)
-                            {
-                                // DSA 下 cubemap 的 6 个面按 layer 访问，zoffset 即 face 下标
-                                glTextureSubImage3D(glTex, level, 0, 0, slice, mipW, mipH, 1, pixelFmt, pixelType, srcPtr);
-                            }
-                            else if (glTarget == GL_TEXTURE_3D)
-                            {
-                                glTextureSubImage3D(glTex, level, 0, 0, 0, mipW, mipH, mipD, pixelFmt, pixelType, srcPtr);
-                            }
-
-                            offset += levelSize;
-                        }
-                    }
-
-                    GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::writeBuffer(texture)");
-                }
-
-                glPixelStorei(GL_UNPACK_ALIGNMENT, prevUnpackAlign);
-                T3D_POD_SAFE_DELETE_ARRAY(ownedBuffer.Data);
-                return ret;
-            };
-
-            return ENQUEUE_UNIQUE_COMMAND(lambda, rhiRes, ownedBuffer,
-                dimension, width, height, depth, mipLevels, arraySize, bpp, pixelFmt, pixelType);
         }
 
         // Deep copy Buffer.Data to avoid dangling pointer in multi-threaded mode.
@@ -6204,6 +5999,235 @@ namespace Tiny3D
         };
 
         return ENQUEUE_UNIQUE_COMMAND(lambda, rhiResPtr, ownedBuffer, discardWholeBuffer, dstOffset, totalBufferSize);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GL4Context::updateTexture(PixelBuffer *buffer, uint32_t mipLevel, uint32_t arraySlice,
+        const TextureBox &box, const void *data, uint32_t rowPitch, uint32_t depthPitch)
+    {
+        TextureUpdateInfo info;
+        TResult ret = mCapabilities.checkUpdateTexture(LOG_TAG_GL4RENDERER, "updateTexture",
+            buffer, mipLevel, arraySlice, box, data, rowPitch, depthPitch, info);
+        if (T3D_FAILED(ret))
+        {
+            return ret;
+        }
+
+        const GLenum internalFmt = GL4Mapping::getInternalFormat(info.format);
+        if (internalFmt == GL_NONE)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "updateTexture : unsupported format [%s] !",
+                PixelFormatUtil::getName(info.format));
+            return T3D_ERR_INVALID_PARAM;
+        }
+        const GLenum pixelFmt = info.isCompressed ? GL_NONE : GL4Mapping::get(info.format);
+        const GLenum pixelType = info.isCompressed ? GL_NONE : GL4Mapping::getPixelType(info.format);
+
+        Buffer ownedBuffer;
+        RHICapabilities::packTextureUpdateData(info, data, ownedBuffer);
+
+        auto lambda = [this](const PixelBufferPtr &pixelBuffer, Buffer ownedBuffer,
+            uint32_t mipLevel, uint32_t arraySlice, TextureUpdateInfo info,
+            GLenum internalFmt, GLenum pixelFmt, GLenum pixelType) -> TResult
+        {
+            TResult ret = T3D_OK;
+
+            GLuint glTex = 0;
+            GLenum glTarget = GL_NONE;
+
+            const RHIResourcePtr &rhiRes = pixelBuffer->getRHIResource();
+            switch (rhiRes->getResourceType())
+            {
+            case RHIResource::ResourceType::kPixelBuffer1D:
+                {
+                    GL4PixelBuffer1D *t = static_cast<GL4PixelBuffer1D *>(rhiRes.get());
+                    glTex = t->GLTexture;
+                    glTarget = t->GLTarget;
+                }
+                break;
+            case RHIResource::ResourceType::kPixelBuffer2D:
+                {
+                    GL4PixelBuffer2D *t = static_cast<GL4PixelBuffer2D *>(rhiRes.get());
+                    glTex = t->GLTexture;
+                    glTarget = t->GLTarget;
+                }
+                break;
+            case RHIResource::ResourceType::kPixelBuffer3D:
+                {
+                    GL4PixelBuffer3D *t = static_cast<GL4PixelBuffer3D *>(rhiRes.get());
+                    glTex = t->GLTexture;
+                    glTarget = GL_TEXTURE_3D;
+                }
+                break;
+            case RHIResource::ResourceType::kPixelBufferCubemap:
+                {
+                    GL4PixelBufferCubemap *t = static_cast<GL4PixelBufferCubemap *>(rhiRes.get());
+                    glTex = t->GLTexture;
+                    glTarget = t->GLTarget;
+                }
+                break;
+            default:
+                break;
+            }
+
+            if (glTex == 0 || glTarget == GL_NONE)
+            {
+                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "updateTexture : underlying GL texture is null !");
+                ownedBuffer.release();
+                return T3D_ERR_INVALID_POINTER;
+            }
+
+            GLint prevUnpackAlign = 4;
+            glGetIntegerv(GL_UNPACK_ALIGNMENT, &prevUnpackAlign);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+
+            if (!info.isCompressed)
+            {
+                GLint immutable = GL_FALSE;
+                glGetTextureParameteriv(glTex, GL_TEXTURE_IMMUTABLE_FORMAT, &immutable);
+                if (immutable == GL_FALSE)
+                {
+                    // 非 immutable 纹理若初始数据未覆盖到该 mip，先分配对应 mip 存储再子区域写入
+                    GLint curWidth = 0;
+                    if (glTarget == GL_TEXTURE_CUBE_MAP)
+                    {
+                        glBindTexture(GL_TEXTURE_CUBE_MAP, glTex);
+                        glGetTexLevelParameteriv(GL_TEXTURE_CUBE_MAP_POSITIVE_X + arraySlice,
+                            static_cast<GLint>(mipLevel), GL_TEXTURE_WIDTH, &curWidth);
+                        if (curWidth == 0)
+                        {
+                            glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + arraySlice, static_cast<GLint>(mipLevel),
+                                internalFmt, static_cast<GLsizei>(info.mipWidth), static_cast<GLsizei>(info.mipHeight),
+                                0, pixelFmt, pixelType, nullptr);
+                        }
+                        glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+                    }
+                    else
+                    {
+                        glGetTextureLevelParameteriv(glTex, static_cast<GLint>(mipLevel), GL_TEXTURE_WIDTH, &curWidth);
+                        if (curWidth == 0)
+                        {
+                            glBindTexture(glTarget, glTex);
+                            if (glTarget == GL_TEXTURE_1D)
+                            {
+                                glTexImage1D(GL_TEXTURE_1D, static_cast<GLint>(mipLevel), internalFmt,
+                                    static_cast<GLsizei>(info.mipWidth), 0, pixelFmt, pixelType, nullptr);
+                            }
+                            else if (glTarget == GL_TEXTURE_2D)
+                            {
+                                glTexImage2D(GL_TEXTURE_2D, static_cast<GLint>(mipLevel), internalFmt,
+                                    static_cast<GLsizei>(info.mipWidth), static_cast<GLsizei>(info.mipHeight),
+                                    0, pixelFmt, pixelType, nullptr);
+                            }
+                            else if (glTarget == GL_TEXTURE_3D)
+                            {
+                                glTexImage3D(GL_TEXTURE_3D, static_cast<GLint>(mipLevel), internalFmt,
+                                    static_cast<GLsizei>(info.mipWidth), static_cast<GLsizei>(info.mipHeight),
+                                    static_cast<GLsizei>(info.mipDepth), 0, pixelFmt, pixelType, nullptr);
+                            }
+                            glBindTexture(glTarget, 0);
+                        }
+                    }
+                }
+            }
+
+            if (info.isCompressed)
+            {
+                const GLsizei imgSize = static_cast<GLsizei>(ownedBuffer.DataSize);
+                if (glTarget == GL_TEXTURE_2D)
+                {
+                    glCompressedTextureSubImage2D(glTex, static_cast<GLint>(mipLevel),
+                        static_cast<GLint>(info.offsetX), static_cast<GLint>(info.offsetY),
+                        static_cast<GLsizei>(info.copyWidth), static_cast<GLsizei>(info.copyHeight),
+                        internalFmt, imgSize, ownedBuffer.Data);
+                }
+                else if (glTarget == GL_TEXTURE_CUBE_MAP)
+                {
+                    glBindTexture(GL_TEXTURE_CUBE_MAP, glTex);
+                    glCompressedTexSubImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + arraySlice,
+                        static_cast<GLint>(mipLevel),
+                        static_cast<GLint>(info.offsetX), static_cast<GLint>(info.offsetY),
+                        static_cast<GLsizei>(info.copyWidth), static_cast<GLsizei>(info.copyHeight),
+                        internalFmt, imgSize, ownedBuffer.Data);
+                    glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+                }
+                else
+                {
+                    // GL_TEXTURE_2D_ARRAY / GL_TEXTURE_CUBE_MAP_ARRAY
+                    glCompressedTextureSubImage3D(glTex, static_cast<GLint>(mipLevel),
+                        static_cast<GLint>(info.offsetX), static_cast<GLint>(info.offsetY),
+                        static_cast<GLint>(arraySlice),
+                        static_cast<GLsizei>(info.copyWidth), static_cast<GLsizei>(info.copyHeight), 1,
+                        internalFmt, imgSize, ownedBuffer.Data);
+                }
+            }
+            else
+            {
+                if (glTarget == GL_TEXTURE_1D)
+                {
+                    glTextureSubImage1D(glTex, static_cast<GLint>(mipLevel),
+                        static_cast<GLint>(info.offsetX), static_cast<GLsizei>(info.copyWidth),
+                        pixelFmt, pixelType, ownedBuffer.Data);
+                }
+                else if (glTarget == GL_TEXTURE_1D_ARRAY)
+                {
+                    glTextureSubImage2D(glTex, static_cast<GLint>(mipLevel),
+                        static_cast<GLint>(info.offsetX), static_cast<GLint>(arraySlice),
+                        static_cast<GLsizei>(info.copyWidth), 1,
+                        pixelFmt, pixelType, ownedBuffer.Data);
+                }
+                else if (glTarget == GL_TEXTURE_2D)
+                {
+                    glTextureSubImage2D(glTex, static_cast<GLint>(mipLevel),
+                        static_cast<GLint>(info.offsetX), static_cast<GLint>(info.offsetY),
+                        static_cast<GLsizei>(info.copyWidth), static_cast<GLsizei>(info.copyHeight),
+                        pixelFmt, pixelType, ownedBuffer.Data);
+                }
+                else if (glTarget == GL_TEXTURE_CUBE_MAP)
+                {
+                    glBindTexture(GL_TEXTURE_CUBE_MAP, glTex);
+                    glTexSubImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + arraySlice,
+                        static_cast<GLint>(mipLevel),
+                        static_cast<GLint>(info.offsetX), static_cast<GLint>(info.offsetY),
+                        static_cast<GLsizei>(info.copyWidth), static_cast<GLsizei>(info.copyHeight),
+                        pixelFmt, pixelType, ownedBuffer.Data);
+                    glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+                }
+                else if (glTarget == GL_TEXTURE_2D_ARRAY || glTarget == GL_TEXTURE_CUBE_MAP_ARRAY)
+                {
+                    glTextureSubImage3D(glTex, static_cast<GLint>(mipLevel),
+                        static_cast<GLint>(info.offsetX), static_cast<GLint>(info.offsetY),
+                        static_cast<GLint>(arraySlice),
+                        static_cast<GLsizei>(info.copyWidth), static_cast<GLsizei>(info.copyHeight), 1,
+                        pixelFmt, pixelType, ownedBuffer.Data);
+                }
+                else if (glTarget == GL_TEXTURE_3D)
+                {
+                    glTextureSubImage3D(glTex, static_cast<GLint>(mipLevel),
+                        static_cast<GLint>(info.offsetX), static_cast<GLint>(info.offsetY),
+                        static_cast<GLint>(info.offsetZ),
+                        static_cast<GLsizei>(info.copyWidth), static_cast<GLsizei>(info.copyHeight),
+                        static_cast<GLsizei>(info.copyDepth),
+                        pixelFmt, pixelType, ownedBuffer.Data);
+                }
+            }
+
+            GLint maxLevel = 0;
+            glGetTextureParameteriv(glTex, GL_TEXTURE_MAX_LEVEL, &maxLevel);
+            if (static_cast<GLint>(mipLevel) > maxLevel)
+            {
+                glTextureParameteri(glTex, GL_TEXTURE_MAX_LEVEL, static_cast<GLint>(mipLevel));
+            }
+
+            glPixelStorei(GL_UNPACK_ALIGNMENT, prevUnpackAlign);
+            ownedBuffer.release();
+            GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::updateTexture");
+            return ret;
+        };
+
+        return ENQUEUE_UNIQUE_COMMAND(lambda, PixelBufferPtr(buffer), ownedBuffer,
+            mipLevel, arraySlice, info, internalFmt, pixelFmt, pixelType);
     }
 
     //--------------------------------------------------------------------------

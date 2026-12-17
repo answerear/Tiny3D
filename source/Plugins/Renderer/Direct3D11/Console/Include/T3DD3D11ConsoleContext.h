@@ -114,6 +114,8 @@ namespace Tiny3D
 
         TResult generateMips(PixelBuffer *buffer) override;
         TResult writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer = false, size_t dstOffset = 0) override;
+        TResult updateTexture(PixelBuffer *buffer, uint32_t mipLevel, uint32_t arraySlice,
+            const TextureBox &box, const void *data, uint32_t rowPitch = 0, uint32_t depthPitch = 0) override;
 
         /// GPU 读回未实现：Console 后端的 blit / copyBuffer 本身就是空壳
         ReadbackHandle map(RenderBuffer *src, size_t offset, size_t size) override;
