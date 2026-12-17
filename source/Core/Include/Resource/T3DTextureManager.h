@@ -87,9 +87,11 @@ namespace Tiny3D
          * \param [in] format : 像素格式
          * \param [in] data : 只把 Data 指针和 DataSize 传给 Texture1D，不在这里拷贝像素
          * \param [in] mipmaps : mip 级数，默认 1
+         * \param [in] usage : 缓冲用途，默认 Usage::kImmutable
+         * \param [in] accMode : CPU 访问许可，默认 kCPUNone
          * \return createResource 的结果，静态转换成 Texture1DPtr。插入缓存失败或 onCreate 失败时为 nullptr
          */
-        Texture1DPtr createTexture1D(const String &name, uint32_t width, PixelFormat format, const Buffer &data, uint32_t mipmaps = 1);
+        Texture1DPtr createTexture1D(const String &name, uint32_t width, PixelFormat format, const Buffer &data, uint32_t mipmaps = 1, Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone);
 
         /**
          * \brief 用原始像素创建二维纹理并登记缓存
@@ -102,11 +104,12 @@ namespace Tiny3D
          * \param [in] MSAACount : MSAA 采样数，默认 1
          * \param [in] MSAAQuality : MSAA 质量，默认 0
          * \param [in] uuid : 默认 UUID::INVALID。仅 T3D_EDITOR 且非 INVALID 时，创建后调用 applyCreationUUID
+         * \param [in] usage : 缓冲用途，默认 Usage::kImmutable
          * \param [in] accMode : 写入纹理的 CPU 访问许可，默认 kCPUNone
          * \return createResource 的结果，静态转换成 Texture2DPtr。插入缓存失败或 onCreate 失败时为 nullptr
          * \remarks 未定义 T3D_EDITOR 时不读取 uuid
          */
-        Texture2DPtr createTexture2D(const String &name, uint32_t width, uint32_t height, PixelFormat format, const Buffer &data, uint32_t mipmaps = 1, uint32_t MSAACount = 1, uint32_t MSAAQuality = 0, const UUID &uuid = UUID::INVALID, uint32_t accMode = kCPUNone);
+        Texture2DPtr createTexture2D(const String &name, uint32_t width, uint32_t height, PixelFormat format, const Buffer &data, uint32_t mipmaps = 1, uint32_t MSAACount = 1, uint32_t MSAAQuality = 0, const UUID &uuid = UUID::INVALID, Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone);
 
         /**
          * \brief 从 Image 创建二维纹理并登记缓存
@@ -116,11 +119,12 @@ namespace Tiny3D
          * \param [in] MSAACount : MSAA 采样数，默认 1
          * \param [in] MSAAQuality : MSAA 质量，默认 0
          * \param [in] uuid : 默认 UUID::INVALID。仅 T3D_EDITOR 且非 INVALID 时调用 applyCreationUUID
+         * \param [in] usage : 缓冲用途，默认 Usage::kImmutable
          * \param [in] accMode : CPU 访问许可，默认 kCPUNone
          * \return createResource 的结果，静态转换成 Texture2DPtr。插入缓存失败或 onCreate 失败时为 nullptr
          * \remarks 未定义 T3D_EDITOR 时不读取 uuid
          */
-        Texture2DPtr createTexture2D(const String &name, Image *image, uint32_t mipmaps = 1, uint32_t MSAACount = 1, uint32_t MSAAQuality = 0, const UUID &uuid = UUID::INVALID, uint32_t accMode = kCPUNone);
+        Texture2DPtr createTexture2D(const String &name, Image *image, uint32_t mipmaps = 1, uint32_t MSAACount = 1, uint32_t MSAAQuality = 0, const UUID &uuid = UUID::INVALID, Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone);
 
         /**
          * \brief 创建二维纹理数组并登记缓存
@@ -133,9 +137,11 @@ namespace Tiny3D
          * \param [in] mipmaps : mip 级数，默认 1
          * \param [in] MSAACount : MSAA 采样数，默认 1
          * \param [in] MSAAQuality : MSAA 质量，默认 0
+         * \param [in] usage : 缓冲用途，默认 Usage::kImmutable
+         * \param [in] accMode : CPU 访问许可，默认 kCPUNone
          * \return createResource 的结果，静态转换成 Texture2DArrayPtr。插入缓存失败或 onCreate 失败时为 nullptr
          */
-        Texture2DArrayPtr createTexture2DArray(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t arraySize, const Buffer &data, uint32_t mipmaps = 1, uint32_t MSAACount = 1, uint32_t MSAAQuality = 0);
+        Texture2DArrayPtr createTexture2DArray(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t arraySize, const Buffer &data, uint32_t mipmaps = 1, uint32_t MSAACount = 1, uint32_t MSAAQuality = 0, Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone);
         
         /**
          * \brief 创建三维纹理并登记缓存
@@ -146,10 +152,11 @@ namespace Tiny3D
          * \param [in] format : 像素格式
          * \param [in] data : 只传递 Data 指针和 DataSize
          * \param [in] mipmaps : mip 级数，默认 1
+         * \param [in] usage : 缓冲用途，默认 Usage::kImmutable
+         * \param [in] accMode : CPU 访问许可，默认 kCPUNone
          * \return createResource 的结果，静态转换成 Texture3DPtr。插入缓存失败或 onCreate 失败时为 nullptr
-         * \remarks Texture3D::onCreate 不创建 PixelBuffer，但基类 onCreate 返回 T3D_OK，因此这里仍会登记成功
          */
-        Texture3DPtr createTexture3D(const String &name, uint32_t width, uint32_t height, uint32_t depth, PixelFormat format, const Buffer &data, uint32_t mipmaps = 1);
+        Texture3DPtr createTexture3D(const String &name, uint32_t width, uint32_t height, uint32_t depth, PixelFormat format, const Buffer &data, uint32_t mipmaps = 1, Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone);
 
         /**
          * \brief 用连续像素创建 Cubemap 并登记缓存
@@ -162,10 +169,12 @@ namespace Tiny3D
          * \param [in] MSAACount : MSAA 采样数，默认 1
          * \param [in] MSAAQuality : MSAA 质量，默认 0
          * \param [in] uuid : 默认 UUID::INVALID。仅 T3D_EDITOR 且非 INVALID 时调用 applyCreationUUID
+         * \param [in] usage : 缓冲用途，默认 Usage::kImmutable
+         * \param [in] accMode : CPU 访问许可，默认 kCPUNone
          * \return createResource 的结果，静态转换成 CubemapPtr。插入缓存失败或 onCreate 失败时为 nullptr
          * \remarks 未定义 T3D_EDITOR 时不读取 uuid
          */
-        CubemapPtr createCubemap(const String &name, uint32_t width, uint32_t height, PixelFormat format, const Buffer &data, uint32_t mipmaps = 1, uint32_t MSAACount = 1, uint32_t MSAAQuality = 0, const UUID &uuid = UUID::INVALID);
+        CubemapPtr createCubemap(const String &name, uint32_t width, uint32_t height, PixelFormat format, const Buffer &data, uint32_t mipmaps = 1, uint32_t MSAACount = 1, uint32_t MSAAQuality = 0, const UUID &uuid = UUID::INVALID, Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone);
 
         /**
          * \brief 把 6 张 Image 拼成一块缓冲再创建 Cubemap
@@ -173,10 +182,12 @@ namespace Tiny3D
          * \param [in] faces : 长度为 6 的 Image 指针数组，按下标 0 到 5 拷贝。faces 或 faces[0] 为 nullptr 时直接失败。引擎面序是 +X、-X、+Y、-Y、+Z、-Z，本函数不校验方向
          * \param [in] mipmaps : 传给 createCubemap，默认 1
          * \param [in] uuid : 传给 createCubemap，默认 UUID::INVALID
+         * \param [in] usage : 缓冲用途，默认 Usage::kImmutable
+         * \param [in] accMode : CPU 访问许可，默认 kCPUNone
          * \return faces 为空、任一面为空，或第 1 到 5 面与第 0 面的宽、高、像素格式、pitch 不一致时打错误日志并返回 nullptr。否则返回 createCubemap 的结果
          * \remarks 按第 0 面的 getSize() 乘 6 分配缓冲并 memcpy 各面 getData()。MSAA 固定传 1 和 0。分配出的 Data 交给 createCubemap，本函数不再 release
          */
-        CubemapPtr createCubemapFromImages(const String &name, Image * const faces[6], uint32_t mipmaps = 1, const UUID &uuid = UUID::INVALID);
+        CubemapPtr createCubemapFromImages(const String &name, Image * const faces[6], uint32_t mipmaps = 1, const UUID &uuid = UUID::INVALID, Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone);
 
         /**
          * \brief 创建立方体数组并登记缓存
@@ -189,9 +200,11 @@ namespace Tiny3D
          * \param [in] mipmaps : mip 级数，默认 1
          * \param [in] MSAACount : MSAA 采样数，默认 1
          * \param [in] MSAAQuality : MSAA 质量，默认 0
+         * \param [in] usage : 缓冲用途，默认 Usage::kImmutable
+         * \param [in] accMode : CPU 访问许可，默认 kCPUNone
          * \return createResource 的结果，静态转换成 CubemapArrayPtr。插入缓存失败或 onCreate 失败时为 nullptr
          */
-        CubemapArrayPtr createCubemapArray(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t arraySize, const Buffer &data, uint32_t mipmaps = 1, uint32_t MSAACount = 1, uint32_t MSAAQuality = 0);
+        CubemapArrayPtr createCubemapArray(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t arraySize, const Buffer &data, uint32_t mipmaps = 1, uint32_t MSAACount = 1, uint32_t MSAAQuality = 0, Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone);
 
         /**
          * \brief 按文件名从档案加载纹理

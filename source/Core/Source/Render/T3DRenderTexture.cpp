@@ -42,7 +42,7 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
     
     RenderTexture::RenderTexture(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, bool shaderReadable, uint32_t accMode, uint32_t gpuAccess)
-        : Texture2D(name, width, height, format, mipmaps, MSAACount, MSAAQuality, Buffer{}, shaderReadable, accMode)
+        : Texture2D(name, width, height, format, mipmaps, MSAACount, MSAAQuality, Buffer{}, shaderReadable, Usage::kImmutable, accMode)
     {
         mDesc.gpuAccess = gpuAccess;
     }
@@ -99,7 +99,7 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     RenderTexture::RenderTexture(const String &name, uint32_t width, uint32_t height, uint32_t layers, bool cubemap, PixelFormat format, uint32_t mipmaps, bool shaderReadable, uint32_t accMode, uint32_t gpuAccess)
-        : Texture2D(name, width, height, format, mipmaps, 1, 0, Buffer{}, shaderReadable, accMode)
+        : Texture2D(name, width, height, format, mipmaps, 1, 0, Buffer{}, shaderReadable, Usage::kImmutable, accMode)
     {
         mDesc.arraySize = layers;
         mDesc.cubemap = cubemap;

@@ -55,6 +55,7 @@ namespace Tiny3D
         Resource::cloneProperties(src);
         const Texture *texture = static_cast<const Texture*>(src);
         mPremultipliedAlpha = texture->mPremultipliedAlpha;
+        mUsage = texture->mUsage;
         mCPUAccessMode = texture->mCPUAccessMode;
     }
     
@@ -143,16 +144,61 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    Texture1DPtr Texture1D::create(const String &name, uint32_t width, PixelFormat format, uint32_t mipmaps, const Buffer &data)
+    TResult Texture::update(uint32_t mipLevel, uint32_t arraySlice, const TextureBox &box,
+        const void *data, uint32_t rowPitch /* = 0 */, uint32_t depthPitch /* = 0 */)
     {
-        return T3D_NEW Texture1D(name, width, format, mipmaps, data);
+        PixelBuffer *pixelBuffer = getPixelBuffer();
+        if (pixelBuffer == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_ENGINE, "Texture::update : texture [%s] has no pixel buffer !", getName().c_str());
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
+        if (ctx == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_ENGINE, "Texture::update : no active RHI context !");
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        return ctx->updateTexture(pixelBuffer, mipLevel, arraySlice, box, data, rowPitch, depthPitch);
     }
 
     //--------------------------------------------------------------------------
 
-    Texture1D::Texture1D(const String &name, uint32_t width, PixelFormat format, uint32_t mipmaps, const Buffer &data)
+    TResult Texture::blitTo(Texture *dst, const Vector3 &srcOffset /* = Vector3::ZERO */,
+        const Vector3 &srcSize /* = Vector3::ZERO */, const Vector3 &dstOffset /* = Vector3::ZERO */) const
+    {
+        if (getPixelBuffer() == nullptr || dst == nullptr || dst->getPixelBuffer() == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_ENGINE, "Texture::blitTo : invalid source [%s] or destination texture !", getName().c_str());
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
+        if (ctx == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_ENGINE, "Texture::blitTo : no active RHI context !");
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        return ctx->blit(const_cast<Texture *>(this), dst, srcOffset, srcSize, dstOffset);
+    }
+
+    //--------------------------------------------------------------------------
+
+    Texture1DPtr Texture1D::create(const String &name, uint32_t width, PixelFormat format, uint32_t mipmaps, const Buffer &data, Usage usage, uint32_t accMode)
+    {
+        return T3D_NEW Texture1D(name, width, format, mipmaps, data, usage, accMode);
+    }
+
+    //--------------------------------------------------------------------------
+
+    Texture1D::Texture1D(const String &name, uint32_t width, PixelFormat format, uint32_t mipmaps, const Buffer &data, Usage usage, uint32_t accMode)
         : Texture(name)
     {
+        mUsage = usage;
+        mCPUAccessMode = accMode;
         mDesc.width = width;
         mDesc.format = format;
         mDesc.mipmaps = mipmaps;
@@ -213,11 +259,13 @@ namespace Tiny3D
                 break;
             }
 
-            mPixelBuffer = T3D_RENDER_BUFFER_MGR.loadPixelBuffer1D(&mDesc, MemoryType::kVRAM, Usage::kImmutable, CPUAccessMode::kCPUNone);
+            mPixelBuffer = T3D_RENDER_BUFFER_MGR.loadPixelBuffer1D(&mDesc, MemoryType::kVRAM, mUsage, mCPUAccessMode);
             if (mPixelBuffer != nullptr)
             {
                 mPixelBuffer->setDebugName(getName());
             }
+
+            ensureDefaultSampler();
         } while (false);
         return ret;
     }
@@ -235,11 +283,13 @@ namespace Tiny3D
             {
                 break;
             }
-            mPixelBuffer = T3D_RENDER_BUFFER_MGR.loadPixelBuffer1D(&mDesc, MemoryType::kVRAM, Usage::kImmutable, CPUAccessMode::kCPUNone);
+            mPixelBuffer = T3D_RENDER_BUFFER_MGR.loadPixelBuffer1D(&mDesc, MemoryType::kVRAM, mUsage, mCPUAccessMode);
             if (mPixelBuffer != nullptr)
             {
                 mPixelBuffer->setDebugName(getName());
             }
+
+            ensureDefaultSampler();
         } while (false);
         
         return ret;
@@ -249,23 +299,24 @@ namespace Tiny3D
 
     ResourcePtr Texture1D::clone() const
     {
-        Texture1DPtr texture = create(getName(), mDesc.width, mDesc.format, mDesc.mipmaps, mDesc.buffer);
+        Texture1DPtr texture = create(getName(), mDesc.width, mDesc.format, mDesc.mipmaps, mDesc.buffer, mUsage, mCPUAccessMode);
         texture->cloneProperties(this);
         return texture;
     }
     
     //--------------------------------------------------------------------------
     
-    Texture2DPtr Texture2D::create(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data, uint32_t accMode)
+    Texture2DPtr Texture2D::create(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data, Usage usage, uint32_t accMode)
     {
-        return T3D_NEW Texture2D(name, width, height, format, mipmaps, MSAACount, MSAAQuality, data, false, accMode);
+        return T3D_NEW Texture2D(name, width, height, format, mipmaps, MSAACount, MSAAQuality, data, false, usage, accMode);
     }
 
     //--------------------------------------------------------------------------
 
-    Texture2D::Texture2D(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data, bool shaderReadable, uint32_t accMode)
+    Texture2D::Texture2D(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data, bool shaderReadable, Usage usage, uint32_t accMode)
         : Texture(name)
     {
+        mUsage = usage;
         mCPUAccessMode = accMode;
         mDesc.width = width;
         mDesc.height = height;
@@ -305,18 +356,19 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    Texture2DPtr Texture2D::create(const String &name, Image *image, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, uint32_t accMode)
+    Texture2DPtr Texture2D::create(const String &name, Image *image, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, Usage usage, uint32_t accMode)
     {
-        return T3D_NEW Texture2D(name, image, mipmaps, MSAACount, MSAAQuality, false, accMode);
+        return T3D_NEW Texture2D(name, image, mipmaps, MSAACount, MSAAQuality, false, usage, accMode);
     }
 
     //--------------------------------------------------------------------------
 
-    Texture2D::Texture2D(const String &name, Image *image, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, bool shaderReadable, uint32_t accMode)
+    Texture2D::Texture2D(const String &name, Image *image, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, bool shaderReadable, Usage usage, uint32_t accMode)
         : Texture(name)
     {
         T3D_ASSERT(image != nullptr);
 
+        mUsage = usage;
         mCPUAccessMode = accMode;
         
         mDesc.width = image->getWidth();
@@ -359,17 +411,14 @@ namespace Tiny3D
                 break;
             }
 
-            mPixelBuffer = T3D_RENDER_BUFFER_MGR.loadPixelBuffer2D(&mDesc, MemoryType::kVRAM, Usage::kImmutable, mCPUAccessMode);
+            mPixelBuffer = T3D_RENDER_BUFFER_MGR.loadPixelBuffer2D(&mDesc, MemoryType::kVRAM, mUsage, mCPUAccessMode);
             if (mPixelBuffer != nullptr)
             {
                 mPixelBuffer->setDebugName(getName());
             }
 
-            // 可采样 RT / 纹理必须带 SamplerState，否则 PS 绑定的是空采样器
-            if (mDesc.shaderReadable)
-            {
-                ensureDefaultSampler();
-            }
+            // 普通纹理与可采样 RT 都必须带默认 SamplerState，否则 PS 绑定的是空采样器
+            ensureDefaultSampler();
         } while (false);
         
         return ret;
@@ -388,11 +437,13 @@ namespace Tiny3D
             {
                 break;
             }
-            mPixelBuffer = T3D_RENDER_BUFFER_MGR.loadPixelBuffer2D(&mDesc, MemoryType::kVRAM, Usage::kImmutable, mCPUAccessMode);
+            mPixelBuffer = T3D_RENDER_BUFFER_MGR.loadPixelBuffer2D(&mDesc, MemoryType::kVRAM, mUsage, mCPUAccessMode);
             if (mPixelBuffer != nullptr)
             {
                 mPixelBuffer->setDebugName(getName());
             }
+
+            ensureDefaultSampler();
         } while (false);
         
         return ret;
@@ -422,22 +473,22 @@ namespace Tiny3D
 
     ResourcePtr Texture2D::clone() const
     {
-        Texture2DPtr texture = create(getName(), mDesc.width, mDesc.height, mDesc.format, mDesc.mipmaps, mDesc.sampleDesc.Count, mDesc.sampleDesc.Quality, mDesc.buffer);
+        Texture2DPtr texture = create(getName(), mDesc.width, mDesc.height, mDesc.format, mDesc.mipmaps, mDesc.sampleDesc.Count, mDesc.sampleDesc.Quality, mDesc.buffer, mUsage, mCPUAccessMode);
         texture->cloneProperties(this);
         return texture;
     }
     
     //--------------------------------------------------------------------------
 
-    Texture2DArrayPtr Texture2DArray::create(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t arraySize, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data)
+    Texture2DArrayPtr Texture2DArray::create(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t arraySize, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data, Usage usage, uint32_t accMode)
     {
-        return T3D_NEW Texture2DArray(name, width, height, format, arraySize, mipmaps, MSAACount, MSAAQuality, data);
+        return T3D_NEW Texture2DArray(name, width, height, format, arraySize, mipmaps, MSAACount, MSAAQuality, data, usage, accMode);
     }
 
     //--------------------------------------------------------------------------
 
-    Texture2DArray::Texture2DArray(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t arraySize, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data)
-        : Texture2D(name, width, height, format, mipmaps, MSAACount, MSAAQuality, data)
+    Texture2DArray::Texture2DArray(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t arraySize, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data, Usage usage, uint32_t accMode)
+        : Texture2D(name, width, height, format, mipmaps, MSAACount, MSAAQuality, data, false, usage, accMode)
     {
         mDesc.arraySize = arraySize;
     }
@@ -489,23 +540,25 @@ namespace Tiny3D
 
     ResourcePtr Texture2DArray::clone() const
     {
-        Texture2DArrayPtr texture = create(getName(), mDesc.width, mDesc.height, mDesc.format, mDesc.arraySize, mDesc.mipmaps, mDesc.sampleDesc.Count, mDesc.sampleDesc.Quality, mDesc.buffer);
+        Texture2DArrayPtr texture = create(getName(), mDesc.width, mDesc.height, mDesc.format, mDesc.arraySize, mDesc.mipmaps, mDesc.sampleDesc.Count, mDesc.sampleDesc.Quality, mDesc.buffer, mUsage, mCPUAccessMode);
         texture->cloneProperties(this);
         return texture;
     }
     
     //--------------------------------------------------------------------------
 
-    Texture3DPtr Texture3D::create(const String &name, uint32_t width, uint32_t height, uint32_t depth, PixelFormat format, uint32_t mipmaps, const Buffer &data)
+    Texture3DPtr Texture3D::create(const String &name, uint32_t width, uint32_t height, uint32_t depth, PixelFormat format, uint32_t mipmaps, const Buffer &data, Usage usage, uint32_t accMode)
     {
-        return T3D_NEW Texture3D(name, width, height, depth, format, mipmaps, data);
+        return T3D_NEW Texture3D(name, width, height, depth, format, mipmaps, data, usage, accMode);
     }
 
     //--------------------------------------------------------------------------
 
-    Texture3D::Texture3D(const String &name, uint32_t width, uint32_t height, uint32_t depth, PixelFormat format, uint32_t mipmaps, const Buffer &data)
+    Texture3D::Texture3D(const String &name, uint32_t width, uint32_t height, uint32_t depth, PixelFormat format, uint32_t mipmaps, const Buffer &data, Usage usage, uint32_t accMode)
         : Texture(name)
     {
+        mUsage = usage;
+        mCPUAccessMode = accMode;
         mDesc.width = width;
         mDesc.height = height;
         mDesc.depth = depth;
@@ -566,7 +619,14 @@ namespace Tiny3D
             {
                 break;
             }
-            
+
+            mPixelBuffer = T3D_RENDER_BUFFER_MGR.loadPixelBuffer3D(&mDesc, MemoryType::kVRAM, mUsage, mCPUAccessMode);
+            if (mPixelBuffer != nullptr)
+            {
+                mPixelBuffer->setDebugName(getName());
+            }
+
+            ensureDefaultSampler();
         } while (false);
         
         return ret;
@@ -585,7 +645,14 @@ namespace Tiny3D
             {
                 break;
             }
-            
+
+            mPixelBuffer = T3D_RENDER_BUFFER_MGR.loadPixelBuffer3D(&mDesc, MemoryType::kVRAM, mUsage, mCPUAccessMode);
+            if (mPixelBuffer != nullptr)
+            {
+                mPixelBuffer->setDebugName(getName());
+            }
+
+            ensureDefaultSampler();
         } while (false);
         return ret;
     }
@@ -594,22 +661,22 @@ namespace Tiny3D
 
     ResourcePtr Texture3D::clone() const
     {
-        Texture3DPtr texture = create(getName(), mDesc.width, mDesc.height, mDesc.depth, mDesc.format, mDesc.mipmaps, mDesc.buffer);
+        Texture3DPtr texture = create(getName(), mDesc.width, mDesc.height, mDesc.depth, mDesc.format, mDesc.mipmaps, mDesc.buffer, mUsage, mCPUAccessMode);
         texture->cloneProperties(this);
         return texture;
     }
     
     //--------------------------------------------------------------------------
 
-    CubemapPtr Cubemap::create(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data)
+    CubemapPtr Cubemap::create(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data, Usage usage, uint32_t accMode)
     {
-        return T3D_NEW Cubemap(name, width, height, format, mipmaps, MSAACount, MSAAQuality, data);
+        return T3D_NEW Cubemap(name, width, height, format, mipmaps, MSAACount, MSAAQuality, data, usage, accMode);
     }
 
     //--------------------------------------------------------------------------
 
-    Cubemap::Cubemap(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data)
-        : Texture2D(name, width, height, format, mipmaps, MSAACount, MSAAQuality, data)
+    Cubemap::Cubemap(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data, Usage usage, uint32_t accMode)
+        : Texture2D(name, width, height, format, mipmaps, MSAACount, MSAAQuality, data, false, usage, accMode)
     {
         mDesc.arraySize = 6;
     }
@@ -663,7 +730,7 @@ namespace Tiny3D
             setSamplerDesc(samplerDesc);
         }
 
-        mCubePixelBuffer = T3D_RENDER_BUFFER_MGR.loadPixelBufferCubemap(&mDesc, MemoryType::kVRAM, Usage::kImmutable, CPUAccessMode::kCPUNone);
+        mCubePixelBuffer = T3D_RENDER_BUFFER_MGR.loadPixelBufferCubemap(&mDesc, MemoryType::kVRAM, mUsage, mCPUAccessMode);
         if (mCubePixelBuffer != nullptr)
         {
             mCubePixelBuffer->setDebugName(getName());
@@ -715,22 +782,22 @@ namespace Tiny3D
     
     ResourcePtr Cubemap::clone() const
     {
-        CubemapPtr texture = create(getName(), mDesc.width, mDesc.height, mDesc.format, mDesc.mipmaps, mDesc.sampleDesc.Count, mDesc.sampleDesc.Quality, mDesc.buffer);
+        CubemapPtr texture = create(getName(), mDesc.width, mDesc.height, mDesc.format, mDesc.mipmaps, mDesc.sampleDesc.Count, mDesc.sampleDesc.Quality, mDesc.buffer, mUsage, mCPUAccessMode);
         texture->cloneProperties(this);
         return texture;
     }
     
     //--------------------------------------------------------------------------
 
-    CubemapArrayPtr CubemapArray::create(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t arraySize, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data)
+    CubemapArrayPtr CubemapArray::create(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t arraySize, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data, Usage usage, uint32_t accMode)
     {
-        return T3D_NEW CubemapArray(name, width, height, format, arraySize, mipmaps, MSAACount, MSAAQuality, data);
+        return T3D_NEW CubemapArray(name, width, height, format, arraySize, mipmaps, MSAACount, MSAAQuality, data, usage, accMode);
     }
 
     //--------------------------------------------------------------------------
 
-    CubemapArray::CubemapArray(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t arraySize, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data)
-        : Cubemap(name, width, height, format, mipmaps, MSAACount, MSAAQuality, data)
+    CubemapArray::CubemapArray(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t arraySize, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data, Usage usage, uint32_t accMode)
+        : Cubemap(name, width, height, format, mipmaps, MSAACount, MSAAQuality, data, usage, accMode)
     {
         mDesc.arraySize = arraySize;
     }
@@ -784,7 +851,7 @@ namespace Tiny3D
     
     ResourcePtr CubemapArray::clone() const
     {
-        CubemapArrayPtr texture = create(getName(), mDesc.width, mDesc.height, mDesc.format, mDesc.arraySize, mDesc.mipmaps, mDesc.sampleDesc.Count, mDesc.sampleDesc.Quality, mDesc.buffer);
+        CubemapArrayPtr texture = create(getName(), mDesc.width, mDesc.height, mDesc.format, mDesc.arraySize, mDesc.mipmaps, mDesc.sampleDesc.Count, mDesc.sampleDesc.Quality, mDesc.buffer, mUsage, mCPUAccessMode);
         texture->cloneProperties(this);
         return texture;
     }

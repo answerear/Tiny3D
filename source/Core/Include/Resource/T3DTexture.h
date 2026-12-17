@@ -92,8 +92,43 @@ namespace Tiny3D
          */
         void ensureDefaultSampler();
 
+        /// 返回纹理创建时声明的用途（Usage::kImmutable / kStatic / kDynamic）
+        Usage getUsage() const { return mUsage; }
+
+        /// 是否允许从 CPU 通过 update() 写入数据（kStatic 或 kDynamic 返回 true）
+        bool isUpdatable() const
+        {
+            return mUsage == Usage::kStatic || mUsage == Usage::kDynamic;
+        }
+
+        /**
+         * \brief 是否保证跨后端支持局部子区域 / 非 mip0 / 非 slice0 更新
+         * \return 仅 Usage::kStatic 返回 true
+         * \remarks 可移植语义：D3D11 上 kDynamic 受 Map(WRITE_DISCARD) 限制仅支持整张 mip0/slice0；
+         *          GL4 上 kDynamic 实际可局部更新，但上层应按最严约束书写。
+         */
+        bool supportsPartialUpdate() const
+        {
+            return mUsage == Usage::kStatic;
+        }
+
         /// 返回 mCPUAccessMode，默认 kCPUNone
         uint32_t getCPUAccessMode() const { return mCPUAccessMode; }
+
+        /**
+         * \brief 将本纹理的全部或子区域拷贝（blit）到目标纹理
+         * \param [in] dst : 目标纹理（不可为 nullptr 且须已创建像素缓冲）
+         * \param [in] srcOffset : 源起始像素坐标，默认 (0, 0, 0)
+         * \param [in] srcSize : 拷贝像素尺寸，全 0 表示整张源纹理
+         * \param [in] dstOffset : 目标起始像素坐标，默认 (0, 0, 0)
+         * \return 成功返回 T3D_OK；资源或活动 RHI 上下文无效时返回 T3D_ERR_INVALID_POINTER
+         * \remarks 与 Texture::update 一样可从主线程入队。若紧接 map 做读回校验，
+         *          建议与 map 同在 Application::onRender 中按「先 blitTo、后 map」顺序调用，以保证同一帧命令序可见。
+         */
+        TResult blitTo(Texture *dst,
+            const Vector3 &srcOffset = Vector3::ZERO,
+            const Vector3 &srcSize = Vector3::ZERO,
+            const Vector3 &dstOffset = Vector3::ZERO) const;
 
         /**
          * \brief 让活动 RHI 上下文读回本纹理的一块区域
@@ -111,6 +146,19 @@ namespace Tiny3D
          * \warning RHIContext::unmap 会阻塞等待 GPU
          */
         TResult unmap(ReadbackHandle handle, Buffer &dst);
+
+        /**
+         * \brief 从 CPU 更新本纹理指定 mip / slice 的全部或子区域像素数据
+         * \param [in] mipLevel : 目标 mip 层级
+         * \param [in] arraySlice : 目标数组切片（Cubemap 为 face 号，3D 纹理须为 0）
+         * \param [in] box : 更新子区域（全 0 表示整层）
+         * \param [in] data : CPU 源像素数据指针
+         * \param [in] rowPitch : 源行距（字节），0 表示紧凑排列
+         * \param [in] depthPitch : 源切片距（字节），0 表示紧凑排列
+         * \return 像素缓冲或活动 RHI 上下文为空时返回 T3D_ERR_INVALID_POINTER；否则转发 RHIContext::updateTexture 的结果
+         */
+        TResult update(uint32_t mipLevel, uint32_t arraySlice, const TextureBox &box,
+            const void *data, uint32_t rowPitch = 0, uint32_t depthPitch = 0);
 
         /// 返回 mPremultipliedAlpha，默认 false
         TPROPERTY(RTTRFuncName="PremultipliedAlpha", RTTRFuncType="getter")
@@ -145,6 +193,10 @@ namespace Tiny3D
         /// 预乘 alpha 标志。默认 false。cloneProperties 会复制
         bool                mPremultipliedAlpha {false};
         /**
+         * \brief 创建时写入的缓冲用途（默认 Usage::kImmutable）
+         */
+        Usage               mUsage {Usage::kImmutable};
+        /**
          * \brief 创建时写入的 CPU 访问许可（CPUAccessMode 组合）
          * \remarks Texture::map 看的是 PixelBuffer 上的访问模式。map 拒绝时的日志说明：kCPURead 不会把资源变成 STAGING。
          */
@@ -168,9 +220,11 @@ namespace Tiny3D
          * \param [in] format : 写入描述的像素格式
          * \param [in] mipmaps : 写入描述的 mip 级数
          * \param [in] data : 浅拷贝进描述的 Buffer，只复制 Data 指针和 DataSize
+         * \param [in] usage : 缓冲用途，默认 Usage::kImmutable
+         * \param [in] accMode : CPU 访问许可，默认 kCPUNone
          * \return 新建对象的智能指针
          */
-        static Texture1DPtr create(const String &name, uint32_t width, PixelFormat format, uint32_t mipmaps, const Buffer &data);
+        static Texture1DPtr create(const String &name, uint32_t width, PixelFormat format, uint32_t mipmaps, const Buffer &data, Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone);
 
         /**
          * \brief 释放尚未交给 PixelBuffer 的 CPU 像素
@@ -220,9 +274,11 @@ namespace Tiny3D
          * \param [in] format : 写入 mDesc.format
          * \param [in] mipmaps : 写入 mDesc.mipmaps
          * \param [in] data : 浅拷贝到 mDesc.buffer
-         * \remarks 同时把 mDesc.arraySize 写成 1。不修改 mCPUAccessMode
+         * \param [in] usage : 写入 mUsage，默认 Usage::kImmutable
+         * \param [in] accMode : 写入 mCPUAccessMode，默认 kCPUNone
+         * \remarks 同时把 mDesc.arraySize 写成 1
          */
-        Texture1D(const String &name, uint32_t width, PixelFormat format, uint32_t mipmaps, const Buffer &data);
+        Texture1D(const String &name, uint32_t width, PixelFormat format, uint32_t mipmaps, const Buffer &data, Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone);
         
         /**
          * \brief 按当前描述新建 Texture1D，并复制预乘 alpha 与 CPU 访问许可
@@ -296,23 +352,25 @@ namespace Tiny3D
          * \param [in] MSAACount : 写入 sampleDesc.Count
          * \param [in] MSAAQuality : 写入 sampleDesc.Quality
          * \param [in] data : 浅拷贝进描述的 Buffer
+         * \param [in] usage : 写入 mUsage，默认 Usage::kImmutable
          * \param [in] accMode : 写入 mCPUAccessMode，默认 kCPUNone。本重载把 shaderReadable 固定传 false
          * \return 新建对象的智能指针
          */
-        static Texture2DPtr create(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data, uint32_t accMode = kCPUNone);
+        static Texture2DPtr create(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data, Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone);
 
         /**
          * \brief 从 Image 构造 Texture2D，不在这里创建 PixelBuffer
          * \param [in] name : 纹理名称
-         * \param [in] iamge : 源 Image。构造函数断言它非空
+         * \param [in] image : 源 Image。构造函数断言它非空
          * \param [in] mipmaps : 写入描述的 mip 级数
          * \param [in] MSAACount : 写入 sampleDesc.Count
          * \param [in] MSAAQuality : 写入 sampleDesc.Quality
+         * \param [in] usage : 写入 mUsage，默认 Usage::kImmutable
          * \param [in] accMode : 写入 mCPUAccessMode，默认 kCPUNone。本重载把 shaderReadable 固定传 false
          * \return 新建对象的智能指针
          * \remarks 像素经 Buffer::setData 拷贝，并另外持有该 Image 的智能指针。不读取 Image 的预乘 alpha
          */
-        static Texture2DPtr create(const String &name, Image *iamge, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, uint32_t accMode = kCPUNone);
+        static Texture2DPtr create(const String &name, Image *image, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone);
 
         /**
          * \brief 释放尚未交给 PixelBuffer 的 CPU 像素
@@ -376,7 +434,7 @@ namespace Tiny3D
          * \param [in] accMode : 写入 mCPUAccessMode，默认 kCPUNone
          * \remarks mDesc.arraySize 写成 1
          */
-        Texture2D(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data, bool shaderReadable = false, uint32_t accMode = kCPUNone);
+        Texture2D(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data, bool shaderReadable = false, Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone);
 
         /**
          * \brief 从 Image 的宽高、格式和像素填充二维描述
@@ -386,10 +444,11 @@ namespace Tiny3D
          * \param [in] MSAACount : 写入 sampleDesc.Count
          * \param [in] MSAAQuality : 写入 sampleDesc.Quality
          * \param [in] shaderReadable : 写入 mDesc.shaderReadable，默认 false
+         * \param [in] usage : 写入 mUsage，默认 Usage::kImmutable
          * \param [in] accMode : 写入 mCPUAccessMode，默认 kCPUNone
          * \remarks setData 在容量不足时重新分配并 memcpy。mImage 持有这份 Image。arraySize 写成 1
          */
-        Texture2D(const String &name, Image *image, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, bool shaderReadable = false, uint32_t accMode = kCPUNone);
+        Texture2D(const String &name, Image *image, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, bool shaderReadable = false, Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone);
         
         /**
          * \brief 用 Buffer 那条 create 新建 Texture2D，并复制预乘 alpha 与 CPU 访问许可
@@ -484,7 +543,7 @@ namespace Tiny3D
          * \return 新建对象的智能指针
          * \remarks 基类 Texture2D 构造先把 arraySize 写成 1、shaderReadable 写成 false、CPU 访问写成 kCPUNone，本类构造再覆盖 arraySize
          */
-        static Texture2DArrayPtr create(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t arraySize, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data);
+        static Texture2DArrayPtr create(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t arraySize, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data, Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone);
 
         /**
          * \brief 返回二维数组类型
@@ -513,7 +572,7 @@ namespace Tiny3D
          * \param [in] MSAAQuality : MSAA 质量
          * \param [in] data : 浅拷贝给 Texture2D
          */
-        Texture2DArray(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t arraySize, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data);
+        Texture2DArray(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t arraySize, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data, Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone);
         
         /**
          * \brief 按当前层数和描述新建 Texture2DArray，并复制预乘 alpha 与 CPU 访问许可
@@ -560,7 +619,7 @@ namespace Tiny3D
          * \param [in] data : 浅拷贝进描述的 Buffer
          * \return 新建对象的智能指针
          */
-        static Texture3DPtr create(const String &name, uint32_t width, uint32_t height, uint32_t depth, PixelFormat format, uint32_t mipmaps, const Buffer &data);
+        static Texture3DPtr create(const String &name, uint32_t width, uint32_t height, uint32_t depth, PixelFormat format, uint32_t mipmaps, const Buffer &data, Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone);
 
         /**
          * \brief 释放尚未交给 PixelBuffer 的 CPU 像素
@@ -621,7 +680,7 @@ namespace Tiny3D
          * \param [in] mipmaps : 写入 mDesc.mipmaps
          * \param [in] data : 浅拷贝到 mDesc.buffer
          */
-        Texture3D(const String &name, uint32_t width, uint32_t height, uint32_t depth, PixelFormat format, uint32_t mipmaps, const Buffer &data);
+        Texture3D(const String &name, uint32_t width, uint32_t height, uint32_t depth, PixelFormat format, uint32_t mipmaps, const Buffer &data, Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone);
         
         /**
          * \brief 按当前描述新建 Texture3D，并复制预乘 alpha 与 CPU 访问许可
@@ -708,7 +767,7 @@ namespace Tiny3D
          * \return 新建对象的智能指针
          * \remarks 构造把 mDesc.arraySize 写成 6。shaderReadable 与 CPU 访问沿用 Texture2D 构造的默认值 false 和 kCPUNone
          */
-        static CubemapPtr create(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data);
+        static CubemapPtr create(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data, Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone);
 
         /**
          * \brief 避免立方体像素缓冲和 Texture2D 析构重复释放
@@ -743,7 +802,7 @@ namespace Tiny3D
          * \param [in] MSAAQuality : MSAA 质量
          * \param [in] data : 浅拷贝给 Texture2D
          */
-        Cubemap(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data);
+        Cubemap(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data, Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone);
         
         /**
          * \brief 按当前描述新建 Cubemap，并复制预乘 alpha 与 CPU 访问许可
@@ -801,7 +860,7 @@ namespace Tiny3D
          * \return 新建对象的智能指针
          * \remarks Cubemap 构造会先把 arraySize 写成 6，本类构造再覆盖成参数值
          */
-        static CubemapArrayPtr create(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t arraySize, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data);
+        static CubemapArrayPtr create(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t arraySize, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data, Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone);
 
         /**
          * \brief 返回立方体数组类型
@@ -829,7 +888,7 @@ namespace Tiny3D
          * \param [in] MSAAQuality : MSAA 质量
          * \param [in] data : 浅拷贝给 Cubemap
          */
-        CubemapArray(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t arraySize, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data);
+        CubemapArray(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t arraySize, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data, Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone);
         
         /**
          * \brief 用当前 mDesc.arraySize 调用 create，并复制预乘 alpha 与 CPU 访问许可

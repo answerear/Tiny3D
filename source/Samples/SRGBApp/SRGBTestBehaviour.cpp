@@ -259,7 +259,7 @@ namespace Tiny3D
         }
 
         Texture2DPtr texture = T3D_TEXTURE_MGR.createTexture2D(name + "-" + getUUID().toString(), width, height, format, data,
-            1, 1, 0, UUID::INVALID, cpuAccess);
+            1, 1, 0, UUID::INVALID, Usage::kImmutable, cpuAccess);
         if (texture == nullptr)
         {
             T3D_LOG_ERROR(LOG_TAG_APP, "SRGBApp : failed to create %s texture %s", PixelFormatUtil::getName(format), name.c_str());

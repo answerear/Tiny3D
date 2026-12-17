@@ -62,85 +62,99 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     Texture1DPtr TextureManager::createTexture1D(const String &name, uint32_t width,
-        PixelFormat format, const Buffer &data, uint32_t mipmaps/* = 0*/)
+        PixelFormat format, const Buffer &data, uint32_t mipmaps/* = 1*/,
+        Usage usage/* = Usage::kImmutable*/, uint32_t accMode/* = kCPUNone*/)
     {
-        return smart_pointer_cast<Texture1D>(createResource(name, 6,
+        return smart_pointer_cast<Texture1D>(createResource(name, 8,
             TEXTURE_TYPE::TT_1D, width, format,
-            data.Data, data.DataSize, mipmaps));
+            data.Data, data.DataSize, mipmaps,
+            static_cast<uint32_t>(usage), accMode));
     }
 
     //--------------------------------------------------------------------------
     
     Texture2DPtr TextureManager::createTexture2D(const String &name, uint32_t width, uint32_t height,
-        PixelFormat format, const Buffer &data, uint32_t mipmaps/* = 0*/, uint32_t MSAACount/* = 0*/, uint32_t MSAAQuality/* = 0*/,
-        const UUID &uuid/* = UUID::INVALID*/, uint32_t accMode/* = kCPUNone*/)
+        PixelFormat format, const Buffer &data, uint32_t mipmaps/* = 1*/, uint32_t MSAACount/* = 1*/, uint32_t MSAAQuality/* = 0*/,
+        const UUID &uuid/* = UUID::INVALID*/, Usage usage/* = Usage::kImmutable*/, uint32_t accMode/* = kCPUNone*/)
     {
 #if defined (T3D_EDITOR)
         // 编辑器/工具环境下允许指定 UUID（用于保留已有资源 guid），创建时即设好
+        return smart_pointer_cast<Texture2D>(createResource(name, 12,
+            TEXTURE_TYPE::TT_2D, width, height, format,
+            data.Data, data.DataSize, mipmaps, MSAACount, MSAAQuality,
+            static_cast<uint32_t>(usage), accMode, &uuid));
+#else
         return smart_pointer_cast<Texture2D>(createResource(name, 11,
             TEXTURE_TYPE::TT_2D, width, height, format,
-            data.Data, data.DataSize, mipmaps, MSAACount, MSAAQuality, accMode, &uuid));
-#else
-        return smart_pointer_cast<Texture2D>(createResource(name, 10,
-            TEXTURE_TYPE::TT_2D, width, height, format,
-            data.Data, data.DataSize, mipmaps, MSAACount, MSAAQuality, accMode));
+            data.Data, data.DataSize, mipmaps, MSAACount, MSAAQuality,
+            static_cast<uint32_t>(usage), accMode));
 #endif
     }
 
     //--------------------------------------------------------------------------
 
-    Texture2DPtr TextureManager::createTexture2D(const String &name, Image *image, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const UUID &uuid/* = UUID::INVALID*/, uint32_t accMode/* = kCPUNone*/)
+    Texture2DPtr TextureManager::createTexture2D(const String &name, Image *image, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality,
+        const UUID &uuid/* = UUID::INVALID*/, Usage usage/* = Usage::kImmutable*/, uint32_t accMode/* = kCPUNone*/)
     {
 #if defined (T3D_EDITOR)
         // 编辑器/工具环境下允许指定 UUID（用于保留已有资源 guid），创建时即设好
-        return smart_pointer_cast<Texture2D>(createResource(name, 7, TEXTURE_TYPE::TT_2D, image, mipmaps, MSAACount, MSAAQuality, accMode, &uuid));
+        return smart_pointer_cast<Texture2D>(createResource(name, 8, TEXTURE_TYPE::TT_2D, image, mipmaps, MSAACount, MSAAQuality,
+            static_cast<uint32_t>(usage), accMode, &uuid));
 #else
-        return smart_pointer_cast<Texture2D>(createResource(name, 6, TEXTURE_TYPE::TT_2D, image, mipmaps, MSAACount, MSAAQuality, accMode));
+        return smart_pointer_cast<Texture2D>(createResource(name, 7, TEXTURE_TYPE::TT_2D, image, mipmaps, MSAACount, MSAAQuality,
+            static_cast<uint32_t>(usage), accMode));
 #endif
     }
 
     //--------------------------------------------------------------------------
     
     Texture2DArrayPtr TextureManager::createTexture2DArray(const String &name, uint32_t width, uint32_t height,
-        PixelFormat format, uint32_t arraySize, const Buffer &data, uint32_t mipmaps/* = 0*/, uint32_t MSAACount/* = 0*/, uint32_t MSAAQuality/* = 0*/)
+        PixelFormat format, uint32_t arraySize, const Buffer &data, uint32_t mipmaps/* = 1*/, uint32_t MSAACount/* = 1*/, uint32_t MSAAQuality/* = 0*/,
+        Usage usage/* = Usage::kImmutable*/, uint32_t accMode/* = kCPUNone*/)
     {
-        return smart_pointer_cast<Texture2DArray>(createResource(name, 10,
+        return smart_pointer_cast<Texture2DArray>(createResource(name, 12,
             TEXTURE_TYPE::TT_2D_ARRAY, width, height, format, arraySize,
-            data.Data, data.DataSize, mipmaps, MSAACount, MSAAQuality));
+            data.Data, data.DataSize, mipmaps, MSAACount, MSAAQuality,
+            static_cast<uint32_t>(usage), accMode));
     }
 
     //--------------------------------------------------------------------------
     
     Texture3DPtr TextureManager::createTexture3D(const String &name, uint32_t width, uint32_t height, uint32_t depth,
-        PixelFormat format, const Buffer &data, uint32_t mipmaps/* = 0*/)
+        PixelFormat format, const Buffer &data, uint32_t mipmaps/* = 1*/,
+        Usage usage/* = Usage::kImmutable*/, uint32_t accMode/* = kCPUNone*/)
     {
-        return smart_pointer_cast<Texture3D>(createResource(name, 8,
+        return smart_pointer_cast<Texture3D>(createResource(name, 10,
             TEXTURE_TYPE::TT_3D, width, height, depth, format,
-            data.Data, data.DataSize, mipmaps));
+            data.Data, data.DataSize, mipmaps,
+            static_cast<uint32_t>(usage), accMode));
     }
 
     //--------------------------------------------------------------------------
     
     CubemapPtr TextureManager::createCubemap(const String &name, uint32_t width, uint32_t height,
-        PixelFormat format, const Buffer &data, uint32_t mipmaps/* = 0*/, uint32_t MSAACount/* = 0*/, uint32_t MSAAQuality/* = 0*/,
-        const UUID &uuid/* = UUID::INVALID*/)
+        PixelFormat format, const Buffer &data, uint32_t mipmaps/* = 1*/, uint32_t MSAACount/* = 1*/, uint32_t MSAAQuality/* = 0*/,
+        const UUID &uuid/* = UUID::INVALID*/, Usage usage/* = Usage::kImmutable*/, uint32_t accMode/* = kCPUNone*/)
     {
 #if defined (T3D_EDITOR)
         // 编辑器/工具环境下允许指定 UUID（用于保留已有资源 guid），创建时即设好
-        return smart_pointer_cast<Cubemap>(createResource(name, 10,
+        return smart_pointer_cast<Cubemap>(createResource(name, 12,
             TEXTURE_TYPE::TT_CUBE, width, height, format,
-            data.Data, data.DataSize, mipmaps, MSAACount, MSAAQuality, &uuid));
+            data.Data, data.DataSize, mipmaps, MSAACount, MSAAQuality,
+            static_cast<uint32_t>(usage), accMode, &uuid));
 #else
-        return smart_pointer_cast<Cubemap>(createResource(name, 9,
+        return smart_pointer_cast<Cubemap>(createResource(name, 11,
             TEXTURE_TYPE::TT_CUBE, width, height, format,
-            data.Data, data.DataSize, mipmaps, MSAACount, MSAAQuality));
+            data.Data, data.DataSize, mipmaps, MSAACount, MSAAQuality,
+            static_cast<uint32_t>(usage), accMode));
 #endif
     }
 
     //--------------------------------------------------------------------------
 
     CubemapPtr TextureManager::createCubemapFromImages(const String &name, Image * const faces[6],
-        uint32_t mipmaps/* = 1*/, const UUID &uuid/* = UUID::INVALID*/)
+        uint32_t mipmaps/* = 1*/, const UUID &uuid/* = UUID::INVALID*/,
+        Usage usage/* = Usage::kImmutable*/, uint32_t accMode/* = kCPUNone*/)
     {
         if (faces == nullptr || faces[0] == nullptr)
         {
@@ -176,17 +190,19 @@ namespace Tiny3D
         }
 
         // Cubemap 直接接管 data.Data，这里不能再 release
-        return createCubemap(name, width, height, format, data, mipmaps, 1, 0, uuid);
+        return createCubemap(name, width, height, format, data, mipmaps, 1, 0, uuid, usage, accMode);
     }
 
     //--------------------------------------------------------------------------
     
     CubemapArrayPtr TextureManager::createCubemapArray(const String &name, uint32_t width, uint32_t height,
-        PixelFormat format, uint32_t arraySize, const Buffer &data, uint32_t mipmaps/* = 0*/, uint32_t MSAACount/* = 0*/, uint32_t MSAAQuality/* = 0*/)
+        PixelFormat format, uint32_t arraySize, const Buffer &data, uint32_t mipmaps/* = 1*/, uint32_t MSAACount/* = 1*/, uint32_t MSAAQuality/* = 0*/,
+        Usage usage/* = Usage::kImmutable*/, uint32_t accMode/* = kCPUNone*/)
     {
-        return smart_pointer_cast<CubemapArray>(createResource(name, 10,
+        return smart_pointer_cast<CubemapArray>(createResource(name, 12,
             TEXTURE_TYPE::TT_CUBE_ARRAY, width, height, format, arraySize,
-            data.Data, data.DataSize, mipmaps, MSAACount, MSAAQuality));
+            data.Data, data.DataSize, mipmaps, MSAACount, MSAAQuality,
+            static_cast<uint32_t>(usage), accMode));
     }
 
     //--------------------------------------------------------------------------
@@ -203,20 +219,22 @@ namespace Tiny3D
         {
         case TEXTURE_TYPE::TT_1D:
             {
-                T3D_ASSERT(argc == 6);
+                T3D_ASSERT(argc == 8);
                 uint32_t width = va_arg(args, uint32_t);
                 PixelFormat format = va_arg(args, PixelFormat);
                 Buffer data;
                 data.Data = va_arg(args, uint8_t*);
                 data.DataSize = va_arg(args, size_t);
                 uint32_t mipmaps = va_arg(args, uint32_t);
-                texture = Texture1D::create(name, width, format, mipmaps, data);
+                Usage usage = static_cast<Usage>(va_arg(args, uint32_t));
+                uint32_t accMode = va_arg(args, uint32_t);
+                texture = Texture1D::create(name, width, format, mipmaps, data, usage, accMode);
             }
             break;
         case TEXTURE_TYPE::TT_2D:
             {
-                T3D_ASSERT(argc == 6 || argc == 7 || argc == 10 || argc == 11);
-                if (argc == 10 || argc == 11)
+                T3D_ASSERT(argc == 7 || argc == 8 || argc == 11 || argc == 12);
+                if (argc == 11 || argc == 12)
                 {
                     uint32_t width = va_arg(args, uint32_t);
                     uint32_t height = va_arg(args, uint32_t);
@@ -227,26 +245,28 @@ namespace Tiny3D
                     uint32_t mipmaps = va_arg(args, uint32_t);
                     uint32_t MSAACount = va_arg(args, uint32_t);
                     uint32_t MSAAQuality = va_arg(args, uint32_t);
+                    Usage usage = static_cast<Usage>(va_arg(args, uint32_t));
                     uint32_t accMode = va_arg(args, uint32_t);
-                    texture = Texture2D::create(name, width, height, format, mipmaps, MSAACount, MSAAQuality, data, accMode);
+                    texture = Texture2D::create(name, width, height, format, mipmaps, MSAACount, MSAAQuality, data, usage, accMode);
 #if defined (T3D_EDITOR)
-                    if (argc == 11)
+                    if (argc == 12)
                     {
                         const UUID *uuid = va_arg(args, const UUID*);
                         applyCreationUUID(texture, uuid != nullptr ? *uuid : UUID::INVALID);
                     }
 #endif
                 }
-                else if (argc == 6 || argc == 7)
+                else if (argc == 7 || argc == 8)
                 {
                     Image *image = va_arg(args, Image*);
                     uint32_t mipmaps = va_arg(args, uint32_t);
                     uint32_t MSAACount = va_arg(args, uint32_t);
                     uint32_t MSAAQuality = va_arg(args, uint32_t);
+                    Usage usage = static_cast<Usage>(va_arg(args, uint32_t));
                     uint32_t accMode = va_arg(args, uint32_t);
-                    texture = Texture2D::create(name, image, mipmaps, MSAACount, MSAAQuality, accMode);
+                    texture = Texture2D::create(name, image, mipmaps, MSAACount, MSAAQuality, usage, accMode);
 #if defined (T3D_EDITOR)
-                    if (argc == 7)
+                    if (argc == 8)
                     {
                         const UUID *uuid = va_arg(args, const UUID*);
                         applyCreationUUID(texture, uuid != nullptr ? *uuid : UUID::INVALID);
@@ -257,7 +277,7 @@ namespace Tiny3D
             break;
         case TEXTURE_TYPE::TT_2D_ARRAY:
             {
-                T3D_ASSERT(argc == 10);
+                T3D_ASSERT(argc == 12);
                 uint32_t width = va_arg(args, uint32_t);
                 uint32_t height = va_arg(args, uint32_t);
                 PixelFormat format = va_arg(args, PixelFormat);
@@ -268,12 +288,14 @@ namespace Tiny3D
                 uint32_t mipmaps = va_arg(args, uint32_t);
                 uint32_t MSAACount = va_arg(args, uint32_t);
                 uint32_t MSAAQuality = va_arg(args, uint32_t);
-                texture = Texture2DArray::create(name, width, height, format, arraySize, mipmaps, MSAACount, MSAAQuality, data);
+                Usage usage = static_cast<Usage>(va_arg(args, uint32_t));
+                uint32_t accMode = va_arg(args, uint32_t);
+                texture = Texture2DArray::create(name, width, height, format, arraySize, mipmaps, MSAACount, MSAAQuality, data, usage, accMode);
             }
             break;
         case TEXTURE_TYPE::TT_3D:
             {
-                T3D_ASSERT(argc == 8);
+                T3D_ASSERT(argc == 10);
                 uint32_t width = va_arg(args, uint32_t);
                 uint32_t height = va_arg(args, uint32_t);
                 uint32_t depth = va_arg(args, uint32_t);
@@ -282,12 +304,14 @@ namespace Tiny3D
                 data.Data = va_arg(args, uint8_t*);
                 data.DataSize = va_arg(args, size_t);
                 uint32_t mipmaps = va_arg(args, uint32_t);
-                texture = Texture3D::create(name, width, height, depth, format, mipmaps, data);
+                Usage usage = static_cast<Usage>(va_arg(args, uint32_t));
+                uint32_t accMode = va_arg(args, uint32_t);
+                texture = Texture3D::create(name, width, height, depth, format, mipmaps, data, usage, accMode);
             }
             break;
         case TEXTURE_TYPE::TT_CUBE:
             {
-                T3D_ASSERT(argc == 9 || argc == 10);
+                T3D_ASSERT(argc == 11 || argc == 12);
                 uint32_t width = va_arg(args, uint32_t);
                 uint32_t height = va_arg(args, uint32_t);
                 PixelFormat format = va_arg(args, PixelFormat);
@@ -297,9 +321,11 @@ namespace Tiny3D
                 uint32_t mipmaps = va_arg(args, uint32_t);
                 uint32_t MSAACount = va_arg(args, uint32_t);
                 uint32_t MSAAQuality = va_arg(args, uint32_t);
-                texture = Cubemap::create(name, width, height, format, mipmaps, MSAACount, MSAAQuality, data);
+                Usage usage = static_cast<Usage>(va_arg(args, uint32_t));
+                uint32_t accMode = va_arg(args, uint32_t);
+                texture = Cubemap::create(name, width, height, format, mipmaps, MSAACount, MSAAQuality, data, usage, accMode);
 #if defined (T3D_EDITOR)
-                if (argc == 10)
+                if (argc == 12)
                 {
                     const UUID *uuid = va_arg(args, const UUID*);
                     applyCreationUUID(texture, uuid != nullptr ? *uuid : UUID::INVALID);
@@ -309,7 +335,7 @@ namespace Tiny3D
             break;
         case TEXTURE_TYPE::TT_CUBE_ARRAY:
             {
-                T3D_ASSERT(argc == 10);
+                T3D_ASSERT(argc == 12);
                 uint32_t width = va_arg(args, uint32_t);
                 uint32_t height = va_arg(args, uint32_t);
                 PixelFormat format = va_arg(args, PixelFormat);
@@ -320,7 +346,9 @@ namespace Tiny3D
                 uint32_t mipmaps = va_arg(args, uint32_t);
                 uint32_t MSAACount = va_arg(args, uint32_t);
                 uint32_t MSAAQuality = va_arg(args, uint32_t);
-                texture = CubemapArray::create(name, width, height, format, arraySize, mipmaps, MSAACount, MSAAQuality, data);
+                Usage usage = static_cast<Usage>(va_arg(args, uint32_t));
+                uint32_t accMode = va_arg(args, uint32_t);
+                texture = CubemapArray::create(name, width, height, format, arraySize, mipmaps, MSAACount, MSAAQuality, data, usage, accMode);
             }
             break;
         case TEXTURE_TYPE::TT_RENDER_TEXTURE:

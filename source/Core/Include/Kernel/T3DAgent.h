@@ -31,6 +31,7 @@
 #include "Kernel/T3DSettings.h"
 #include "ImageCodec/T3DImageCodecBase.h"
 #include "Performance/T3DFPSCounter.h"
+#include "RHI/T3DRHICapabilities.h"
 
 
 namespace Tiny3D
@@ -285,10 +286,15 @@ namespace Tiny3D
 
         /**
          * \brief 返回活动 RHI 的 Context
-         * \return Context 智能指针
-         * \note 实现直接解引用 mActiveRHIRenderer，为空时会崩溃
+         * \return 活动渲染器为空时返回 nullptr；否则返回对应的 RHIContext 智能指针
          */
         RHIContextPtr getActiveRHIContext() const;
+
+        /**
+         * \brief 返回当前活动渲染器的能力集（只读门面）
+         * \return 存在活动 RHI 上下文时返回其 RHICapabilities；否则返回全 false/0 默认能力集
+         */
+        const RHICapabilities &getRenderCapabilities() const;
 
         /// 返回当前渲染管线（默认是 ForwardRenderPipeline，初始化前为 nullptr）
         RenderPipeline *getRenderPipeline() const;

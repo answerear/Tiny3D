@@ -1607,7 +1607,21 @@ namespace Tiny3D
 
     RHIContextPtr Agent::getActiveRHIContext() const 
     { 
-        return mActiveRHIRenderer->getContext();
+        return mActiveRHIRenderer != nullptr ? mActiveRHIRenderer->getContext() : nullptr;
+    }
+
+    //--------------------------------------------------------------------------
+
+    const RHICapabilities &Agent::getRenderCapabilities() const
+    {
+        RHIContextPtr ctx = getActiveRHIContext();
+        if (ctx != nullptr)
+        {
+            return ctx->getCapabilities();
+        }
+
+        static const RHICapabilities sDefaultCapabilities {};
+        return sDefaultCapabilities;
     }
 
     //--------------------------------------------------------------------------
