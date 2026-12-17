@@ -55,8 +55,8 @@
 2. **pending 表是 `std::map`，不是 `TArray`。** 节点地址稳定，RHI 线程持有的 `ReadbackRequest*` 不会因为后续 insert 失效（`T3DD3D11Context.h:966-968`）。
 3. **staging 池按 Kind 分三类**：STAGING 线性缓冲、STAGING 纹理、DEFAULT 非 MSAA Resolve 中转。Resolve 目标不能是 STAGING，所以多一跳（`T3DD3D11Context.h:1012-1017`）。
 4. **`T3D_RHI_UNSUPPORTED_VALUE` 已补。** stub 的 `map` 用它返回 `ReadbackHandle::invalid()`（`T3DPrerequisites.h:117-123`）。
-5. **创建路径的 `accMode` 只接到了 2D 纹理和 RenderTexture。** `createTexture2D` 两个重载、`createRenderTexture` 有默认 `kCPUNone` 的 `accMode`。`createTexture1D` / `3D` / `Cubemap` / `Texture2DArray` / `CubemapArray` 还没有，要读回这些类型目前只能走底层 `RenderBuffer` 的 `accMode`，或等后续补参数。
-6. **TextureApp 已经接上读回冒烟**（当初 §0.2 写「第一期不改 sample」）。启动后第一帧：`kCPURead` 的 64×64 程序化纹理 `map`/`unmap` 比对像素；`kCPUNone` 对照被拒；consumed handle 再 `unmap` 得到 `T3D_ERR_INVALID_PARAM`。BlitApp **还没**改，仍是验证计划的后续。
+5. **全类型纹理创建路径已统一透传 `Usage` 与 `accMode`**（2026-12-16 补齐，见 [`Texture-Update-Core-And-Sample-Design-todo.md`](Texture-Update-Core-And-Sample-Design-todo.md)）：`createTexture1D`、`createTexture2D`（两个重载）、`createTexture2DArray`、`createTexture3D`、`createCubemap`、`createCubemapFromImages`、`createCubemapArray` 全部统一以 `Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone` 结尾，`createRenderTexture` 仍带默认 `kCPUNone` 的 `accMode`。
+6. **读回冒烟已由 `TextureApp` 迁移并扩展至 `TextureUpdateApp`**（2026-12-16 重构：`TextureApp` 还原为最小纹理立方体示例）：`TextureUpdateApp` 在第 2 帧对 61×37 `kCPURead` 程序化纹理执行 `map`/`unmap` 比对、`kCPUNone` 对照被拒、consumed handle 再 `unmap` 返回 `T3D_ERR_INVALID_PARAM`，并同时覆盖 2D 多 mip、BC3、2DArray 多层/多 mip、3D、Cubemap 与 `kDynamic -> blitTo -> map` 全套读回校验。BlitApp **还没**改，仍是验证计划的后续。
 7. **异步 `readData(callback)` 仍只做校验。** TODO 文案改成「请改用 `map` / `unmap`」（`T3DRenderBuffer.cpp:137-138`）。真正接通仍待 §8。
 
 ### 0.2 本期边界（明确不做）
@@ -695,7 +695,7 @@ Vulkan 上同一套 API：`begin*` 录 Copy 进当前 command buffer；`endRende
 
 ## 6. Sample 如何升级
 
-**TextureApp 冒烟已落地**（`TextureApp.cpp`）：启动后第一帧对 `__rb_src__`（`kCPURead`）`map` / `unmap` 比对 64×64 程序化像素，对 `__rb_denied__`（`kCPUNone`）确认被拒，consumed handle 再 `unmap` 期望 `T3D_ERR_INVALID_PARAM`。`supportsReadback == false` 时打日志并跳过，不崩。画面仍走 Camera + Material。
+**读回冒烟已迁至 `TextureUpdateApp`**（`TextureUpdateApp.cpp`，原 `TextureApp` 已还原为最小纹理立方体示例）：启动第 2 帧通过 `T3D_AGENT.getRenderCapabilities().supportsReadback` 查询能力，对 `__smoke_rb_src__`（61×37 `kCPURead`）执行 `map` / `unmap` 逐字节比对，对 `__smoke_rb_denied__`（`kCPUNone`）确认被拒，consumed handle 再 `unmap` 期望 `T3D_ERR_INVALID_PARAM`，并同时对 6 座展台（含 2D 多 mip、BC3、2DArray 多层/多 mip、3D、Cubemap 及 `kDynamic -> blitTo -> map`）做读回校验。`supportsReadback == false` 时打日志并跳过，不崩。画面全部走 `ForwardRenderPipeline` + `Material`。
 
 BlitApp **还没改**。契约不变：`SampleWindowApp::go()` 继续 `theEngine->run()`，不要再劫持 `runForEditor`。应用覆写两个空虚函数：
 
@@ -744,16 +744,15 @@ void BlitApp::onPostRender()
 | `T3DRHIContext.h` | 三个纯虚：`map` × 2 + `unmap` |
 | `T3DRenderBuffer.h` / `.cpp` | `map` / `unmap` 薄封装；异步 `readData` 保留许可校验，TODO 改文案 |
 | `T3DD3D11Mapping.cpp` | 按 §3.0.4：`kCPURead` 不再建成 STAGING |
-| `T3DTextureManager.h` / `.cpp` | `createTexture2D` 两个重载、`createRenderTexture` 有可选 `accMode` |
-| `T3DTexture.h` / `.cpp` | `map` / `unmap` 转到 PixelBuffer |
+| `T3DTextureManager.h` / `.cpp` | 全系列非 RT 纹理创建方法统一带可选 `Usage` + `accMode`；`createRenderTexture` 带可选 `accMode` |
+| `T3DTexture.h` / `.cpp` | `map` / `unmap` / `update` / `blitTo` 转到 PixelBuffer |
 | `T3DD3D11Context.{h,cpp}` | pending 表、staging 池、三个 override；`init()` 置 `supportsReadback` |
-| 其它后端 Context | 三个接口 stub，见 §5 |
-| `TextureApp.{h,cpp}` | 第一帧读回冒烟（超出原「不改 sample」边界） |
+| 其它后端 Context | 三个接口 stub，见 §5（GL4 Window 已真实现） |
+| `TextureUpdateApp.{h,cpp}` | 承接读回冒烟（61×37 2D、`kCPUNone` 拒绝、consumed handle）及多 mip / BC3 / 2DArray / 3D / Cubemap 读回校验（`TextureApp` 已还原） |
 
 ### 7.2 仍未改
 
 - `source/Samples/BlitApp/**`（blit / copyBuffer 断言跟验证计划走）
-- `createTexture1D` / `3D` / `Cubemap` / `Texture2DArray` / `CubemapArray` 的 `accMode`
 - `source/Editor/TinyEditor/EditorApp.cpp`、`LauncherApp.cpp`（`onRender` 保持空）
 - `Image::save`、`TextureManager::saveTexture`
 - `RenderBuffer::copyData` 两个 TODO（那是 GPU→GPU，不是读回）
@@ -901,8 +900,8 @@ endFrame:          若本帧已被 syncRHIThread 等过，不再重复 wait
 | # | 内容 | 说明 |
 |---|------|------|
 | 1 | BlitApp 接 `onRender` / `map` / `unmap` | 验证计划 §1.2 的真正收口；不要再劫持 `runForEditor` |
-| 2 | TextureApp 对其它 mip / slice / MSAA 做断言 | A5 代码在，sample 只测了 2D 整层 |
-| 3 | `createTexture1D` / `3D` / `Cubemap` / Array 的 `accMode` | 现在只有 2D 和 RenderTexture 能在创建时声明 `kCPURead` |
+| 2 | ~~TextureApp 对其它 mip / slice / MSAA 做断言~~ | ✅ 多 mip / slice / 3D / Cubemap / BC3 已在 `TextureUpdateApp` 覆盖；MSAA 读回已在 `ComputeApp` 覆盖 |
+| 3 | ~~`createTexture1D` / `3D` / `Cubemap` / Array 的 `accMode`~~ | ✅ 2026-12-16 已统一补齐 `Usage` + `accMode` 透传 |
 | 4 | 异步 `readData(callback)` + query | §8，和 Compute 文档 §12.3 合并 |
 | 5 | 其它后端真实现 | stub 已齐；Vulkan 按 §5 记账 |
 | 6 | 压缩格式 / 深度模板读回 | 第一期明确拒绝，保持 |
