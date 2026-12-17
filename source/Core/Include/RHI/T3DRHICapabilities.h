@@ -179,6 +179,10 @@ namespace Tiny3D
         /// 支持对动态常量缓冲执行不丢弃内容的局部写入（writeBuffer(..., discardWholeBuffer = false, dstOffset)）。
         /// D3D11 对应 D3D11_FEATURE_DATA_D3D11_OPTIONS::MapNoOverwriteOnDynamicConstantBuffer；GL4、GLES3、Vulkan 与 Metal 为 true
         bool        supportsConstantBufferNoOverwrite {false};
+        /// 支持按像素矩形区域清除单个颜色附件（RHIContext::clearColorRect）。
+        /// D3D11 要求 ID3D11DeviceContext1 且 D3D11_FEATURE_DATA_D3D11_OPTIONS::ClearView 为 TRUE；
+        /// GL4 与 GLES3 通过临时开启 GL_SCISSOR_TEST + glClearBuffer* 实现，为 true；Vulkan 与 Metal 为 false
+        bool        supportsClearColorRect {false};
 
         /// 按偏移绑定常量缓冲时 ConstantBufferRange::offset 须满足的字节对齐要求。
         /// D3D11.1 与 Metal 为 256；GL4 / GLES3 取 GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT；Vulkan 取 minUniformBufferOffsetAlignment；不支持偏移绑定时为 0
@@ -418,6 +422,48 @@ namespace Tiny3D
          * \remarks 适用于跨越线程边界向 RHI 线程传参或后端要求紧凑布局（GL/VK）的上传路径
          */
         static void packTextureUpdateData(const TextureUpdateInfo &info, const void *data, Buffer &dst);
+
+        /**
+         * \brief 校验按颜色附件下标清除时的目标与下标合法性
+         * \param [in] tag : 错误日志标签
+         * \param [in] func : 写入日志的调用方函数名
+         * \param [in] renderTarget : 当前渲染目标，可为 nullptr（nullptr 时返回 T3D_OK，由后端直接空操作）
+         * \param [in] attachmentIndex : 颜色附件下标
+         * \return 合法返回 T3D_OK；attachmentIndex 超出颜色输出数量返回 T3D_ERR_OUT_OF_BOUND；
+         *         对应附件或 RHI 资源为空返回 T3D_ERR_INVALID_POINTER
+         */
+        static TResult checkClearColorAttachment(const char *tag, const char *func,
+            const RenderTarget *renderTarget, uint32_t attachmentIndex);
+
+        /**
+         * \brief 校验按数组批量清除多个颜色附件时的数组长度
+         * \param [in] tag : 错误日志标签
+         * \param [in] func : 写入日志的调用方函数名
+         * \param [in] renderTarget : 当前渲染目标，可为 nullptr
+         * \param [in] colorCount : 调用方传入的颜色数量
+         * \return 合法返回 T3D_OK；colorCount 超出颜色输出数量返回 T3D_ERR_OUT_OF_BOUND
+         */
+        static TResult checkClearColorArray(const char *tag, const char *func,
+            const RenderTarget *renderTarget, uint32_t colorCount);
+
+        /**
+         * \brief 校验按像素矩形清除单个颜色附件的参数，并将矩形裁剪到附件当前 mip 的像素边界内
+         * \param [in] tag : 错误日志标签
+         * \param [in] func : 写入日志的调用方函数名
+         * \param [in] renderTarget : 当前渲染目标，可为 nullptr
+         * \param [in] attachmentIndex : 颜色附件下标
+         * \param [in] rect : 待清除像素矩形（左上角原点、Y 轴向下）
+         * \param [out] outX : 裁剪后的左上角 X
+         * \param [out] outY : 裁剪后的左上角 Y
+         * \param [out] outWidth : 裁剪后的宽度；为 0 表示空操作
+         * \param [out] outHeight : 裁剪后的高度；为 0 表示空操作
+         * \param [out] outTargetHeight : 目标附件当前 mip 的总高度（供 GL 翻转 Y 轴用）
+         * \return 合法返回 T3D_OK；附件下标越界返回 T3D_ERR_OUT_OF_BOUND；
+         *         附件为空返回 T3D_ERR_INVALID_POINTER；rect.x < 0 或 rect.y < 0 返回 T3D_ERR_INVALID_PARAM
+         */
+        static TResult checkClearColorRect(const char *tag, const char *func,
+            const RenderTarget *renderTarget, uint32_t attachmentIndex, const ClearRect &rect,
+            uint32_t &outX, uint32_t &outY, uint32_t &outWidth, uint32_t &outHeight, uint32_t &outTargetHeight);
 
         /**
          * \brief 把 formatSupport 按格式打到日志

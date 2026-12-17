@@ -487,6 +487,23 @@ namespace Tiny3D
     const uint32_t kKeepUAVCounter = 0xFFFFFFFFu;
 
     /**
+     * \brief 清除颜色附件时使用的像素矩形区域（左上角为原点、Y 轴向下）
+     * \remarks width 或 height 为 0 表示空矩形（空操作）；x 与 y 须大于等于 0
+     */
+    struct ClearRect
+    {
+        int32_t  x {0};
+        int32_t  y {0};
+        uint32_t width {0};
+        uint32_t height {0};
+
+        bool isEmpty() const
+        {
+            return width == 0 || height == 0;
+        }
+    };
+
+    /**
      * \brief CPU 更新纹理子区域时使用的三维区域框
      * \remarks x / y / z / width / height / depth 全为 0 时表示更新目标 mip 的整层；
      *          部分更新时 x / y / z 为起始纹素偏移，width / height / depth 为更新尺寸。

@@ -29,7 +29,9 @@
 #include "Render/T3DRenderBuffer.h"
 #include "Render/T3DRenderTarget.h"
 #include "Render/T3DRenderTexture.h"
+#include "Render/T3DRenderWindow.h"
 #include "Render/T3DStructuredBuffer.h"
+#include <algorithm>
 
 
 namespace Tiny3D
@@ -904,6 +906,135 @@ namespace Tiny3D
                 }
             }
         }
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult RHICapabilities::checkClearColorAttachment(const char *tag, const char *func,
+        const RenderTarget *renderTarget, uint32_t attachmentIndex)
+    {
+        if (renderTarget == nullptr)
+        {
+            return T3D_OK;
+        }
+
+        const uint32_t colorCount = getColorOutputCount(renderTarget);
+        if (attachmentIndex >= colorCount)
+        {
+            T3D_LOG_ERROR(tag, "%s : color attachment index %u is out of range (color attachment count = %u) !",
+                func, attachmentIndex, colorCount);
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        if (renderTarget->getType() == RenderTarget::Type::E_RT_WINDOW)
+        {
+            const RenderWindowPtr &win = renderTarget->getRenderWindow();
+            if (win == nullptr || win->getRHIRenderWindow() == nullptr)
+            {
+                T3D_LOG_ERROR(tag, "%s : window render target has no valid RHI render window !", func);
+                return T3D_ERR_INVALID_POINTER;
+            }
+        }
+        else
+        {
+            const RenderTexturePtr &rt = renderTarget->getRenderTexture(attachmentIndex);
+            if (rt == nullptr || rt->getPixelBuffer() == nullptr || rt->getPixelBuffer()->getRHIResource() == nullptr)
+            {
+                T3D_LOG_ERROR(tag, "%s : color attachment %u has no valid render texture or RHI resource !",
+                    func, attachmentIndex);
+                return T3D_ERR_INVALID_POINTER;
+            }
+        }
+
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult RHICapabilities::checkClearColorArray(const char *tag, const char *func,
+        const RenderTarget *renderTarget, uint32_t colorCount)
+    {
+        if (renderTarget == nullptr || colorCount == 0)
+        {
+            return T3D_OK;
+        }
+
+        const uint32_t maxCount = getColorOutputCount(renderTarget);
+        if (colorCount > maxCount)
+        {
+            T3D_LOG_ERROR(tag, "%s : clear color array size %u exceeds color attachment count %u !",
+                func, colorCount, maxCount);
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult RHICapabilities::checkClearColorRect(const char *tag, const char *func,
+        const RenderTarget *renderTarget, uint32_t attachmentIndex, const ClearRect &rect,
+        uint32_t &outX, uint32_t &outY, uint32_t &outWidth, uint32_t &outHeight, uint32_t &outTargetHeight)
+    {
+        outX = 0;
+        outY = 0;
+        outWidth = 0;
+        outHeight = 0;
+        outTargetHeight = 0;
+
+        if (renderTarget == nullptr)
+        {
+            return T3D_OK;
+        }
+
+        const TResult attachRet = checkClearColorAttachment(tag, func, renderTarget, attachmentIndex);
+        if (T3D_FAILED(attachRet))
+        {
+            return attachRet;
+        }
+
+        if (rect.x < 0 || rect.y < 0)
+        {
+            T3D_LOG_ERROR(tag, "%s : clear rect origin (%d, %d) must be non-negative !",
+                func, rect.x, rect.y);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (rect.isEmpty())
+        {
+            return T3D_OK;
+        }
+
+        uint32_t targetWidth = 0;
+        uint32_t targetHeight = 0;
+        if (renderTarget->getType() == RenderTarget::Type::E_RT_WINDOW)
+        {
+            const RenderWindowDesc &desc = renderTarget->getRenderWindow()->getDescriptor();
+            targetWidth = desc.Width;
+            targetHeight = desc.Height;
+        }
+        else
+        {
+            const RenderTexturePtr &rt = renderTarget->getRenderTexture(attachmentIndex);
+            const TextureSubresource &sub = renderTarget->getColorSubresource(attachmentIndex);
+            targetWidth = TextureSubresource::getMipSize(rt->getWidth(), sub.mipLevel);
+            targetHeight = TextureSubresource::getMipSize(rt->getHeight(), sub.mipLevel);
+        }
+
+        outTargetHeight = targetHeight;
+
+        const uint32_t rx = static_cast<uint32_t>(rect.x);
+        const uint32_t ry = static_cast<uint32_t>(rect.y);
+        if (rx >= targetWidth || ry >= targetHeight)
+        {
+            return T3D_OK;
+        }
+
+        outX = rx;
+        outY = ry;
+        outWidth = std::min(rect.width, targetWidth - rx);
+        outHeight = std::min(rect.height, targetHeight - ry);
+        return T3D_OK;
     }
 
     //--------------------------------------------------------------------------
