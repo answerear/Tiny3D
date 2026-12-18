@@ -49,6 +49,7 @@ if (TINY3D_OS_DESKTOP)
     add_subdirectory(SRGBApp)
     add_subdirectory(OcclusionCullingApp)
     add_subdirectory(OITApp)
+    add_subdirectory(ClearColorMRTApp)
     add_subdirectory(TextureUpdateApp)
 endif (TINY3D_OS_DESKTOP)
 
