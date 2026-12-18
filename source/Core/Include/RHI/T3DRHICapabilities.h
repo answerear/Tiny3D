@@ -228,6 +228,21 @@ namespace Tiny3D
         }
 
         /**
+         * \brief 判断当前图形后端是否满足逐像素链表顺序无关透明（PPLL OIT）的全部硬件能力
+         * \return 同时支持 PS UAV、结构化缓冲、带计数器缓冲、R32_UINT UAV 格式及 u1/u2 槽位上限时返回 true
+         */
+        bool supportsOITLinkedList() const
+        {
+            return supportsPixelShaderUnorderedAccess
+                && supportsStructuredBuffer
+                && supportsAppendConsumeBuffer
+                && supportsFormat(PixelFormat::E_PF_R32_UINT, kFormatSupportUnorderedAccess)
+                && maxUnorderedAccessSlots >= 3
+                && maxImageUnorderedAccessSlots >= 2
+                && maxCounterUnorderedAccessSlots >= 3;
+        }
+
+        /**
          * \brief 按 formatSupport 检查渲染纹理格式，失败时打错误日志
          * \param [in] tag : 错误日志标签
          * \param [in] func : 写入日志的调用方函数名

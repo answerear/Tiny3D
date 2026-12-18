@@ -143,6 +143,7 @@ namespace Tiny3D
         }
 
         mLastEffectiveMaxLOD = material->mLastEffectiveMaxLOD;
+        mBlendConstant = material->mBlendConstant;
     }
 
     //--------------------------------------------------------------------------

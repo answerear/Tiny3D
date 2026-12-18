@@ -27,6 +27,7 @@
 
 
 #include "T3DPrerequisites.h"
+#include "Render/T3DRenderConstant.h"
 
 
 namespace Tiny3D
@@ -79,6 +80,9 @@ namespace Tiny3D
 
         TPROPERTY()
         bool    enableDynamicBatch = false; ///< Agent::init 在管线非空时传给 RenderPipeline::enableDynamicBatch
+
+        TPROPERTY()
+        TransparentMode defaultTransparentMode = TransparentMode::kSortedAlpha; ///< 新建 Camera 继承的默认透明渲染模式
     };
 
     /**

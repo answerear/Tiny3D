@@ -163,6 +163,9 @@ namespace Tiny3D
         /// 按相机近裁剪距离与视场计算近平面安全距离阈值平方
         Real computeNearSafeThresholdSq(Camera *camera) const;
 
+        /// 解析 Renderable 当前帧世界 AABB（支持 AABB / SPHERE / OBB / CAPSULE），无可用 Bound 时返回 false
+        static bool resolveRenderableWorldAabb(Renderable *renderable, Vector3 &outMin, Vector3 &outMax);
+
         /// 解析 Renderable 当前帧世界 AABB 并执行分类（N / U / V / H / Direct）及到相机最近点距离平方
         bool classifyRenderable(
             Camera *camera,
@@ -254,7 +257,6 @@ namespace Tiny3D
         };
 
         bool ensureProxyResources(RHIContext *ctx);
-        bool resolveRenderableWorldAabb(Renderable *renderable, Vector3 &outMin, Vector3 &outMax) const;
         static void packPerDrawMatrices(float *dst, const Matrix4 &objToWorld, const Matrix4 &worldToObj);
         static void packProxyMatrix(float *dst, const Vector3 &aabbMin, const Vector3 &aabbMax);
 

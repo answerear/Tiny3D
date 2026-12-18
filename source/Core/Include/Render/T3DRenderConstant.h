@@ -63,6 +63,8 @@ namespace Tiny3D
         const char *const kBuiltinLightModeForwardBaseStr = "ForwardBase";
         /// 内置 LightMode 标签字符串：前向渲染附加光照 Pass（对应 kBuiltinLightModeForwardAdd）
         const char *const kBuiltinLightModeForwardAddStr = "ForwardAdd";
+        /// 内置 LightMode 标签字符串：顺序无关透明链表构建 Pass（对应 kBuiltinLightModeOITBuild）
+        const char *const kBuiltinLightModeOITBuildStr = "OITBuild";
 
         /**
          * \brief ShaderLab 内置渲染队列优先级数值
@@ -95,8 +97,20 @@ namespace Tiny3D
             kBuiltinLightModeForwardBase,
             /// 前向渲染附加光照 Pass
             kBuiltinLightModeForwardAdd,
+            /// 顺序无关透明（PPLL OIT）片元链表构建 Pass
+            kBuiltinLightModeOITBuild,
         };
     }
+
+    /**
+     * \brief 相机透明队列渲染模式
+     */
+    TENUM()
+    enum class TransparentMode : uint32_t
+    {
+        kSortedAlpha = 0,   ///< 默认：按距离从后往前排序并 Alpha 混合
+        kOITLinkedList,     ///< 逐像素链表 OIT（需要完整的 PS UAV + Counter 能力）
+    };
     
     /**
      * \brief 颜色与 Alpha 混合因子

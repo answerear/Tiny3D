@@ -324,6 +324,10 @@ namespace Tiny3D
             {
                 mLightMode = ShaderLab::kBuiltinLightModeForwardAdd;
             }
+            else if (ShaderLab::kBuiltinLightModeOITBuildStr == value)
+            {
+                mLightMode = ShaderLab::kBuiltinLightModeOITBuild;
+            }
         }
     }
 

@@ -895,7 +895,7 @@ void main()
 
     //--------------------------------------------------------------------------
 
-    bool OcclusionCuller::resolveRenderableWorldAabb(Renderable *renderable, Vector3 &outMin, Vector3 &outMax) const
+    bool OcclusionCuller::resolveRenderableWorldAabb(Renderable *renderable, Vector3 &outMin, Vector3 &outMax)
     {
         if (renderable == nullptr)
         {

@@ -124,6 +124,11 @@ namespace Tiny3D
     {
         if (mMaterial != nullptr && mSharedMaterial != nullptr && mMaterial != mSharedMaterial)
         {
+            if (mMaterial->getBlendConstant() != mSharedMaterial->getBlendConstant())
+            {
+                return mMaterial.get();
+            }
+
             const auto &clonedSamplers = mMaterial->getSamplerValues();
             const auto &sharedSamplers = mSharedMaterial->getSamplerValues();
             if (clonedSamplers.size() != sharedSamplers.size())

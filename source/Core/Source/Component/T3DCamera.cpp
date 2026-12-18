@@ -52,7 +52,10 @@ namespace Tiny3D
     Camera::Camera(const UUID &uuid)
         : Component(uuid)
     {
-        
+        if (Agent::getInstancePtr() != nullptr)
+        {
+            mTransparentMode = T3D_AGENT.getSettings().renderSettings.defaultTransparentMode;
+        }
     }
     
     //--------------------------------------------------------------------------
@@ -368,9 +371,10 @@ namespace Tiny3D
             }
 
             const Camera * other = static_cast<const Camera * const>(src);
-            // 先拷 HDR 开关，setRenderTarget 建中间纹理时才会用对格式
+            // 先拷 HDR 与透明模式开关，setRenderTarget 建中间纹理时才会用对格式与采样数
             mAllowHDR = other->mAllowHDR;
             mOcclusionCullingEnabled = other->mOcclusionCullingEnabled;
+            mTransparentMode = other->mTransparentMode;
             setRenderTarget(other->mRenderTarget);
 
             mOrder = other->mOrder;
@@ -436,9 +440,48 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    void Camera::setTransparentMode(TransparentMode mode)
+    {
+        if (mode == mTransparentMode)
+        {
+            return;
+        }
+
+        mTransparentMode = mode;
+
+        // 透明模式切换可能改变中间 RT 的 MSAA 采样数（如 PPLL OIT 一期需要 1x 单采样），按新设置重建
+        if (mOwnsSrcRenderTarget && mRenderTarget != nullptr
+            && mRenderTarget->getType() == RenderTarget::Type::E_RT_WINDOW)
+        {
+            releaseSrcRenderTarget();
+            setupRenderTexture(mRenderTarget->getRenderWindow());
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool Camera::shouldForceSingleSampleRT() const
+    {
+        if (mTransparentMode != TransparentMode::kOITLinkedList)
+        {
+            return false;
+        }
+
+        if (Agent::getInstancePtr() == nullptr)
+        {
+            return false;
+        }
+
+        RHIContextPtr ctx = T3D_AGENT.getActiveRHIContext();
+        return (ctx != nullptr && ctx->getCapabilities().supportsOITLinkedList());
+    }
+
+    //--------------------------------------------------------------------------
+
     PixelFormat Camera::chooseColorFormat(RenderWindow *window) const
     {
         const RenderWindowDesc &desc = window->getDescriptor();
+        const uint32_t effectiveSampleCount = shouldForceSingleSampleRT() ? 1u : desc.MSAA.Count;
 
         if (mAllowHDR)
         {
@@ -448,7 +491,7 @@ namespace Tiny3D
                 const RHICapabilities &caps = ctx->getCapabilities();
                 // 后处理要采样，MSAA 时还要能 resolve
                 uint32_t required = kFormatSupportTexture | kFormatSupportRenderTarget;
-                if (desc.MSAA.Count > 1)
+                if (effectiveSampleCount > 1)
                 {
                     required |= kFormatSupportMultisample;
                 }
@@ -466,7 +509,7 @@ namespace Tiny3D
                     }
                     T3D_LOG_WARNING(LOG_TAG_COMPONENT, "Camera [%s] : HDR format %s is not usable as a %srender target, trying next.",
                         getGameObject()->getName().c_str(), PixelFormatUtil::getName(candidate),
-                        desc.MSAA.Count > 1 ? "multisampled " : "");
+                        effectiveSampleCount > 1 ? "multisampled " : "");
                 }
             }
 
@@ -494,15 +537,19 @@ namespace Tiny3D
     {
         String name = getGameObject()->getName() + "##RT";
         const RenderWindowDesc &desc = window->getDescriptor();
+        const bool forceSingleSample = shouldForceSingleSampleRT();
+        const uint32_t sampleCount = forceSingleSample ? 1u : desc.MSAA.Count;
+        const uint32_t sampleQuality = forceSingleSample ? 0u : desc.MSAA.Quality;
         const PixelFormat format = chooseColorFormat(window);
 
         // 顏色紋理。后处理要把它当 SRV 采样，必须 shaderReadable。
         RenderTexturePtr renderTexture = T3D_TEXTURE_MGR.createRenderTexture(
-            name, desc.Width, desc.Height, format, 1, desc.MSAA.Count, desc.MSAA.Quality, true);
+            name, desc.Width, desc.Height, format, 1, sampleCount, sampleQuality, true);
 
         // 深度模板紋理
         name = name + "_DS";
-        RenderTexturePtr depthTexture = T3D_TEXTURE_MGR.createRenderTexture(name, desc.Width, desc.Height, PixelFormat::E_PF_D24_UNORM_S8_UINT, 1, desc.MSAA.Count, desc.MSAA.Quality);
+        RenderTexturePtr depthTexture = T3D_TEXTURE_MGR.createRenderTexture(
+            name, desc.Width, desc.Height, PixelFormat::E_PF_D24_UNORM_S8_UINT, 1, sampleCount, sampleQuality);
 
         // 設置原始渲染目標
         mSrcRenderTarget = RenderTarget::create(renderTexture, depthTexture);

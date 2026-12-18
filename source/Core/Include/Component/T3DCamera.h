@@ -159,6 +159,18 @@ namespace Tiny3D
         TPROPERTY(RTTRFuncName="OcclusionCulling", RTTRFuncType="setter")
         void setOcclusionCullingEnabled(bool enabled) { mOcclusionCullingEnabled = enabled; }
 
+        /// 返回透明队列渲染模式（默认 kSortedAlpha）
+        TPROPERTY(RTTRFuncName="TransparentMode", RTTRFuncType="getter", "TOOLTIP"="Transparent queue rendering mode (sorted alpha or per-pixel linked list OIT).")
+        TransparentMode getTransparentMode() const { return mTransparentMode; }
+
+        /**
+         * \brief 设置透明队列渲染模式
+         * \param [in] mode : 与 mTransparentMode 相同时直接返回
+         * \remarks 值变化后，若本相机拥有源目标、最终目标非空且类型为窗口，则释放并按新设置重建中间纹理（kOITLinkedList 且后端支持 PS UAV 时降为 1x 单采样）
+         */
+        TPROPERTY(RTTRFuncName="TransparentMode", RTTRFuncType="setter")
+        void setTransparentMode(TransparentMode mode);
+
         /// 返回 mOrder
         TPROPERTY(RTTRFuncName="Order", RTTRFuncType="getter")
         uint32_t getOrder() const { return mOrder; }
@@ -372,6 +384,9 @@ namespace Tiny3D
          */
         TResult cloneProperties(const Component * const src) override;
 
+        /// 当前透明模式是否要求窗口中间渲染纹理降为 1x 单采样（kOITLinkedList 且活动 RHI 满足 PPLL OIT 能力）
+        bool shouldForceSingleSampleRT() const;
+
         /**
          * \brief 按窗口尺寸、MSAA 和颜色格式创建中间颜色与深度纹理，作为本相机拥有的源目标
          * \param [in] window : 提供宽高、色深与 MSAA；实现不检查空指针
@@ -413,6 +428,8 @@ namespace Tiny3D
         bool    mAllowHDR {false};
         /// 是否启用 GPU 遮挡剔除
         bool    mOcclusionCullingEnabled {false};
+        /// 透明队列渲染模式
+        TransparentMode mTransparentMode {TransparentMode::kSortedAlpha};
         
         /// 渲染顺序
         uint32_t    mOrder {0};

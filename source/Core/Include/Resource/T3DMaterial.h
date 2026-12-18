@@ -544,6 +544,14 @@ namespace Tiny3D
 
         /// 返回 mTechInstances
         const TechniqueInstances &getTechniqueInstances() const { return mTechInstances; }
+
+        /// 返回用于 BlendFactor::kBlendConstant / kOneMinusBlendConstant 的实例混合常量（默认 ColorRGBA::WHITE）
+        TPROPERTY(RTTRFuncName="BlendConstant", RTTRFuncType="getter")
+        const ColorRGBA &getBlendConstant() const { return mBlendConstant; }
+
+        /// 设置用于 BlendFactor::kBlendConstant / kOneMinusBlendConstant 的实例混合常量
+        TPROPERTY(RTTRFuncName="BlendConstant", RTTRFuncType="setter")
+        void setBlendConstant(const ColorRGBA &color) { mBlendConstant = color; }
         
     private:
         /// 私有默认构造，委托 Material("")，供 RTTR 使用
@@ -765,6 +773,8 @@ namespace Tiny3D
         mutable TechniqueInstancePtr mCurTechnique {nullptr};
         /// 上次按 LOD 同步当前 Technique 时使用的生效上限，初值为 UINT32_MAX
         mutable uint32_t        mLastEffectiveMaxLOD {UINT32_MAX};
+        /// 动态混合常量（由 ForwardRenderPipeline 独立于 BlendState 缓存下发到 RHIContext::setBlendConstant）
+        ColorRGBA               mBlendConstant {ColorRGBA::WHITE};
     };
 }
 
