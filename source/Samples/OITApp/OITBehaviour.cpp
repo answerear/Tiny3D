@@ -24,6 +24,7 @@
 
 
 #include "OITBehaviour.h"
+#include "../Common/BarSceneGeometry.h"
 #include "Input/T3DInput.h"
 #include "Kernel/T3DAgent.h"
 #include "Kernel/T3DGameObject.h"
@@ -39,30 +40,6 @@ namespace Tiny3D
 {
     namespace
     {
-        Real saturate(Real v)
-        {
-            return std::min(std::max(v, 0.0f), 1.0f);
-        }
-
-        Real smoothstep(Real e0, Real e1, Real x)
-        {
-            const Real t = saturate((x - e0) / (e1 - e0));
-            return t * t * (3.0f - 2.0f * t);
-        }
-
-        Vector3 catmullRom(const Vector3 &p0, const Vector3 &p1, const Vector3 &p2, const Vector3 &p3, Real t)
-        {
-            const Real t2 = t * t;
-            const Real t3 = t2 * t;
-            return (p1 * 2.0f + (p2 - p0) * t + (p0 * 2.0f - p1 * 5.0f + p2 * 4.0f - p3) * t2
-                + (p1 * 3.0f - p0 - p2 * 3.0f + p3) * t3) * 0.5f;
-        }
-
-        const Vector3 kCaseCenter(6.3f, 1.55f, 0.0f);
-        const Real kCaseGlassAlpha = 0.5f;
-        const Real kCaseFadeNear = 1.7f;
-        const Real kCaseFadeFar = 3.0f;
-
         /// 位于旋转托盘正前方（z = 1.08）的前景护栏玻璃，用于可视化验证 A-前 在 OIT Resolve 之后绘制
         const Vector3 kFrontPaneCenter(-0.9f, 1.35f, 1.08f);
         const Real kFrontPaneMinAlpha = 0.14f;
@@ -70,13 +47,7 @@ namespace Tiny3D
 
         const Real kTraySpeed = 0.5f; // rad/s
 
-        struct Waypoint
-        {
-            Vector3 eye;
-            Vector3 lookAt;
-        };
-
-        const Waypoint kPath[] =
+        const SampleBarScene::TourWaypoint kPath[] =
         {
             { { -6.5f, 1.7f, -4.5f }, { -1.0f, 1.6f, 3.0f } },      // 酒吧全景：彩色窗(A-后) + 旋转杯具(B) + 前景护栏玻璃(A-前)
             { { -1.9f, 1.55f, -0.15f }, { -0.9f, 1.30f, 1.6f } },   // 透过前景 BlendConstant 玻璃观察旋转托盘 PPLL OIT 杯具
@@ -144,15 +115,7 @@ namespace Tiny3D
             mElapsed += dt;
         }
 
-        const Real u = std::fmod(mElapsed / kSegmentTime, static_cast<Real>(kPathCount));
-        const uint32_t i = static_cast<uint32_t>(u);
-        const Real f = u - static_cast<Real>(i);
-        const Waypoint &w0 = kPath[(i + kPathCount - 1) % kPathCount];
-        const Waypoint &w1 = kPath[i % kPathCount];
-        const Waypoint &w2 = kPath[(i + 1) % kPathCount];
-        const Waypoint &w3 = kPath[(i + 2) % kPathCount];
-        mEye = catmullRom(w0.eye, w1.eye, w2.eye, w3.eye, f);
-        mLookAt = catmullRom(w0.lookAt, w1.lookAt, w2.lookAt, w3.lookAt, f);
+        SampleBarScene::evaluateTour(kPath, kPathCount, kSegmentTime, mElapsed, mEye, mLookAt);
 
         if (mCamera != nullptr)
         {
@@ -165,8 +128,7 @@ namespace Tiny3D
             mTrayTransform->setOrientation(Radian(angle), Vector3::UP);
         }
 
-        const Real caseDist = (mEye - kCaseCenter).length();
-        const Real caseOpacity = kCaseGlassAlpha * smoothstep(kCaseFadeNear, kCaseFadeFar, caseDist);
+        const Real caseOpacity = SampleBarScene::computeCaseGlassOpacity(mEye);
         if (mCaseGlassMaterial != nullptr)
         {
             mCaseGlassMaterial->setBlendConstant(ColorRGBA(caseOpacity, caseOpacity, caseOpacity, caseOpacity));
@@ -174,7 +136,7 @@ namespace Tiny3D
 
         const Real frontDist = (mEye - kFrontPaneCenter).length();
         const Real frontOpacity = kFrontPaneMinAlpha
-            + (kFrontPaneMaxAlpha - kFrontPaneMinAlpha) * smoothstep(1.2f, 3.5f, frontDist);
+            + (kFrontPaneMaxAlpha - kFrontPaneMinAlpha) * SampleBarScene::smoothstep(1.2f, 3.5f, frontDist);
         if (mFrontPaneMaterial != nullptr)
         {
             mFrontPaneMaterial->setBlendConstant(ColorRGBA(frontOpacity, frontOpacity, frontOpacity, frontOpacity));

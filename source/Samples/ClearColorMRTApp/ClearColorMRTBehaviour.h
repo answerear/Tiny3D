@@ -28,6 +28,7 @@
 
 #include "Behaviour/T3DCameraBehaviour.h"
 #include "Component/T3DCamera.h"
+#include "../Common/BarSceneGeometry.h"
 
 
 namespace Tiny3D
@@ -68,25 +69,12 @@ namespace Tiny3D
         void onPostRender(RHIContext *ctx) override;
 
     private:
-        struct SceneVertex
-        {
-            Vector3 position;
-            Vector3 normal;
-            Vector3 color;
-        };
-
-        struct BottleBounds
-        {
-            Vector3 minPt;
-            Vector3 maxPt;
-        };
+        using SceneVertex = SampleBarScene::BarVertexRGB;
+        using BottleBounds = SampleBarScene::BottleBounds;
 
         bool setup(RHIContext *ctx);
         bool setupWboit(RHIContext *ctx, uint32_t width, uint32_t height);
         void teardown();
-        void buildBar(TArray<SceneVertex> &opaque, TArray<SceneVertex> &bottles,
-            TArray<SceneVertex> &window, TArray<SceneVertex> &caseGlass,
-            TArray<BottleBounds> &bottleBounds) const;
         template <typename V>
         VertexBufferPtr createVB(const TArray<V> &vertices) const;
         Real caseGlassOpacity() const;
