@@ -70,14 +70,248 @@
 #include "Light/T3DSpotLight.h"
 #include "Resource/T3DTextureManager.h"
 #include "Render/T3DPixelBuffer.h"
+#include "Render/T3DStructuredBuffer.h"
+#include "Render/T3DRenderWindow.h"
+#include "Resource/T3DShader.h"
+#include "Resource/T3DShaderManager.h"
+#include "Material/T3DShaderKeyword.h"
+#include "Material/T3DShaderVariant.h"
+#include "RHI/T3DRHIRenderer.h"
 #include "T3DErrorDef.h"
 
 #include <algorithm>
+#include <cstring>
+#include <limits>
 #include <string>
 
 
 namespace Tiny3D
 {
+    namespace
+    {
+        const char *kOITFullscreenVSHLSL = R"(
+float4 main(float3 position : POSITION) : SV_POSITION
+{
+    return float4(position.xy, 0.0f, 1.0f);
+}
+)";
+
+        const char *kOITClearPSHLSL = R"(
+RWTexture2D<uint> gHeads : register(u1);
+float4 main(float4 position : SV_POSITION) : SV_TARGET
+{
+    gHeads[uint2(position.xy)] = 0xFFFFFFFFu;
+    return float4(0.0f, 0.0f, 0.0f, 0.0f);
+}
+)";
+
+        const char *kOITResolvePSHLSL = R"(
+struct OITNode
+{
+    uint color;
+    float depth;
+    uint next;
+    uint pad;
+};
+static const uint kOITEnd = 0xFFFFFFFFu;
+RWTexture2D<uint> gHeads : register(u1);
+RWStructuredBuffer<OITNode> gNodes : register(u2);
+float4 unpackColor(uint c)
+{
+    return float4(c & 0xFFu, (c >> 8) & 0xFFu, (c >> 16) & 0xFFu, c >> 24) / 255.0f;
+}
+float4 main(float4 position : SV_POSITION) : SV_TARGET
+{
+    uint index = gHeads[uint2(position.xy)];
+    if (index == kOITEnd)
+        discard;
+
+    uint colors[16];
+    float depths[16];
+    uint count = 0;
+    [loop] while (index != kOITEnd && count < 16)
+    {
+        OITNode node = gNodes[index];
+        colors[count] = node.color;
+        depths[count] = node.depth;
+        ++count;
+        index = node.next;
+    }
+
+    // Insertion sort, farthest first (standard [0, 1] depth: larger depth is farther)
+    [loop] for (uint i = 1; i < count; ++i)
+    {
+        uint c = colors[i];
+        float d = depths[i];
+        int j = int(i) - 1;
+        [loop] while (j >= 0)
+        {
+            if (depths[j] >= d)
+                break;
+            colors[j + 1] = colors[j];
+            depths[j + 1] = depths[j];
+            --j;
+        }
+        colors[j + 1] = c;
+        depths[j + 1] = d;
+    }
+
+    float3 color = float3(0.0f, 0.0f, 0.0f);
+    float transmit = 1.0f;
+    [loop] for (uint k = 0; k < count; ++k)
+    {
+        float4 c = unpackColor(colors[k]);
+        color = lerp(color, c.rgb, c.a);
+        transmit *= 1.0f - c.a;
+    }
+    return float4(color, transmit);
+}
+)";
+
+        const char *kOITFullscreenVSGL = R"(#version 430
+layout(location = 0) in vec3 in_var_POSITION;
+void main()
+{
+    gl_Position = vec4(in_var_POSITION.xy, 0.0, 1.0);
+}
+)";
+
+        const char *kOITClearPSGL = R"(#version 430
+layout(r32ui, binding = 1) uniform writeonly uimage2D gHeads;
+layout(location = 0) out vec4 out_var_SV_Target;
+void main()
+{
+    imageStore(gHeads, ivec2(gl_FragCoord.xy), uvec4(0xFFFFFFFFu));
+    out_var_SV_Target = vec4(0.0);
+}
+)";
+
+        const char *kOITResolvePSGL = R"(#version 430
+struct OITNode
+{
+    uint color;
+    float depth;
+    uint next;
+    uint pad;
+};
+const uint kOITEnd = 0xFFFFFFFFu;
+layout(r32ui, binding = 1) uniform readonly uimage2D gHeads;
+layout(std430, binding = 2) readonly buffer OITNodes
+{
+    OITNode gNodes[];
+};
+layout(location = 0) out vec4 out_var_SV_Target;
+void main()
+{
+    uint index = imageLoad(gHeads, ivec2(gl_FragCoord.xy)).r;
+    if (index == kOITEnd)
+    {
+        discard;
+    }
+
+    uint colors[16];
+    float depths[16];
+    int count = 0;
+    while (index != kOITEnd && count < 16)
+    {
+        colors[count] = gNodes[index].color;
+        depths[count] = gNodes[index].depth;
+        ++count;
+        index = gNodes[index].next;
+    }
+
+    for (int i = 1; i < count; ++i)
+    {
+        uint c = colors[i];
+        float d = depths[i];
+        int j = i - 1;
+        while (j >= 0 && depths[j] < d)
+        {
+            colors[j + 1] = colors[j];
+            depths[j + 1] = depths[j];
+            --j;
+        }
+        colors[j + 1] = c;
+        depths[j + 1] = d;
+    }
+
+    vec3 color = vec3(0.0);
+    float transmit = 1.0;
+    for (int k = 0; k < count; ++k)
+    {
+        vec4 c = unpackUnorm4x8(colors[k]);
+        color = mix(color, c.rgb, c.a);
+        transmit *= 1.0 - c.a;
+    }
+    out_var_SV_Target = vec4(color, transmit);
+}
+)";
+
+        ShaderVariantPtr compileBuiltinOITShader(const char *nameSuffix, SHADER_STAGE stage,
+            const char *hlsl, const char *gl, ShaderPtr &outDummyShader)
+        {
+            outDummyShader = nullptr;
+            RHIRendererPtr renderer = (Agent::getInstancePtr() != nullptr) ? T3D_AGENT.getActiveRHIRenderer() : nullptr;
+            if (renderer == nullptr)
+            {
+                return nullptr;
+            }
+
+            const String &rendererName = renderer->getName();
+            const char *code = nullptr;
+            if (rendererName == RHIRenderer::DIRECT3D11)
+            {
+                code = hlsl;
+            }
+            else if (rendererName == RHIRenderer::OPENGL4)
+            {
+                code = gl;
+            }
+            if (code == nullptr)
+            {
+                return nullptr;
+            }
+
+            ShaderKeyword keyword;
+            keyword.addKeyword("");
+            keyword.generate();
+
+            ShaderVariantPtr variant = ShaderVariant::create(std::move(keyword), code, strlen(code));
+            if (variant == nullptr)
+            {
+                return nullptr;
+            }
+            variant->setShaderStage(stage);
+            variant->setLanguage(renderer->getShadingLanguage());
+
+            static uint32_t sCounter = 0;
+            const String name = String("T3DOITBuiltin_") + nameSuffix + "_" + std::to_string(++sCounter);
+            ShaderPtr shader = T3D_SHADER_MGR.createShader("Hidden-" + name);
+            TechniquePtr tech = Technique::create(name);
+            PassPtr pass = Pass::create(name);
+            if (shader == nullptr || tech == nullptr || pass == nullptr
+                || !tech->addPass(pass) || !shader->addTechnique(tech))
+            {
+                return nullptr;
+            }
+            variant->setPass(pass);
+
+            TResult ret = variant->compile();
+            if (T3D_SUCCEEDED(ret))
+            {
+                ret = variant->reflect();
+            }
+            if (T3D_FAILED(ret))
+            {
+                T3D_LOG_ERROR(LOG_TAG_RENDER, "ForwardRenderPipeline : failed to build OIT shader %s [%d]", name.c_str(), ret);
+                return nullptr;
+            }
+
+            outDummyShader = shader;
+            return variant;
+        }
+    }
+
     //--------------------------------------------------------------------------
 
     ForwardRenderPipelinePtr ForwardRenderPipeline::create()
@@ -154,6 +388,7 @@ namespace Tiny3D
         mTransparentItems.clear();
         mTransparentItems.shrink_to_fit();
         clearTempRTPool();
+        clearOITResources();
     }
 
     //--------------------------------------------------------------------------
@@ -168,15 +403,25 @@ namespace Tiny3D
             itCamera = rval.first;
         }
 
-        const bool batchEnabled = (isDynamicBatchEnabled()
-            || (Agent::getInstancePtr() != nullptr && T3D_AGENT.getSettings().renderSettings.enableDynamicBatch))
-            && (camera == nullptr || !camera->isOcclusionCullingEnabled());
-        Material *material = batchEnabled ? renderable->getSharedMaterial() : renderable->getMaterial();
+        Material *material = renderable->getMaterial();
         if (material == nullptr || material->getCurrentTechnique() == nullptr)
         {
             return T3D_OK;
         }
-        uint32_t queue = material->getCurrentTechnique()->getTechnique()->getRenderQueue();
+        const uint32_t queue = material->getCurrentTechnique()->getTechnique()->getRenderQueue();
+
+        // 仅不透明队列尝试退回共享材质以合批；透明队列始终保留实例材质，避免丢失实例 BlendConstant 等参数
+        const bool batchEnabled = (isDynamicBatchEnabled()
+            || (Agent::getInstancePtr() != nullptr && T3D_AGENT.getSettings().renderSettings.enableDynamicBatch))
+            && (camera == nullptr || !camera->isOcclusionCullingEnabled());
+        if (batchEnabled && queue < ShaderLab::kBuiltinQueueTransparent)
+        {
+            Material *sharedMaterial = renderable->getSharedMaterial();
+            if (sharedMaterial != nullptr && sharedMaterial->getCurrentTechnique() != nullptr)
+            {
+                material = sharedMaterial;
+            }
+        }
 
         if (camera != nullptr && camera->isOcclusionCullingEnabled()
             && queue >= ShaderLab::kBuiltinQueueGeometry && queue < ShaderLab::kBuiltinQueueTransparent)
@@ -457,6 +702,8 @@ namespace Tiny3D
 
     TResult ForwardRenderPipeline::render(RHIContext *ctx)
     {
+        ++mOITFrameCounter;
+
         GPUProfiler *profiler = activeProfiler();
         if (profiler != nullptr)
         {
@@ -498,6 +745,8 @@ namespace Tiny3D
         {
             profiler->endFrame(ctx);
         }
+
+        pruneOITResourcePool();
 
         return ret;
     }
@@ -705,9 +954,6 @@ namespace Tiny3D
             ctx->clearDepthStencil(camera->getClearDepth(), camera->getClearStencil());
         }
 
-        ctx->beginPass();
-        invalidateRHIStateCache();
-
         const bool isSkyboxClear = (clearFlags == Camera::ClearFlags::kSkybox);
         bool drawSkybox = isSkyboxClear;
         RasterizerOverride rasterizerOverride = RasterizerOverride::kNone;
@@ -722,12 +968,64 @@ namespace Tiny3D
         }
 #endif
 
-        drawCameraQueue(ctx, camera, cameraWorldPos, drawSkybox, skyboxMaterial, rasterizerOverride);
+        // Pre-Pass PPLL OIT 检查与头指针 UAV 清零（必须在 beginPass() 之前执行）
+        OITResources *activeOIT = nullptr;
+        bool oitHeadsCleared = false;
+        if (camera->getTransparentMode() == TransparentMode::kOITLinkedList
+            && rasterizerOverride == RasterizerOverride::kNone
+            && cameraHasOITBuildRenderables(camera))
+        {
+            const RHICapabilities &caps = ctx->getCapabilities();
+            if (!caps.supportsOITLinkedList())
+            {
+                if (!mOITCapFallbackLogged)
+                {
+                    mOITCapFallbackLogged = true;
+                    T3D_LOG_WARNING(LOG_TAG_RENDER,
+                        "ForwardRenderPipeline : active RHI does not satisfy PPLL OIT capabilities (PS UAV / Structured / Counter / R32_UINT UAV / UAV slots), falling back to kSortedAlpha.");
+                }
+            }
+            else
+            {
+                const uint32_t colorCount = RHICapabilities::getColorOutputCount(rt);
+                uint32_t rtWidth = 0;
+                uint32_t rtHeight = 0;
+                uint32_t maxSamples = 1;
+                const bool validSize = resolveRenderTargetSizeAndMSAA(rt, rtWidth, rtHeight, maxSamples);
+                if (colorCount != 1 || !validSize || maxSamples > 1)
+                {
+                    if (!mOITTargetFallbackLogged)
+                    {
+                        mOITTargetFallbackLogged = true;
+                        T3D_LOG_WARNING(LOG_TAG_RENDER,
+                            "ForwardRenderPipeline : PPLL OIT requires a single-color 1x render target (got colorCount=%u, %ux%u, maxSamples=%u), falling back to kSortedAlpha.",
+                            colorCount, rtWidth, rtHeight, maxSamples);
+                    }
+                }
+                else if (ensureOITPipelineResources(ctx))
+                {
+                    activeOIT = acquireOITResources(rtWidth, rtHeight);
+                    if (activeOIT != nullptr && caps.supportsUnorderedAccessClear)
+                    {
+                        const uint32_t clearVal[4] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+                        if (T3D_SUCCEEDED(ctx->clearUnorderedAccess(activeOIT->heads->getPixelBuffer(), clearVal)))
+                        {
+                            oitHeadsCleared = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        ctx->beginPass();
+        invalidateRHIStateCache();
+
+        drawCameraQueue(ctx, camera, cameraWorldPos, drawSkybox, skyboxMaterial, rasterizerOverride, activeOIT, oitHeadsCleared);
 
 #if defined(T3D_EDITOR)
         if (isEditorCamera && mEditorDrawMode == static_cast<uint32_t>(SceneDrawMode::kShadedWireframe))
         {
-            drawCameraQueue(ctx, camera, cameraWorldPos, false, nullptr, RasterizerOverride::kWireframeOverlay);
+            drawCameraQueue(ctx, camera, cameraWorldPos, false, nullptr, RasterizerOverride::kWireframeOverlay, nullptr, false);
         }
 #endif
 
@@ -836,7 +1134,8 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     TResult ForwardRenderPipeline::drawCameraQueue(RHIContext *ctx, Camera *camera, const Vector4 &cameraWorldPos,
-        bool drawSkybox, Material *skyboxMaterial, RasterizerOverride rasterizerOverride)
+        bool drawSkybox, Material *skyboxMaterial, RasterizerOverride rasterizerOverride,
+        OITResources *activeOIT, bool oitHeadsCleared)
     {
         bool skyboxDrawn = false;
         const Vector3 camPos(cameraWorldPos.x(), cameraWorldPos.y(), cameraWorldPos.z());
@@ -877,6 +1176,7 @@ namespace Tiny3D
             && mOcclusionCuller.beginCamera(ctx, camera, mOcclusionValidationEnabled);
         bool opaqueOCProcessed = false;
         bool ocFlushed = false;
+        bool transparentOITProcessed = false;
         TArray<OcclusionBucketItem> ocItems;
         TMap<uint32_t, RenderGroup> noDepthWriteGroups;
         TUnorderedSet<Material *> preparedMaterials;
@@ -1014,7 +1314,7 @@ namespace Tiny3D
                                 renderState = tech->getTechnique()->getRenderState();
                             }
                             ensureMaterialCameraParams(material);
-                            setupRenderState(ctx, renderState, rasterizerOverride);
+                            setupRenderState(ctx, renderState, rasterizerOverride, material);
                             setupShaders(ctx, material, pass);
 
                             const uint32_t beforeBaseDraws = mFrameStats.totalDrawCalls;
@@ -1035,7 +1335,7 @@ namespace Tiny3D
                                     {
                                         addRenderState = tech->getTechnique()->getRenderState();
                                     }
-                                    setupForwardAddRenderState(ctx, addRenderState, rasterizerOverride);
+                                    setupForwardAddRenderState(ctx, addRenderState, rasterizerOverride, material);
                                     for (size_t batchIdx = 1; batchIdx < mLightBatches.size(); ++batchIdx)
                                     {
                                         applyLightBatch(material, batchIdx);
@@ -1111,7 +1411,7 @@ namespace Tiny3D
                             }
 
                             ensureMaterialCameraParams(material);
-                            setupRenderState(ctx, renderState, rasterizerOverride);
+                            setupRenderState(ctx, renderState, rasterizerOverride, material);
                             setupShaders(ctx, material, pass);
 
                             const uint32_t beforeBaseDraws = mFrameStats.totalDrawCalls;
@@ -1135,7 +1435,7 @@ namespace Tiny3D
                                     {
                                         addRenderState = tech->getTechnique()->getRenderState();
                                     }
-                                    setupForwardAddRenderState(ctx, addRenderState, rasterizerOverride);
+                                    setupForwardAddRenderState(ctx, addRenderState, rasterizerOverride, material);
 
                                     for (size_t batchIdx = 1; batchIdx < mLightBatches.size(); ++batchIdx)
                                     {
@@ -1208,7 +1508,7 @@ namespace Tiny3D
                         }
 
                         // 设置对应的渲染状态
-                        setupRenderState(ctx, renderState, rasterizerOverride);
+                        setupRenderState(ctx, renderState, rasterizerOverride, material);
 
                         // 设置着色器
                         setupShaders(ctx, material, pass);
@@ -1230,7 +1530,7 @@ namespace Tiny3D
                                     addRenderState = tech->getTechnique()->getRenderState();
                                 }
 
-                                setupForwardAddRenderState(ctx, addRenderState, rasterizerOverride);
+                                setupForwardAddRenderState(ctx, addRenderState, rasterizerOverride, material);
 
                                 for (size_t batchIdx = 1; batchIdx < mLightBatches.size(); ++batchIdx)
                                 {
@@ -1245,10 +1545,275 @@ namespace Tiny3D
                         }
                     }
                 }
+                else if (activeOIT != nullptr && queue < ShaderLab::kBuiltinQueueOverlay)
+                {
+                    if (transparentOITProcessed)
+                    {
+                        continue;
+                    }
+                    transparentOITProcessed = true;
+
+                    // 计算相机单位视线方向（RH 下 View 空间沿 -Z 看，LH 下沿 +Z 看）
+                    const Matrix4 &viewMat = camera->getViewMatrix();
+#if (T3D_COORDINATION_RH)
+                    Vector3 camForward(-viewMat[2][0], -viewMat[2][1], -viewMat[2][2]);
+#else
+                    Vector3 camForward(viewMat[2][0], viewMat[2][1], viewMat[2][2]);
+#endif
+                    if (camForward.length2() > Real(1e-12))
+                    {
+                        camForward.normalize();
+                    }
+                    else
+                    {
+                        camForward = Vector3(REAL_ZERO, REAL_ZERO, -REAL_ONE);
+                    }
+
+                    struct SubqueueACandidate
+                    {
+                        TransparentSortItem sortItem {};
+                        Real dMin {REAL_ZERO};
+                        Real dMax {REAL_ZERO};
+                        Real dCenter {REAL_ZERO};
+                    };
+
+                    TArray<SubqueueACandidate> subqueueA;
+                    TMap<Material *, Renderables> subqueueB;
+                    Real dMinB = std::numeric_limits<Real>::max();
+                    Real dMaxB = std::numeric_limits<Real>::lowest();
+                    uint32_t enqueueOrder = 0;
+
+                    // 聚合 [kBuiltinQueueTransparent, kBuiltinQueueOverlay) 区间内的全部透明物体
+                    for (const auto &qPair : itr->second)
+                    {
+                        const uint32_t tq = qPair.first;
+                        if (tq < ShaderLab::kBuiltinQueueTransparent || tq >= ShaderLab::kBuiltinQueueOverlay)
+                        {
+                            continue;
+                        }
+
+                        for (const auto &gPair : qPair.second)
+                        {
+                            Material *material = gPair.first;
+                            if (material == nullptr || material->getCurrentTechnique() == nullptr)
+                            {
+                                continue;
+                            }
+
+                            if (materialSupportsOITBuild(material))
+                            {
+                                Renderables &bList = subqueueB[material];
+                                for (Renderable *renderable : gPair.second)
+                                {
+                                    if (renderable == nullptr)
+                                    {
+                                        continue;
+                                    }
+                                    bList.push_back(renderable);
+                                    Real itemMin = REAL_ZERO;
+                                    Real itemMax = REAL_ZERO;
+                                    computeRenderableViewDepthRange(renderable, camPos, camForward, itemMin, itemMax);
+                                    dMinB = std::min(dMinB, itemMin);
+                                    dMaxB = std::max(dMaxB, itemMax);
+                                }
+                            }
+                            else
+                            {
+                                TechniqueInstancePtr tech = material->getCurrentTechnique();
+                                const auto itrPass = tech->getPassInstances().find(ShaderLab::kBuiltinLightModeForwardBase);
+                                if (itrPass == tech->getPassInstances().end() || itrPass->second == nullptr)
+                                {
+                                    continue;
+                                }
+
+                                for (Renderable *renderable : gPair.second)
+                                {
+                                    if (renderable == nullptr)
+                                    {
+                                        continue;
+                                    }
+                                    const Vector3 worldCenter = computeRenderableWorldCenter(renderable);
+                                    SubqueueACandidate cand;
+                                    cand.sortItem.renderable = renderable;
+                                    cand.sortItem.material = material;
+                                    cand.sortItem.distanceSq = (worldCenter - camPos).length2();
+                                    cand.sortItem.order = enqueueOrder++;
+                                    computeRenderableViewDepthRange(renderable, camPos, camForward, cand.dMin, cand.dMax);
+                                    cand.dCenter = (worldCenter - camPos).dot(camForward);
+                                    subqueueA.push_back(cand);
+                                }
+                            }
+                        }
+                    }
+
+                    // 拆分 A-后（在 B 之前绘制）与 A-前（在 OIT Resolve 之后绘制）
+                    TArray<TransparentSortItem> aBackItems;
+                    TArray<TransparentSortItem> aFrontItems;
+                    const bool hasB = (dMinB <= dMaxB);
+                    const Real dCenterB = hasB ? Real(0.5) * (dMinB + dMaxB) : REAL_ZERO;
+                    for (const SubqueueACandidate &cand : subqueueA)
+                    {
+                        if (!hasB)
+                        {
+                            aBackItems.push_back(cand.sortItem);
+                        }
+                        else if (cand.dMin >= dMaxB)
+                        {
+                            aBackItems.push_back(cand.sortItem);
+                        }
+                        else if (cand.dMax <= dMinB)
+                        {
+                            aFrontItems.push_back(cand.sortItem);
+                        }
+                        else if (cand.dCenter >= dCenterB)
+                        {
+                            aBackItems.push_back(cand.sortItem);
+                        }
+                        else
+                        {
+                            aFrontItems.push_back(cand.sortItem);
+                        }
+                    }
+
+                    // 1. 绘制 A-后（常规 Back-to-Front 距离排序）
+                    if (!aBackItems.empty())
+                    {
+                        drawSortedTransparentItems(ctx, cameraWorldPos, rasterizerOverride, aBackItems);
+                    }
+
+                    // 2. 执行 PPLL OIT（Bind UAV -> 可选 Clear 兜底 -> Build -> Resolve -> Unbind UAV）
+                    if (hasB && !subqueueB.empty())
+                    {
+                        UnorderedAccessBuffers oitUAVs;
+                        oitUAVs.push_back(activeOIT->heads->getPixelBuffer());
+                        oitUAVs.push_back(activeOIT->nodes);
+                        const TArray<uint32_t> oitInitialCounts = { kKeepUAVCounter, 0u };
+                        ctx->setPSUnorderedAccessBuffers(kOITHeadSlot, oitUAVs, oitInitialCounts);
+
+                        if (!oitHeadsCleared && mOITClearPS != nullptr)
+                        {
+                            Section clearSection(ctx, profiler, "OIT Clear");
+                            setCachedRasterizerState(ctx, mOITFullscreenRasterizer.get());
+                            setCachedDepthStencilState(ctx, mOITNoDepthState.get());
+                            setCachedBlendState(ctx, mOITNoColorBlendState.get());
+                            ctx->setVertexShader(mOITFullscreenVS.get());
+                            ctx->setPixelShader(mOITClearPS.get());
+                            setCachedPrimitiveType(ctx, PrimitiveType::kTriangleList);
+                            setCachedVertexDeclaration(ctx, mOITFullscreenVertexDecl.get());
+                            setCachedVertexBuffer(ctx, mSkyboxVB.get(), sizeof(Vector3), 0);
+                            ctx->render(3, 0);
+                            mFrameStats.totalDrawCalls++;
+                            ctx->uavBarrier(UnorderedAccessBuffers());
+                        }
+
+                        {
+                            Section buildSection(ctx, profiler, "OIT Build");
+                            const Vector4 oitParams(
+                                static_cast<Real>(activeOIT->capacity),
+                                static_cast<Real>(activeOIT->width),
+                                static_cast<Real>(activeOIT->height),
+                                REAL_ZERO);
+
+                            for (const auto &bPair : subqueueB)
+                            {
+                                Material *material = bPair.first;
+                                const Renderables &renderables = bPair.second;
+                                if (material == nullptr || renderables.empty())
+                                {
+                                    continue;
+                                }
+
+                                TechniqueInstancePtr tech = material->getCurrentTechnique();
+                                const auto itrOitPass = tech->getPassInstances().find(ShaderLab::kBuiltinLightModeOITBuild);
+                                if (itrOitPass == tech->getPassInstances().end() || itrOitPass->second == nullptr)
+                                {
+                                    continue;
+                                }
+                                PassInstance *oitPass = itrOitPass->second;
+
+                                material->setTexture("shadowMap", mShadowMapRT->getDepthStencil()->getUUID());
+                                setupForwardPassMatrices(ctx, material);
+                                setupLights(ctx, material);
+                                material->setVector("tiny3d_CameraWorldPos", cameraWorldPos);
+                                material->setVector("tiny3d_OITParams", oitParams);
+
+                                // 保留原材质/Pass 的 RasterizerState 与模板配置，仅强制覆盖深度（测试开/写关/LessEqual）与颜色掩码（0）
+                                RenderState *rs = oitPass->getPass()->getRenderState();
+                                if (rs == nullptr)
+                                {
+                                    rs = tech->getTechnique()->getRenderState();
+                                }
+
+                                DepthStencilDesc buildDepthDesc;
+                                RasterizerStatePtr defaultRaster;
+                                RasterizerState *buildRaster = nullptr;
+                                if (rs != nullptr)
+                                {
+                                    buildDepthDesc = rs->getDepthStencilDesc();
+                                    buildRaster = rs->getRasterizerState();
+                                }
+                                if (buildRaster == nullptr)
+                                {
+                                    defaultRaster = T3D_RENDER_STATE_MGR.loadRasterizerState(RasterizerDesc());
+                                    buildRaster = defaultRaster.get();
+                                }
+                                buildDepthDesc.DepthTestEnable = true;
+                                buildDepthDesc.DepthWriteEnable = false;
+                                buildDepthDesc.DepthFunc = CompareFunction::kLessEqual;
+                                DepthStencilStatePtr buildDepth = T3D_RENDER_STATE_MGR.loadDepthStencilState(buildDepthDesc);
+
+                                setCachedBlendState(ctx, mOITNoColorBlendState.get());
+                                if (buildDepth != nullptr)
+                                {
+                                    setCachedDepthStencilState(ctx, buildDepth.get());
+                                }
+                                if (buildRaster != nullptr)
+                                {
+                                    setCachedRasterizerState(ctx, buildRaster);
+                                }
+
+                                setupShaders(ctx, material, oitPass);
+
+                                const uint32_t beforeBuildDraws = mFrameStats.totalDrawCalls;
+                                for (Renderable *renderable : renderables)
+                                {
+                                    submitRenderable(ctx, renderable, material, oitPass);
+                                }
+                                mFrameStats.forwardDrawCalls += (mFrameStats.totalDrawCalls - beforeBuildDraws);
+                            }
+
+                            ctx->uavBarrier(UnorderedAccessBuffers());
+                        }
+
+                        {
+                            Section resolveSection(ctx, profiler, "OIT Resolve");
+                            setCachedRasterizerState(ctx, mOITFullscreenRasterizer.get());
+                            setCachedDepthStencilState(ctx, mOITNoDepthState.get());
+                            setCachedBlendState(ctx, mOITResolveBlendState.get());
+                            ctx->setVertexShader(mOITFullscreenVS.get());
+                            ctx->setPixelShader(mOITResolvePS.get());
+                            setCachedPrimitiveType(ctx, PrimitiveType::kTriangleList);
+                            setCachedVertexDeclaration(ctx, mOITFullscreenVertexDecl.get());
+                            setCachedVertexBuffer(ctx, mSkyboxVB.get(), sizeof(Vector3), 0);
+                            ctx->render(3, 0);
+                            mFrameStats.totalDrawCalls++;
+
+                            // 必须显式传入含 nullptr 的定长数组解绑 u1/u2，避免污染后续 A-前 / Overlay / UI / PostProcess
+                            ctx->setPSUnorderedAccessBuffers(kOITHeadSlot, UnorderedAccessBuffers(2, nullptr));
+                            invalidateRHIStateCache();
+                        }
+                    }
+
+                    // 3. 绘制 A-前（在 OIT Resolve 之后按 Back-to-Front 距离排序绘制）
+                    if (!aFrontItems.empty())
+                    {
+                        drawSortedTransparentItems(ctx, cameraWorldPos, rasterizerOverride, aFrontItems);
+                    }
+                }
                 else
                 {
-                    // 透明队列（Transparent / Overlay 等）：复用 mTransparentItems 连续缓冲区，
-                    // 按到相机的距离平方从远到近排序；距离相等时按入队流水号 order 决胜保序，零额外堆分配
+                    // 常规排序透明队列（kSortedAlpha、不支持 OIT 回退、编辑器线框或 Overlay >= 4000）：
+                    // 复用 mTransparentItems 连续缓冲区，按到相机距离平方从远到近排序
                     mTransparentItems.clear();
                     uint32_t enqueueOrder = 0;
 
@@ -1290,93 +1855,7 @@ namespace Tiny3D
                         }
                     }
 
-                    std::sort(mTransparentItems.begin(), mTransparentItems.end(),
-                        [](const TransparentSortItem &a, const TransparentSortItem &b)
-                        {
-                            if (a.distanceSq != b.distanceSq)
-                            {
-                                return a.distanceSq > b.distanceSq;
-                            }
-                            return a.order < b.order;
-                        });
-
-                    Material *lastMaterial = nullptr;
-                    PassInstance *lastPass = nullptr;
-
-                    for (const TransparentSortItem &item : mTransparentItems)
-                    {
-                        Material *material = item.material;
-                        Renderable *renderable = item.renderable;
-
-                        if (material != lastMaterial)
-                        {
-                            TechniqueInstancePtr tech = material->getCurrentTechnique();
-                            const auto itrPass = tech->getPassInstances().find(ShaderLab::kBuiltinLightModeForwardBase);
-                            PassInstance *pass = itrPass->second;
-
-                            // 设置 shadow map 纹理
-                            material->setTexture("shadowMap", mShadowMapRT->getDepthStencil()->getUUID());
-
-                            // 设置 material 对应的矩阵
-                            setupForwardPassMatrices(ctx, material);
-
-                            // 设置光照
-                            setupLights(ctx, material);
-
-                            // 设置相机世界位置
-                            material->setVector("tiny3d_CameraWorldPos", cameraWorldPos);
-
-                            RenderState *renderState = pass->getPass()->getRenderState();
-                            if (renderState == nullptr)
-                            {
-                                // pass 没有设置 render state，使用 technique 的 render state
-                                renderState = tech->getTechnique()->getRenderState();
-                            }
-
-                            // 设置对应的渲染状态
-                            setupRenderState(ctx, renderState, rasterizerOverride);
-
-                            // 设置着色器
-                            setupShaders(ctx, material, pass);
-
-                            lastMaterial = material;
-                            lastPass = pass;
-                        }
-
-                        const uint32_t beforeTransDraws = mFrameStats.totalDrawCalls;
-                        submitRenderable(ctx, renderable, material, lastPass);
-                        mFrameStats.forwardDrawCalls += (mFrameStats.totalDrawCalls - beforeTransDraws);
-
-                        if (mLightBatches.size() > 1 && rasterizerOverride == RasterizerOverride::kNone)
-                        {
-                            TechniqueInstancePtr tech = material->getCurrentTechnique();
-                            const auto itrAddPass = tech->getPassInstances().find(ShaderLab::kBuiltinLightModeForwardAdd);
-                            if (itrAddPass != tech->getPassInstances().end() && itrAddPass->second != nullptr)
-                            {
-                                PassInstance *addPass = itrAddPass->second;
-                                RenderState *addRenderState = addPass->getPass()->getRenderState();
-                                if (addRenderState == nullptr)
-                                {
-                                    addRenderState = tech->getTechnique()->getRenderState();
-                                }
-
-                                setupForwardAddRenderState(ctx, addRenderState, rasterizerOverride);
-
-                                for (size_t batchIdx = 1; batchIdx < mLightBatches.size(); ++batchIdx)
-                                {
-                                    applyLightBatch(material, batchIdx);
-                                    setupShaders(ctx, material, addPass);
-                                    const uint32_t beforeTransAddDraws = mFrameStats.totalDrawCalls;
-                                    submitRenderable(ctx, renderable, material, addPass);
-                                    mFrameStats.forwardDrawCalls += (mFrameStats.totalDrawCalls - beforeTransAddDraws);
-                                }
-
-                                // 状态已被 ForwardAdd 修改，下一件透明物体需重新绑定 ForwardBase 状态与第 0 批光源
-                                lastMaterial = nullptr;
-                                lastPass = nullptr;
-                            }
-                        }
-                    }
+                    drawSortedTransparentItems(ctx, cameraWorldPos, rasterizerOverride, mTransparentItems);
                 }
             }
         }
@@ -1486,7 +1965,7 @@ namespace Tiny3D
                         }
 
                         ensureMaterialCameraParams(material);
-                        setupRenderState(ctx, renderState, rasterizerOverride);
+                        setupRenderState(ctx, renderState, rasterizerOverride, material);
                         setupShaders(ctx, material, pass);
 
                         const uint32_t beforeBaseDraws = mFrameStats.totalDrawCalls;
@@ -1510,7 +1989,7 @@ namespace Tiny3D
                                 {
                                     addRenderState = tech->getTechnique()->getRenderState();
                                 }
-                                setupForwardAddRenderState(ctx, addRenderState, rasterizerOverride);
+                                setupForwardAddRenderState(ctx, addRenderState, rasterizerOverride, material);
 
                                 for (size_t batchIdx = 1; batchIdx < mLightBatches.size(); ++batchIdx)
                                 {
@@ -1619,7 +2098,7 @@ namespace Tiny3D
                     renderState = tech->getTechnique()->getRenderState();
                 }
                 ensureMaterialCameraParams(material);
-                setupRenderState(ctx, renderState, rasterizerOverride);
+                setupRenderState(ctx, renderState, rasterizerOverride, material);
                 setupShaders(ctx, material, pass);
 
                 const uint32_t beforeBaseDraws = mFrameStats.totalDrawCalls;
@@ -1640,7 +2119,7 @@ namespace Tiny3D
                         {
                             addRenderState = tech->getTechnique()->getRenderState();
                         }
-                        setupForwardAddRenderState(ctx, addRenderState, rasterizerOverride);
+                        setupForwardAddRenderState(ctx, addRenderState, rasterizerOverride, material);
                         for (size_t batchIdx = 1; batchIdx < mLightBatches.size(); ++batchIdx)
                         {
                             applyLightBatch(material, batchIdx);
@@ -2000,7 +2479,7 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     TResult ForwardRenderPipeline::setupRenderState(RHIContext *ctx, RenderState *renderState,
-        RasterizerOverride rasterizerOverride)
+        RasterizerOverride rasterizerOverride, const Material *material)
     {
         if (renderState != nullptr)
         {
@@ -2062,13 +2541,19 @@ namespace Tiny3D
             }
         }
 
+        // 独立于 BlendState* 缓存下发材质实例 BlendConstant，避免共享同一 BlendState 的材质互相覆盖
+        if (material != nullptr && rasterizerOverride != RasterizerOverride::kWireframeOverlay)
+        {
+            setCachedBlendConstant(ctx, material->getBlendConstant());
+        }
+
         return T3D_OK;
     }
 
     //--------------------------------------------------------------------------
 
     TResult ForwardRenderPipeline::setupForwardAddRenderState(RHIContext *ctx, RenderState *renderState,
-        RasterizerOverride rasterizerOverride)
+        RasterizerOverride rasterizerOverride, const Material *material)
     {
         BlendDesc blendDesc;
         DepthStencilDesc depthDesc;
@@ -2113,6 +2598,10 @@ namespace Tiny3D
         if (addBlend != nullptr)
         {
             setCachedBlendState(ctx, addBlend.get());
+        }
+        if (material != nullptr)
+        {
+            setCachedBlendConstant(ctx, material->getBlendConstant());
         }
         if (addDepth != nullptr)
         {
@@ -2797,6 +3286,7 @@ namespace Tiny3D
     void ForwardRenderPipeline::invalidateRHIStateCache()
     {
         mCachedBlendState = nullptr;
+        mHasCachedBlendConstant = false;
         mCachedDepthStencilState = nullptr;
         mCachedRasterizerState = nullptr;
         mCachedVertexDecl = nullptr;
@@ -2814,6 +3304,16 @@ namespace Tiny3D
         {
             mCachedBlendState = state;
             ctx->setBlendState(state);
+        }
+    }
+
+    void ForwardRenderPipeline::setCachedBlendConstant(RHIContext *ctx, const ColorRGBA &color)
+    {
+        if (!mHasCachedBlendConstant || color != mCachedBlendConstant)
+        {
+            mCachedBlendConstant = color;
+            mHasCachedBlendConstant = true;
+            ctx->setBlendConstant(color);
         }
     }
 
@@ -3358,6 +3858,515 @@ namespace Tiny3D
         invalidateRHIStateCache();
 
         return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool ForwardRenderPipeline::isSpecialBlendFactor(BlendFactor factor)
+    {
+        switch (factor)
+        {
+        case BlendFactor::kBlendConstant:
+        case BlendFactor::kOneMinusBlendConstant:
+        case BlendFactor::kSrc1Color:
+        case BlendFactor::kOneMinusSrc1Color:
+        case BlendFactor::kSrc1Alpha:
+        case BlendFactor::kOneMinusSrc1Alpha:
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool ForwardRenderPipeline::materialUsesSpecialBlend(const Material *material)
+    {
+        if (material == nullptr)
+        {
+            return false;
+        }
+
+        TechniqueInstancePtr tech = material->getCurrentTechnique();
+        if (tech == nullptr)
+        {
+            return false;
+        }
+
+        RenderState *rs = nullptr;
+        const auto itrPass = tech->getPassInstances().find(ShaderLab::kBuiltinLightModeForwardBase);
+        if (itrPass != tech->getPassInstances().end() && itrPass->second != nullptr)
+        {
+            rs = itrPass->second->getPass()->getRenderState();
+        }
+        if (rs == nullptr)
+        {
+            rs = tech->getTechnique()->getRenderState();
+        }
+        if (rs == nullptr)
+        {
+            return false;
+        }
+
+        const BlendDesc::RTBlendDesc &rt = rs->getBlendDesc().RenderTargetStates[0];
+        if (!rt.BlendEnable)
+        {
+            return false;
+        }
+
+        return isSpecialBlendFactor(rt.SrcBlend)
+            || isSpecialBlendFactor(rt.DestBlend)
+            || isSpecialBlendFactor(rt.SrcBlendAlpha)
+            || isSpecialBlendFactor(rt.DstBlendAlpha);
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool ForwardRenderPipeline::materialSupportsOITBuild(const Material *material)
+    {
+        if (material == nullptr)
+        {
+            return false;
+        }
+
+        TechniqueInstancePtr tech = material->getCurrentTechnique();
+        if (tech == nullptr)
+        {
+            return false;
+        }
+
+        const auto itrOit = tech->getPassInstances().find(ShaderLab::kBuiltinLightModeOITBuild);
+        if (itrOit == tech->getPassInstances().end() || itrOit->second == nullptr)
+        {
+            return false;
+        }
+
+        return !materialUsesSpecialBlend(material);
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool ForwardRenderPipeline::cameraHasOITBuildRenderables(Camera *camera) const
+    {
+        const auto itr = mRenderQueue.find(camera);
+        if (itr == mRenderQueue.end())
+        {
+            return false;
+        }
+
+        for (const auto &qPair : itr->second)
+        {
+            const uint32_t queue = qPair.first;
+            if (queue < ShaderLab::kBuiltinQueueTransparent || queue >= ShaderLab::kBuiltinQueueOverlay)
+            {
+                continue;
+            }
+
+            for (const auto &gPair : qPair.second)
+            {
+                Material *material = gPair.first;
+                if (!gPair.second.empty() && materialSupportsOITBuild(material))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool ForwardRenderPipeline::resolveRenderTargetSizeAndMSAA(RenderTarget *rt,
+        uint32_t &outWidth, uint32_t &outHeight, uint32_t &outMaxSamples)
+    {
+        outWidth = 0;
+        outHeight = 0;
+        outMaxSamples = 1;
+
+        if (rt == nullptr)
+        {
+            return false;
+        }
+
+        if (rt->getType() == RenderTarget::Type::E_RT_WINDOW)
+        {
+            RenderWindow *win = rt->getRenderWindow();
+            if (win == nullptr)
+            {
+                return false;
+            }
+            const RenderWindowDesc &desc = win->getDescriptor();
+            outWidth = desc.Width;
+            outHeight = desc.Height;
+            outMaxSamples = std::max<uint32_t>(1u, desc.MSAA.Count);
+            if (rt->getDepthStencil() != nullptr)
+            {
+                outMaxSamples = std::max(outMaxSamples, rt->getDepthStencil()->getMSAADesc().Count);
+            }
+            return (outWidth > 0 && outHeight > 0);
+        }
+
+        if (!rt->getAttachmentSize(outWidth, outHeight) || outWidth == 0 || outHeight == 0)
+        {
+            return false;
+        }
+
+        if (rt->getNumOfRenderTextures() > 0 && rt->getRenderTexture(0) != nullptr)
+        {
+            outMaxSamples = std::max(outMaxSamples, rt->getRenderTexture(0)->getMSAADesc().Count);
+        }
+        if (rt->getDepthStencil() != nullptr)
+        {
+            outMaxSamples = std::max(outMaxSamples, rt->getDepthStencil()->getMSAADesc().Count);
+        }
+
+        return true;
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool ForwardRenderPipeline::ensureOITPipelineResources(RHIContext *ctx)
+    {
+        (void)ctx;
+
+        if (mOITShadersAttempted)
+        {
+            return mOITShadersReady;
+        }
+        mOITShadersAttempted = true;
+
+        if (T3D_FAILED(ensureFullscreenVB()))
+        {
+            return false;
+        }
+
+        ShaderPtr dummyVS;
+        ShaderPtr dummyClearPS;
+        ShaderPtr dummyResolvePS;
+        mOITFullscreenVS = compileBuiltinOITShader("FullscreenVS", SHADER_STAGE::kVertex,
+            kOITFullscreenVSHLSL, kOITFullscreenVSGL, dummyVS);
+        mOITClearPS = compileBuiltinOITShader("ClearPS", SHADER_STAGE::kPixel,
+            kOITClearPSHLSL, kOITClearPSGL, dummyClearPS);
+        mOITResolvePS = compileBuiltinOITShader("ResolvePS", SHADER_STAGE::kPixel,
+            kOITResolvePSHLSL, kOITResolvePSGL, dummyResolvePS);
+
+        if (dummyVS != nullptr)
+        {
+            mOITDummyShaders.push_back(dummyVS);
+        }
+        if (dummyClearPS != nullptr)
+        {
+            mOITDummyShaders.push_back(dummyClearPS);
+        }
+        if (dummyResolvePS != nullptr)
+        {
+            mOITDummyShaders.push_back(dummyResolvePS);
+        }
+
+        if (mOITFullscreenVS == nullptr || mOITClearPS == nullptr || mOITResolvePS == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_RENDER, "ForwardRenderPipeline : failed to compile builtin PPLL OIT shaders !");
+            return false;
+        }
+
+        VertexAttributes attrs;
+        attrs.push_back(VertexAttribute(
+            0, 0,
+            VertexAttribute::Type::E_VAT_FLOAT3,
+            VertexAttribute::Semantic::E_VAS_POSITION, 0));
+        mOITFullscreenVertexDecl = T3D_RENDER_BUFFER_MGR.addVertexDeclaration(attrs, mOITFullscreenVS);
+
+        RasterizerDesc rasterDesc;
+        rasterDesc.CullMode = CullingMode::kNone;
+        rasterDesc.FillMode = PolygonMode::kSolid;
+        mOITFullscreenRasterizer = T3D_RENDER_STATE_MGR.loadRasterizerState(rasterDesc);
+
+        DepthStencilDesc noDepthDesc;
+        noDepthDesc.DepthTestEnable = false;
+        noDepthDesc.DepthWriteEnable = false;
+        mOITNoDepthState = T3D_RENDER_STATE_MGR.loadDepthStencilState(noDepthDesc);
+
+        BlendDesc noColorDesc;
+        noColorDesc.RenderTargetStates[0].BlendEnable = false;
+        noColorDesc.RenderTargetStates[0].ColorMask = 0;
+        mOITNoColorBlendState = T3D_RENDER_STATE_MGR.loadBlendState(noColorDesc);
+
+        BlendDesc resolveDesc;
+        BlendDesc::RTBlendDesc &rt = resolveDesc.RenderTargetStates[0];
+        rt.BlendEnable = true;
+        rt.SrcBlend = BlendFactor::kOne;
+        rt.DestBlend = BlendFactor::kSrcAlpha;
+        rt.BlendOp = BlendOperation::kAdd;
+        rt.SrcBlendAlpha = BlendFactor::kZero;
+        rt.DstBlendAlpha = BlendFactor::kOne;
+        rt.BlendOpAlpha = BlendOperation::kAdd;
+        mOITResolveBlendState = T3D_RENDER_STATE_MGR.loadBlendState(resolveDesc);
+
+        mOITShadersReady = (mOITFullscreenVertexDecl != nullptr
+            && mOITFullscreenRasterizer != nullptr
+            && mOITNoDepthState != nullptr
+            && mOITNoColorBlendState != nullptr
+            && mOITResolveBlendState != nullptr);
+
+        if (!mOITShadersReady)
+        {
+            T3D_LOG_ERROR(LOG_TAG_RENDER, "ForwardRenderPipeline : failed to create PPLL OIT pipeline states !");
+        }
+
+        return mOITShadersReady;
+    }
+
+    //--------------------------------------------------------------------------
+
+    ForwardRenderPipeline::OITResources *ForwardRenderPipeline::acquireOITResources(uint32_t width, uint32_t height)
+    {
+        if (width == 0 || height == 0)
+        {
+            return nullptr;
+        }
+
+        const OITSizeKey key { width, height };
+        auto itr = mOITResourcePool.find(key);
+        if (itr != mOITResourcePool.end())
+        {
+            itr->second.lastUsedFrame = mOITFrameCounter;
+            return &itr->second;
+        }
+
+        const uint64_t totalNodes64 = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * static_cast<uint64_t>(mOITNodesPerPixel);
+        if (totalNodes64 == 0 || totalNodes64 > static_cast<uint64_t>(std::numeric_limits<uint32_t>::max()))
+        {
+            return nullptr;
+        }
+        const uint32_t capacity = static_cast<uint32_t>(totalNodes64);
+
+        const String headsName = "__@$OITHeads_" + std::to_string(++mOITResourceSerial) + "$@__";
+        RenderTexturePtr heads = T3D_TEXTURE_MGR.createRenderTexture(
+            headsName, width, height, PixelFormat::E_PF_R32_UINT,
+            1, 1, 0, false, kCPUNone, kGPUUnorderedAccess);
+
+        StructuredBufferDesc nodesDesc;
+        nodesDesc.kind = StructuredBufferKind::kStructured;
+        nodesDesc.elementSize = kOITNodeSize;
+        nodesDesc.elementCount = capacity;
+        nodesDesc.hasCounter = true;
+        StructuredBufferPtr nodes = T3D_RENDER_BUFFER_MGR.loadStructuredBuffer(
+            nodesDesc, MemoryType::kVRAM, Usage::kStatic, kCPUNone, kGPUUnorderedAccess);
+
+        if (heads == nullptr || heads->getPixelBuffer() == nullptr || nodes == nullptr)
+        {
+            if (heads != nullptr)
+            {
+                T3D_TEXTURE_MGR.unload(heads);
+            }
+            if (!mOITAllocFallbackLogged)
+            {
+                mOITAllocFallbackLogged = true;
+                T3D_LOG_WARNING(LOG_TAG_RENDER,
+                    "ForwardRenderPipeline : failed to allocate PPLL OIT resources (%ux%u, %u nodes), falling back to kSortedAlpha.",
+                    width, height, capacity);
+            }
+            return nullptr;
+        }
+
+        OITResources res;
+        res.heads = heads;
+        res.nodes = nodes;
+        res.width = width;
+        res.height = height;
+        res.capacity = capacity;
+        res.lastUsedFrame = mOITFrameCounter;
+
+        auto inserted = mOITResourcePool.emplace(key, std::move(res));
+        T3D_LOG_INFO(LOG_TAG_RENDER,
+            "ForwardRenderPipeline : created PPLL OIT resources (%ux%u R32_UINT heads at u%u, %u nodes x %uB at u%u).",
+            width, height, kOITHeadSlot, capacity, kOITNodeSize, kOITNodeSlot);
+        return &inserted.first->second;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void ForwardRenderPipeline::pruneOITResourcePool()
+    {
+        for (auto itr = mOITResourcePool.begin(); itr != mOITResourcePool.end(); )
+        {
+            if (mOITFrameCounter > itr->second.lastUsedFrame + kOITIdleFramesBeforeEvict)
+            {
+                if (itr->second.heads != nullptr)
+                {
+                    T3D_TEXTURE_MGR.unload(itr->second.heads);
+                }
+                itr = mOITResourcePool.erase(itr);
+            }
+            else
+            {
+                ++itr;
+            }
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void ForwardRenderPipeline::clearOITResourcePool()
+    {
+        for (auto &pair : mOITResourcePool)
+        {
+            if (pair.second.heads != nullptr)
+            {
+                T3D_TEXTURE_MGR.unload(pair.second.heads);
+            }
+        }
+        mOITResourcePool.clear();
+    }
+
+    //--------------------------------------------------------------------------
+
+    void ForwardRenderPipeline::clearOITResources()
+    {
+        clearOITResourcePool();
+
+        mOITFullscreenVertexDecl = nullptr;
+        mOITFullscreenRasterizer = nullptr;
+        mOITNoDepthState = nullptr;
+        mOITNoColorBlendState = nullptr;
+        mOITResolveBlendState = nullptr;
+        mOITFullscreenVS = nullptr;
+        mOITClearPS = nullptr;
+        mOITResolvePS = nullptr;
+        mOITDummyShaders.clear();
+        mOITShadersAttempted = false;
+        mOITShadersReady = false;
+        mOITCapFallbackLogged = false;
+        mOITTargetFallbackLogged = false;
+        mOITAllocFallbackLogged = false;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void ForwardRenderPipeline::computeRenderableViewDepthRange(Renderable *renderable,
+        const Vector3 &camPos, const Vector3 &camForward, Real &outMin, Real &outMax) const
+    {
+        Vector3 aabbMin;
+        Vector3 aabbMax;
+        if (OcclusionCuller::resolveRenderableWorldAabb(renderable, aabbMin, aabbMax))
+        {
+            const Vector3 minCorner(
+                camForward.x() >= REAL_ZERO ? aabbMin.x() : aabbMax.x(),
+                camForward.y() >= REAL_ZERO ? aabbMin.y() : aabbMax.y(),
+                camForward.z() >= REAL_ZERO ? aabbMin.z() : aabbMax.z());
+            const Vector3 maxCorner(
+                camForward.x() >= REAL_ZERO ? aabbMax.x() : aabbMin.x(),
+                camForward.y() >= REAL_ZERO ? aabbMax.y() : aabbMin.y(),
+                camForward.z() >= REAL_ZERO ? aabbMax.z() : aabbMin.z());
+            outMin = (minCorner - camPos).dot(camForward);
+            outMax = (maxCorner - camPos).dot(camForward);
+            return;
+        }
+
+        const Vector3 center = computeRenderableWorldCenter(renderable);
+        const Real d = (center - camPos).dot(camForward);
+        outMin = d;
+        outMax = d;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void ForwardRenderPipeline::drawSortedTransparentItems(RHIContext *ctx, const Vector4 &cameraWorldPos,
+        RasterizerOverride rasterizerOverride, TArray<TransparentSortItem> &items)
+    {
+        if (items.empty())
+        {
+            return;
+        }
+
+        std::sort(items.begin(), items.end(),
+            [](const TransparentSortItem &a, const TransparentSortItem &b)
+            {
+                if (a.distanceSq != b.distanceSq)
+                {
+                    return a.distanceSq > b.distanceSq;
+                }
+                return a.order < b.order;
+            });
+
+        Material *lastMaterial = nullptr;
+        PassInstance *lastPass = nullptr;
+
+        for (const TransparentSortItem &item : items)
+        {
+            Material *material = item.material;
+            Renderable *renderable = item.renderable;
+
+            if (material != lastMaterial)
+            {
+                TechniqueInstancePtr tech = material->getCurrentTechnique();
+                const auto itrPass = tech->getPassInstances().find(ShaderLab::kBuiltinLightModeForwardBase);
+                PassInstance *pass = itrPass->second;
+
+                // 设置 shadow map 纹理
+                material->setTexture("shadowMap", mShadowMapRT->getDepthStencil()->getUUID());
+
+                // 设置 material 对应的矩阵
+                setupForwardPassMatrices(ctx, material);
+
+                // 设置光照
+                setupLights(ctx, material);
+
+                // 设置相机世界位置
+                material->setVector("tiny3d_CameraWorldPos", cameraWorldPos);
+
+                RenderState *renderState = pass->getPass()->getRenderState();
+                if (renderState == nullptr)
+                {
+                    // pass 没有设置 render state，使用 technique 的 render state
+                    renderState = tech->getTechnique()->getRenderState();
+                }
+
+                // 设置对应的渲染状态（含独立缓存的 BlendConstant）
+                setupRenderState(ctx, renderState, rasterizerOverride, material);
+
+                // 设置着色器
+                setupShaders(ctx, material, pass);
+
+                lastMaterial = material;
+                lastPass = pass;
+            }
+
+            const uint32_t beforeTransDraws = mFrameStats.totalDrawCalls;
+            submitRenderable(ctx, renderable, material, lastPass);
+            mFrameStats.forwardDrawCalls += (mFrameStats.totalDrawCalls - beforeTransDraws);
+
+            if (mLightBatches.size() > 1 && rasterizerOverride == RasterizerOverride::kNone)
+            {
+                TechniqueInstancePtr tech = material->getCurrentTechnique();
+                const auto itrAddPass = tech->getPassInstances().find(ShaderLab::kBuiltinLightModeForwardAdd);
+                if (itrAddPass != tech->getPassInstances().end() && itrAddPass->second != nullptr)
+                {
+                    PassInstance *addPass = itrAddPass->second;
+                    RenderState *addRenderState = addPass->getPass()->getRenderState();
+                    if (addRenderState == nullptr)
+                    {
+                        addRenderState = tech->getTechnique()->getRenderState();
+                    }
+
+                    setupForwardAddRenderState(ctx, addRenderState, rasterizerOverride, material);
+
+                    for (size_t batchIdx = 1; batchIdx < mLightBatches.size(); ++batchIdx)
+                    {
+                        applyLightBatch(material, batchIdx);
+                        setupShaders(ctx, material, addPass);
+                        const uint32_t beforeTransAddDraws = mFrameStats.totalDrawCalls;
+                        submitRenderable(ctx, renderable, material, addPass);
+                        mFrameStats.forwardDrawCalls += (mFrameStats.totalDrawCalls - beforeTransAddDraws);
+                    }
+
+                    // 状态已被 ForwardAdd 修改，下一件透明物体需重新绑定 ForwardBase 状态与第 0 批光源
+                    lastMaterial = nullptr;
+                    lastPass = nullptr;
+                }
+            }
+        }
     }
 
     //--------------------------------------------------------------------------

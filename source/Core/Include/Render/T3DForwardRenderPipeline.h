@@ -144,6 +144,19 @@ namespace Tiny3D
         /// 重置指定相机的周期性遮挡统计（保留累计校验帧数）
         void resetOcclusionPeriodicStats(Camera *camera) { mOcclusionCuller.resetPeriodicStats(camera); }
 
+        /// 设置 PPLL OIT 每像素平均透明节点容量倍数（默认 3，变更后下次新建 OIT 资源生效）
+        void setOITNodesPerPixel(uint32_t nodesPerPixel)
+        {
+            if (nodesPerPixel > 0 && nodesPerPixel != mOITNodesPerPixel)
+            {
+                mOITNodesPerPixel = nodesPerPixel;
+                clearOITResourcePool();
+            }
+        }
+
+        /// 返回 PPLL OIT 每像素平均透明节点容量倍数
+        uint32_t getOITNodesPerPixel() const { return mOITNodesPerPixel; }
+
     protected:
         /**
          * \brief 作用域辅助类：构造时开启 RHI 调试分组与 GPU 计时段，析构时成对关闭
@@ -293,7 +306,8 @@ namespace Tiny3D
          * \remarks 某类子状态指针为空时跳过该类绑定；kWireframeOverlay 模式会另行创建关闭深度写且 LessEqual 的深度状态以及 Zero+Zero 叠加黑线的混合状态
          */
         TResult setupRenderState(RHIContext *ctx, RenderState *renderState,
-            RasterizerOverride rasterizerOverride = RasterizerOverride::kNone);
+            RasterizerOverride rasterizerOverride = RasterizerOverride::kNone,
+            const Material *material = nullptr);
 
         /**
          * \brief 为 ForwardAdd 多光源叠加 Pass 配置并绑定混合、深度模板与光栅化状态
@@ -304,7 +318,32 @@ namespace Tiny3D
          * \remarks 若混合未启用则强制设为 RGB 与 Alpha 均为 One+One 加法混合；强制关闭深度写入，并将 Less 深度比较改为 LessEqual
          */
         TResult setupForwardAddRenderState(RHIContext *ctx, RenderState *renderState,
-            RasterizerOverride rasterizerOverride = RasterizerOverride::kNone);
+            RasterizerOverride rasterizerOverride = RasterizerOverride::kNone,
+            const Material *material = nullptr);
+
+        /**
+         * \brief 按分辨率分桶缓存的 PPLL OIT 显存资源（头指针纹理 + 带计数器节点缓冲）
+         */
+        struct OITSizeKey
+        {
+            uint32_t width {0};
+            uint32_t height {0};
+
+            bool operator<(const OITSizeKey &rhs) const
+            {
+                return (width != rhs.width) ? (width < rhs.width) : (height < rhs.height);
+            }
+        };
+
+        struct OITResources
+        {
+            RenderTexturePtr    heads {nullptr};
+            StructuredBufferPtr nodes {nullptr};
+            uint32_t            width {0};
+            uint32_t            height {0};
+            uint32_t            capacity {0};
+            uint64_t            lastUsedFrame {0};
+        };
 
         /**
          * \brief 按渲染队列顺序绘制指定相机的 ForwardBase 与 ForwardAdd，并在首个透明及以上队列前插入天空盒绘制
@@ -314,12 +353,13 @@ namespace Tiny3D
          * \param [in] drawSkybox : 为 true 时在首个队列号大于等于 Transparent 的队列前绘制天空盒，若不存在透明队列则在全部队列结束后绘制
          * \param [in] skyboxMaterial : 传递给 renderSkybox 的天空盒材质
          * \param [in] rasterizerOverride : 传递给渲染状态绑定的覆盖方式
+         * \param [in] activeOIT : 本相机本帧启用的 PPLL OIT 资源，nullptr 表示走常规排序透明
+         * \param [in] oitHeadsCleared : true 表示头指针已在 beginPass() 前通过 clearUnorderedAccess 清零，否则需走 OITClear 全屏兜底
          * \return 调用成功返回 T3D_OK
-         * \remarks 小于 Transparent 的队列按材质分组提交，若存在多个光源批次且覆盖模式为 kNone 则继续提交 ForwardAdd 批次。
-         *          大于等于 Transparent 的队列按到相机世界位置距离平方从远到近排序（距离相等时按入队顺序保序）后逐个提交；若触发 ForwardAdd 会重置材质状态缓存使下一物体重绑 ForwardBase
          */
         TResult drawCameraQueue(RHIContext *ctx, Camera *camera, const Vector4 &cameraWorldPos,
-            bool drawSkybox, Material *skyboxMaterial, RasterizerOverride rasterizerOverride);
+            bool drawSkybox, Material *skyboxMaterial, RasterizerOverride rasterizerOverride,
+            OITResources *activeOIT = nullptr, bool oitHeadsCleared = false);
 
         /**
          * \brief 绑定 Pass 各着色器阶段的着色器变体、常量缓冲、采样器与纹理资源
@@ -476,6 +516,45 @@ namespace Tiny3D
          * \remarks 顶点坐标为 (-1,-1,1)、(3,-1,1)、(-1,3,1)，存储于 VRAM、Usage 为 kImmutable 且 CPU 不可访问
          */
         TResult ensureFullscreenVB();
+
+        /// 惰性编译 PPLL OIT 内置全屏 Clear/Resolve 着色器并创建对应顶点声明与状态对象
+        bool ensureOITPipelineResources(RHIContext *ctx);
+
+        /// 按 (width, height) 从分桶池中获取或新建 PPLL OIT 显存资源，失败返回 nullptr
+        OITResources *acquireOITResources(uint32_t width, uint32_t height);
+
+        /// 淘汰长时间未使用的 PPLL OIT 分辨率桶
+        void pruneOITResourcePool();
+
+        /// 仅清空分桶缓存的 PPLL OIT 显存资源（保留已编译的内置着色器与状态）
+        void clearOITResourcePool();
+
+        /// 彻底释放 PPLL OIT 显存资源、内置着色器与状态对象
+        void clearOITResources();
+
+        /// 检查相机当前帧透明队列 [3000, 4000) 是否包含至少一个可走 OITBuild Pass 的物体
+        bool cameraHasOITBuildRenderables(Camera *camera) const;
+
+        /// 解析渲染目标宽高与颜色/深度附件中的最大 MSAA 采样数（区分 E_RT_WINDOW 与 E_RT_TEXTURE）
+        static bool resolveRenderTargetSizeAndMSAA(RenderTarget *rt,
+            uint32_t &outWidth, uint32_t &outHeight, uint32_t &outMaxSamples);
+
+        /// 判断混合因子是否属于双源混合或 BlendConstant 特殊因子
+        static bool isSpecialBlendFactor(BlendFactor factor);
+
+        /// 判断材质 ForwardBase Pass 的混合状态是否使用双源或 BlendConstant 特殊混合
+        static bool materialUsesSpecialBlend(const Material *material);
+
+        /// 判断材质是否可归入 PPLL OIT 子队列 B（具 OITBuild Pass 且未使用特殊混合因子）
+        static bool materialSupportsOITBuild(const Material *material);
+
+        /// 计算 Renderable 在相机视线方向上的投影区间 [outMin, outMax]（优先 AABB，无 Bound 时退回中心点）
+        void computeRenderableViewDepthRange(Renderable *renderable,
+            const Vector3 &camPos, const Vector3 &camForward, Real &outMin, Real &outMax) const;
+
+        /// 按 Back-to-Front 距离排序并绘制一组透明渲染条目（含 BlendConstant 与多光源 ForwardAdd）
+        void drawSortedTransparentItems(RHIContext *ctx, const Vector4 &cameraWorldPos,
+            RasterizerOverride rasterizerOverride, TArray<TransparentSortItem> &items);
         
     protected:
         /**
@@ -679,6 +758,7 @@ namespace Tiny3D
         /// 管线层冗余状态过滤缓存（在 Pass 起止 / OC 代理查询 / 天空盒 / reset 处失效）
         void invalidateRHIStateCache();
         void setCachedBlendState(RHIContext *ctx, BlendState *state);
+        void setCachedBlendConstant(RHIContext *ctx, const ColorRGBA &color);
         void setCachedDepthStencilState(RHIContext *ctx, DepthStencilState *state);
         void setCachedRasterizerState(RHIContext *ctx, RasterizerState *state);
         void setCachedPrimitiveType(RHIContext *ctx, PrimitiveType primitive);
@@ -686,6 +766,8 @@ namespace Tiny3D
         void setCachedVertexBuffer(RHIContext *ctx, VertexBuffer *vb, uint32_t stride, uint32_t offset);
 
         BlendState             *mCachedBlendState {nullptr};
+        ColorRGBA               mCachedBlendConstant {ColorRGBA::WHITE};
+        bool                    mHasCachedBlendConstant {false};
         DepthStencilState      *mCachedDepthStencilState {nullptr};
         RasterizerState        *mCachedRasterizerState {nullptr};
         VertexDeclaration      *mCachedVertexDecl {nullptr};
@@ -696,6 +778,32 @@ namespace Tiny3D
         bool                    mHasCachedPrimitiveType {false};
         bool                    mHasCachedVertexDecl {false};
         bool                    mHasCachedVertexBuffer {false};
+
+        /// PPLL OIT 常量与资源池
+        static constexpr uint32_t kOITDefaultNodesPerPixel = 3;
+        static constexpr uint32_t kOITNodeSize = 16;
+        static constexpr uint32_t kOITHeadSlot = 1;
+        static constexpr uint32_t kOITNodeSlot = 2;
+        static constexpr uint64_t kOITIdleFramesBeforeEvict = 120;
+
+        uint32_t                        mOITNodesPerPixel {kOITDefaultNodesPerPixel};
+        uint32_t                        mOITResourceSerial {0};
+        uint64_t                        mOITFrameCounter {0};
+        TMap<OITSizeKey, OITResources>  mOITResourcePool {};
+        bool                            mOITShadersAttempted {false};
+        bool                            mOITShadersReady {false};
+        ShaderVariantPtr                mOITFullscreenVS {nullptr};
+        ShaderVariantPtr                mOITClearPS {nullptr};
+        ShaderVariantPtr                mOITResolvePS {nullptr};
+        TArray<ShaderPtr>               mOITDummyShaders {};
+        VertexDeclarationPtr            mOITFullscreenVertexDecl {nullptr};
+        RasterizerStatePtr              mOITFullscreenRasterizer {nullptr};
+        DepthStencilStatePtr            mOITNoDepthState {nullptr};
+        BlendStatePtr                   mOITNoColorBlendState {nullptr};
+        BlendStatePtr                   mOITResolveBlendState {nullptr};
+        bool                            mOITCapFallbackLogged {false};
+        bool                            mOITTargetFallbackLogged {false};
+        bool                            mOITAllocFallbackLogged {false};
     };
 }
 
