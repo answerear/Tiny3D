@@ -60,7 +60,26 @@ namespace Tiny3D
         TRTTI_FRIEND
 
     public:
+        /// G-16 clearColor visual verification modes for the MRT WBOIT bottles (hotkeys 1-4 / G)
+        enum class BottleClearMode : uint32_t
+        {
+            /// Correct per-attachment RGBA clear: RT0=(0,0,0,0) (alpha==0), RT1=(1,1,1,1)
+            kNormalMRT = 0,
+            /// Broken alpha comparison: RT0=(0,0,0,1) simulates legacy alpha hardcoded to 1.0 -> bottles turn dark
+            kBugAlphaOne,
+            /// Broken per-attachment comparison: clearColor(0,0,0,0) clears RT1 revealage to 0 -> whole room turns black
+            kBugUniformZero,
+            /// Live clearColorRect window: pre-fills MRT with purple tint, then clears only the projected bottle rect
+            kClearRectWindow,
+            kCount
+        };
+
         ~OITBehaviour() override;
+
+        void setBottleClearMode(BottleClearMode mode);
+        BottleClearMode getBottleClearMode() const { return mBottleClearMode; }
+        void setPaused(bool paused) { mPaused = paused; }
+        bool isPaused() const { return mPaused; }
 
     protected:
         OITBehaviour() = default;
@@ -87,18 +106,29 @@ namespace Tiny3D
             float color[4];
         };
 
+        struct BottleBounds
+        {
+            Vector3 minPt;
+            Vector3 maxPt;
+        };
+
         bool setup(RHIContext *ctx);
+        bool setupWboit(RHIContext *ctx, uint32_t width, uint32_t height);
         bool setupTray(RHIContext *ctx, uint32_t width, uint32_t height);
         void teardown();
-        void buildBar(TArray<SceneVertex> &opaque, TArray<SceneVertex> &window, TArray<SceneVertex> &caseGlass) const;
+        void buildBar(TArray<SceneVertex> &opaque, TArray<SceneVertex> &bottles,
+            TArray<SceneVertex> &window, TArray<SceneVertex> &caseGlass,
+            TArray<BottleBounds> &bottleBounds) const;
         void buildTray(TArray<GlassVertex> &tray, TArray<GlassVertex> &glass) const;
         template <typename V>
         VertexBufferPtr createVB(const TArray<V> &vertices) const;
         Real caseGlassOpacity() const;
+        ClearRect computeBottlesScreenRect(const Matrix4 &viewProj) const;
         TResult uploadCb(ConstantBuffer *cb, const void *data, size_t bytes);
         void packMatrix(float *dst, const Matrix4 &m) const;
         void drawVB(RHIContext *ctx, const VertexBufferPtr &vb, uint32_t stride, uint32_t vertexCount);
         void render(RHIContext *ctx);
+        void renderBottlesWboit(RHIContext *ctx, const Matrix4 &viewProj, const ConstantBuffers &cbs);
         void renderTrayGlass(RHIContext *ctx);
 
         CameraPtr mCamera {nullptr};
@@ -107,15 +137,20 @@ namespace Tiny3D
         ShaderVariantPtr mScenePS {nullptr};
         ShaderVariantPtr mWindowPS {nullptr};
         ShaderVariantPtr mCaseGlassPS {nullptr};
+        ShaderVariantPtr mWboitAccumPS {nullptr};
+        ShaderVariantPtr mWboitResolvePS {nullptr};
         TArray<ShaderPtr> mDummyShaders;
 
         VertexDeclarationPtr mSceneDecl {nullptr};
         VertexBufferPtr mOpaqueVB {nullptr};
+        VertexBufferPtr mBottleVB {nullptr};
         VertexBufferPtr mWindowVB {nullptr};
         VertexBufferPtr mCaseGlassVB {nullptr};
         uint32_t mOpaqueVertexCount {0};
+        uint32_t mBottleVertexCount {0};
         uint32_t mWindowVertexCount {0};
         uint32_t mCaseGlassVertexCount {0};
+        TArray<BottleBounds> mBottleBounds;
 
         ConstantBufferPtr mSceneCB {nullptr};
 
@@ -125,10 +160,17 @@ namespace Tiny3D
         BlendStatePtr mOpaqueBlend {nullptr};
         BlendStatePtr mWindowBlend {nullptr};
         BlendStatePtr mCaseGlassBlend {nullptr};
+        BlendStatePtr mWboitAccumBlend {nullptr};
+        BlendStatePtr mWboitResolveBlend {nullptr};
 
         RenderTexturePtr mColorTex {nullptr};
         RenderTexturePtr mDepthTex {nullptr};
         RenderTargetPtr mTarget {nullptr};
+        RenderTexturePtr mWboitAccum {nullptr};
+        RenderTexturePtr mWboitReveal {nullptr};
+        RenderTargetPtr mWboitTarget {nullptr};
+        uint32_t mTargetWidth {0};
+        uint32_t mTargetHeight {0};
 
         ShaderVariantPtr mGlassVS {nullptr};
         ShaderVariantPtr mFullscreenVS {nullptr};
@@ -157,6 +199,11 @@ namespace Tiny3D
         bool mReady {false};
         bool mGLFamily {false};
         bool mDualSource {false};
+        /// Two-attachment MRT WBOIT for colored bar bottles (G-16 visual verification)
+        bool mWboit {false};
+        bool mSupportsClearRect {false};
+        BottleClearMode mBottleClearMode {BottleClearMode::kNormalMRT};
+        bool mPaused {false};
         /// Pixel shader UAVs available and the list resources built
         bool mOIT {false};
         /// Head pointers are cleared with clearUnorderedAccess. Otherwise a fullscreen pixel shader writes the terminator
@@ -168,6 +215,8 @@ namespace Tiny3D
         Vector3 mEye {-6.5f, 1.7f, -4.5f};
         Vector3 mLookAt {-1.0f, 1.6f, 3.0f};
     };
+
+    T3D_DECLARE_SMART_PTR(OITBehaviour);
 }
 
 

@@ -25,6 +25,7 @@
 
 #include "OITBehaviour.h"
 #include "OITShaders.h"
+#include "Input/T3DInput.h"
 #include "Kernel/T3DAgent.h"
 #include "Kernel/T3DTime.h"
 #include "RHI/T3DRHIContext.h"
@@ -141,6 +142,23 @@ namespace Tiny3D
         const Vector3 kDarkWood(0.2f, 0.11f, 0.06f);
         const Vector3 kBrass(0.7f, 0.55f, 0.22f);
         const Vector3 kPlaster(0.4f, 0.2f, 0.16f);
+
+        const char *bottleClearModeName(OITBehaviour::BottleClearMode mode)
+        {
+            switch (mode)
+            {
+            case OITBehaviour::BottleClearMode::kNormalMRT:
+                return "1: Normal G-16 MRT Clear [RT0=(0,0,0,0) alpha=0, RT1=(1,1,1,1)]";
+            case OITBehaviour::BottleClearMode::kBugAlphaOne:
+                return "2: Bug Compare - Alpha Hardcoded to 1 [RT0=(0,0,0,1) -> bottles turn dark]";
+            case OITBehaviour::BottleClearMode::kBugUniformZero:
+                return "3: Bug Compare - Uniform Clear(0) [RT1 reveal=0 -> background turns black]";
+            case OITBehaviour::BottleClearMode::kClearRectWindow:
+                return "4: Live G-16 clearColorRect [clears projected bottle rect inside purple tint]";
+            default:
+                return "Unknown";
+            }
+        }
     }
 
     //--------------------------------------------------------------------------
@@ -159,6 +177,21 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    void OITBehaviour::setBottleClearMode(BottleClearMode mode)
+    {
+        if (mode == BottleClearMode::kClearRectWindow && mInitialized && !mSupportsClearRect)
+        {
+            T3D_LOG_WARNING(LOG_TAG_APP,
+                "OIT : supportsClearColorRect is false on this backend, keeping mode %s.",
+                bottleClearModeName(mBottleClearMode));
+            return;
+        }
+        mBottleClearMode = mode;
+        T3D_LOG_INFO(LOG_TAG_APP, "OIT : G-16 bottle WBOIT mode -> %s", bottleClearModeName(mBottleClearMode));
+    }
+
+    //--------------------------------------------------------------------------
+
     void OITBehaviour::onAwake()
     {
         mCamera = getGameObject()->getComponent<Camera>();
@@ -168,9 +201,43 @@ namespace Tiny3D
 
     void OITBehaviour::onUpdate()
     {
+        if (Input::getInstancePtr() != nullptr)
+        {
+            if (T3D_INPUT.getKeyDown(APP_SCANCODE_1) || T3D_INPUT.getKeyDown(APP_SCANCODE_KP_1))
+            {
+                setBottleClearMode(BottleClearMode::kNormalMRT);
+            }
+            else if (T3D_INPUT.getKeyDown(APP_SCANCODE_2) || T3D_INPUT.getKeyDown(APP_SCANCODE_KP_2))
+            {
+                setBottleClearMode(BottleClearMode::kBugAlphaOne);
+            }
+            else if (T3D_INPUT.getKeyDown(APP_SCANCODE_3) || T3D_INPUT.getKeyDown(APP_SCANCODE_KP_3))
+            {
+                setBottleClearMode(BottleClearMode::kBugUniformZero);
+            }
+            else if (T3D_INPUT.getKeyDown(APP_SCANCODE_4) || T3D_INPUT.getKeyDown(APP_SCANCODE_KP_4))
+            {
+                setBottleClearMode(BottleClearMode::kClearRectWindow);
+            }
+            else if (T3D_INPUT.getKeyDown(APP_SCANCODE_G))
+            {
+                const uint32_t next = (static_cast<uint32_t>(mBottleClearMode) + 1u)
+                    % static_cast<uint32_t>(BottleClearMode::kCount);
+                setBottleClearMode(static_cast<BottleClearMode>(next));
+            }
+            else if (T3D_INPUT.getKeyDown(APP_SCANCODE_P))
+            {
+                mPaused = !mPaused;
+                T3D_LOG_INFO(LOG_TAG_APP, "OIT : camera tour %s", mPaused ? "PAUSED" : "RESUMED");
+            }
+        }
+
         // Time::deltaTime() is milliseconds
-        const Real dt = std::min(static_cast<Real>(Time::deltaTime()) / 1000.0f, 0.1f);
-        mElapsed += dt;
+        if (!mPaused)
+        {
+            const Real dt = std::min(static_cast<Real>(Time::deltaTime()) / 1000.0f, 0.1f);
+            mElapsed += dt;
+        }
 
         const Real u = std::fmod(mElapsed / kSegmentTime, static_cast<Real>(kPathCount));
         const uint32_t i = static_cast<uint32_t>(u);
@@ -247,6 +314,14 @@ namespace Tiny3D
             height = desc.Height;
         }
 
+        mTargetWidth = width;
+        mTargetHeight = height;
+        mSupportsClearRect = caps.supportsClearColorRect;
+        if (mBottleClearMode == BottleClearMode::kClearRectWindow && !mSupportsClearRect)
+        {
+            mBottleClearMode = BottleClearMode::kNormalMRT;
+        }
+
         mColorTex = T3D_TEXTURE_MGR.createRenderTexture("OITColor", width, height, colorFormat, 1, 1, 0, true);
         mDepthTex = T3D_TEXTURE_MGR.createRenderTexture("OITDepth", width, height, PixelFormat::E_PF_D24_UNORM_S8_UINT, 1, 1, 0, true);
         if (mColorTex == nullptr || mDepthTex == nullptr)
@@ -272,13 +347,17 @@ namespace Tiny3D
         mSceneDecl = T3D_RENDER_BUFFER_MGR.addVertexDeclaration(attribs, mSceneVS.get());
 
         TArray<SceneVertex> opaque;
+        TArray<SceneVertex> bottles;
         TArray<SceneVertex> window;
         TArray<SceneVertex> caseGlass;
-        buildBar(opaque, window, caseGlass);
+        mBottleBounds.clear();
+        buildBar(opaque, bottles, window, caseGlass, mBottleBounds);
         mOpaqueVertexCount = static_cast<uint32_t>(opaque.size());
+        mBottleVertexCount = static_cast<uint32_t>(bottles.size());
         mWindowVertexCount = static_cast<uint32_t>(window.size());
         mCaseGlassVertexCount = static_cast<uint32_t>(caseGlass.size());
         mOpaqueVB = createVB(opaque);
+        mBottleVB = createVB(bottles);
         mWindowVB = createVB(window);
         mCaseGlassVB = createVB(caseGlass);
 
@@ -296,6 +375,10 @@ namespace Tiny3D
         DepthStencilDesc glassDepth;
         glassDepth.DepthWriteEnable = false;
         mGlassDepth = T3D_RENDER_STATE_MGR.loadDepthStencilState(glassDepth);
+        DepthStencilDesc noDepth;
+        noDepth.DepthTestEnable = false;
+        noDepth.DepthWriteEnable = false;
+        mNoDepth = T3D_RENDER_STATE_MGR.loadDepthStencilState(noDepth);
 
         BlendDesc opaqueBlend;
         mOpaqueBlend = T3D_RENDER_STATE_MGR.loadBlendState(opaqueBlend);
@@ -328,20 +411,92 @@ namespace Tiny3D
         glass.DstBlendAlpha = BlendFactor::kOne;
         mCaseGlassBlend = T3D_RENDER_STATE_MGR.loadBlendState(caseBlend);
 
-        const bool ok = (mSceneDecl != nullptr && mOpaqueVB != nullptr && mWindowVB != nullptr && mCaseGlassVB != nullptr
-            && mSceneCB != nullptr && mRasterizer != nullptr && mOpaqueDepth != nullptr && mGlassDepth != nullptr
+        const bool ok = (mSceneDecl != nullptr && mOpaqueVB != nullptr && mBottleVB != nullptr && mWindowVB != nullptr && mCaseGlassVB != nullptr
+            && mSceneCB != nullptr && mRasterizer != nullptr && mOpaqueDepth != nullptr && mGlassDepth != nullptr && mNoDepth != nullptr
             && mOpaqueBlend != nullptr && mWindowBlend != nullptr && mCaseGlassBlend != nullptr);
         if (ok)
         {
-            T3D_LOG_INFO(LOG_TAG_APP, "OIT : %ux%u %s, %u opaque / %u stained glass / %u display case vertices, stained glass uses %s, display case glass fades with the blend constant.",
-                width, height, PixelFormatUtil::getName(colorFormat), mOpaqueVertexCount, mWindowVertexCount, mCaseGlassVertexCount,
+            T3D_LOG_INFO(LOG_TAG_APP, "OIT : %ux%u %s, %u opaque / %u WBOIT bottle / %u stained glass / %u display case vertices, stained glass uses %s, display case glass fades with the blend constant.",
+                width, height, PixelFormatUtil::getName(colorFormat), mOpaqueVertexCount, mBottleVertexCount, mWindowVertexCount, mCaseGlassVertexCount,
                 mDualSource ? "dual source blending (One, Src1Color)" : "multiply blending (Zero, SrcColor)");
         }
         else
         {
             T3D_LOG_ERROR(LOG_TAG_APP, "OIT : failed to create buffers or render states.");
         }
-        return ok && setupTray(ctx, width, height);
+        return ok && setupTray(ctx, width, height) && setupWboit(ctx, width, height);
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool OITBehaviour::setupWboit(RHIContext *ctx, uint32_t width, uint32_t height)
+    {
+        (void)ctx;
+
+        ShaderPtr dummy;
+        mWboitAccumPS = createOITShader(OITShader::kWboitAccumPS, dummy);
+        mDummyShaders.push_back(dummy);
+        mWboitResolvePS = createOITShader(OITShader::kWboitResolvePS, dummy);
+        mDummyShaders.push_back(dummy);
+
+        mWboitAccum = T3D_TEXTURE_MGR.createRenderTexture("OITWboitAccum", width, height,
+            PixelFormat::E_PF_R16G16B16A16_FLOAT, 1, 1, 0, true);
+        mWboitReveal = T3D_TEXTURE_MGR.createRenderTexture("OITWboitReveal", width, height,
+            PixelFormat::E_PF_R8G8B8A8, 1, 1, 0, true);
+        if (mWboitAccum != nullptr && mWboitReveal != nullptr)
+        {
+            RenderTextures wboitColors;
+            wboitColors.push_back(mWboitAccum);
+            wboitColors.push_back(mWboitReveal);
+            mWboitTarget = RenderTarget::create(wboitColors, mDepthTex);
+        }
+
+        // Independent per-RT blending for 2-attachment WBOIT:
+        // RT0 (accum, RGBA16F): additive (One, One) on both RGB and Alpha
+        // RT1 (reveal, RGBA8):  multiplicative (Zero, OneMinusSrcColor) -> prod(1 - alpha)
+        BlendDesc accumDesc;
+        accumDesc.IndependentBlendEnable = true;
+        BlendDesc::RTBlendDesc &rt0 = accumDesc.RenderTargetStates[0];
+        rt0.BlendEnable = true;
+        rt0.SrcBlend = BlendFactor::kOne;
+        rt0.DestBlend = BlendFactor::kOne;
+        rt0.SrcBlendAlpha = BlendFactor::kOne;
+        rt0.DstBlendAlpha = BlendFactor::kOne;
+        BlendDesc::RTBlendDesc &rt1 = accumDesc.RenderTargetStates[1];
+        rt1.BlendEnable = true;
+        rt1.SrcBlend = BlendFactor::kZero;
+        rt1.DestBlend = BlendFactor::kOneMinusSrcColor;
+        rt1.SrcBlendAlpha = BlendFactor::kZero;
+        rt1.DstBlendAlpha = BlendFactor::kOneMinusSrcAlpha;
+        mWboitAccumBlend = T3D_RENDER_STATE_MGR.loadBlendState(accumDesc);
+
+        // Composite onto opaque bar: dst = avgColor * (1 - reveal) + dst * reveal
+        BlendDesc resolveDesc;
+        BlendDesc::RTBlendDesc &res = resolveDesc.RenderTargetStates[0];
+        res.BlendEnable = true;
+        res.SrcBlend = BlendFactor::kSrcAlpha;
+        res.DestBlend = BlendFactor::kOneMinusSrcAlpha;
+        res.SrcBlendAlpha = BlendFactor::kZero;
+        res.DstBlendAlpha = BlendFactor::kOne;
+        mWboitResolveBlend = T3D_RENDER_STATE_MGR.loadBlendState(resolveDesc);
+
+        mWboit = (mWboitAccumPS != nullptr && mWboitResolvePS != nullptr
+            && mWboitAccum != nullptr && mWboitReveal != nullptr && mWboitTarget != nullptr
+            && mWboitAccumBlend != nullptr && mWboitResolveBlend != nullptr);
+        if (mWboit)
+        {
+            T3D_LOG_INFO(LOG_TAG_APP,
+                "OIT : %zu colored bottles use 2-RT WBOIT (RT0=RGBA16F accum, RT1=RGBA8 reveal, shared depth). "
+                "Keys: [1] Normal G-16 MRT clear, [2] Bug: alpha=1, [3] Bug: uniform clear(0), [4] Live clearColorRect, [G] Cycle, [P] Pause.",
+                mBottleBounds.size());
+            T3D_LOG_INFO(LOG_TAG_APP, "OIT : active G-16 bottle WBOIT mode -> %s",
+                bottleClearModeName(mBottleClearMode));
+        }
+        else
+        {
+            T3D_LOG_ERROR(LOG_TAG_APP, "OIT : failed to initialize 2-RT WBOIT resources for bottles.");
+        }
+        return true;
     }
 
     //--------------------------------------------------------------------------
@@ -443,11 +598,6 @@ namespace Tiny3D
         nodes.hasCounter = true;
         mOITNodes = T3D_RENDER_BUFFER_MGR.loadStructuredBuffer(nodes, MemoryType::kVRAM, Usage::kStatic, kCPUNone, kGPUUnorderedAccess);
 
-        DepthStencilDesc noDepth;
-        noDepth.DepthTestEnable = false;
-        noDepth.DepthWriteEnable = false;
-        mNoDepth = T3D_RENDER_STATE_MGR.loadDepthStencilState(noDepth);
-
         // The pixel-shader clear writes the UAV only and leaves the color target alone
         if (!mUseUAVClear)
         {
@@ -487,7 +637,26 @@ namespace Tiny3D
     void OITBehaviour::teardown()
     {
         mReady = false;
+        mWboit = false;
         mOIT = false;
+        mWboitTarget = nullptr;
+        if (mWboitAccum != nullptr)
+        {
+            T3D_TEXTURE_MGR.unload(mWboitAccum);
+            mWboitAccum = nullptr;
+        }
+        if (mWboitReveal != nullptr)
+        {
+            T3D_TEXTURE_MGR.unload(mWboitReveal);
+            mWboitReveal = nullptr;
+        }
+        mWboitResolveBlend = nullptr;
+        mWboitAccumBlend = nullptr;
+        mWboitResolvePS = nullptr;
+        mWboitAccumPS = nullptr;
+        mBottleVB = nullptr;
+        mBottleBounds.clear();
+
         if (mOITHeads != nullptr)
         {
             T3D_TEXTURE_MGR.unload(mOITHeads);
@@ -554,7 +723,9 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void OITBehaviour::buildBar(TArray<SceneVertex> &opaque, TArray<SceneVertex> &window, TArray<SceneVertex> &caseGlass) const
+    void OITBehaviour::buildBar(TArray<SceneVertex> &opaque, TArray<SceneVertex> &bottles,
+        TArray<SceneVertex> &window, TArray<SceneVertex> &caseGlass,
+        TArray<BottleBounds> &bottleBounds) const
     {
         auto addQuad = [](TArray<SceneVertex> &out, const Vector3 &a, const Vector3 &b, const Vector3 &c, const Vector3 &d,
             const Vector3 &n, const Vector3 &color)
@@ -632,12 +803,16 @@ namespace Tiny3D
                 }
             }
         };
-        auto addBottle = [&addLathe](TArray<SceneVertex> &out, const Vector3 &base, Real height, Real radius, const Vector3 &color)
+        auto addBottle = [&addLathe, &bottleBounds](TArray<SceneVertex> &out, const Vector3 &base, Real height, Real radius, const Vector3 &color)
         {
             const Real h = height;
             const Real r = radius;
             addLathe(out, base, { { 0.0f, 0.0f }, { r, 0.0f }, { r, h * 0.62f }, { r * 0.8f, h * 0.7f },
                 { r * 0.32f, h * 0.78f }, { r * 0.3f, h * 0.97f }, { r * 0.36f, h * 0.98f }, { r * 0.36f, h }, { 0.0f, h } }, color, false);
+            bottleBounds.push_back({
+                Vector3(base.x() - r, base.y(), base.z() - r),
+                Vector3(base.x() + r, base.y() + h, base.z() + r)
+            });
         };
 
         // Room: plank floor, plaster walls with wood panelling below, dark ceiling
@@ -741,20 +916,28 @@ namespace Tiny3D
             }
         }
 
-        // Back counter below the window with a row of bottles
+        // Back counter below the window with two overlapping rows of translucent colored glass bottles (WBOIT)
         {
             addBox(opaque, { -6.0f, 0.0f, 3.9f }, { 6.0f, 1.0f, kBackWallZ }, kDarkWood, false);
             addBox(opaque, { -6.05f, 1.0f, 3.85f }, { 6.05f, 1.04f, kBackWallZ }, kWoodTop * 0.8f, false);
             const Vector3 colors[] =
             {
-                { 0.1f, 0.35f, 0.12f }, { 0.55f, 0.3f, 0.06f }, { 0.4f, 0.05f, 0.07f }, { 0.6f, 0.65f, 0.62f }, { 0.1f, 0.15f, 0.45f },
+                { 0.12f, 0.72f, 0.24f }, { 0.92f, 0.52f, 0.08f }, { 0.85f, 0.12f, 0.16f }, { 0.72f, 0.88f, 0.84f }, { 0.18f, 0.55f, 0.95f },
             };
             int32_t k = 0;
             for (Real x = -5.6f; x < 5.7f; x += 0.42f, ++k)
             {
-                const Real height = 0.3f + 0.12f * hash1(k * 3 + 1);
-                const Real radius = 0.045f + 0.015f * hash1(k * 5 + 2);
-                addBottle(opaque, { x, 1.04f, 4.15f + 0.1f * hash1(k * 7) }, height, radius, colors[k % 5]);
+                const Real height = 0.34f + 0.12f * hash1(k * 3 + 1);
+                const Real radius = 0.048f + 0.014f * hash1(k * 5 + 2);
+                addBottle(bottles, { x, 1.04f, 4.24f + 0.08f * hash1(k * 7) }, height, radius, colors[k % 5]);
+            }
+            // Front staggered row so bottles overlap in depth across every camera angle
+            k = 0;
+            for (Real x = -5.38f; x < 5.45f; x += 0.62f, ++k)
+            {
+                const Real height = 0.28f + 0.09f * hash1(k * 11 + 3);
+                const Real radius = 0.044f + 0.012f * hash1(k * 13 + 5);
+                addBottle(bottles, { x, 1.04f, 3.98f + 0.06f * hash1(k * 17) }, height, radius, colors[(k + 2) % 5]);
             }
         }
 
@@ -771,9 +954,11 @@ namespace Tiny3D
                 addLathe(opaque, base, { { 0.0f, 0.74f }, { 0.2f, 0.74f }, { 0.21f, 0.79f }, { 0.18f, 0.83f }, { 0.0f, 0.83f } },
                     Vector3(0.45f, 0.06f, 0.05f), false);
             }
-            addBottle(opaque, { -3.9f, 1.14f, 1.6f }, 0.34f, 0.05f, Vector3(0.1f, 0.35f, 0.12f));
-            addBottle(opaque, { -1.6f, 1.14f, 1.75f }, 0.3f, 0.055f, Vector3(0.55f, 0.3f, 0.06f));
-            addBottle(opaque, { 1.2f, 1.14f, 1.5f }, 0.38f, 0.045f, Vector3(0.4f, 0.05f, 0.07f));
+            addBottle(bottles, { -3.9f, 1.14f, 1.6f }, 0.36f, 0.052f, Vector3(0.12f, 0.72f, 0.24f));
+            addBottle(bottles, { -3.72f, 1.14f, 1.78f }, 0.32f, 0.048f, Vector3(0.85f, 0.12f, 0.16f));
+            addBottle(bottles, { -1.6f, 1.14f, 1.75f }, 0.32f, 0.055f, Vector3(0.92f, 0.52f, 0.08f));
+            addBottle(bottles, { 1.2f, 1.14f, 1.5f }, 0.38f, 0.048f, Vector3(0.85f, 0.12f, 0.16f));
+            addBottle(bottles, { 1.38f, 1.14f, 1.68f }, 0.33f, 0.046f, Vector3(0.18f, 0.55f, 0.95f));
             for (Real x : { -2.9f, -0.2f, 2.6f })
             {
                 addLathe(opaque, { x, 1.14f, 1.45f }, { { 0.0f, 0.0f }, { 0.04f, 0.0f }, { 0.045f, 0.1f }, { 0.0f, 0.1f } },
@@ -812,7 +997,7 @@ namespace Tiny3D
                 { 0.035f, 0.32f }, { 0.08f, 0.36f }, { 0.16f, 0.5f }, { 0.17f, 0.62f }, { 0.0f, 0.62f } }, Vector3(0.85f, 0.62f, 0.18f), false);
             addLathe(opaque, { 6.6f, kCaseGlassY0, 0.2f }, { { 0.0f, 0.0f }, { 0.12f, 0.0f }, { 0.14f, 0.12f }, { 0.1f, 0.26f },
                 { 0.035f, 0.32f }, { 0.035f, 0.42f }, { 0.06f, 0.44f }, { 0.0f, 0.5f } }, Vector3(0.5f, 0.04f, 0.06f), false);
-            addBottle(opaque, { 6.7f, kCaseGlassY0, -0.35f }, 0.42f, 0.06f, Vector3(0.55f, 0.32f, 0.06f));
+            addBottle(bottles, { 6.7f, kCaseGlassY0, -0.35f }, 0.42f, 0.06f, Vector3(0.92f, 0.52f, 0.08f));
 
             // Far panes first: the camera always looks at the case from the -x / -z side
             const Vector3 tint(0.55f, 0.68f, 0.66f);
@@ -928,6 +1113,82 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    ClearRect OITBehaviour::computeBottlesScreenRect(const Matrix4 &viewProj) const
+    {
+        if (mTargetWidth == 0 || mTargetHeight == 0 || mBottleBounds.empty())
+        {
+            return ClearRect{ 0, 0, 0, 0 };
+        }
+
+        const float w = static_cast<float>(mTargetWidth);
+        const float h = static_cast<float>(mTargetHeight);
+        float minX = w;
+        float minY = h;
+        float maxX = 0.0f;
+        float maxY = 0.0f;
+        bool anyVisible = false;
+
+        for (const BottleBounds &b : mBottleBounds)
+        {
+            float bMinX = w;
+            float bMinY = h;
+            float bMaxX = 0.0f;
+            float bMaxY = 0.0f;
+            bool bottleFront = false;
+
+            for (int c = 0; c < 8; ++c)
+            {
+                const Real px = (c & 1) ? b.maxPt.x() : b.minPt.x();
+                const Real py = (c & 2) ? b.maxPt.y() : b.minPt.y();
+                const Real pz = (c & 4) ? b.maxPt.z() : b.minPt.z();
+                const Vector4 clip = viewProj * Vector4(px, py, pz, 1.0f);
+                if (clip.w() <= 0.1f)
+                {
+                    continue;
+                }
+                const float ndcX = static_cast<float>(clip.x() / clip.w());
+                const float ndcY = static_cast<float>(clip.y() / clip.w());
+                // Convert NDC (+Y up) to ClearRect top-left pixel coordinates (+Y down)
+                const float sx = (ndcX * 0.5f + 0.5f) * w;
+                const float sy = (0.5f - ndcY * 0.5f) * h;
+                bMinX = std::min(bMinX, sx);
+                bMinY = std::min(bMinY, sy);
+                bMaxX = std::max(bMaxX, sx);
+                bMaxY = std::max(bMaxY, sy);
+                bottleFront = true;
+            }
+
+            if (!bottleFront || bMaxX <= 0.0f || bMinX >= w || bMaxY <= 0.0f || bMinY >= h)
+            {
+                continue;
+            }
+
+            minX = std::min(minX, bMinX);
+            minY = std::min(minY, bMinY);
+            maxX = std::max(maxX, bMaxX);
+            maxY = std::max(maxY, bMaxY);
+            anyVisible = true;
+        }
+
+        if (!anyVisible)
+        {
+            return ClearRect{ 0, 0, 0, 0 };
+        }
+
+        constexpr float kPad = 14.0f;
+        const int32_t x0 = std::max(0, static_cast<int32_t>(std::floor(minX - kPad)));
+        const int32_t y0 = std::max(0, static_cast<int32_t>(std::floor(minY - kPad)));
+        const int32_t x1 = std::min(static_cast<int32_t>(mTargetWidth), static_cast<int32_t>(std::ceil(maxX + kPad)));
+        const int32_t y1 = std::min(static_cast<int32_t>(mTargetHeight), static_cast<int32_t>(std::ceil(maxY + kPad)));
+        if (x1 <= x0 || y1 <= y0)
+        {
+            return ClearRect{ 0, 0, 0, 0 };
+        }
+        return ClearRect{ x0, y0, static_cast<uint32_t>(x1 - x0), static_cast<uint32_t>(y1 - y0) };
+    }
+
+    //--------------------------------------------------------------------------
+
     TResult OITBehaviour::uploadCb(ConstantBuffer *cb, const void *data, size_t bytes)
     {
         Buffer buf = wrapBytes(const_cast<void *>(data), bytes);
@@ -972,6 +1233,7 @@ namespace Tiny3D
         ctx->setRenderTarget(mTarget.get());
         ctx->setViewport(Viewport {0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f});
         ctx->setViewProjectionTransform(mCamera->getViewMatrix(), mCamera->getProjectionMatrix());
+        const Matrix4 logicalViewProj = mCamera->getProjectionMatrix() * mCamera->getViewMatrix();
 
         alignas(16) float data[60];
         packMatrix(data, ctx->getProjViewMatrix());
@@ -1037,6 +1299,38 @@ namespace Tiny3D
         ctx->setVertexShader(mGlassVS.get());
         ctx->setVertexDeclaration(mGlassDecl.get());
         drawVB(ctx, mTrayVB, sizeof(GlassVertex), mTrayVertexCount);
+
+        if (mWboit && mBottleVertexCount > 0)
+        {
+            // Close the opaque pass so Core RenderTarget::clearColor / clearColorRect run cleanly outside any pass
+            ctx->endPass();
+            ctx->reset();
+
+            renderBottlesWboit(ctx, logicalViewProj, cbs);
+
+            // Re-enter the main target without clearing color or depth, composite WBOIT bottles, then draw remaining glass
+            ctx->setRenderTarget(mTarget.get());
+            ctx->setViewport(Viewport {0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f});
+            ctx->beginPass();
+            ctx->setRasterizerState(mRasterizer.get());
+            ctx->setPrimitiveType(PrimitiveType::kTriangleList);
+            ctx->setVSConstantBuffers(0, cbs);
+            ctx->setPSConstantBuffers(0, cbs);
+
+            ctx->setVertexShader(mFullscreenVS.get());
+            ctx->setVertexDeclaration(mFullscreenDecl.get());
+            ctx->setDepthStencilState(mNoDepth.get());
+            ctx->setBlendState(mWboitResolveBlend.get());
+            ctx->setPixelShader(mWboitResolvePS.get());
+            PixelBuffers wboitSRVs;
+            wboitSRVs.push_back(mWboitAccum->getPixelBuffer());
+            wboitSRVs.push_back(mWboitReveal->getPixelBuffer());
+            ctx->setPSPixelBuffers(0, wboitSRVs);
+            drawVB(ctx, mFullscreenVB, sizeof(SceneVertex), 3);
+            PixelBuffers nullSRVs(2, nullptr);
+            ctx->setPSPixelBuffers(0, nullSRVs);
+        }
+
         ctx->setVertexShader(mSceneVS.get());
         ctx->setVertexDeclaration(mSceneDecl.get());
 
@@ -1064,6 +1358,83 @@ namespace Tiny3D
             T3D_LOG_INFO(LOG_TAG_APP, "OIT : t = %.1f s, camera %.2f m from the display case, case glass blend constant %.3f, tray at %.0f degrees",
                 mElapsed, (mEye - kCaseCenter).length(), opacity, std::fmod(angle * 180.0f / Math::PI, 360.0f));
         }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void OITBehaviour::renderBottlesWboit(RHIContext *ctx, const Matrix4 &viewProj, const ConstantBuffers &cbs)
+    {
+        // Use Core RenderTarget::clearColor* / clearColorRect outside the render pass to visually demonstrate G-16
+        switch (mBottleClearMode)
+        {
+        case BottleClearMode::kNormalMRT:
+            {
+                // RT0 (accum, RGBA16F) cleared with alpha == 0.0f; RT1 (reveal, RGBA8) cleared to 1.0f
+                const ColorArray clearColors =
+                {
+                    ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f),
+                    ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f),
+                };
+                mWboitTarget->clearColor(clearColors);
+            }
+            break;
+
+        case BottleClearMode::kBugAlphaOne:
+            {
+                // Simulates legacy clearColor with alpha hardcoded to 1.0f -> denominator gets +1 and bottles turn dark
+                const ColorArray clearColors =
+                {
+                    ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f),
+                    ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f),
+                };
+                mWboitTarget->clearColor(clearColors);
+            }
+            break;
+
+        case BottleClearMode::kBugUniformZero:
+            {
+                // Simulates legacy single-color clear(0,0,0,0) across all attachments -> revealage=0 blacks out the bar
+                mWboitTarget->clearColor(ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f));
+            }
+            break;
+
+        case BottleClearMode::kClearRectWindow:
+            {
+                // Pre-fill MRT with a soft purple haze, then clear only the live projected bottle rect to clean WBOIT values
+                const ColorArray haze =
+                {
+                    ColorRGBA(0.32f, 0.08f, 0.42f, 0.85f),
+                    ColorRGBA(0.58f, 0.58f, 0.58f, 1.0f),
+                };
+                mWboitTarget->clearColor(haze);
+                const ClearRect rect = computeBottlesScreenRect(viewProj);
+                if (!rect.isEmpty())
+                {
+                    mWboitTarget->clearColorRect(0, ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f), rect);
+                    mWboitTarget->clearColorRect(1, ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f), rect);
+                }
+            }
+            break;
+
+        default:
+            break;
+        }
+
+        ctx->setRenderTarget(mWboitTarget.get());
+        ctx->setViewport(Viewport {0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f});
+        ctx->beginPass();
+        ctx->setRasterizerState(mRasterizer.get());
+        ctx->setPrimitiveType(PrimitiveType::kTriangleList);
+        ctx->setVSConstantBuffers(0, cbs);
+        ctx->setPSConstantBuffers(0, cbs);
+        ctx->setVertexShader(mSceneVS.get());
+        ctx->setVertexDeclaration(mSceneDecl.get());
+        ctx->setDepthStencilState(mGlassDepth.get());
+        ctx->setBlendState(mWboitAccumBlend.get());
+        ctx->setPixelShader(mWboitAccumPS.get());
+        drawVB(ctx, mBottleVB, sizeof(SceneVertex), mBottleVertexCount);
+        ctx->endPass();
+        ctx->reset();
     }
 
     //--------------------------------------------------------------------------

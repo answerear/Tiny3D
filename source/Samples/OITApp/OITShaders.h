@@ -55,6 +55,10 @@ namespace Tiny3D
         kOITResolvePS,
         /// Glass without pixel shader UAVs: plain alpha blending in draw order
         kGlassFallbackPS,
+        /// Bottle WBOIT accumulation pass: SV_Target0 = (color * a * w, a * w), SV_Target1 = (a, a, a, a)
+        kWboitAccumPS,
+        /// Bottle WBOIT resolve pass: reads accum (t0) and revealage (t1) and outputs (avgColor, 1 - revealage)
+        kWboitResolvePS,
     };
 
     /// Name of the constant buffer every shader reads; GL matches uniform blocks by this name

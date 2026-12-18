@@ -330,6 +330,50 @@ float4 main(GlassVSOut input) : SV_TARGET
 }
 )";
 
+        // Weighted Blended OIT (McGuire & Bavoil 2013) for colored glass bottles:
+        // RT0 (RGBA16F) must be cleared to (0, 0, 0, 0) (alpha == 0) and uses additive blending (One, One).
+        // RT1 (RGBA8)   must be cleared to (1, 1, 1, 1) and uses multiplicative blending (Zero, OneMinusSrcColor).
+        const char *kWboitAccumPSHLSL = R"(
+struct WboitPSOut
+{
+    float4 accum  : SV_Target0;
+    float4 reveal : SV_Target1;
+};
+WboitPSOut main(VSOut input)
+{
+    float3 n = facing(input);
+    float3 v = normalize(gEye.xyz - input.world);
+    float3 diffuse, specular;
+    shade(input.world, n, diffuse, specular);
+    float f = 1.0f - abs(dot(n, v));
+    float fresnel = f * f * f;
+    float3 rgb = input.color * (diffuse + float3(0.28f, 0.28f, 0.28f))
+        + specular * 1.15f + float3(0.55f, 0.45f, 0.35f) * fresnel;
+    float alpha = saturate(0.42f + 0.45f * fresnel);
+    float dist = length(gEye.xyz - input.world);
+    float weight = alpha * clamp(0.45f / (0.15f + pow(dist / 6.0f, 2.5f)), 0.02f, 2.0f);
+    WboitPSOut o;
+    o.accum = float4(rgb * alpha * weight, alpha * weight);
+    o.reveal = float4(alpha, alpha, alpha, alpha);
+    return o;
+}
+)";
+
+        const char *kWboitResolvePSHLSL = R"(
+Texture2D<float4> gWboitAccum  : register(t0);
+Texture2D<float4> gWboitReveal : register(t1);
+float4 main(VSOut input) : SV_TARGET
+{
+    int3 coord = int3(int2(input.position.xy), 0);
+    float4 accum = gWboitAccum.Load(coord);
+    float reveal = gWboitReveal.Load(coord).r;
+    if (reveal >= 0.9999f && accum.a <= 1e-5f)
+        discard;
+    float3 avgColor = accum.rgb / max(accum.a, 1e-5f);
+    return float4(avgColor, saturate(1.0f - reveal));
+}
+)";
+
         const char *kCommonGL = R"(#version 430
 layout(std140, binding = 0) uniform OITSceneParams
 {
@@ -607,6 +651,45 @@ void main()
 }
 )";
 
+        const char *kWboitAccumPSGL = R"(
+layout(location = 0) out vec4 fragAccum;
+layout(location = 1) out vec4 fragReveal;
+void main()
+{
+    vec3 n = facing();
+    vec3 v = normalize(gEye.xyz - vWorld);
+    vec3 diffuse, specular;
+    shade(vWorld, n, diffuse, specular);
+    float f = 1.0 - abs(dot(n, v));
+    float fresnel = f * f * f;
+    vec3 rgb = vColor * (diffuse + vec3(0.28))
+        + specular * 1.15 + vec3(0.55, 0.45, 0.35) * fresnel;
+    float alpha = clamp(0.42 + 0.45 * fresnel, 0.0, 1.0);
+    float dist = length(gEye.xyz - vWorld);
+    float weight = alpha * clamp(0.45 / (0.15 + pow(dist / 6.0, 2.5)), 0.02, 2.0);
+    fragAccum = vec4(rgb * alpha * weight, alpha * weight);
+    fragReveal = vec4(alpha, alpha, alpha, alpha);
+}
+)";
+
+        const char *kWboitResolvePSGL = R"(
+layout(binding = 0) uniform sampler2D gWboitAccum;
+layout(binding = 1) uniform sampler2D gWboitReveal;
+out vec4 fragColor;
+void main()
+{
+    ivec2 coord = ivec2(gl_FragCoord.xy);
+    vec4 accum = texelFetch(gWboitAccum, coord, 0);
+    float reveal = texelFetch(gWboitReveal, coord, 0).r;
+    if (reveal >= 0.9999 && accum.a <= 1e-5)
+    {
+        discard;
+    }
+    vec3 avgColor = accum.rgb / max(accum.a, 1e-5);
+    fragColor = vec4(avgColor, clamp(1.0 - reveal, 0.0, 1.0));
+}
+)";
+
         struct Source
         {
             const char *hlsl;
@@ -634,6 +717,8 @@ void main()
                 { kOITBuildPSHLSL, kOITBuildPSGL, SHADER_STAGE::kPixel, "OITBuildPS", true, true },
                 { kOITResolvePSHLSL, kOITResolvePSGL, SHADER_STAGE::kPixel, "OITResolvePS", true, false },
                 { kGlassFallbackPSHLSL, kGlassFallbackPSGL, SHADER_STAGE::kPixel, "OITGlassFallbackPS", true, true },
+                { kWboitAccumPSHLSL, kWboitAccumPSGL, SHADER_STAGE::kPixel, "OITWboitAccumPS", false, false },
+                { kWboitResolvePSHLSL, kWboitResolvePSGL, SHADER_STAGE::kPixel, "OITWboitResolvePS", false, false },
             };
             return kSources[static_cast<uint32_t>(id)];
         }
