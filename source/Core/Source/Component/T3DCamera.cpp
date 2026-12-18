@@ -378,6 +378,7 @@ namespace Tiny3D
             mViewport = other->mViewport;
             mClearFlags = other->mClearFlags;
             mClearColor = other->mClearColor;
+            mAttachmentClearColors = other->mAttachmentClearColors;
             mClearDepth = other->mClearDepth;
             mClearStencil = other->mClearStencil;
             mViewMatrix = other->mViewMatrix;
@@ -393,6 +394,24 @@ namespace Tiny3D
         } while (false);
         
         return ret;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void Camera::setAttachmentClearColor(uint32_t attachmentIndex, const ColorRGBA &color)
+    {
+        if (attachmentIndex >= T3D_MAX_RENDER_TARGET)
+        {
+            T3D_LOG_ERROR(LOG_TAG_COMPONENT, "Camera : attachment clear color index %u exceeds T3D_MAX_RENDER_TARGET (%u) !",
+                attachmentIndex, T3D_MAX_RENDER_TARGET);
+            return;
+        }
+
+        if (mAttachmentClearColors.size() <= attachmentIndex)
+        {
+            mAttachmentClearColors.resize(static_cast<size_t>(attachmentIndex) + 1u, mClearColor);
+        }
+        mAttachmentClearColors[attachmentIndex] = color;
     }
 
     //--------------------------------------------------------------------------

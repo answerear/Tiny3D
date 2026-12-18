@@ -26,6 +26,8 @@
 #include "Render/T3DRenderTarget.h"
 #include "Render/T3DRenderTexture.h"
 #include "Render/T3DRenderWindow.h"
+#include "Kernel/T3DAgent.h"
+#include "RHI/T3DRHIContext.h"
 #include "RHI/T3DRHIRenderTarget.h"
 #include "Resource/T3DTextureManager.h"
 
@@ -148,6 +150,106 @@ namespace Tiny3D
         width = TextureSubresource::getMipSize(texture->getWidth(), mipLevel);
         height = TextureSubresource::getMipSize(texture->getHeight(), mipLevel);
         return true;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult RenderTarget::clearColor(const ColorRGBA &color)
+    {
+        RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
+        if (ctx == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_RENDER, "RenderTarget::clearColor : active RHI context is null !");
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        TResult ret = ctx->setRenderTarget(this);
+        if (T3D_SUCCEEDED(ret))
+        {
+            ret = ctx->clearColor(color);
+        }
+        ctx->reset();
+        return ret;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult RenderTarget::clearColor(uint32_t attachmentIndex, const ColorRGBA &color)
+    {
+        RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
+        if (ctx == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_RENDER, "RenderTarget::clearColor : active RHI context is null !");
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        TResult ret = ctx->setRenderTarget(this);
+        if (T3D_SUCCEEDED(ret))
+        {
+            ret = ctx->clearColor(attachmentIndex, color);
+        }
+        ctx->reset();
+        return ret;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult RenderTarget::clearColor(const ColorArray &colors)
+    {
+        RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
+        if (ctx == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_RENDER, "RenderTarget::clearColor : active RHI context is null !");
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        TResult ret = ctx->setRenderTarget(this);
+        if (T3D_SUCCEEDED(ret))
+        {
+            ret = ctx->clearColor(colors);
+        }
+        ctx->reset();
+        return ret;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult RenderTarget::clearColorRect(uint32_t attachmentIndex, const ColorRGBA &color, const ClearRect &rect)
+    {
+        RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
+        if (ctx == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_RENDER, "RenderTarget::clearColorRect : active RHI context is null !");
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        TResult ret = ctx->setRenderTarget(this);
+        if (T3D_SUCCEEDED(ret))
+        {
+            ret = ctx->clearColorRect(attachmentIndex, color, rect);
+        }
+        ctx->reset();
+        return ret;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult RenderTarget::clearDepthStencil(Real depth, uint8_t stencil)
+    {
+        RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
+        if (ctx == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_RENDER, "RenderTarget::clearDepthStencil : active RHI context is null !");
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        TResult ret = ctx->setRenderTarget(this);
+        if (T3D_SUCCEEDED(ret))
+        {
+            ret = ctx->clearDepthStencil(depth, stencil);
+        }
+        ctx->reset();
+        return ret;
     }
 
     //--------------------------------------------------------------------------

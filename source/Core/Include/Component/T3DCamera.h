@@ -189,13 +189,34 @@ namespace Tiny3D
         TPROPERTY(RTTRFuncName="ClearFlags", RTTRFuncType="setter")
         void setClearFlags(ClearFlags flags) { mClearFlags = flags; }
 
-        /// 返回 mClearColor
+        /// 返回 mClearColor（含 Alpha 通道）
         TPROPERTY(RTTRFuncName="ClearColor", RTTRFuncType="getter")
-        const ColorRGB &getClearColor() const { return mClearColor; }
+        const ColorRGBA &getClearColor() const { return mClearColor; }
 
-        /// 将 mClearColor 设为 color
+        /// 将 mClearColor 设为 color（ColorRGB 可隐式转换为 alpha = 1.0f 的 ColorRGBA）
         TPROPERTY(RTTRFuncName="ClearColor", RTTRFuncType="setter")
-        void setClearColor(const ColorRGB &color) { mClearColor = color; }
+        void setClearColor(const ColorRGBA &color) { mClearColor = color; }
+
+        /// 是否启用了按颜色附件分别清屏（当 mAttachmentClearColors 非空时返回 true）
+        bool hasAttachmentClearColors() const { return !mAttachmentClearColors.empty(); }
+
+        /// 返回按颜色附件配置的清屏色数组（为空表示全部附件统一使用 mClearColor）
+        const ColorArray &getAttachmentClearColors() const { return mAttachmentClearColors; }
+
+        /// 一次性设置按颜色附件清屏色数组；传入空数组等价于 clearAttachmentClearColors()
+        void setAttachmentClearColors(const ColorArray &colors) { mAttachmentClearColors = colors; }
+
+        /**
+         * \brief 设置单个颜色附件的清屏色
+         * \param [in] attachmentIndex : 颜色附件下标（须小于 T3D_MAX_RENDER_TARGET）
+         * \param [in] color : 目标清除色（保留 Alpha）
+         * \remarks 若数组长度不足 attachmentIndex + 1，则以当前 mClearColor 填充新增槽位后再写入；
+         *          attachmentIndex >= T3D_MAX_RENDER_TARGET 时打错误日志并忽略
+         */
+        void setAttachmentClearColor(uint32_t attachmentIndex, const ColorRGBA &color);
+
+        /// 清除按附件清屏配置，恢复所有颜色附件统一使用 mClearColor
+        void clearAttachmentClearColors() { mAttachmentClearColors.clear(); }
 
         /// 返回 mClearDepth
         TPROPERTY(RTTRFuncName="ClearDepth", RTTRFuncType="getter", "RANGE_MIN"=0, "RANGE_MAX"=1)
@@ -401,8 +422,10 @@ namespace Tiny3D
         Viewport    mViewport {};
         /// 背景清屏方式
         ClearFlags  mClearFlags {ClearFlags::kSkybox};
-        /// 背景填充颜色
-        ColorRGB    mClearColor {ColorRGB::BLACK};
+        /// 背景填充颜色（支持 Alpha 通道）
+        ColorRGBA   mClearColor {ColorRGBA::BLACK};
+        /// 可选按颜色附件清屏色数组；为空时所有颜色附件统一使用 mClearColor
+        ColorArray  mAttachmentClearColors {};
         /// 深度缓冲填充值
         Real    mClearDepth {1.0f};
         /// 模板缓冲填充值

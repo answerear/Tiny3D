@@ -52,6 +52,7 @@
 #include "Render/T3DRenderTarget.h"
 #include "Render/T3DRenderTexture.h"
 #include "RHI/T3DRHIContext.h"
+#include "RHI/T3DRHICapabilities.h"
 #include "Resource/T3DScene.h"
 #include "Resource/T3DMaterial.h"
 #include "Render/T3DVertexBuffer.h"
@@ -674,8 +675,28 @@ namespace Tiny3D
         if (clearFlags == Camera::ClearFlags::kSkybox
             || clearFlags == Camera::ClearFlags::kSolidColor)
         {
-            // 清除 color
-            ctx->clearColor(camera->getClearColor());
+            // 清除 color（支持按颜色附件分别清除及带 Alpha 清除色）
+            if (camera->hasAttachmentClearColors())
+            {
+                const ColorArray &attachColors = camera->getAttachmentClearColors();
+                const uint32_t colorCount = RHICapabilities::getColorOutputCount(rt);
+                if (attachColors.size() <= colorCount)
+                {
+                    ctx->clearColor(attachColors);
+                }
+                else if (colorCount > 0)
+                {
+                    T3D_LOG_WARNING(LOG_TAG_RENDER,
+                        "ForwardRenderPipeline : camera attachment clear color count (%zu) exceeds render target color attachment count (%u), clamping !",
+                        attachColors.size(), colorCount);
+                    ColorArray clamped(attachColors.begin(), attachColors.begin() + colorCount);
+                    ctx->clearColor(clamped);
+                }
+            }
+            else
+            {
+                ctx->clearColor(camera->getClearColor());
+            }
         }
 
         if (clearFlags != Camera::ClearFlags::kNothing)

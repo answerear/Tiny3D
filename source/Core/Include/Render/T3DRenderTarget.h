@@ -167,6 +167,51 @@ namespace Tiny3D
         bool getAttachmentSize(uint32_t &width, uint32_t &height) const;
 
         /**
+         * \brief 用同一 RGBA 颜色清除本渲染目标的全部颜色附件
+         * \param [in] color : 带 Alpha 的清除色（ColorRGB 可隐式转换为 alpha = 1.0f 的 ColorRGBA）
+         * \return 成功返回 T3D_OK；无活动 RHI 上下文时返回 T3D_ERR_INVALID_POINTER
+         * \remarks 必须在 Render Pass 之外调用（如 Application::onRender、CameraBehaviour::onPreRender 或自定义 Pass 间隙）。
+         *          内部通过活动 RHI 上下文绑定本目标并执行清除，完成后自动调用 reset() 解绑，避免残留 RTV 占用。
+         */
+        TResult clearColor(const ColorRGBA &color);
+
+        /**
+         * \brief 按下标清除单个颜色附件
+         * \param [in] attachmentIndex : 颜色附件下标（0 起）；越界返回 T3D_ERR_OUT_OF_BOUND
+         * \param [in] color : 目标清除色（保留 Alpha）
+         * \return 成功返回 T3D_OK；失败返回对应错误码
+         * \remarks 必须在 Render Pass 之外调用；完成后自动调用 reset() 解绑。
+         */
+        TResult clearColor(uint32_t attachmentIndex, const ColorRGBA &color);
+
+        /**
+         * \brief 按颜色数组批量清除前 colors.size() 个颜色附件
+         * \param [in] colors : 颜色数组；长度超过附件数返回 T3D_ERR_OUT_OF_BOUND，小于附件数时尾部附件保留原值
+         * \return 成功返回 T3D_OK；失败返回对应错误码
+         * \remarks 必须在 Render Pass 之外调用；完成后自动调用 reset() 解绑。
+         */
+        TResult clearColor(const ColorArray &colors);
+
+        /**
+         * \brief 按像素矩形清除单个颜色附件（左上角原点、Y 轴向下）
+         * \param [in] attachmentIndex : 颜色附件下标（0 起）；越界返回 T3D_ERR_OUT_OF_BOUND
+         * \param [in] color : 目标清除色（保留 Alpha）
+         * \param [in] rect : 像素矩形区域；负起点返回 T3D_ERR_INVALID_PARAM，空矩形或完全出界时为空操作返回 T3D_OK
+         * \return 成功返回 T3D_OK；不支持矩形清除的后端返回 T3D_ERR_RHI_UNSUPPORTED
+         * \remarks 依赖 T3D_AGENT.getRenderCapabilities().supportsClearColorRect。必须在 Render Pass 之外调用；完成后自动调用 reset() 解绑。
+         */
+        TResult clearColorRect(uint32_t attachmentIndex, const ColorRGBA &color, const ClearRect &rect);
+
+        /**
+         * \brief 清除深度与模板附件
+         * \param [in] depth : 深度清除值，默认 1.0f
+         * \param [in] stencil : 模板清除值，默认 0
+         * \return 成功返回 T3D_OK；无活动 RHI 上下文时返回 T3D_ERR_INVALID_POINTER
+         * \remarks 必须在 Render Pass 之外调用；完成后自动调用 reset() 解绑。
+         */
+        TResult clearDepthStencil(Real depth = 1.0f, uint8_t stencil = 0);
+
+        /**
          * \brief 卸载并清空全部颜色附件和深度/模板纹理
          * \remarks 遍历整个 mRenderTextures。非空元素交给 TextureManager::unload 后置空，并把 mNumOfTextures 设为 0。mDepthStencil 非空时同样卸载并置空。不修改 mRenderWindow 和子资源
          */

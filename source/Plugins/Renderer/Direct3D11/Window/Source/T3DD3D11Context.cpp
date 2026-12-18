@@ -1963,6 +1963,11 @@ namespace Tiny3D
 
     TResult D3D11Context::setRenderTarget(RenderTarget *renderTarget)
     {
+        if (renderTarget == nullptr)
+        {
+            return resetRenderTarget();
+        }
+
         TResult ret = T3D_OK;
 
         if (!mCapabilities.checkReadOnlyDepthStencil(LOG_TAG_D3D11RENDERER, "setRenderTarget", renderTarget))
