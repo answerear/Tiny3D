@@ -22,6 +22,8 @@ include_directories(
 	"${TINY3D_UTILS_INC_DIR}"
     "${TINY3D_CORE_INC_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_SOURCE_DIR}/Plugins/RmlUi/Include"
+    "${CMAKE_SOURCE_DIR}/External/RmlUi/RmlUi-6.3/Include"
     "${SDL2_INCLUDE_DIR}"
     "${RTTR_INCLUDE_DIR}"
     )
@@ -59,6 +61,11 @@ set_project_files(source ${CMAKE_CURRENT_SOURCE_DIR}/ .cpp)
 set_project_files(common ${CMAKE_CURRENT_SOURCE_DIR}/../Common/ .cpp)
 
 
+set(_oit_extra_libs "")
+if (TINY3D_BUILD_RMLUI)
+    list(APPEND _oit_extra_libs T3DRmlUi)
+endif ()
+
 if (TINY3D_OS_WINDOWS)
     # Setup executable project for Windows.
     add_executable(
@@ -75,6 +82,7 @@ if (TINY3D_OS_WINDOWS)
         T3DMath
         T3DFramework
         T3DCore
+        ${_oit_extra_libs}
         rttr_core
         )
     
@@ -251,6 +259,9 @@ endif (TINY3D_OS_WINDOWS)
 
 # Setup project folder
 set_property(TARGET ${BIN_NAME} PROPERTY FOLDER "Samples")
+if (TINY3D_BUILD_RMLUI AND TARGET ${BIN_NAME})
+    add_dependencies(${BIN_NAME} T3DRmlUi)
+endif ()
 
 tiny3d_enable_reflection(${BIN_NAME}
     SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}

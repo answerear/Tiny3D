@@ -28,6 +28,18 @@
 
 #include "../Common/SampleApp.h"
 
+namespace Rml
+{
+    class ElementDocument;
+    class EventListener;
+}
+
+namespace Tiny3D
+{
+    class OITBehaviour;
+    class RmlCanvas;
+}
+
 
 /**
  * \brief Bar counter with a stained glass window behind it and a glass display case at one side
@@ -44,6 +56,8 @@ public:
 
 protected:  /// from Tiny3D::Application
     TResult applicationDidFinishLaunching(int32_t argc, char *argv[]) override;
+
+    void onPreRender() override;
 
     void onRender() override;
 
@@ -67,7 +81,6 @@ private:
         Tiny3D::RenderTargetPtr mrtTarget;
         Tiny3D::RenderTargetPtr mip1Target;
         Tiny3D::RenderTargetPtr depthOnlyTarget;
-        Tiny3D::BlendStatePtr maskedBlend;
 
         Tiny3D::ReadbackHandle rbAllRGBA8;
         Tiny3D::ReadbackHandle rbAllRGBA16F;
@@ -93,9 +106,28 @@ private:
         void releaseResources();
     };
 
+    void setupUI(Tiny3D::GameObject *cameraObject);
+    void ensureHudDocument();
+    void attachHudListeners();
+    void detachHudListeners();
+    void syncHudDisplay(bool force);
+
     void enqueueClearColorSelfCheck();
     void verifyClearColorSelfCheck();
 
+    Tiny3D::CameraPtr mMainCamera;
+    Tiny3D::OITBehaviour *mBehaviour {nullptr};
+    Tiny3D::RmlCanvas *mCanvas {nullptr};
+    Rml::ElementDocument *mHudDoc {nullptr};
+    Rml::EventListener *mModeListeners[4] {nullptr, nullptr, nullptr, nullptr};
+    Rml::EventListener *mCycleListener {nullptr};
+    Rml::EventListener *mPauseListener {nullptr};
+    Rml::EventListener *mToggleHudListener {nullptr};
+    Rml::EventListener *mShowHudListener {nullptr};
+    bool mHudVisible {true};
+    uint32_t mLastHudMode {UINT32_MAX};
+    bool mLastHudPaused {false};
+    bool mLastHudVisible {true};
     ClearColorSelfCheck mClearCheck;
 };
 

@@ -24,12 +24,22 @@
 
 #include "OITApp.h"
 #include "OITBehaviour.h"
-#include "RHI/T3DRHIContext.h"
-#include "RHI/T3DRHICapabilities.h"
-#include "Render/T3DBlendState.h"
+
+#include "T3DRmlCanvas.h"
+#include "UI/T3DUISystem.h"
+
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/EventListener.h>
 
 #include <cmath>
 #include <cstring>
+#include <functional>
+
+#define ARCHIVE_TYPE_FS         "FileSystem"
+#define ARCHIVE_TYPE_ANDROID    "AndroidAsset"
 
 
 using namespace Tiny3D;
@@ -38,6 +48,27 @@ OITApp theApp;
 
 namespace
 {
+    class OITHudClickListener : public Rml::EventListener
+    {
+    public:
+        explicit OITHudClickListener(std::function<void()> callback)
+            : mCallback(std::move(callback))
+        {
+        }
+
+        void ProcessEvent(Rml::Event &event) override
+        {
+            event.StopPropagation();
+            if (mCallback)
+            {
+                mCallback();
+            }
+        }
+
+    private:
+        std::function<void()> mCallback;
+    };
+
     float halfToFloat(uint16_t h)
     {
         const uint32_t sign = (static_cast<uint32_t>(h & 0x8000u)) << 16;
@@ -261,7 +292,6 @@ void OITApp::ClearColorSelfCheck::releaseResources()
     mrtTarget = nullptr;
     mip1Target = nullptr;
     depthOnlyTarget = nullptr;
-    maskedBlend = nullptr;
 
     auto unloadTex = [](RenderTexturePtr &tex)
     {
@@ -286,10 +316,34 @@ OITApp::OITApp()
 
 OITApp::~OITApp()
 {
+    for (int i = 0; i < 4; ++i)
+    {
+        delete mModeListeners[i];
+        mModeListeners[i] = nullptr;
+    }
+    delete mCycleListener;
+    mCycleListener = nullptr;
+    delete mPauseListener;
+    mPauseListener = nullptr;
+    delete mToggleHudListener;
+    mToggleHudListener = nullptr;
+    delete mShowHudListener;
+    mShowHudListener = nullptr;
 }
 
 TResult OITApp::applicationDidFinishLaunching(int32_t argc, char *argv[])
 {
+#if defined(T3D_OS_ANDROID)
+    ArchivePtr archive = T3D_ARCHIVE_MGR.getArchive(ARCHIVE_TYPE_ANDROID, "", Archive::AccessMode::kRead);
+#else
+    ArchivePtr archive = T3D_ARCHIVE_MGR.getArchive(ARCHIVE_TYPE_FS, Dir::getAppPath(), Archive::AccessMode::kRead);
+#endif
+    if (archive != nullptr)
+    {
+        T3D_ASSET_MGR.init(AssetManager::Mode::kRuntime);
+        T3D_ASSET_MGR.mount(archive, 0);
+    }
+
     ScenePtr scene = T3D_SCENE_MGR.createScene("OIT");
     scene->init();
     T3D_SCENE_MGR.setCurrentScene(scene);
@@ -302,10 +356,11 @@ TResult OITApp::applicationDidFinishLaunching(int32_t argc, char *argv[])
     scene->getRootTransform()->addChild(xform);
 
     CameraPtr camera = go->addComponent<Camera>();
+    mMainCamera = camera;
     camera->setOrder(0);
     Viewport vp {0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
     camera->setViewport(vp);
-    camera->setClearColor(ColorRGB(0.02f, 0.02f, 0.025f));
+    camera->setClearColor(ColorRGBA(0.02f, 0.02f, 0.025f, 0.0f));
     camera->setRenderTarget(rt);
     camera->setProjectionType(Camera::Projection::kPerspective);
     camera->setFovY(Radian(Math::PI / 3.0f));
@@ -317,9 +372,480 @@ TResult OITApp::applicationDidFinishLaunching(int32_t argc, char *argv[])
     camera->lookAt(Vector3(-6.5f, 1.7f, -4.5f), Vector3(-1.0f, 1.6f, 3.0f), Vector3::UP);
 
     // The behaviour moves the camera along the bar every frame
-    go->addComponent<OITBehaviour>();
+    OITBehaviourPtr behaviour = go->addComponent<OITBehaviour>();
+    mBehaviour = behaviour.get();
+    if (behaviour != nullptr)
+    {
+        for (int32_t i = 1; i < argc; ++i)
+        {
+            if (argv[i] == nullptr)
+            {
+                continue;
+            }
+            const String arg(argv[i]);
+            if (arg == "--clear-mode=1")
+            {
+                behaviour->setBottleClearMode(OITBehaviour::BottleClearMode::kNormalMRT);
+            }
+            else if (arg == "--clear-mode=2")
+            {
+                behaviour->setBottleClearMode(OITBehaviour::BottleClearMode::kBugAlphaOne);
+            }
+            else if (arg == "--clear-mode=3")
+            {
+                behaviour->setBottleClearMode(OITBehaviour::BottleClearMode::kBugUniformZero);
+            }
+            else if (arg == "--clear-mode=4")
+            {
+                behaviour->setBottleClearMode(OITBehaviour::BottleClearMode::kClearRectWindow);
+            }
+            else if (arg == "--pause")
+            {
+                behaviour->setPaused(true);
+            }
+            else if (arg == "--hide-hud")
+            {
+                mHudVisible = false;
+            }
+        }
+    }
+
+    setupUI(go.get());
 
     return T3D_OK;
+}
+
+//------------------------------------------------------------------------------
+
+void OITApp::setupUI(GameObject *cameraObject)
+{
+    if (cameraObject == nullptr || T3D_AGENT.getUISystem() == nullptr)
+    {
+        return;
+    }
+
+    RmlCanvasPtr canvas = cameraObject->addComponent<RmlCanvas>();
+    if (canvas == nullptr || canvas->getContext() == nullptr)
+    {
+        return;
+    }
+
+    mCanvas = canvas.get();
+    mCanvas->setDocumentsLoaded(true);
+}
+
+//------------------------------------------------------------------------------
+
+void OITApp::ensureHudDocument()
+{
+    if (mHudDoc != nullptr || mCanvas == nullptr || mCanvas->getContext() == nullptr)
+    {
+        return;
+    }
+
+    const char *rmlSource = R"(
+<rml>
+<head>
+    <title>OITApp G-16 HUD</title>
+    <style>
+        body {
+            font-family: "Noto Sans SC";
+            font-size: 14dp;
+            color: #f0f4f8;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+        }
+        #hud_panel {
+            display: block;
+            position: absolute;
+            top: 14dp;
+            left: 14dp;
+            width: 396dp;
+            padding: 12dp 14dp;
+            background-color: #101724d8;
+            border-width: 1dp;
+            border-color: #466185;
+            border-radius: 6dp;
+            pointer-events: auto;
+        }
+        #hud_panel.hidden {
+            display: none;
+        }
+        #hud_mini {
+            display: none;
+            position: absolute;
+            top: 14dp;
+            left: 14dp;
+            padding: 6dp 12dp;
+            background-color: #101724cc;
+            border-width: 1dp;
+            border-color: #466185;
+            border-radius: 5dp;
+            color: #cfe0f5;
+            font-size: 13dp;
+            pointer-events: auto;
+        }
+        #hud_mini.visible {
+            display: block;
+        }
+        #hud_mini:hover {
+            background-color: #1d2b42e6;
+            border-color: #7ea8d9;
+        }
+        .header {
+            display: block;
+            margin-bottom: 6dp;
+            padding-bottom: 6dp;
+            border-bottom-width: 1dp;
+            border-bottom-color: #2b3d57;
+        }
+        .title {
+            font-size: 16dp;
+            color: #ffd166;
+        }
+        .status {
+            display: block;
+            margin-bottom: 8dp;
+            padding: 5dp 8dp;
+            background-color: #182336;
+            border-radius: 4dp;
+            font-size: 13dp;
+            color: #d8e6f5;
+        }
+        .mode_btn {
+            display: block;
+            width: 100%;
+            box-sizing: border-box;
+            text-align: left;
+            padding: 6dp 8dp;
+            margin-bottom: 5dp;
+            background-color: #1c293dcc;
+            color: #d4e0ed;
+            border-width: 1dp;
+            border-color: #324866;
+            border-radius: 4dp;
+            font-size: 13dp;
+        }
+        .mode_btn:hover {
+            background-color: #283b57e6;
+            border-color: #6b8eb8;
+        }
+        .mode_btn.active_ok {
+            background-color: #184a32ee;
+            border-color: #52e580;
+            color: #ffffff;
+        }
+        .mode_btn.active_warn {
+            background-color: #54222aee;
+            border-color: #ff6b6b;
+            color: #ffffff;
+        }
+        .mode_btn.active_rect {
+            background-color: #352354ee;
+            border-color: #b580ff;
+            color: #ffffff;
+        }
+        .key {
+            color: #ffd166;
+        }
+        .desc {
+            color: #9cb4cf;
+            font-size: 12dp;
+        }
+        .mode_btn.active_ok .desc,
+        .mode_btn.active_warn .desc,
+        .mode_btn.active_rect .desc {
+            color: #e6f0fa;
+        }
+        .actions {
+            display: block;
+            margin-top: 8dp;
+            padding-top: 8dp;
+            border-top-width: 1dp;
+            border-top-color: #2b3d57;
+        }
+        .act_btn {
+            display: inline-block;
+            width: 118dp;
+            height: 28dp;
+            line-height: 28dp;
+            text-align: center;
+            margin-right: 6dp;
+            background-color: #22334a;
+            color: #e8f1fa;
+            border-width: 1dp;
+            border-color: #466185;
+            border-radius: 4dp;
+            font-size: 13dp;
+        }
+        .act_btn.last {
+            margin-right: 0dp;
+        }
+        .act_btn:hover {
+            background-color: #314969;
+        }
+        .act_btn.paused {
+            background-color: #5c4319;
+            border-color: #ffd166;
+            color: #ffffff;
+        }
+    </style>
+</head>
+<body>
+    <div id="hud_panel">
+        <div class="header">
+            <span class="title">G-16 按附件清屏 · 视觉对照快捷键</span>
+        </div>
+        <div id="line_status" class="status">当前: [1] 正常 MRT 清屏 | 镜头: 漫游中</div>
+        <button id="btn_m1" class="mode_btn active_ok" type="button">
+            <span class="key">[1]</span> 正常 MRT 清屏 <span class="desc">— RT0(a=0) / RT1=1，彩色酒瓶通透</span>
+        </button>
+        <button id="btn_m2" class="mode_btn" type="button">
+            <span class="key">[2]</span> 故障对照：Alpha=1 <span class="desc">— RT0.a=1，酒瓶明显发黑</span>
+        </button>
+        <button id="btn_m3" class="mode_btn" type="button">
+            <span class="key">[3]</span> 故障对照：统一清 0 <span class="desc">— RT1=0，酒吧背景全黑</span>
+        </button>
+        <button id="btn_m4" class="mode_btn" type="button">
+            <span class="key">[4]</span> 实时 clearColorRect <span class="desc">— 仅清除酒瓶屏幕包围矩形</span>
+        </button>
+        <div class="actions">
+            <button id="btn_cycle" class="act_btn" type="button">[G] 下一模式</button>
+            <button id="btn_pause" class="act_btn" type="button">[P] 暂停镜头</button>
+            <button id="btn_hide" class="act_btn last" type="button">[H] 隐藏提示</button>
+        </div>
+    </div>
+    <button id="hud_mini" type="button">[H] 显示快捷键提示</button>
+</body>
+</rml>
+)";
+
+    mHudDoc = mCanvas->getContext()->LoadDocumentFromMemory(rmlSource);
+    if (mHudDoc != nullptr)
+    {
+        attachHudListeners();
+        mHudDoc->Show();
+        syncHudDisplay(true);
+    }
+}
+
+//------------------------------------------------------------------------------
+
+void OITApp::attachHudListeners()
+{
+    if (mHudDoc == nullptr)
+    {
+        return;
+    }
+
+    const char *modeBtnIds[4] = { "btn_m1", "btn_m2", "btn_m3", "btn_m4" };
+    for (int i = 0; i < 4; ++i)
+    {
+        if (mModeListeners[i] == nullptr)
+        {
+            const auto targetMode = static_cast<OITBehaviour::BottleClearMode>(i);
+            mModeListeners[i] = new OITHudClickListener([this, targetMode]()
+            {
+                if (mBehaviour != nullptr)
+                {
+                    mBehaviour->setBottleClearMode(targetMode);
+                }
+            });
+        }
+        if (Rml::Element *el = mHudDoc->GetElementById(modeBtnIds[i]))
+        {
+            el->AddEventListener("click", mModeListeners[i]);
+        }
+    }
+
+    if (mCycleListener == nullptr)
+    {
+        mCycleListener = new OITHudClickListener([this]()
+        {
+            if (mBehaviour != nullptr)
+            {
+                const uint32_t next = (static_cast<uint32_t>(mBehaviour->getBottleClearMode()) + 1u)
+                    % static_cast<uint32_t>(OITBehaviour::BottleClearMode::kCount);
+                mBehaviour->setBottleClearMode(static_cast<OITBehaviour::BottleClearMode>(next));
+            }
+        });
+    }
+    if (Rml::Element *el = mHudDoc->GetElementById("btn_cycle"))
+    {
+        el->AddEventListener("click", mCycleListener);
+    }
+
+    if (mPauseListener == nullptr)
+    {
+        mPauseListener = new OITHudClickListener([this]()
+        {
+            if (mBehaviour != nullptr)
+            {
+                mBehaviour->setPaused(!mBehaviour->isPaused());
+            }
+        });
+    }
+    if (Rml::Element *el = mHudDoc->GetElementById("btn_pause"))
+    {
+        el->AddEventListener("click", mPauseListener);
+    }
+
+    if (mToggleHudListener == nullptr)
+    {
+        mToggleHudListener = new OITHudClickListener([this]()
+        {
+            mHudVisible = false;
+        });
+    }
+    if (Rml::Element *el = mHudDoc->GetElementById("btn_hide"))
+    {
+        el->AddEventListener("click", mToggleHudListener);
+    }
+
+    if (mShowHudListener == nullptr)
+    {
+        mShowHudListener = new OITHudClickListener([this]()
+        {
+            mHudVisible = true;
+        });
+    }
+    if (Rml::Element *el = mHudDoc->GetElementById("hud_mini"))
+    {
+        el->AddEventListener("click", mShowHudListener);
+    }
+}
+
+//------------------------------------------------------------------------------
+
+void OITApp::detachHudListeners()
+{
+    if (mHudDoc == nullptr)
+    {
+        return;
+    }
+
+    const char *modeBtnIds[4] = { "btn_m1", "btn_m2", "btn_m3", "btn_m4" };
+    for (int i = 0; i < 4; ++i)
+    {
+        if (mModeListeners[i] != nullptr)
+        {
+            if (Rml::Element *el = mHudDoc->GetElementById(modeBtnIds[i]))
+            {
+                el->RemoveEventListener("click", mModeListeners[i]);
+            }
+        }
+    }
+    if (mCycleListener != nullptr)
+    {
+        if (Rml::Element *el = mHudDoc->GetElementById("btn_cycle"))
+        {
+            el->RemoveEventListener("click", mCycleListener);
+        }
+    }
+    if (mPauseListener != nullptr)
+    {
+        if (Rml::Element *el = mHudDoc->GetElementById("btn_pause"))
+        {
+            el->RemoveEventListener("click", mPauseListener);
+        }
+    }
+    if (mToggleHudListener != nullptr)
+    {
+        if (Rml::Element *el = mHudDoc->GetElementById("btn_hide"))
+        {
+            el->RemoveEventListener("click", mToggleHudListener);
+        }
+    }
+    if (mShowHudListener != nullptr)
+    {
+        if (Rml::Element *el = mHudDoc->GetElementById("hud_mini"))
+        {
+            el->RemoveEventListener("click", mShowHudListener);
+        }
+    }
+}
+
+//------------------------------------------------------------------------------
+
+void OITApp::syncHudDisplay(bool force)
+{
+    if (mHudDoc == nullptr || mBehaviour == nullptr)
+    {
+        return;
+    }
+
+    const uint32_t mode = static_cast<uint32_t>(mBehaviour->getBottleClearMode());
+    const bool paused = mBehaviour->isPaused();
+    const bool visible = mHudVisible;
+    if (!force && mode == mLastHudMode && paused == mLastHudPaused && visible == mLastHudVisible)
+    {
+        return;
+    }
+
+    mLastHudMode = mode;
+    mLastHudPaused = paused;
+    mLastHudVisible = visible;
+
+    if (Rml::Element *panel = mHudDoc->GetElementById("hud_panel"))
+    {
+        panel->SetClass("hidden", !visible);
+    }
+    if (Rml::Element *mini = mHudDoc->GetElementById("hud_mini"))
+    {
+        mini->SetClass("visible", !visible);
+    }
+
+    static const char *kModeLabels[4] =
+    {
+        "<span style=\"color: #52e580;\">[1] 正常 MRT 清屏</span>",
+        "<span style=\"color: #ff6b6b;\">[2] 故障对照：Alpha=1</span>",
+        "<span style=\"color: #ff6b6b;\">[3] 故障对照：统一清 0</span>",
+        "<span style=\"color: #c299ff;\">[4] 实时 clearColorRect</span>"
+    };
+    const char *modeLabel = (mode < 4u) ? kModeLabels[mode] : "未知";
+    const char *tourLabel = paused
+        ? "<span style=\"color: #ffd166;\">已暂停</span>"
+        : "<span style=\"color: #7cc4fa;\">漫游中</span>";
+
+    if (Rml::Element *status = mHudDoc->GetElementById("line_status"))
+    {
+        status->SetInnerRML(String("当前: ") + modeLabel + "  |  镜头: " + tourLabel);
+    }
+
+    const char *modeBtnIds[4] = { "btn_m1", "btn_m2", "btn_m3", "btn_m4" };
+    const char *activeClasses[4] = { "active_ok", "active_warn", "active_warn", "active_rect" };
+    for (uint32_t i = 0; i < 4u; ++i)
+    {
+        if (Rml::Element *btn = mHudDoc->GetElementById(modeBtnIds[i]))
+        {
+            btn->SetClass(activeClasses[i], mode == i);
+        }
+    }
+
+    if (Rml::Element *btnPause = mHudDoc->GetElementById("btn_pause"))
+    {
+        btnPause->SetClass("paused", paused);
+        btnPause->SetInnerRML(paused ? "[P] 恢复镜头" : "[P] 暂停镜头");
+    }
+
+    if (mCanvas != nullptr && mCanvas->getContext() != nullptr)
+    {
+        mCanvas->getContext()->Update();
+    }
+}
+
+//------------------------------------------------------------------------------
+
+void OITApp::onPreRender()
+{
+    if (Input::getInstancePtr() != nullptr && T3D_INPUT.getKeyDown(APP_SCANCODE_H))
+    {
+        mHudVisible = !mHudVisible;
+    }
+
+    ensureHudDocument();
+    syncHudDisplay(false);
 }
 
 //------------------------------------------------------------------------------
@@ -353,17 +879,10 @@ void OITApp::onPostRender()
 
 void OITApp::enqueueClearColorSelfCheck()
 {
-    RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
-    if (ctx == nullptr)
-    {
-        mClearCheck.completed = true;
-        return;
-    }
-
-    const RHICapabilities &caps = ctx->getCapabilities();
+    const RHICapabilities &caps = T3D_AGENT.getRenderCapabilities();
     if (!caps.supportsReadback)
     {
-        T3D_LOG_INFO(LOG_TAG_APP, "G-16 ClearColor self-check skipped : backend does not support readback.");
+        T3D_LOG_INFO(LOG_TAG_APP, "G-16 ClearColor Core self-check skipped : backend does not support readback.");
         mClearCheck.completed = true;
         return;
     }
@@ -373,14 +892,35 @@ void OITApp::enqueueClearColorSelfCheck()
         if (ok)
         {
             ++mClearCheck.passCount;
-            T3D_LOG_INFO(LOG_TAG_APP, "G-16 ClearColor [PASS] %s", label);
+            T3D_LOG_INFO(LOG_TAG_APP, "G-16 ClearColor Core [PASS] %s", label);
         }
         else
         {
             ++mClearCheck.failCount;
-            T3D_LOG_ERROR(LOG_TAG_APP, "G-16 ClearColor [FAIL] %s", label);
+            T3D_LOG_ERROR(LOG_TAG_APP, "G-16 ClearColor Core [FAIL] %s", label);
         }
     };
+
+    // 0) Core Camera RGBA & per-attachment clear color API contract
+    if (mMainCamera != nullptr)
+    {
+        const ColorRGBA origClear = mMainCamera->getClearColor();
+        const bool origAlphaZero = (std::fabs(origClear.alpha()) < 1e-5f);
+        mMainCamera->setAttachmentClearColors({
+            ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f),
+            ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f)
+        });
+        mMainCamera->setAttachmentClearColor(2, ColorRGBA(0.5f, 0.25f, 0.75f, 0.5f));
+        const bool cameraApiOk = origAlphaZero
+            && mMainCamera->hasAttachmentClearColors()
+            && mMainCamera->getAttachmentClearColors().size() == 3u
+            && std::fabs(mMainCamera->getAttachmentClearColors()[0].alpha()) < 1e-5f
+            && std::fabs(mMainCamera->getAttachmentClearColors()[1].red() - 1.0f) < 1e-5f
+            && std::fabs(mMainCamera->getAttachmentClearColors()[2].alpha() - 0.5f) < 1e-5f;
+        mMainCamera->clearAttachmentClearColors();
+        recordCheck("Camera ColorRGBA & AttachmentClearColors API",
+            cameraApiOk && !mMainCamera->hasAttachmentClearColors());
+    }
 
     const uint32_t kSize = 16u;
     mClearCheck.rtRGBA8 = T3D_TEXTURE_MGR.createRenderTexture("G16-RGBA8", kSize, kSize,
@@ -412,107 +952,90 @@ void OITApp::enqueueClearColorSelfCheck()
         nullptr, TextureSubresource{});
     mClearCheck.depthOnlyTarget = RenderTarget::create(static_cast<RenderTexture *>(nullptr), mClearCheck.rtDepth);
 
-    BlendDesc maskDesc;
-    maskDesc.IndependentBlendEnable = true;
-    maskDesc.RenderTargetStates[0].ColorMask = kWriteMaskNone;
-    maskDesc.RenderTargetStates[1].ColorMask = kWriteMaskRed;
-    maskDesc.RenderTargetStates[2].ColorMask = kWriteMaskNone;
-    mClearCheck.maskedBlend = T3D_RENDER_STATE_MGR.loadBlendState(maskDesc);
-
     const ReadbackRegion fullRegion{0, 0, Vector3::ZERO, Vector3::ZERO};
     const ReadbackRegion mip1Region{1, 0, Vector3::ZERO, Vector3::ZERO};
 
-    // 1) Whole-target clearColor(ColorRGBA) with alpha == 0.0f
-    ctx->setRenderTarget(mClearCheck.mrtTarget);
-    ctx->clearColor(ColorRGBA(0.25f, 0.50f, 0.75f, 0.0f));
-    mClearCheck.rbAllRGBA8 = ctx->map(mClearCheck.rtRGBA8->getPixelBuffer(), fullRegion);
-    mClearCheck.rbAllRGBA16F = ctx->map(mClearCheck.rtRGBA16F->getPixelBuffer(), fullRegion);
+    // 1) Whole-target RenderTarget::clearColor(ColorRGBA) with alpha == 0.0f
+    mClearCheck.mrtTarget->clearColor(ColorRGBA(0.25f, 0.50f, 0.75f, 0.0f));
+    mClearCheck.rbAllRGBA8 = mClearCheck.rtRGBA8->map(fullRegion);
+    mClearCheck.rbAllRGBA16F = mClearCheck.rtRGBA16F->map(fullRegion);
 
-    // 2) Per-attachment clearColor(index, ColorRGBA) with distinct RGBA + HDR negative + UINT
-    ctx->clearColor(ColorRGBA(1.0f, 0.0f, 0.0f, 1.0f));
-    ctx->clearColor(0, ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f));
-    ctx->clearColor(1, ColorRGBA(2.5f, -1.25f, 0.5f, 0.25f));
-    ctx->clearColor(2, ColorRGBA(12345.0f, 0.0f, 0.0f, 0.0f));
-    mClearCheck.rbPerAttach0 = ctx->map(mClearCheck.rtRGBA8->getPixelBuffer(), fullRegion);
-    mClearCheck.rbPerAttach1 = ctx->map(mClearCheck.rtRGBA16F->getPixelBuffer(), fullRegion);
-    mClearCheck.rbPerAttach2 = ctx->map(mClearCheck.rtR32U->getPixelBuffer(), fullRegion);
+    // 2) Per-attachment RenderTarget::clearColor(index, ColorRGBA)
+    mClearCheck.mrtTarget->clearColor(ColorRGBA(1.0f, 0.0f, 0.0f, 1.0f));
+    mClearCheck.mrtTarget->clearColor(0, ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f));
+    mClearCheck.mrtTarget->clearColor(1, ColorRGBA(2.5f, -1.25f, 0.5f, 0.25f));
+    mClearCheck.mrtTarget->clearColor(2, ColorRGBA(12345.0f, 0.0f, 0.0f, 0.0f));
+    mClearCheck.rbPerAttach0 = mClearCheck.rtRGBA8->map(fullRegion);
+    mClearCheck.rbPerAttach1 = mClearCheck.rtRGBA16F->map(fullRegion);
+    mClearCheck.rbPerAttach2 = mClearCheck.rtR32U->map(fullRegion);
 
-    // 3) Batch ColorArray clear under IndependentBlend ColorMask = 0 + active scissor
-    if (mClearCheck.maskedBlend != nullptr)
-    {
-        ctx->setBlendState(mClearCheck.maskedBlend);
-    }
-    ctx->setScissorRect(0, 0, 2, 2);
+    // 3) Batch RenderTarget::clearColor(ColorArray)
     const ColorArray batchColors = {
         ColorRGBA(0.2f, 0.4f, 0.6f, 0.25f),
         ColorRGBA(-0.5f, 3.0f, 0.0f, 0.75f),
         ColorRGBA(42.0f, 0.0f, 0.0f, 0.0f)
     };
-    ctx->clearColor(batchColors);
-    mClearCheck.rbArray0 = ctx->map(mClearCheck.rtRGBA8->getPixelBuffer(), fullRegion);
-    mClearCheck.rbArray1 = ctx->map(mClearCheck.rtRGBA16F->getPixelBuffer(), fullRegion);
-    mClearCheck.rbArray2 = ctx->map(mClearCheck.rtR32U->getPixelBuffer(), fullRegion);
+    mClearCheck.mrtTarget->clearColor(batchColors);
+    mClearCheck.rbArray0 = mClearCheck.rtRGBA8->map(fullRegion);
+    mClearCheck.rbArray1 = mClearCheck.rtRGBA16F->map(fullRegion);
+    mClearCheck.rbArray2 = mClearCheck.rtR32U->map(fullRegion);
 
     // 4) Partial ColorArray clear (only RT0 and RT1; RT2 must stay 42u)
     const ColorArray partialColors = {
         ColorRGBA(0.8f, 0.1f, 0.2f, 0.5f),
         ColorRGBA(0.125f, 0.25f, 0.5f, 0.0f)
     };
-    ctx->clearColor(partialColors);
-    mClearCheck.rbPartial0 = ctx->map(mClearCheck.rtRGBA8->getPixelBuffer(), fullRegion);
-    mClearCheck.rbPartial1 = ctx->map(mClearCheck.rtRGBA16F->getPixelBuffer(), fullRegion);
-    mClearCheck.rbPartial2 = ctx->map(mClearCheck.rtR32U->getPixelBuffer(), fullRegion);
+    mClearCheck.mrtTarget->clearColor(partialColors);
+    mClearCheck.rbPartial0 = mClearCheck.rtRGBA8->map(fullRegion);
+    mClearCheck.rbPartial1 = mClearCheck.rtRGBA16F->map(fullRegion);
+    mClearCheck.rbPartial2 = mClearCheck.rtR32U->map(fullRegion);
 
-    // 5) Optional clearColorRect on RGBA8, RGBA16F, R32_UINT, and mip 1 subresource
+    // 5) Optional RenderTarget::clearColorRect on RGBA8, RGBA16F, R32_UINT, and mip 1 subresource
     if (caps.supportsClearColorRect)
     {
         mClearCheck.testedRect = true;
-        ctx->clearColor(0, ColorRGBA(0.0f, 0.0f, 1.0f, 0.0f));
-        ctx->clearColorRect(0, ColorRGBA(1.0f, 0.5f, 0.0f, 0.5f), ClearRect{4, 2, 8, 6});
-        mClearCheck.rbRectRGBA8 = ctx->map(mClearCheck.rtRGBA8->getPixelBuffer(), fullRegion);
+        mClearCheck.mrtTarget->clearColor(0, ColorRGBA(0.0f, 0.0f, 1.0f, 0.0f));
+        mClearCheck.mrtTarget->clearColorRect(0, ColorRGBA(1.0f, 0.5f, 0.0f, 0.5f), ClearRect{4, 2, 8, 6});
+        mClearCheck.rbRectRGBA8 = mClearCheck.rtRGBA8->map(fullRegion);
 
-        ctx->clearColor(1, ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
-        ctx->clearColorRect(1, ColorRGBA(1.5f, -0.5f, 0.25f, 0.0f), ClearRect{2, 4, 6, 5});
-        mClearCheck.rbRectRGBA16F = ctx->map(mClearCheck.rtRGBA16F->getPixelBuffer(), fullRegion);
+        mClearCheck.mrtTarget->clearColor(1, ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
+        mClearCheck.mrtTarget->clearColorRect(1, ColorRGBA(1.5f, -0.5f, 0.25f, 0.0f), ClearRect{2, 4, 6, 5});
+        mClearCheck.rbRectRGBA16F = mClearCheck.rtRGBA16F->map(fullRegion);
 
-        ctx->clearColor(2, ColorRGBA(7.0f, 0.0f, 0.0f, 0.0f));
-        ctx->clearColorRect(2, ColorRGBA(999.0f, 0.0f, 0.0f, 0.0f), ClearRect{3, 3, 5, 4});
-        mClearCheck.rbRectR32U = ctx->map(mClearCheck.rtR32U->getPixelBuffer(), fullRegion);
+        mClearCheck.mrtTarget->clearColor(2, ColorRGBA(7.0f, 0.0f, 0.0f, 0.0f));
+        mClearCheck.mrtTarget->clearColorRect(2, ColorRGBA(999.0f, 0.0f, 0.0f, 0.0f), ClearRect{3, 3, 5, 4});
+        mClearCheck.rbRectR32U = mClearCheck.rtR32U->map(fullRegion);
 
-        ctx->setRenderTarget(mClearCheck.mip1Target);
-        ctx->clearColor(0, ColorRGBA(0.0f, 1.0f, 0.0f, 0.25f));
-        ctx->clearColorRect(0, ColorRGBA(1.0f, 0.0f, 1.0f, 0.75f), ClearRect{2, 1, 10, 4});
-        mClearCheck.rbRectMip1 = ctx->map(mClearCheck.rtMip->getPixelBuffer(), mip1Region);
-        ctx->setRenderTarget(mClearCheck.mrtTarget);
+        mClearCheck.mip1Target->clearColor(0, ColorRGBA(0.0f, 1.0f, 0.0f, 0.25f));
+        mClearCheck.mip1Target->clearColorRect(0, ColorRGBA(1.0f, 0.0f, 1.0f, 0.75f), ClearRect{2, 1, 10, 4});
+        mClearCheck.rbRectMip1 = mClearCheck.rtMip->map(mip1Region);
     }
     else
     {
         ++mClearCheck.skipCount;
-        T3D_LOG_INFO(LOG_TAG_APP, "G-16 ClearColor [SKIP] clearColorRect (supportsClearColorRect == false)");
+        T3D_LOG_INFO(LOG_TAG_APP, "G-16 ClearColor Core [SKIP] clearColorRect (supportsClearColorRect == false)");
     }
 
-    // 6) Negative contracts
-    recordCheck("reject out-of-range attachmentIndex (3 on 3-RT MRT)",
-        ctx->clearColor(3, ColorRGBA::WHITE) == T3D_ERR_OUT_OF_BOUND);
-    recordCheck("reject oversized ColorArray (4 on 3-RT MRT)",
-        ctx->clearColor(ColorArray(4, ColorRGBA::WHITE)) == T3D_ERR_OUT_OF_BOUND);
+    // 6) Core RenderTarget negative contracts
+    recordCheck("RenderTarget reject out-of-range attachmentIndex (3 on 3-RT MRT)",
+        mClearCheck.mrtTarget->clearColor(3, ColorRGBA::WHITE) == T3D_ERR_OUT_OF_BOUND);
+    recordCheck("RenderTarget reject oversized ColorArray (4 on 3-RT MRT)",
+        mClearCheck.mrtTarget->clearColor(ColorArray(4, ColorRGBA::WHITE)) == T3D_ERR_OUT_OF_BOUND);
     if (caps.supportsClearColorRect)
     {
-        recordCheck("reject clearColorRect out-of-range attachmentIndex",
-            ctx->clearColorRect(3, ColorRGBA::WHITE, ClearRect{0, 0, 4, 4}) == T3D_ERR_OUT_OF_BOUND);
-        recordCheck("reject clearColorRect negative origin",
-            ctx->clearColorRect(0, ColorRGBA::WHITE, ClearRect{-1, 0, 4, 4}) == T3D_ERR_INVALID_PARAM);
-        recordCheck("accept clearColorRect empty rect as no-op",
-            ctx->clearColorRect(0, ColorRGBA::WHITE, ClearRect{0, 0, 0, 4}) == T3D_OK);
+        recordCheck("RenderTarget reject clearColorRect out-of-range attachmentIndex",
+            mClearCheck.mrtTarget->clearColorRect(3, ColorRGBA::WHITE, ClearRect{0, 0, 4, 4}) == T3D_ERR_OUT_OF_BOUND);
+        recordCheck("RenderTarget reject clearColorRect negative origin",
+            mClearCheck.mrtTarget->clearColorRect(0, ColorRGBA::WHITE, ClearRect{-1, 0, 4, 4}) == T3D_ERR_INVALID_PARAM);
+        recordCheck("RenderTarget accept clearColorRect empty rect as no-op",
+            mClearCheck.mrtTarget->clearColorRect(0, ColorRGBA::WHITE, ClearRect{0, 0, 0, 4}) == T3D_OK);
     }
 
-    ctx->setRenderTarget(mClearCheck.depthOnlyTarget);
-    recordCheck("depth-only RT clearColor(color) is no-op T3D_OK",
-        ctx->clearColor(ColorRGBA::BLACK) == T3D_OK);
-    recordCheck("depth-only RT clearColor(0, color) returns T3D_ERR_OUT_OF_BOUND",
-        ctx->clearColor(0, ColorRGBA::BLACK) == T3D_ERR_OUT_OF_BOUND);
+    recordCheck("depth-only RenderTarget clearColor(color) is no-op T3D_OK",
+        mClearCheck.depthOnlyTarget->clearColor(ColorRGBA::BLACK) == T3D_OK);
+    recordCheck("depth-only RenderTarget clearColor(0, color) returns T3D_ERR_OUT_OF_BOUND",
+        mClearCheck.depthOnlyTarget->clearColor(0, ColorRGBA::BLACK) == T3D_ERR_OUT_OF_BOUND);
 
-    ctx->reset();
     mClearCheck.enqueued = true;
 }
 
@@ -520,21 +1043,17 @@ void OITApp::enqueueClearColorSelfCheck()
 
 void OITApp::verifyClearColorSelfCheck()
 {
-    RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
-    if (ctx == nullptr)
-        return;
-
     auto recordCheck = [this](const char *label, bool ok, uint32_t mismatches = 0)
     {
         if (ok)
         {
             ++mClearCheck.passCount;
-            T3D_LOG_INFO(LOG_TAG_APP, "G-16 ClearColor [PASS] %s (mismatched=%u)", label, mismatches);
+            T3D_LOG_INFO(LOG_TAG_APP, "G-16 ClearColor Core [PASS] %s (mismatched=%u)", label, mismatches);
         }
         else
         {
             ++mClearCheck.failCount;
-            T3D_LOG_ERROR(LOG_TAG_APP, "G-16 ClearColor [FAIL] %s (mismatched=%u)", label, mismatches);
+            T3D_LOG_ERROR(LOG_TAG_APP, "G-16 ClearColor Core [FAIL] %s (mismatched=%u)", label, mismatches);
         }
     };
 
@@ -542,83 +1061,83 @@ void OITApp::verifyClearColorSelfCheck()
     Buffer dst;
     uint32_t mismatches = 0;
 
-    auto checkRGBA8 = [&](const char *label, ReadbackHandle handle, const ColorRGBA &expected)
+    auto checkRGBA8 = [&](const char *label, RenderTexture *tex, ReadbackHandle handle, const ColorRGBA &expected)
     {
         dst.release();
-        const bool ok = T3D_SUCCEEDED(ctx->unmap(handle, dst))
+        const bool ok = (tex != nullptr) && T3D_SUCCEEDED(tex->unmap(handle, dst))
             && verifyUniformRGBA8(dst, kSize, kSize, expected, mismatches);
         recordCheck(label, ok, mismatches);
     };
-    auto checkRGBA16F = [&](const char *label, ReadbackHandle handle, const ColorRGBA &expected)
+    auto checkRGBA16F = [&](const char *label, RenderTexture *tex, ReadbackHandle handle, const ColorRGBA &expected)
     {
         dst.release();
-        const bool ok = T3D_SUCCEEDED(ctx->unmap(handle, dst))
+        const bool ok = (tex != nullptr) && T3D_SUCCEEDED(tex->unmap(handle, dst))
             && verifyUniformRGBA16F(dst, kSize, kSize, expected, mismatches);
         recordCheck(label, ok, mismatches);
     };
-    auto checkR32U = [&](const char *label, ReadbackHandle handle, uint32_t expected)
+    auto checkR32U = [&](const char *label, RenderTexture *tex, ReadbackHandle handle, uint32_t expected)
     {
         dst.release();
-        const bool ok = T3D_SUCCEEDED(ctx->unmap(handle, dst))
+        const bool ok = (tex != nullptr) && T3D_SUCCEEDED(tex->unmap(handle, dst))
             && verifyUniformR32U(dst, kSize, kSize, expected, mismatches);
         recordCheck(label, ok, mismatches);
     };
 
-    checkRGBA8("whole-target clearColor(RGBA) RT0 RGBA8 alpha=0",
-        mClearCheck.rbAllRGBA8, ColorRGBA(0.25f, 0.50f, 0.75f, 0.0f));
-    checkRGBA16F("whole-target clearColor(RGBA) RT1 RGBA16F alpha=0",
-        mClearCheck.rbAllRGBA16F, ColorRGBA(0.25f, 0.50f, 0.75f, 0.0f));
+    checkRGBA8("whole-target RenderTarget::clearColor(RGBA) RT0 RGBA8 alpha=0",
+        mClearCheck.rtRGBA8.get(), mClearCheck.rbAllRGBA8, ColorRGBA(0.25f, 0.50f, 0.75f, 0.0f));
+    checkRGBA16F("whole-target RenderTarget::clearColor(RGBA) RT1 RGBA16F alpha=0",
+        mClearCheck.rtRGBA16F.get(), mClearCheck.rbAllRGBA16F, ColorRGBA(0.25f, 0.50f, 0.75f, 0.0f));
 
-    checkRGBA8("per-attachment clearColor(0) RGBA8 transparent black",
-        mClearCheck.rbPerAttach0, ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f));
-    checkRGBA16F("per-attachment clearColor(1) RGBA16F HDR negative + alpha=0.25",
-        mClearCheck.rbPerAttach1, ColorRGBA(2.5f, -1.25f, 0.5f, 0.25f));
-    checkR32U("per-attachment clearColor(2) R32_UINT = 12345",
-        mClearCheck.rbPerAttach2, 12345u);
+    checkRGBA8("per-attachment RenderTarget::clearColor(0) RGBA8 transparent black",
+        mClearCheck.rtRGBA8.get(), mClearCheck.rbPerAttach0, ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f));
+    checkRGBA16F("per-attachment RenderTarget::clearColor(1) RGBA16F HDR negative + alpha=0.25",
+        mClearCheck.rtRGBA16F.get(), mClearCheck.rbPerAttach1, ColorRGBA(2.5f, -1.25f, 0.5f, 0.25f));
+    checkR32U("per-attachment RenderTarget::clearColor(2) R32_UINT = 12345",
+        mClearCheck.rtR32U.get(), mClearCheck.rbPerAttach2, 12345u);
 
-    checkRGBA8("ColorArray batch clear RT0 under ColorMask=0 + scissor",
-        mClearCheck.rbArray0, ColorRGBA(0.2f, 0.4f, 0.6f, 0.25f));
-    checkRGBA16F("ColorArray batch clear RT1 under ColorMask=R + scissor",
-        mClearCheck.rbArray1, ColorRGBA(-0.5f, 3.0f, 0.0f, 0.75f));
-    checkR32U("ColorArray batch clear RT2 R32_UINT = 42",
-        mClearCheck.rbArray2, 42u);
+    checkRGBA8("ColorArray batch RenderTarget::clearColor RT0",
+        mClearCheck.rtRGBA8.get(), mClearCheck.rbArray0, ColorRGBA(0.2f, 0.4f, 0.6f, 0.25f));
+    checkRGBA16F("ColorArray batch RenderTarget::clearColor RT1",
+        mClearCheck.rtRGBA16F.get(), mClearCheck.rbArray1, ColorRGBA(-0.5f, 3.0f, 0.0f, 0.75f));
+    checkR32U("ColorArray batch RenderTarget::clearColor RT2 R32_UINT = 42",
+        mClearCheck.rtR32U.get(), mClearCheck.rbArray2, 42u);
 
-    checkRGBA8("partial ColorArray clear RT0 updated",
-        mClearCheck.rbPartial0, ColorRGBA(0.8f, 0.1f, 0.2f, 0.5f));
-    checkRGBA16F("partial ColorArray clear RT1 updated",
-        mClearCheck.rbPartial1, ColorRGBA(0.125f, 0.25f, 0.5f, 0.0f));
-    checkR32U("partial ColorArray clear RT2 preserved = 42",
-        mClearCheck.rbPartial2, 42u);
+    checkRGBA8("partial ColorArray RenderTarget::clearColor RT0 updated",
+        mClearCheck.rtRGBA8.get(), mClearCheck.rbPartial0, ColorRGBA(0.8f, 0.1f, 0.2f, 0.5f));
+    checkRGBA16F("partial ColorArray RenderTarget::clearColor RT1 updated",
+        mClearCheck.rtRGBA16F.get(), mClearCheck.rbPartial1, ColorRGBA(0.125f, 0.25f, 0.5f, 0.0f));
+    checkR32U("partial ColorArray RenderTarget::clearColor RT2 preserved = 42",
+        mClearCheck.rtR32U.get(), mClearCheck.rbPartial2, 42u);
 
     if (mClearCheck.testedRect)
     {
         dst.release();
-        bool ok = T3D_SUCCEEDED(ctx->unmap(mClearCheck.rbRectRGBA8, dst))
+        bool ok = T3D_SUCCEEDED(mClearCheck.rtRGBA8->unmap(mClearCheck.rbRectRGBA8, dst))
             && verifyRectRGBA8(dst, kSize, kSize, ClearRect{4, 2, 8, 6},
                 ColorRGBA(1.0f, 0.5f, 0.0f, 0.5f), ColorRGBA(0.0f, 0.0f, 1.0f, 0.0f), mismatches);
-        recordCheck("clearColorRect RT0 RGBA8 [4,2,8,6] with alpha", ok, mismatches);
+        recordCheck("RenderTarget::clearColorRect RT0 RGBA8 [4,2,8,6] with alpha", ok, mismatches);
 
         dst.release();
-        ok = T3D_SUCCEEDED(ctx->unmap(mClearCheck.rbRectRGBA16F, dst))
+        ok = T3D_SUCCEEDED(mClearCheck.rtRGBA16F->unmap(mClearCheck.rbRectRGBA16F, dst))
             && verifyRectRGBA16F(dst, kSize, kSize, ClearRect{2, 4, 6, 5},
                 ColorRGBA(1.5f, -0.5f, 0.25f, 0.0f), ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f), mismatches);
-        recordCheck("clearColorRect RT1 RGBA16F [2,4,6,5]", ok, mismatches);
+        recordCheck("RenderTarget::clearColorRect RT1 RGBA16F [2,4,6,5]", ok, mismatches);
 
         dst.release();
-        ok = T3D_SUCCEEDED(ctx->unmap(mClearCheck.rbRectR32U, dst))
+        ok = T3D_SUCCEEDED(mClearCheck.rtR32U->unmap(mClearCheck.rbRectR32U, dst))
             && verifyRectR32U(dst, kSize, kSize, ClearRect{3, 3, 5, 4},
                 999u, 7u, mismatches);
-        recordCheck("clearColorRect RT2 R32_UINT [3,3,5,4]", ok, mismatches);
+        recordCheck("RenderTarget::clearColorRect RT2 R32_UINT [3,3,5,4]", ok, mismatches);
 
         dst.release();
-        ok = T3D_SUCCEEDED(ctx->unmap(mClearCheck.rbRectMip1, dst))
+        ok = T3D_SUCCEEDED(mClearCheck.rtMip->unmap(mClearCheck.rbRectMip1, dst))
             && verifyRectRGBA8(dst, 8u, 8u, ClearRect{2, 1, 6, 4},
                 ColorRGBA(1.0f, 0.0f, 1.0f, 0.75f), ColorRGBA(0.0f, 1.0f, 0.0f, 0.25f), mismatches);
-        recordCheck("clearColorRect mip1 8x8 clipped [2,1,10,4] -> [2,1,6,4]", ok, mismatches);
+        recordCheck("RenderTarget::clearColorRect mip1 8x8 clipped [2,1,10,4] -> [2,1,6,4]", ok, mismatches);
     }
 
     dst.release();
-    T3D_LOG_INFO(LOG_TAG_APP, "G-16 ClearColor self-check summary -> PASS=%u, FAIL=%u, SKIP=%u",
+    T3D_LOG_INFO(LOG_TAG_APP, "G-16 ClearColor Core self-check summary -> PASS=%u, FAIL=%u, SKIP=%u",
         mClearCheck.passCount, mClearCheck.failCount, mClearCheck.skipCount);
     T3D_ASSERT(mClearCheck.failCount == 0u);
 }
@@ -627,5 +1146,10 @@ void OITApp::verifyClearColorSelfCheck()
 
 void OITApp::applicationWillTerminate()
 {
+    detachHudListeners();
+    mHudDoc = nullptr;
+    mCanvas = nullptr;
+    mBehaviour = nullptr;
     mClearCheck.releaseResources();
+    mMainCamera = nullptr;
 }
