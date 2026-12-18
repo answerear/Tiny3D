@@ -26,58 +26,35 @@
 #define __OIT_BEHAVIOUR_H__
 
 
-#include "Behaviour/T3DCameraBehaviour.h"
+#include "Component/T3DBehaviour.h"
 #include "Component/T3DCamera.h"
+#include "Component/T3DTransform3D.h"
+#include "Resource/T3DMaterial.h"
 
 
 namespace Tiny3D
 {
     /**
-     * \brief Bar counter with a stained glass window and a glass display case, drawn with raw RHI calls
+     * \brief 引擎原生 PPLL OIT 示范脚本（零 RHIContext 直调）
      * \remarks
-     *   The stained glass window uses dual source blending: the pixel shader writes the
-     *   light the glass scatters to SV_Target0 and the per channel transmittance to
-     *   SV_Target1, blended as dst = src0 + dst * src1, so the sunlit yard behind a red pane
-     *   turns red and behind a blue pane turns blue. Without dual source support the panes
-     *   only multiply the transmittance into the target and lose the scattered light.
-     *
-     *   The display case glass is blended with the blend constant (src * c + dst * (1 - c)).
-     *   The constant follows the distance from the camera to the case, so the glass fades out
-     *   as the camera walks up to it and fades back in as it leaves; the BlendState never changes.
-     *
-     *   The glasses on the rotating tray use per pixel linked lists built through pixel shader
-     *   UAVs: a clear pass resets the head pointers (u1), the build pass pushes every glass
-     *   fragment that passes the depth test onto its pixel's list (nodes and their counter in u2),
-     *   and a fullscreen pass sorts each list back to front. As the tray turns the glasses keep
-     *   passing in front of each other and stay correctly ordered. u0 is the color target, so the
-     *   lists start at u1; binding them at u0 is rejected. Without pixel shader UAVs the glasses
-     *   fall back to alpha blending in draw order.
+     *   驱动相机 Catmull-Rom 巡游、旋转托盘 Transform3D，以及展柜玻璃与前景护栏玻璃的
+     *   Material::setBlendConstant() 随距离动态淡出；支持快捷键：
+     *   - [O] 切换 Camera::TransparentMode（kOITLinkedList / kSortedAlpha）
+     *   - [P] 暂停/恢复相机巡游与托盘旋转
+     *   - [B] 切换全局动态合批（验证开启 enableDynamicBatch 时 BlendConstant 仍有效）
      */
     TCLASS()
-    class OITBehaviour : public CameraBehaviour
+    class OITBehaviour : public Behaviour
     {
-        TRTTI_ENABLE(CameraBehaviour)
+        TRTTI_ENABLE(Behaviour)
         TRTTI_FRIEND
 
     public:
-        /// G-16 clearColor visual verification modes for the MRT WBOIT bottles (hotkeys 1-4 / G)
-        enum class BottleClearMode : uint32_t
-        {
-            /// Correct per-attachment RGBA clear: RT0=(0,0,0,0) (alpha==0), RT1=(1,1,1,1)
-            kNormalMRT = 0,
-            /// Broken alpha comparison: RT0=(0,0,0,1) simulates legacy alpha hardcoded to 1.0 -> bottles turn dark
-            kBugAlphaOne,
-            /// Broken per-attachment comparison: clearColor(0,0,0,0) clears RT1 revealage to 0 -> whole room turns black
-            kBugUniformZero,
-            /// Live clearColorRect window: pre-fills MRT with purple tint, then clears only the projected bottle rect
-            kClearRectWindow,
-            kCount
-        };
+        ~OITBehaviour() override = default;
 
-        ~OITBehaviour() override;
-
-        void setBottleClearMode(BottleClearMode mode);
-        BottleClearMode getBottleClearMode() const { return mBottleClearMode; }
+        void setTrayTransform(Transform3D *trayTransform) { mTrayTransform = trayTransform; }
+        void setCaseGlassMaterial(Material *material) { mCaseGlassMaterial = material; }
+        void setFrontPaneMaterial(Material *material) { mFrontPaneMaterial = material; }
         void setPaused(bool paused) { mPaused = paused; }
         bool isPaused() const { return mPaused; }
 
@@ -87,131 +64,16 @@ namespace Tiny3D
 
         void onAwake() override;
         void onUpdate() override;
-        void onDestroy() override;
-        void onPostRender(RHIContext *ctx) override;
 
     private:
-        struct SceneVertex
-        {
-            Vector3 position;
-            Vector3 normal;
-            Vector3 color;
-        };
+        CameraPtr   mCamera {nullptr};
+        Transform3D *mTrayTransform {nullptr};
+        Material    *mCaseGlassMaterial {nullptr};
+        Material    *mFrontPaneMaterial {nullptr};
 
-        /// Tray and its contents; alpha is the opacity of the glass or liquid, 1 for the tray
-        struct GlassVertex
-        {
-            Vector3 position;
-            Vector3 normal;
-            float color[4];
-        };
-
-        struct BottleBounds
-        {
-            Vector3 minPt;
-            Vector3 maxPt;
-        };
-
-        bool setup(RHIContext *ctx);
-        bool setupWboit(RHIContext *ctx, uint32_t width, uint32_t height);
-        bool setupTray(RHIContext *ctx, uint32_t width, uint32_t height);
-        void teardown();
-        void buildBar(TArray<SceneVertex> &opaque, TArray<SceneVertex> &bottles,
-            TArray<SceneVertex> &window, TArray<SceneVertex> &caseGlass,
-            TArray<BottleBounds> &bottleBounds) const;
-        void buildTray(TArray<GlassVertex> &tray, TArray<GlassVertex> &glass) const;
-        template <typename V>
-        VertexBufferPtr createVB(const TArray<V> &vertices) const;
-        Real caseGlassOpacity() const;
-        ClearRect computeBottlesScreenRect(const Matrix4 &viewProj) const;
-        TResult uploadCb(ConstantBuffer *cb, const void *data, size_t bytes);
-        void packMatrix(float *dst, const Matrix4 &m) const;
-        void drawVB(RHIContext *ctx, const VertexBufferPtr &vb, uint32_t stride, uint32_t vertexCount);
-        void render(RHIContext *ctx);
-        void renderBottlesWboit(RHIContext *ctx, const Matrix4 &viewProj, const ConstantBuffers &cbs);
-        void renderTrayGlass(RHIContext *ctx);
-
-        CameraPtr mCamera {nullptr};
-
-        ShaderVariantPtr mSceneVS {nullptr};
-        ShaderVariantPtr mScenePS {nullptr};
-        ShaderVariantPtr mWindowPS {nullptr};
-        ShaderVariantPtr mCaseGlassPS {nullptr};
-        ShaderVariantPtr mWboitAccumPS {nullptr};
-        ShaderVariantPtr mWboitResolvePS {nullptr};
-        TArray<ShaderPtr> mDummyShaders;
-
-        VertexDeclarationPtr mSceneDecl {nullptr};
-        VertexBufferPtr mOpaqueVB {nullptr};
-        VertexBufferPtr mBottleVB {nullptr};
-        VertexBufferPtr mWindowVB {nullptr};
-        VertexBufferPtr mCaseGlassVB {nullptr};
-        uint32_t mOpaqueVertexCount {0};
-        uint32_t mBottleVertexCount {0};
-        uint32_t mWindowVertexCount {0};
-        uint32_t mCaseGlassVertexCount {0};
-        TArray<BottleBounds> mBottleBounds;
-
-        ConstantBufferPtr mSceneCB {nullptr};
-
-        RasterizerStatePtr mRasterizer {nullptr};
-        DepthStencilStatePtr mOpaqueDepth {nullptr};
-        DepthStencilStatePtr mGlassDepth {nullptr};
-        BlendStatePtr mOpaqueBlend {nullptr};
-        BlendStatePtr mWindowBlend {nullptr};
-        BlendStatePtr mCaseGlassBlend {nullptr};
-        BlendStatePtr mWboitAccumBlend {nullptr};
-        BlendStatePtr mWboitResolveBlend {nullptr};
-
-        RenderTexturePtr mColorTex {nullptr};
-        RenderTexturePtr mDepthTex {nullptr};
-        RenderTargetPtr mTarget {nullptr};
-        RenderTexturePtr mWboitAccum {nullptr};
-        RenderTexturePtr mWboitReveal {nullptr};
-        RenderTargetPtr mWboitTarget {nullptr};
-        uint32_t mTargetWidth {0};
-        uint32_t mTargetHeight {0};
-
-        ShaderVariantPtr mGlassVS {nullptr};
-        ShaderVariantPtr mFullscreenVS {nullptr};
-        ShaderVariantPtr mOITClearPS {nullptr};
-        ShaderVariantPtr mOITBuildPS {nullptr};
-        ShaderVariantPtr mOITResolvePS {nullptr};
-        ShaderVariantPtr mGlassFallbackPS {nullptr};
-        VertexDeclarationPtr mGlassDecl {nullptr};
-        VertexDeclarationPtr mFullscreenDecl {nullptr};
-        VertexBufferPtr mTrayVB {nullptr};
-        VertexBufferPtr mGlassVB {nullptr};
-        VertexBufferPtr mFullscreenVB {nullptr};
-        uint32_t mTrayVertexCount {0};
-        uint32_t mGlassVertexCount {0};
-        ConstantBufferPtr mGlassCB {nullptr};
-        /// Head pointer per pixel (R32_UINT, u1) and the node pool with its counter (u2)
-        RenderTexturePtr mOITHeads {nullptr};
-        StructuredBufferPtr mOITNodes {nullptr};
-        uint32_t mOITCapacity {0};
-        DepthStencilStatePtr mNoDepth {nullptr};
-        BlendStatePtr mNoColorBlend {nullptr};
-        BlendStatePtr mResolveBlend {nullptr};
-        BlendStatePtr mAlphaBlend {nullptr};
-
-        bool mInitialized {false};
-        bool mReady {false};
-        bool mGLFamily {false};
-        bool mDualSource {false};
-        /// Two-attachment MRT WBOIT for colored bar bottles (G-16 visual verification)
-        bool mWboit {false};
-        bool mSupportsClearRect {false};
-        BottleClearMode mBottleClearMode {BottleClearMode::kNormalMRT};
-        bool mPaused {false};
-        /// Pixel shader UAVs available and the list resources built
-        bool mOIT {false};
-        /// Head pointers are cleared with clearUnorderedAccess. Otherwise a fullscreen pixel shader writes the terminator
-        bool mUseUAVClear {false};
-        bool mSlotCheckDone {false};
-
-        Real mElapsed {0.0f};
-        Real mNextLog {0.0f};
+        bool    mPaused {false};
+        Real    mElapsed {0.0f};
+        Real    mNextLog {0.0f};
         Vector3 mEye {-6.5f, 1.7f, -4.5f};
         Vector3 mLookAt {-1.0f, 1.6f, 3.0f};
     };

@@ -24,20 +24,13 @@
 
 #include "OITApp.h"
 #include "OITBehaviour.h"
+#include "OITShaders.h"
 
-#include "T3DRmlCanvas.h"
-#include "UI/T3DUISystem.h"
-
-#include <RmlUi/Core/Context.h>
-#include <RmlUi/Core/Element.h>
-#include <RmlUi/Core/ElementDocument.h>
-#include <RmlUi/Core/Event.h>
-#include <RmlUi/Core/EventListener.h>
-
+#include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <functional>
 
+#define LOG_TAG_APP             "APP"
 #define ARCHIVE_TYPE_FS         "FileSystem"
 #define ARCHIVE_TYPE_ANDROID    "AndroidAsset"
 
@@ -48,264 +41,441 @@ OITApp theApp;
 
 namespace
 {
-    class OITHudClickListener : public Rml::EventListener
+    struct BarVertex
     {
-    public:
-        explicit OITHudClickListener(std::function<void()> callback)
-            : mCallback(std::move(callback))
-        {
-        }
-
-        void ProcessEvent(Rml::Event &event) override
-        {
-            event.StopPropagation();
-            if (mCallback)
-            {
-                mCallback();
-            }
-        }
-
-    private:
-        std::function<void()> mCallback;
+        Vector3 position;
+        Vector3 normal;
+        float   color[4];
     };
 
-    float halfToFloat(uint16_t h)
+    Real hash1(int32_t x)
     {
-        const uint32_t sign = (static_cast<uint32_t>(h & 0x8000u)) << 16;
-        const uint32_t exp = (h >> 10) & 0x1Fu;
-        const uint32_t mant = h & 0x03FFu;
-        uint32_t bits = 0;
-        if (exp == 0)
+        uint32_t h = static_cast<uint32_t>(x) * 374761393u + 668265263u;
+        h = (h ^ (h >> 13)) * 1274126177u;
+        return static_cast<Real>((h ^ (h >> 16)) & 0xFFFFu) / 65535.0f;
+    }
+
+    const Vector3 kLampPos[3] = { { -3.4f, 2.55f, 1.6f }, { -0.75f, 2.55f, 1.6f }, { 1.9f, 2.55f, 1.6f } };
+    const Vector3 kCaseLightPos(6.3f, 3.0f, -0.3f);
+
+    const Real kBackWallZ = 4.5f;
+    const Real kWindowX0 = -3.2f, kWindowX1 = 3.2f, kWindowY0 = 1.3f, kWindowY1 = 3.3f;
+
+    const Real kCaseX0 = 5.6f, kCaseX1 = 7.0f, kCaseZ0 = -0.65f, kCaseZ1 = 0.65f;
+    const Real kCaseGlassY0 = 0.85f, kCaseGlassY1 = 2.25f;
+
+    const Vector3 kTrayCenter(-0.9f, 1.14f, 1.6f);
+    const Real kTrayRadius = 0.39f;
+
+    const Vector3 kWood(0.32f, 0.17f, 0.08f);
+    const Vector3 kWoodTop(0.42f, 0.23f, 0.11f);
+    const Vector3 kDarkWood(0.2f, 0.11f, 0.06f);
+    const Vector3 kBrass(0.7f, 0.55f, 0.22f);
+    const Vector3 kPlaster(0.4f, 0.2f, 0.16f);
+
+    void addQuad(TArray<BarVertex> &out, const Vector3 &a, const Vector3 &b, const Vector3 &c, const Vector3 &d,
+        const Vector3 &n, const Vector3 &color, float alpha = 1.0f)
+    {
+        for (const Vector3 *p : { &a, &b, &c, &a, &c, &d })
         {
-            if (mant == 0)
+            out.push_back({ *p, n, { color.x(), color.y(), color.z(), alpha } });
+        }
+    }
+
+    void addBox(TArray<BarVertex> &out, const Vector3 &lo, const Vector3 &hi, const Vector3 &color, bool unlit)
+    {
+        const Real x0 = lo.x(), y0 = lo.y(), z0 = lo.z(), x1 = hi.x(), y1 = hi.y(), z1 = hi.z();
+        auto n = [unlit](Real x, Real y, Real z) { return unlit ? Vector3::ZERO : Vector3(x, y, z); };
+        auto c = [unlit, &color](Real shade) { return unlit ? color * shade : color; };
+        addQuad(out, { x0, y0, z0 }, { x1, y0, z0 }, { x1, y1, z0 }, { x0, y1, z0 }, n(0, 0, -1), c(0.85f));
+        addQuad(out, { x1, y0, z1 }, { x0, y0, z1 }, { x0, y1, z1 }, { x1, y1, z1 }, n(0, 0, 1), c(0.85f));
+        addQuad(out, { x0, y0, z1 }, { x0, y0, z0 }, { x0, y1, z0 }, { x0, y1, z1 }, n(-1, 0, 0), c(0.7f));
+        addQuad(out, { x1, y0, z0 }, { x1, y0, z1 }, { x1, y1, z1 }, { x1, y1, z0 }, n(1, 0, 0), c(0.7f));
+        addQuad(out, { x0, y1, z0 }, { x1, y1, z0 }, { x1, y1, z1 }, { x0, y1, z1 }, n(0, 1, 0), c(1.0f));
+        addQuad(out, { x0, y0, z1 }, { x1, y0, z1 }, { x1, y0, z0 }, { x0, y0, z0 }, n(0, -1, 0), c(0.6f));
+    }
+
+    void addBeam(TArray<BarVertex> &out, const Vector3 &p0, const Vector3 &p1, Real thickness, const Vector3 &color)
+    {
+        Vector3 d = p1 - p0;
+        d.normalize();
+        const Vector3 ref = (std::abs(d.y()) < 0.9f) ? Vector3::UP : Vector3(1.0f, 0.0f, 0.0f);
+        Vector3 s = ref.cross(d);
+        s.normalize();
+        Vector3 u = d.cross(s);
+        u.normalize();
+        const Vector3 hs = s * (thickness * 0.5f);
+        const Vector3 hu = u * (thickness * 0.5f);
+        addQuad(out, p0 - hs - hu, p1 - hs - hu, p1 + hs - hu, p0 + hs - hu, -u, color);
+        addQuad(out, p0 + hs + hu, p1 + hs + hu, p1 - hs + hu, p0 - hs + hu, u, color);
+        addQuad(out, p0 - hs + hu, p1 - hs + hu, p1 - hs - hu, p0 - hs - hu, -s, color);
+        addQuad(out, p0 + hs - hu, p1 + hs - hu, p1 + hs + hu, p0 + hs + hu, s, color);
+    }
+
+    void addLathe(TArray<BarVertex> &out, const Vector3 &base,
+        std::initializer_list<std::pair<Real, Real>> profile,
+        const Vector3 &color, float alpha, uint32_t segments, bool unlit = false)
+    {
+        const TArray<std::pair<Real, Real>> pts(profile);
+        for (size_t k = 0; k + 1 < pts.size(); ++k)
+        {
+            const Real r0 = pts[k].first, y0 = pts[k].second, r1 = pts[k + 1].first, y1 = pts[k + 1].second;
+            Real nr = y1 - y0, ny = r0 - r1;
+            const Real len = std::sqrt(nr * nr + ny * ny);
+            if (len < 1e-6f)
             {
-                bits = sign;
+                continue;
             }
-            else
+            nr /= len;
+            ny /= len;
+            for (uint32_t i = 0; i < segments; ++i)
             {
-                uint32_t e = 127 - 14;
-                uint32_t m = mant;
-                while ((m & 0x0400u) == 0)
+                const Real a0 = Math::TWO_PI * static_cast<Real>(i) / segments;
+                const Real a1 = Math::TWO_PI * static_cast<Real>(i + 1) / segments;
+                const Real c0 = std::cos(a0), s0 = std::sin(a0), c1 = std::cos(a1), s1 = std::sin(a1);
+                const Vector3 p00 = base + Vector3(r0 * c0, y0, r0 * s0);
+                const Vector3 p01 = base + Vector3(r0 * c1, y0, r0 * s1);
+                const Vector3 p10 = base + Vector3(r1 * c0, y1, r1 * s0);
+                const Vector3 p11 = base + Vector3(r1 * c1, y1, r1 * s1);
+                const Vector3 n0 = unlit ? Vector3::ZERO : Vector3(nr * c0, ny, nr * s0);
+                const Vector3 n1 = unlit ? Vector3::ZERO : Vector3(nr * c1, ny, nr * s1);
+                for (const auto &v : { std::make_pair(p00, n0), std::make_pair(p01, n1), std::make_pair(p11, n1),
+                    std::make_pair(p00, n0), std::make_pair(p11, n1), std::make_pair(p10, n0) })
                 {
-                    m <<= 1;
-                    --e;
+                    out.push_back({ v.first, v.second, { color.x(), color.y(), color.z(), alpha } });
                 }
-                m &= 0x03FFu;
-                bits = sign | (e << 23) | (m << 13);
             }
         }
-        else if (exp == 31)
-        {
-            bits = sign | 0x7F800000u | (mant << 13);
-        }
-        else
-        {
-            bits = sign | ((exp + (127 - 15)) << 23) | (mant << 13);
-        }
-        float out = 0.0f;
-        std::memcpy(&out, &bits, sizeof(out));
-        return out;
     }
 
-    uint8_t normToU8(float v)
+    void addBottle(TArray<BarVertex> &out, const Vector3 &base, Real height, Real radius, const Vector3 &color)
     {
-        const float clamped = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
-        return static_cast<uint8_t>(std::lround(clamped * 255.0f));
+        const Real h = height;
+        const Real r = radius;
+        addLathe(out, base, { { 0.0f, 0.0f }, { r, 0.0f }, { r, h * 0.62f }, { r * 0.8f, h * 0.7f },
+            { r * 0.32f, h * 0.78f }, { r * 0.3f, h * 0.97f }, { r * 0.36f, h * 0.98f }, { r * 0.36f, h }, { 0.0f, h } },
+            color, 0.45f, 20);
     }
 
-    bool verifyUniformRGBA8(const Buffer &buf, uint32_t w, uint32_t h, const ColorRGBA &expected,
-        uint32_t &outMismatches)
+    void computeBounds(const TArray<BarVertex> &verts, Vector3 &outMin, Vector3 &outMax)
     {
-        outMismatches = 0;
-        if (buf.Data == nullptr || buf.DataSize < static_cast<size_t>(w) * h * 4u)
-            return false;
+        if (verts.empty())
+        {
+            outMin = Vector3::ZERO;
+            outMax = Vector3::ZERO;
+            return;
+        }
+        outMin = verts[0].position;
+        outMax = verts[0].position;
+        for (const BarVertex &v : verts)
+        {
+            outMin = Vector3(std::min(outMin.x(), v.position.x()), std::min(outMin.y(), v.position.y()), std::min(outMin.z(), v.position.z()));
+            outMax = Vector3(std::max(outMax.x(), v.position.x()), std::max(outMax.y(), v.position.y()), std::max(outMax.z(), v.position.z()));
+        }
+    }
 
-        const uint8_t exp[4] = {
-            normToU8(expected.red()), normToU8(expected.green()),
-            normToU8(expected.blue()), normToU8(expected.alpha())
+    MeshPtr createBarMeshFromArrays(const String &meshName, const TArray<BarVertex> &allVerts, SubMeshes &&subMeshes)
+    {
+        if (allVerts.empty() || subMeshes.empty())
+        {
+            return nullptr;
+        }
+
+        VertexAttributes attributes;
+        attributes.push_back(VertexAttribute(0, 0, VertexAttribute::Type::E_VAT_FLOAT3,
+            VertexAttribute::Semantic::E_VAS_POSITION, 0));
+        attributes.push_back(VertexAttribute(0, sizeof(Vector3), VertexAttribute::Type::E_VAT_FLOAT3,
+            VertexAttribute::Semantic::E_VAS_NORMAL, 0));
+        attributes.push_back(VertexAttribute(0, sizeof(Vector3) * 2, VertexAttribute::Type::E_VAT_FLOAT4,
+            VertexAttribute::Semantic::E_VAS_DIFFUSE, 0));
+
+        Buffer vb;
+        vb.DataSize = sizeof(BarVertex) * allVerts.size();
+        vb.Data = T3D_POD_NEW_ARRAY(uint8_t, vb.DataSize);
+        memcpy(vb.Data, allVerts.data(), vb.DataSize);
+
+        Vertices vertexBuffers(1);
+        vertexBuffers[0] = vb;
+        VertexStrides strides(1, sizeof(BarVertex));
+        VertexOffsets offsets(1, 0);
+
+        return T3D_MESH_MGR.createMesh(meshName, std::move(attributes),
+            std::move(vertexBuffers), std::move(strides), std::move(offsets), std::move(subMeshes));
+    }
+
+    void buildBarSceneVertices(TArray<BarVertex> &opaque, TArray<BarVertex> &bottles,
+        TArray<BarVertex> &window, TArray<BarVertex> &caseGlass, TArray<BarVertex> &frontPane)
+    {
+        const Real roomX0 = -9.0f, roomX1 = 9.0f, roomZ0 = -7.0f, roomY1 = 3.6f;
+
+        // 房间地板、天花板与四周墙体
+        {
+            int32_t k = 0;
+            for (Real z = roomZ0; z < kBackWallZ - 1e-3f; z += 0.25f, ++k)
+            {
+                const Real z1 = std::min(z + 0.25f, kBackWallZ);
+                const Vector3 c = kDarkWood * (0.8f + 0.4f * hash1(k));
+                addQuad(opaque, { roomX0, 0.0f, z }, { roomX0, 0.0f, z1 }, { roomX1, 0.0f, z1 }, { roomX1, 0.0f, z }, Vector3::UP, c);
+            }
+            addQuad(opaque, { roomX0, roomY1, roomZ0 }, { roomX1, roomY1, roomZ0 }, { roomX1, roomY1, kBackWallZ }, { roomX0, roomY1, kBackWallZ },
+                -Vector3::UP, Vector3(0.12f, 0.1f, 0.09f));
+
+            auto wall = [&](const Vector3 &a, const Vector3 &b, const Vector3 &n)
+            {
+                const Vector3 up1(0.0f, 1.0f, 0.0f);
+                const Vector3 up2(0.0f, roomY1, 0.0f);
+                addQuad(opaque, a, b, b + up1, a + up1, n, kWood * 0.8f);
+                addQuad(opaque, a + up1, b + up1, b + up2, a + up2, n, kPlaster);
+            };
+            wall({ roomX0, 0.0f, kBackWallZ }, { roomX0, 0.0f, roomZ0 }, Vector3(1.0f, 0.0f, 0.0f));
+            wall({ roomX1, 0.0f, roomZ0 }, { roomX1, 0.0f, kBackWallZ }, Vector3(-1.0f, 0.0f, 0.0f));
+            wall({ roomX0, 0.0f, roomZ0 }, { roomX1, 0.0f, roomZ0 }, Vector3(0.0f, 0.0f, 1.0f));
+        }
+
+        // 后墙与窗洞
+        {
+            const Vector3 n(0.0f, 0.0f, -1.0f);
+            const Real z = kBackWallZ;
+            const Real depth = 0.3f;
+            auto rect = [&](Real x0, Real y0, Real x1, Real y1, const Vector3 &color)
+            {
+                addQuad(opaque, { x0, y0, z }, { x1, y0, z }, { x1, y1, z }, { x0, y1, z }, n, color);
+            };
+            rect(roomX0, 1.0f, kWindowX0, roomY1, kPlaster);
+            rect(kWindowX1, 1.0f, roomX1, roomY1, kPlaster);
+            rect(kWindowX0, kWindowY1, kWindowX1, roomY1, kPlaster);
+            rect(kWindowX0, 1.0f, kWindowX1, kWindowY0, kPlaster);
+            rect(roomX0, 0.0f, roomX1, 1.0f, kWood * 0.8f);
+            const Vector3 reveal = kPlaster * 0.9f;
+            addQuad(opaque, { kWindowX0, kWindowY0, z }, { kWindowX1, kWindowY0, z }, { kWindowX1, kWindowY0, z + depth },
+                { kWindowX0, kWindowY0, z + depth }, Vector3::UP, reveal);
+            addQuad(opaque, { kWindowX0, kWindowY1, z }, { kWindowX1, kWindowY1, z }, { kWindowX1, kWindowY1, z + depth },
+                { kWindowX0, kWindowY1, z + depth }, -Vector3::UP, reveal);
+            addQuad(opaque, { kWindowX0, kWindowY0, z }, { kWindowX0, kWindowY1, z }, { kWindowX0, kWindowY1, z + depth },
+                { kWindowX0, kWindowY0, z + depth }, Vector3(1.0f, 0.0f, 0.0f), reveal);
+            addQuad(opaque, { kWindowX1, kWindowY0, z }, { kWindowX1, kWindowY1, z }, { kWindowX1, kWindowY1, z + depth },
+                { kWindowX1, kWindowY0, z + depth }, Vector3(-1.0f, 0.0f, 0.0f), reveal);
+        }
+
+        // 窗外阳光庭院（无光照背景）
+        {
+            const Real zFar = 10.0f;
+            addQuad(opaque, { -12.0f, 2.6f, zFar }, { 12.0f, 2.6f, zFar }, { 12.0f, 8.0f, zFar }, { -12.0f, 8.0f, zFar },
+                Vector3::ZERO, Vector3(0.45f, 0.68f, 0.95f));
+            addQuad(opaque, { -12.0f, -0.5f, zFar }, { 12.0f, -0.5f, zFar }, { 12.0f, 2.6f, zFar }, { -12.0f, 2.6f, zFar },
+                Vector3::ZERO, Vector3(0.96f, 0.94f, 0.88f));
+            addQuad(opaque, { -12.0f, 0.0f, kBackWallZ }, { 12.0f, 0.0f, kBackWallZ }, { 12.0f, 0.0f, zFar }, { -12.0f, 0.0f, zFar },
+                Vector3::ZERO, Vector3(0.72f, 0.7f, 0.64f));
+            addBox(opaque, { -12.0f, 0.0f, 8.6f }, { 12.0f, 2.0f, 9.4f }, Vector3(0.22f, 0.6f, 0.2f), true);
+            for (Real x : { -4.2f, -1.6f, 1.0f, 3.6f })
+            {
+                addBox(opaque, { x - 0.3f, 0.0f, 6.8f }, { x + 0.3f, 6.0f, 7.4f }, Vector3(0.62f, 0.6f, 0.57f), true);
+            }
+        }
+
+        // 彩色玻璃窗（4x2，A-后，双源混合）
+        {
+            const Vector3 tints[2][4] =
+            {
+                { { 0.92f, 0.16f, 0.12f }, { 0.95f, 0.62f, 0.12f }, { 0.9f, 0.9f, 0.88f }, { 0.15f, 0.35f, 0.95f } },
+                { { 0.15f, 0.35f, 0.95f }, { 0.2f, 0.8f, 0.3f }, { 0.92f, 0.16f, 0.12f }, { 0.62f, 0.2f, 0.88f } },
+            };
+            const Real z = kBackWallZ + 0.12f;
+            const Real w = (kWindowX1 - kWindowX0) / 4.0f;
+            const Real h = (kWindowY1 - kWindowY0) / 2.0f;
+            for (uint32_t row = 0; row < 2; ++row)
+            {
+                for (uint32_t col = 0; col < 4; ++col)
+                {
+                    const Real x0 = kWindowX0 + w * col, x1 = x0 + w;
+                    const Real y1 = kWindowY1 - h * row, y0 = y1 - h;
+                    addQuad(window, { x0, y0, z }, { x1, y0, z }, { x1, y1, z }, { x0, y1, z }, Vector3(0.0f, 0.0f, -1.0f), tints[row][col]);
+                }
+            }
+            const Vector3 lead(0.06f, 0.06f, 0.07f);
+            for (uint32_t col = 0; col <= 4; ++col)
+            {
+                const Real x = kWindowX0 + w * col;
+                addBox(opaque, { x - 0.035f, kWindowY0, z - 0.03f }, { x + 0.035f, kWindowY1, z + 0.03f }, lead, false);
+            }
+            for (uint32_t row = 0; row <= 2; ++row)
+            {
+                const Real y = kWindowY0 + h * row;
+                addBox(opaque, { kWindowX0, y - 0.035f, z - 0.03f }, { kWindowX1, y + 0.035f, z + 0.03f }, lead, false);
+            }
+        }
+
+        // 后吧台与两排彩色玻璃酒瓶（走 PPLL OIT）
+        {
+            addBox(opaque, { -6.0f, 0.0f, 3.9f }, { 6.0f, 1.0f, kBackWallZ }, kDarkWood, false);
+            addBox(opaque, { -6.05f, 1.0f, 3.85f }, { 6.05f, 1.04f, kBackWallZ }, kWoodTop * 0.8f, false);
+            const Vector3 colors[] =
+            {
+                { 0.12f, 0.72f, 0.24f }, { 0.92f, 0.52f, 0.08f }, { 0.85f, 0.12f, 0.16f }, { 0.72f, 0.88f, 0.84f }, { 0.18f, 0.55f, 0.95f },
+            };
+            int32_t k = 0;
+            for (Real x = -5.6f; x < 5.7f; x += 0.42f, ++k)
+            {
+                const Real height = 0.34f + 0.12f * hash1(k * 3 + 1);
+                const Real radius = 0.048f + 0.014f * hash1(k * 5 + 2);
+                addBottle(bottles, { x, 1.04f, 4.24f + 0.08f * hash1(k * 7) }, height, radius, colors[k % 5]);
+            }
+            k = 0;
+            for (Real x = -5.38f; x < 5.45f; x += 0.62f, ++k)
+            {
+                const Real height = 0.28f + 0.09f * hash1(k * 11 + 3);
+                const Real radius = 0.044f + 0.012f * hash1(k * 13 + 5);
+                addBottle(bottles, { x, 1.04f, 3.98f + 0.06f * hash1(k * 17) }, height, radius, colors[(k + 2) % 5]);
+            }
+        }
+
+        // 主吧台、脚踏杆、吧凳、台面酒瓶与前景 BlendConstant 护栏玻璃（A-前）
+        {
+            addBox(opaque, { -5.0f, 0.0f, 1.2f }, { 3.5f, 1.08f, 2.0f }, kWood, false);
+            addBox(opaque, { -5.1f, 1.08f, 1.05f }, { 3.6f, 1.14f, 2.1f }, kWoodTop, false);
+            addBeam(opaque, { -5.0f, 0.22f, 1.05f }, { 3.5f, 0.22f, 1.05f }, 0.05f, kBrass);
+            for (Real x : { -4.0f, -2.5f, -1.0f, 0.5f, 2.0f })
+            {
+                const Vector3 base(x, 0.0f, 0.5f);
+                addLathe(opaque, base, { { 0.0f, 0.0f }, { 0.22f, 0.0f }, { 0.22f, 0.03f }, { 0.04f, 0.04f }, { 0.04f, 0.74f }, { 0.0f, 0.74f } },
+                    kBrass * 0.8f, 1.0f, 20);
+                addLathe(opaque, base, { { 0.0f, 0.74f }, { 0.2f, 0.74f }, { 0.21f, 0.79f }, { 0.18f, 0.83f }, { 0.0f, 0.83f } },
+                    Vector3(0.45f, 0.06f, 0.05f), 1.0f, 20);
+            }
+            addBottle(bottles, { -3.9f, 1.14f, 1.6f }, 0.36f, 0.052f, Vector3(0.12f, 0.72f, 0.24f));
+            addBottle(bottles, { -3.72f, 1.14f, 1.78f }, 0.32f, 0.048f, Vector3(0.85f, 0.12f, 0.16f));
+            addBottle(bottles, { -1.6f, 1.14f, 1.75f }, 0.32f, 0.055f, Vector3(0.92f, 0.52f, 0.08f));
+            addBottle(bottles, { 1.2f, 1.14f, 1.5f }, 0.38f, 0.048f, Vector3(0.85f, 0.12f, 0.16f));
+            addBottle(bottles, { 1.38f, 1.14f, 1.68f }, 0.33f, 0.046f, Vector3(0.18f, 0.55f, 0.95f));
+            for (Real x : { -2.9f, -0.2f, 2.6f })
+            {
+                addLathe(opaque, { x, 1.14f, 1.45f }, { { 0.0f, 0.0f }, { 0.04f, 0.0f }, { 0.045f, 0.1f }, { 0.0f, 0.1f } },
+                    Vector3(0.55f, 0.58f, 0.56f), 1.0f, 20);
+            }
+
+            // 前景黄铜立柱 + BlendConstant 护栏玻璃（位于旋转托盘前方 z=1.08，验证 A-前 在 OIT Resolve 之后绘制）
+            const Real fpX0 = -1.52f, fpX1 = -0.28f, fpY0 = 1.14f, fpY1 = 1.56f, fpZ = 1.08f;
+            addBeam(opaque, { fpX0, fpY0, fpZ }, { fpX0, fpY1, fpZ }, 0.025f, kBrass);
+            addBeam(opaque, { fpX1, fpY0, fpZ }, { fpX1, fpY1, fpZ }, 0.025f, kBrass);
+            addBeam(opaque, { fpX0, fpY1, fpZ }, { fpX1, fpY1, fpZ }, 0.022f, kBrass);
+            addQuad(frontPane, { fpX0, fpY0, fpZ }, { fpX1, fpY0, fpZ }, { fpX1, fpY1, fpZ }, { fpX0, fpY1, fpZ },
+                Vector3(0.0f, 0.0f, -1.0f), Vector3(0.58f, 0.78f, 0.82f));
+        }
+
+        // 三盏吊灯
+        for (const Vector3 &p : kLampPos)
+        {
+            addBeam(opaque, p + Vector3(0.0f, 0.3f, 0.0f), Vector3(p.x(), roomY1, p.z()), 0.015f, Vector3(0.05f, 0.05f, 0.05f));
+            addLathe(opaque, p + Vector3(0.0f, -0.02f, 0.0f), { { 0.24f, 0.0f }, { 0.12f, 0.2f }, { 0.04f, 0.32f }, { 0.0f, 0.32f } },
+                Vector3(0.18f, 0.32f, 0.22f), 1.0f, 20);
+            addLathe(opaque, p + Vector3(0.0f, -0.07f, 0.0f), { { 0.0f, 0.0f }, { 0.06f, 0.03f }, { 0.07f, 0.08f }, { 0.04f, 0.13f }, { 0.0f, 0.14f } },
+                Vector3(1.0f, 0.86f, 0.6f), 1.0f, 20, true);
+        }
+
+        // 右侧展柜（底座、框架、展品与 5 面固定远到近面序的 BlendConstant 展柜玻璃）
+        {
+            addBox(opaque, { kCaseX0, 0.0f, kCaseZ0 }, { kCaseX1, kCaseGlassY0, kCaseZ1 }, kDarkWood, false);
+            addBox(opaque, { kCaseLightPos.x() - 0.2f, roomY1 - 0.05f, kCaseLightPos.z() - 0.2f },
+                { kCaseLightPos.x() + 0.2f, roomY1, kCaseLightPos.z() + 0.2f }, Vector3(0.95f, 0.97f, 1.0f), true);
+
+            const Real t = 0.035f;
+            const Vector3 corners[4] = { { kCaseX0, 0.0f, kCaseZ0 }, { kCaseX1, 0.0f, kCaseZ0 }, { kCaseX1, 0.0f, kCaseZ1 }, { kCaseX0, 0.0f, kCaseZ1 } };
+            for (uint32_t i = 0; i < 4; ++i)
+            {
+                const Vector3 &a = corners[i];
+                const Vector3 &b = corners[(i + 1) % 4];
+                addBeam(opaque, a + Vector3(0.0f, kCaseGlassY0, 0.0f), a + Vector3(0.0f, kCaseGlassY1, 0.0f), t, kBrass);
+                addBeam(opaque, a + Vector3(0.0f, kCaseGlassY0, 0.0f), b + Vector3(0.0f, kCaseGlassY0, 0.0f), t, kBrass);
+                addBeam(opaque, a + Vector3(0.0f, kCaseGlassY1, 0.0f), b + Vector3(0.0f, kCaseGlassY1, 0.0f), t, kBrass);
+            }
+
+            addLathe(opaque, { 6.0f, kCaseGlassY0, -0.1f }, { { 0.0f, 0.0f }, { 0.14f, 0.0f }, { 0.14f, 0.06f }, { 0.04f, 0.1f },
+                { 0.035f, 0.32f }, { 0.08f, 0.36f }, { 0.16f, 0.5f }, { 0.17f, 0.62f }, { 0.0f, 0.62f } },
+                Vector3(0.85f, 0.62f, 0.18f), 1.0f, 20);
+            addLathe(opaque, { 6.6f, kCaseGlassY0, 0.2f }, { { 0.0f, 0.0f }, { 0.12f, 0.0f }, { 0.14f, 0.12f }, { 0.1f, 0.26f },
+                { 0.035f, 0.32f }, { 0.035f, 0.42f }, { 0.06f, 0.44f }, { 0.0f, 0.5f } },
+                Vector3(0.5f, 0.04f, 0.06f), 1.0f, 20);
+            addBottle(bottles, { 6.7f, kCaseGlassY0, -0.35f }, 0.42f, 0.06f, Vector3(0.92f, 0.52f, 0.08f));
+
+            // 保留远面在前的 5 面顺序（相机始终从 -x / -z 侧观察展柜）
+            const Vector3 tint(0.55f, 0.68f, 0.66f);
+            const Real y0 = kCaseGlassY0, y1 = kCaseGlassY1;
+            addQuad(caseGlass, { kCaseX0, y0, kCaseZ1 }, { kCaseX1, y0, kCaseZ1 }, { kCaseX1, y1, kCaseZ1 }, { kCaseX0, y1, kCaseZ1 },
+                Vector3(0.0f, 0.0f, 1.0f), tint);
+            addQuad(caseGlass, { kCaseX1, y0, kCaseZ0 }, { kCaseX1, y0, kCaseZ1 }, { kCaseX1, y1, kCaseZ1 }, { kCaseX1, y1, kCaseZ0 },
+                Vector3(1.0f, 0.0f, 0.0f), tint);
+            addQuad(caseGlass, { kCaseX0, y1, kCaseZ0 }, { kCaseX1, y1, kCaseZ0 }, { kCaseX1, y1, kCaseZ1 }, { kCaseX0, y1, kCaseZ1 },
+                Vector3::UP, tint);
+            addQuad(caseGlass, { kCaseX0, y0, kCaseZ0 }, { kCaseX0, y0, kCaseZ1 }, { kCaseX0, y1, kCaseZ1 }, { kCaseX0, y1, kCaseZ0 },
+                Vector3(-1.0f, 0.0f, 0.0f), tint);
+            addQuad(caseGlass, { kCaseX0, y0, kCaseZ0 }, { kCaseX1, y0, kCaseZ0 }, { kCaseX1, y1, kCaseZ0 }, { kCaseX0, y1, kCaseZ0 },
+                Vector3(0.0f, 0.0f, -1.0f), tint);
+        }
+    }
+
+    void buildTrayVertices(TArray<BarVertex> &tray, TArray<BarVertex> &glass)
+    {
+        const Real floor = 0.012f;
+        addLathe(tray, Vector3::ZERO, { { 0.0f, 0.0f }, { kTrayRadius - 0.01f, 0.0f }, { kTrayRadius, 0.03f },
+            { kTrayRadius - 0.02f, 0.03f }, { kTrayRadius - 0.03f, floor }, { 0.0f, floor } },
+            Vector3(0.62f, 0.62f, 0.64f), 1.0f, 28);
+
+        const Vector3 shell(0.85f, 0.93f, 0.95f);
+        const float shellAlpha = 0.16f;
+        auto wineGlass = [&](const Vector3 &p, const Vector3 &wine)
+        {
+            addLathe(glass, p, { { 0.0f, 0.0f }, { 0.04f, 0.0f }, { 0.04f, 0.006f }, { 0.008f, 0.014f }, { 0.006f, 0.09f },
+                { 0.022f, 0.1f }, { 0.043f, 0.13f }, { 0.046f, 0.17f }, { 0.041f, 0.21f } }, shell, shellAlpha, 28);
+            addLathe(glass, p, { { 0.0f, 0.103f }, { 0.02f, 0.104f }, { 0.039f, 0.13f }, { 0.042f, 0.155f }, { 0.0f, 0.155f } },
+                wine, 0.72f, 28);
         };
-        for (uint32_t i = 0; i < w * h; ++i)
+        auto tumbler = [&](const Vector3 &p, const Vector3 &drink, Real level, float alpha)
         {
-            const uint8_t *px = buf.Data + static_cast<size_t>(i) * 4u;
-            for (int c = 0; c < 4; ++c)
-            {
-                const int diff = std::abs(static_cast<int>(px[c]) - static_cast<int>(exp[c]));
-                if (diff > 1)
-                {
-                    ++outMismatches;
-                    break;
-                }
-            }
-        }
-        return outMismatches == 0;
-    }
-
-    bool verifyUniformRGBA16F(const Buffer &buf, uint32_t w, uint32_t h, const ColorRGBA &expected,
-        uint32_t &outMismatches)
-    {
-        outMismatches = 0;
-        if (buf.Data == nullptr || buf.DataSize < static_cast<size_t>(w) * h * 8u)
-            return false;
-
-        const float exp[4] = { expected.red(), expected.green(), expected.blue(), expected.alpha() };
-        const uint16_t *px16 = reinterpret_cast<const uint16_t *>(buf.Data);
-        for (uint32_t i = 0; i < w * h; ++i)
-        {
-            for (int c = 0; c < 4; ++c)
-            {
-                const float v = halfToFloat(px16[i * 4u + c]);
-                if (std::fabs(v - exp[c]) > 0.01f)
-                {
-                    ++outMismatches;
-                    break;
-                }
-            }
-        }
-        return outMismatches == 0;
-    }
-
-    bool verifyUniformR32U(const Buffer &buf, uint32_t w, uint32_t h, uint32_t expected,
-        uint32_t &outMismatches)
-    {
-        outMismatches = 0;
-        if (buf.Data == nullptr || buf.DataSize < static_cast<size_t>(w) * h * 4u)
-            return false;
-
-        const uint32_t *px = reinterpret_cast<const uint32_t *>(buf.Data);
-        for (uint32_t i = 0; i < w * h; ++i)
-        {
-            if (px[i] != expected)
-            {
-                ++outMismatches;
-            }
-        }
-        return outMismatches == 0;
-    }
-
-    bool verifyRectRGBA8(const Buffer &buf, uint32_t w, uint32_t h,
-        const ClearRect &rect, const ColorRGBA &inside, const ColorRGBA &outside,
-        uint32_t &outMismatches)
-    {
-        outMismatches = 0;
-        if (buf.Data == nullptr || buf.DataSize < static_cast<size_t>(w) * h * 4u)
-            return false;
-
-        const uint8_t expIn[4] = {
-            normToU8(inside.red()), normToU8(inside.green()),
-            normToU8(inside.blue()), normToU8(inside.alpha())
+            addLathe(glass, p, { { 0.0f, 0.0f }, { 0.042f, 0.0f }, { 0.047f, 0.11f } }, shell, shellAlpha, 28);
+            addLathe(glass, p, { { 0.0f, 0.006f }, { 0.04f, 0.006f }, { 0.04f + 0.005f * level / 0.11f, level }, { 0.0f, level } },
+                drink, alpha, 28);
         };
-        const uint8_t expOut[4] = {
-            normToU8(outside.red()), normToU8(outside.green()),
-            normToU8(outside.blue()), normToU8(outside.alpha())
+        auto highball = [&](const Vector3 &p, const Vector3 &drink, float alpha)
+        {
+            addLathe(glass, p, { { 0.0f, 0.0f }, { 0.032f, 0.0f }, { 0.035f, 0.18f } }, shell, shellAlpha, 28);
+            addLathe(glass, p, { { 0.0f, 0.008f }, { 0.03f, 0.008f }, { 0.033f, 0.13f }, { 0.0f, 0.13f } }, drink, alpha, 28);
         };
 
-        for (uint32_t y = 0; y < h; ++y)
+        const Real ring = 0.25f;
+        auto onRing = [&](Real degrees)
         {
-            for (uint32_t x = 0; x < w; ++x)
-            {
-                const bool in = (static_cast<int32_t>(x) >= rect.x
-                    && static_cast<int32_t>(x) < rect.x + static_cast<int32_t>(rect.width)
-                    && static_cast<int32_t>(y) >= rect.y
-                    && static_cast<int32_t>(y) < rect.y + static_cast<int32_t>(rect.height));
-                const uint8_t *exp = in ? expIn : expOut;
-                const uint8_t *px = buf.Data + (static_cast<size_t>(y) * w + x) * 4u;
-                for (int c = 0; c < 4; ++c)
-                {
-                    if (std::abs(static_cast<int>(px[c]) - static_cast<int>(exp[c])) > 1)
-                    {
-                        ++outMismatches;
-                        break;
-                    }
-                }
-            }
-        }
-        return outMismatches == 0;
+            const Real a = degrees * Math::PI / 180.0f;
+            return Vector3(ring * std::cos(a), floor, ring * std::sin(a));
+        };
+        wineGlass(onRing(0.0f), Vector3(0.55f, 0.03f, 0.08f));
+        tumbler(onRing(60.0f), Vector3(0.9f, 0.52f, 0.1f), 0.07f, 0.6f);
+        highball(onRing(120.0f), Vector3(0.15f, 0.7f, 0.3f), 0.55f);
+        wineGlass(onRing(180.0f), Vector3(0.95f, 0.85f, 0.35f));
+        tumbler(onRing(240.0f), Vector3(0.6f, 0.25f, 0.06f), 0.05f, 0.75f);
+        highball(onRing(300.0f), Vector3(0.2f, 0.4f, 0.95f), 0.5f);
+
+        addLathe(glass, Vector3(0.0f, floor, 0.0f), { { 0.0f, 0.0f }, { 0.07f, 0.0f }, { 0.075f, 0.16f }, { 0.05f, 0.22f },
+            { 0.022f, 0.27f }, { 0.02f, 0.33f }, { 0.026f, 0.34f } }, Vector3(0.3f, 0.5f, 0.95f), 0.3f, 28);
     }
 
-    bool verifyRectRGBA16F(const Buffer &buf, uint32_t w, uint32_t h,
-        const ClearRect &rect, const ColorRGBA &inside, const ColorRGBA &outside,
-        uint32_t &outMismatches)
+    GeometryPtr createSceneGeometryObject(const String &name, Transform3D *parent,
+        Mesh *mesh, const String &subMeshName,
+        const Vector3 &minPt, const Vector3 &maxPt, bool useSharedMaterial)
     {
-        outMismatches = 0;
-        if (buf.Data == nullptr || buf.DataSize < static_cast<size_t>(w) * h * 8u)
-            return false;
+        GameObjectPtr go = GameObject::create(name);
+        Transform3DPtr xform = go->addComponent<Transform3D>();
+        parent->addChild(xform);
 
-        const float expIn[4] = { inside.red(), inside.green(), inside.blue(), inside.alpha() };
-        const float expOut[4] = { outside.red(), outside.green(), outside.blue(), outside.alpha() };
-        const uint16_t *px16 = reinterpret_cast<const uint16_t *>(buf.Data);
+        GeometryPtr geom = go->addComponent<Geometry>();
+        geom->setUseSharedMaterial(useSharedMaterial);
+        SubMeshPtr subMesh = (mesh != nullptr) ? mesh->getSubMesh(subMeshName) : nullptr;
+        geom->setMeshObject(mesh, subMesh.get());
 
-        for (uint32_t y = 0; y < h; ++y)
-        {
-            for (uint32_t x = 0; x < w; ++x)
-            {
-                const bool in = (static_cast<int32_t>(x) >= rect.x
-                    && static_cast<int32_t>(x) < rect.x + static_cast<int32_t>(rect.width)
-                    && static_cast<int32_t>(y) >= rect.y
-                    && static_cast<int32_t>(y) < rect.y + static_cast<int32_t>(rect.height));
-                const float *exp = in ? expIn : expOut;
-                const size_t base = (static_cast<size_t>(y) * w + x) * 4u;
-                for (int c = 0; c < 4; ++c)
-                {
-                    if (std::fabs(halfToFloat(px16[base + c]) - exp[c]) > 0.01f)
-                    {
-                        ++outMismatches;
-                        break;
-                    }
-                }
-            }
-        }
-        return outMismatches == 0;
+        AabbBoundPtr bound = go->addComponent<AabbBound>();
+        bound->setParams(minPt.x(), maxPt.x(), minPt.y(), maxPt.y(), minPt.z(), maxPt.z());
+        geom->setRenderBound(bound.get());
+        return geom;
     }
-
-    bool verifyRectR32U(const Buffer &buf, uint32_t w, uint32_t h,
-        const ClearRect &rect, uint32_t inside, uint32_t outside,
-        uint32_t &outMismatches)
-    {
-        outMismatches = 0;
-        if (buf.Data == nullptr || buf.DataSize < static_cast<size_t>(w) * h * 4u)
-            return false;
-
-        const uint32_t *px = reinterpret_cast<const uint32_t *>(buf.Data);
-        for (uint32_t y = 0; y < h; ++y)
-        {
-            for (uint32_t x = 0; x < w; ++x)
-            {
-                const bool in = (static_cast<int32_t>(x) >= rect.x
-                    && static_cast<int32_t>(x) < rect.x + static_cast<int32_t>(rect.width)
-                    && static_cast<int32_t>(y) >= rect.y
-                    && static_cast<int32_t>(y) < rect.y + static_cast<int32_t>(rect.height));
-                const uint32_t exp = in ? inside : outside;
-                if (px[static_cast<size_t>(y) * w + x] != exp)
-                {
-                    ++outMismatches;
-                }
-            }
-        }
-        return outMismatches == 0;
-    }
-}
-
-//------------------------------------------------------------------------------
-
-void OITApp::ClearColorSelfCheck::releaseResources()
-{
-    mrtTarget = nullptr;
-    mip1Target = nullptr;
-    depthOnlyTarget = nullptr;
-
-    auto unloadTex = [](RenderTexturePtr &tex)
-    {
-        if (tex != nullptr)
-        {
-            T3D_TEXTURE_MGR.unload(tex);
-            tex = nullptr;
-        }
-    };
-    unloadTex(rtRGBA8);
-    unloadTex(rtRGBA16F);
-    unloadTex(rtR32U);
-    unloadTex(rtMip);
-    unloadTex(rtDepth);
 }
 
 //------------------------------------------------------------------------------
@@ -316,19 +486,6 @@ OITApp::OITApp()
 
 OITApp::~OITApp()
 {
-    for (int i = 0; i < 4; ++i)
-    {
-        delete mModeListeners[i];
-        mModeListeners[i] = nullptr;
-    }
-    delete mCycleListener;
-    mCycleListener = nullptr;
-    delete mPauseListener;
-    mPauseListener = nullptr;
-    delete mToggleHudListener;
-    mToggleHudListener = nullptr;
-    delete mShowHudListener;
-    mShowHudListener = nullptr;
 }
 
 TResult OITApp::applicationDidFinishLaunching(int32_t argc, char *argv[])
@@ -344,812 +501,244 @@ TResult OITApp::applicationDidFinishLaunching(int32_t argc, char *argv[])
         T3D_ASSET_MGR.mount(archive, 0);
     }
 
-    ScenePtr scene = T3D_SCENE_MGR.createScene("OIT");
+    TransparentMode initialMode = TransparentMode::kOITLinkedList;
+    bool startPaused = false;
+    for (int32_t i = 1; i < argc; ++i)
+    {
+        if (argv[i] == nullptr)
+        {
+            continue;
+        }
+        const String arg(argv[i]);
+        if (arg == "--mode=sorted")
+        {
+            initialMode = TransparentMode::kSortedAlpha;
+        }
+        else if (arg == "--mode=oit")
+        {
+            initialMode = TransparentMode::kOITLinkedList;
+        }
+        else if (arg == "--pause")
+        {
+            startPaused = true;
+        }
+        else if (arg == "--dynamic-batch")
+        {
+            T3D_AGENT.getSettings().renderSettings.enableDynamicBatch = true;
+        }
+    }
+
+    ScenePtr scene = T3D_SCENE_MGR.createScene("OITNative");
     scene->init();
     T3D_SCENE_MGR.setCurrentScene(scene);
 
+    Transform3D *root = scene->getRootTransform();
+
+    // 1. 标准引擎光源（1 AmbientLight + 4 PointLight：3 盏吊灯 + 1 盏展柜射灯）
+    {
+        AmbientLightPtr ambient = scene->getRootGameObject()->addComponent<AmbientLight>();
+        ambient->setColor(ColorRGB(0.14f, 0.12f, 0.10f));
+
+        for (int i = 0; i < 3; ++i)
+        {
+            GameObjectPtr lgo = GameObject::create("BarLamp_" + std::to_string(i));
+            Transform3DPtr lxform = lgo->addComponent<Transform3D>();
+            lxform->setPosition(kLampPos[i]);
+            root->addChild(lxform);
+
+            PointLightPtr light = lgo->addComponent<PointLight>();
+            light->setColor(ColorRGB(1.0f, 0.72f, 0.42f));
+            light->setDiffuseIntensity(1.85f);
+            light->setSpecularIntensity(1.2f);
+            light->setAttenuationConstant(1.0f);
+            light->setAttenuationLinear(0.22f);
+            light->setAttenuationQuadratic(0.20f);
+        }
+
+        GameObjectPtr cgo = GameObject::create("CaseLamp");
+        Transform3DPtr cxform = cgo->addComponent<Transform3D>();
+        cxform->setPosition(kCaseLightPos);
+        root->addChild(cxform);
+
+        PointLightPtr caseLight = cgo->addComponent<PointLight>();
+        caseLight->setColor(ColorRGB(0.92f, 0.96f, 1.0f));
+        caseLight->setDiffuseIntensity(1.6f);
+        caseLight->setSpecularIntensity(1.1f);
+        caseLight->setAttenuationConstant(1.0f);
+        caseLight->setAttenuationLinear(0.28f);
+        caseLight->setAttenuationQuadratic(0.24f);
+    }
+
+    // 2. 创建标准 Shader 与 Material（按能力选择双源或回退材质）
+    const RHICapabilities &caps = T3D_AGENT.getRenderCapabilities();
+    const bool dualSource = caps.supportsDualSourceBlend;
+    if (!dualSource)
+    {
+        T3D_LOG_WARNING(LOG_TAG_APP,
+            "OITApp : active backend lacks dual-source blending, stained glass window uses multiply fallback (Zero, SrcColor).");
+    }
+
+    ShaderPtr opaqueShader = createOITBarOpaqueShader();
+    ShaderPtr windowShader = createOITStainedWindowShader(dualSource);
+    ShaderPtr caseGlassShader = createOITCaseGlassShader();
+    ShaderPtr glassPPLLShader = createOITGlassPPLLShader();
+    if (opaqueShader == nullptr || windowShader == nullptr || caseGlassShader == nullptr || glassPPLLShader == nullptr)
+    {
+        T3D_LOG_ERROR(LOG_TAG_APP, "OITApp : failed to create native OIT shaders !");
+        return T3D_ERR_RES_LOAD_FAILED;
+    }
+
+    mOpaqueMaterial = T3D_MATERIAL_MGR.createMaterial("OITBarOpaqueMat", opaqueShader.get());
+    mWindowMaterial = T3D_MATERIAL_MGR.createMaterial("OITStainedWindowMat", windowShader.get());
+    mCaseGlassMaterial = T3D_MATERIAL_MGR.createMaterial("OITCaseGlassMat", caseGlassShader.get());
+    mFrontPaneMaterial = T3D_MATERIAL_MGR.createMaterial("OITFrontPaneMat", caseGlassShader.get());
+    mGlassPPLLMaterial = T3D_MATERIAL_MGR.createMaterial("OITGlassPPLLMat", glassPPLLShader.get());
+    if (mOpaqueMaterial == nullptr || mWindowMaterial == nullptr
+        || mCaseGlassMaterial == nullptr || mFrontPaneMaterial == nullptr || mGlassPPLLMaterial == nullptr)
+    {
+        return T3D_ERR_RES_LOAD_FAILED;
+    }
+
+    mCaseGlassMaterial->setBlendConstant(ColorRGBA(0.5f, 0.5f, 0.5f, 0.5f));
+    mFrontPaneMaterial->setBlendConstant(ColorRGBA(0.28f, 0.28f, 0.28f, 0.28f));
+
+    // 3. 构建酒吧静态场景网格（不透明建筑 + 彩色玻璃窗 + 展柜玻璃 + 前景护栏玻璃 + 酒吧酒瓶）
+    Material *caseGlassInstanceMat = nullptr;
+    Material *frontPaneInstanceMat = nullptr;
+    {
+        TArray<BarVertex> opaqueVerts, bottleVerts, windowVerts, caseGlassVerts, frontPaneVerts;
+        buildBarSceneVertices(opaqueVerts, bottleVerts, windowVerts, caseGlassVerts, frontPaneVerts);
+
+        TArray<BarVertex> allBarVerts;
+        SubMeshes barSubMeshes;
+
+        auto appendSub = [&](const String &subName, const Tiny3D::UUID &matUUID, const TArray<BarVertex> &src,
+            Vector3 &outMin, Vector3 &outMax)
+        {
+            computeBounds(src, outMin, outMax);
+            const uint32_t start = static_cast<uint32_t>(allBarVerts.size());
+            const uint32_t count = static_cast<uint32_t>(src.size());
+            allBarVerts.insert(allBarVerts.end(), src.begin(), src.end());
+            SubMeshPtr sub = SubMesh::create(subName, matUUID, PrimitiveType::kTriangleList, Buffer(), false);
+            sub->setVertexRange(start, count);
+            barSubMeshes.emplace(subName, sub);
+        };
+
+        Vector3 opMin, opMax, botMin, botMax, winMin, winMax, caseMin, caseMax, fpMin, fpMax;
+        appendSub("BarOpaque", mOpaqueMaterial->getUUID(), opaqueVerts, opMin, opMax);
+        appendSub("BarBottles", mGlassPPLLMaterial->getUUID(), bottleVerts, botMin, botMax);
+        appendSub("StainedWindow", mWindowMaterial->getUUID(), windowVerts, winMin, winMax);
+        appendSub("DisplayCaseGlass", mCaseGlassMaterial->getUUID(), caseGlassVerts, caseMin, caseMax);
+        appendSub("FrontGuardPane", mFrontPaneMaterial->getUUID(), frontPaneVerts, fpMin, fpMax);
+
+        mBarMesh = createBarMeshFromArrays("OITBarMesh", allBarVerts, std::move(barSubMeshes));
+        if (mBarMesh == nullptr)
+        {
+            return T3D_ERR_RES_LOAD_FAILED;
+        }
+
+        createSceneGeometryObject("BarOpaque", root, mBarMesh.get(), "BarOpaque", opMin, opMax, true);
+        createSceneGeometryObject("BarBottles", root, mBarMesh.get(), "BarBottles", botMin, botMax, true);
+        createSceneGeometryObject("StainedWindow", root, mBarMesh.get(), "StainedWindow", winMin, winMax, true);
+        GeometryPtr caseGeom = createSceneGeometryObject("DisplayCaseGlass", root, mBarMesh.get(), "DisplayCaseGlass", caseMin, caseMax, false);
+        GeometryPtr frontGeom = createSceneGeometryObject("FrontGuardPane", root, mBarMesh.get(), "FrontGuardPane", fpMin, fpMax, false);
+        caseGlassInstanceMat = (caseGeom != nullptr) ? caseGeom->getMaterial() : mCaseGlassMaterial.get();
+        frontPaneInstanceMat = (frontGeom != nullptr) ? frontGeom->getMaterial() : mFrontPaneMaterial.get();
+    }
+
+    // 4. 构建旋转托盘与 6 只酒杯 + 蓝玻璃醒酒瓶（标准 Transform3D 层级）
+    Transform3D *trayRootXform = nullptr;
+    {
+        TArray<BarVertex> trayVerts, glassVerts;
+        buildTrayVertices(trayVerts, glassVerts);
+
+        Vector3 trayMin, trayMax, glassMin, glassMax;
+        computeBounds(trayVerts, trayMin, trayMax);
+        computeBounds(glassVerts, glassMin, glassMax);
+
+        TArray<BarVertex> allTrayVerts;
+        SubMeshes traySubMeshes;
+
+        SubMeshPtr subTray = SubMesh::create("TrayMetal", mOpaqueMaterial->getUUID(), PrimitiveType::kTriangleList, Buffer(), false);
+        subTray->setVertexRange(0, static_cast<uint32_t>(trayVerts.size()));
+        traySubMeshes.emplace("TrayMetal", subTray);
+        allTrayVerts.insert(allTrayVerts.end(), trayVerts.begin(), trayVerts.end());
+
+        SubMeshPtr subGlass = SubMesh::create("TrayGlasses", mGlassPPLLMaterial->getUUID(), PrimitiveType::kTriangleList, Buffer(), false);
+        subGlass->setVertexRange(static_cast<uint32_t>(trayVerts.size()), static_cast<uint32_t>(glassVerts.size()));
+        traySubMeshes.emplace("TrayGlasses", subGlass);
+        allTrayVerts.insert(allTrayVerts.end(), glassVerts.begin(), glassVerts.end());
+
+        mTrayMesh = createBarMeshFromArrays("OITTrayMesh", allTrayVerts, std::move(traySubMeshes));
+        if (mTrayMesh == nullptr)
+        {
+            return T3D_ERR_RES_LOAD_FAILED;
+        }
+
+        GameObjectPtr trayRoot = GameObject::create("RotatingTray");
+        Transform3DPtr trayXform = trayRoot->addComponent<Transform3D>();
+        trayXform->setPosition(kTrayCenter);
+        root->addChild(trayXform);
+        trayRootXform = trayXform.get();
+
+        createSceneGeometryObject("TrayMetal", trayRootXform, mTrayMesh.get(), "TrayMetal", trayMin, trayMax, true);
+        createSceneGeometryObject("TrayGlasses", trayRootXform, mTrayMesh.get(), "TrayGlasses", glassMin, glassMax, true);
+    }
+
+    // 5. 配置主相机，开启引擎原生 PPLL OIT 模式
     RenderWindowPtr rw = T3D_AGENT.getDefaultRenderWindow();
     RenderTargetPtr rt = RenderTarget::create(rw);
 
-    GameObjectPtr go = GameObject::create("Camera");
-    Transform3DPtr xform = go->addComponent<Transform3D>();
-    scene->getRootTransform()->addChild(xform);
+    GameObjectPtr camGo = GameObject::create("MainCamera");
+    Transform3DPtr camXform = camGo->addComponent<Transform3D>();
+    root->addChild(camXform);
 
-    CameraPtr camera = go->addComponent<Camera>();
+    CameraPtr camera = camGo->addComponent<Camera>();
     mMainCamera = camera;
     camera->setOrder(0);
     Viewport vp {0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
     camera->setViewport(vp);
-    camera->setClearColor(ColorRGBA(0.02f, 0.02f, 0.025f, 0.0f));
+    camera->setClearColor(ColorRGBA(0.02f, 0.02f, 0.025f, 1.0f));
+    camera->setTransparentMode(initialMode);
     camera->setRenderTarget(rt);
     camera->setProjectionType(Camera::Projection::kPerspective);
     camera->setFovY(Radian(Math::PI / 3.0f));
     Real as = Real(rw->getDescriptor().Width) / Real(rw->getDescriptor().Height);
     camera->setAspectRatio(as);
-    // The path passes 0.4 m from the display case glass
     camera->setNearPlaneDistance(0.05f);
     camera->setFarPlaneDistance(40.0f);
     camera->lookAt(Vector3(-6.5f, 1.7f, -4.5f), Vector3(-1.0f, 1.6f, 3.0f), Vector3::UP);
 
-    // The behaviour moves the camera along the bar every frame
-    OITBehaviourPtr behaviour = go->addComponent<OITBehaviour>();
-    mBehaviour = behaviour.get();
+    OITBehaviourPtr behaviour = camGo->addComponent<OITBehaviour>();
     if (behaviour != nullptr)
     {
-        for (int32_t i = 1; i < argc; ++i)
-        {
-            if (argv[i] == nullptr)
-            {
-                continue;
-            }
-            const String arg(argv[i]);
-            if (arg == "--clear-mode=1")
-            {
-                behaviour->setBottleClearMode(OITBehaviour::BottleClearMode::kNormalMRT);
-            }
-            else if (arg == "--clear-mode=2")
-            {
-                behaviour->setBottleClearMode(OITBehaviour::BottleClearMode::kBugAlphaOne);
-            }
-            else if (arg == "--clear-mode=3")
-            {
-                behaviour->setBottleClearMode(OITBehaviour::BottleClearMode::kBugUniformZero);
-            }
-            else if (arg == "--clear-mode=4")
-            {
-                behaviour->setBottleClearMode(OITBehaviour::BottleClearMode::kClearRectWindow);
-            }
-            else if (arg == "--pause")
-            {
-                behaviour->setPaused(true);
-            }
-            else if (arg == "--hide-hud")
-            {
-                mHudVisible = false;
-            }
-        }
+        behaviour->setTrayTransform(trayRootXform);
+        behaviour->setCaseGlassMaterial(caseGlassInstanceMat);
+        behaviour->setFrontPaneMaterial(frontPaneInstanceMat);
+        behaviour->setPaused(startPaused);
     }
 
-    setupUI(go.get());
+    T3D_LOG_INFO(LOG_TAG_APP,
+        "OITApp : native ForwardRenderPipeline PPLL OIT ready (mode=%s, dualSource=%s, psUAV=%s, dynamicBatch=%s). "
+        "Hotkeys: [O] Toggle PPLL/SortedAlpha, [P] Pause, [B] Toggle DynamicBatch.",
+        initialMode == TransparentMode::kOITLinkedList ? "kOITLinkedList" : "kSortedAlpha",
+        dualSource ? "yes" : "fallback",
+        caps.supportsOITLinkedList() ? "yes" : "no",
+        T3D_AGENT.getSettings().renderSettings.enableDynamicBatch ? "ON" : "OFF");
 
     return T3D_OK;
 }
 
 //------------------------------------------------------------------------------
 
-void OITApp::setupUI(GameObject *cameraObject)
-{
-    if (cameraObject == nullptr || T3D_AGENT.getUISystem() == nullptr)
-    {
-        return;
-    }
-
-    RmlCanvasPtr canvas = cameraObject->addComponent<RmlCanvas>();
-    if (canvas == nullptr || canvas->getContext() == nullptr)
-    {
-        return;
-    }
-
-    mCanvas = canvas.get();
-    mCanvas->setDocumentsLoaded(true);
-}
-
-//------------------------------------------------------------------------------
-
-void OITApp::ensureHudDocument()
-{
-    if (mHudDoc != nullptr || mCanvas == nullptr || mCanvas->getContext() == nullptr)
-    {
-        return;
-    }
-
-    const char *rmlSource = R"(
-<rml>
-<head>
-    <title>OITApp G-16 HUD</title>
-    <style>
-        body {
-            font-family: "Noto Sans SC";
-            font-size: 14dp;
-            color: #f0f4f8;
-            width: 100%;
-            height: 100%;
-            pointer-events: none;
-        }
-        #hud_panel {
-            display: block;
-            position: absolute;
-            top: 14dp;
-            left: 14dp;
-            width: 396dp;
-            padding: 12dp 14dp;
-            background-color: #101724d8;
-            border-width: 1dp;
-            border-color: #466185;
-            border-radius: 6dp;
-            pointer-events: auto;
-        }
-        #hud_panel.hidden {
-            display: none;
-        }
-        #hud_mini {
-            display: none;
-            position: absolute;
-            top: 14dp;
-            left: 14dp;
-            padding: 6dp 12dp;
-            background-color: #101724cc;
-            border-width: 1dp;
-            border-color: #466185;
-            border-radius: 5dp;
-            color: #cfe0f5;
-            font-size: 13dp;
-            pointer-events: auto;
-        }
-        #hud_mini.visible {
-            display: block;
-        }
-        #hud_mini:hover {
-            background-color: #1d2b42e6;
-            border-color: #7ea8d9;
-        }
-        .header {
-            display: block;
-            margin-bottom: 6dp;
-            padding-bottom: 6dp;
-            border-bottom-width: 1dp;
-            border-bottom-color: #2b3d57;
-        }
-        .title {
-            font-size: 16dp;
-            color: #ffd166;
-        }
-        .status {
-            display: block;
-            margin-bottom: 8dp;
-            padding: 5dp 8dp;
-            background-color: #182336;
-            border-radius: 4dp;
-            font-size: 13dp;
-            color: #d8e6f5;
-        }
-        .mode_btn {
-            display: block;
-            width: 100%;
-            box-sizing: border-box;
-            text-align: left;
-            padding: 6dp 8dp;
-            margin-bottom: 5dp;
-            background-color: #1c293dcc;
-            color: #d4e0ed;
-            border-width: 1dp;
-            border-color: #324866;
-            border-radius: 4dp;
-            font-size: 13dp;
-        }
-        .mode_btn:hover {
-            background-color: #283b57e6;
-            border-color: #6b8eb8;
-        }
-        .mode_btn.active_ok {
-            background-color: #184a32ee;
-            border-color: #52e580;
-            color: #ffffff;
-        }
-        .mode_btn.active_warn {
-            background-color: #54222aee;
-            border-color: #ff6b6b;
-            color: #ffffff;
-        }
-        .mode_btn.active_rect {
-            background-color: #352354ee;
-            border-color: #b580ff;
-            color: #ffffff;
-        }
-        .key {
-            color: #ffd166;
-        }
-        .desc {
-            color: #9cb4cf;
-            font-size: 12dp;
-        }
-        .mode_btn.active_ok .desc,
-        .mode_btn.active_warn .desc,
-        .mode_btn.active_rect .desc {
-            color: #e6f0fa;
-        }
-        .actions {
-            display: block;
-            margin-top: 8dp;
-            padding-top: 8dp;
-            border-top-width: 1dp;
-            border-top-color: #2b3d57;
-        }
-        .act_btn {
-            display: inline-block;
-            width: 118dp;
-            height: 28dp;
-            line-height: 28dp;
-            text-align: center;
-            margin-right: 6dp;
-            background-color: #22334a;
-            color: #e8f1fa;
-            border-width: 1dp;
-            border-color: #466185;
-            border-radius: 4dp;
-            font-size: 13dp;
-        }
-        .act_btn.last {
-            margin-right: 0dp;
-        }
-        .act_btn:hover {
-            background-color: #314969;
-        }
-        .act_btn.paused {
-            background-color: #5c4319;
-            border-color: #ffd166;
-            color: #ffffff;
-        }
-    </style>
-</head>
-<body>
-    <div id="hud_panel">
-        <div class="header">
-            <span class="title">G-16 按附件清屏 · 视觉对照快捷键</span>
-        </div>
-        <div id="line_status" class="status">当前: [1] 正常 MRT 清屏 | 镜头: 漫游中</div>
-        <button id="btn_m1" class="mode_btn active_ok" type="button">
-            <span class="key">[1]</span> 正常 MRT 清屏 <span class="desc">— RT0(a=0) / RT1=1，彩色酒瓶通透</span>
-        </button>
-        <button id="btn_m2" class="mode_btn" type="button">
-            <span class="key">[2]</span> 故障对照：Alpha=1 <span class="desc">— RT0.a=1，酒瓶明显发黑</span>
-        </button>
-        <button id="btn_m3" class="mode_btn" type="button">
-            <span class="key">[3]</span> 故障对照：统一清 0 <span class="desc">— RT1=0，酒吧背景全黑</span>
-        </button>
-        <button id="btn_m4" class="mode_btn" type="button">
-            <span class="key">[4]</span> 实时 clearColorRect <span class="desc">— 仅清除酒瓶屏幕包围矩形</span>
-        </button>
-        <div class="actions">
-            <button id="btn_cycle" class="act_btn" type="button">[G] 下一模式</button>
-            <button id="btn_pause" class="act_btn" type="button">[P] 暂停镜头</button>
-            <button id="btn_hide" class="act_btn last" type="button">[H] 隐藏提示</button>
-        </div>
-    </div>
-    <button id="hud_mini" type="button">[H] 显示快捷键提示</button>
-</body>
-</rml>
-)";
-
-    mHudDoc = mCanvas->getContext()->LoadDocumentFromMemory(rmlSource);
-    if (mHudDoc != nullptr)
-    {
-        attachHudListeners();
-        mHudDoc->Show();
-        syncHudDisplay(true);
-    }
-}
-
-//------------------------------------------------------------------------------
-
-void OITApp::attachHudListeners()
-{
-    if (mHudDoc == nullptr)
-    {
-        return;
-    }
-
-    const char *modeBtnIds[4] = { "btn_m1", "btn_m2", "btn_m3", "btn_m4" };
-    for (int i = 0; i < 4; ++i)
-    {
-        if (mModeListeners[i] == nullptr)
-        {
-            const auto targetMode = static_cast<OITBehaviour::BottleClearMode>(i);
-            mModeListeners[i] = new OITHudClickListener([this, targetMode]()
-            {
-                if (mBehaviour != nullptr)
-                {
-                    mBehaviour->setBottleClearMode(targetMode);
-                }
-            });
-        }
-        if (Rml::Element *el = mHudDoc->GetElementById(modeBtnIds[i]))
-        {
-            el->AddEventListener("click", mModeListeners[i]);
-        }
-    }
-
-    if (mCycleListener == nullptr)
-    {
-        mCycleListener = new OITHudClickListener([this]()
-        {
-            if (mBehaviour != nullptr)
-            {
-                const uint32_t next = (static_cast<uint32_t>(mBehaviour->getBottleClearMode()) + 1u)
-                    % static_cast<uint32_t>(OITBehaviour::BottleClearMode::kCount);
-                mBehaviour->setBottleClearMode(static_cast<OITBehaviour::BottleClearMode>(next));
-            }
-        });
-    }
-    if (Rml::Element *el = mHudDoc->GetElementById("btn_cycle"))
-    {
-        el->AddEventListener("click", mCycleListener);
-    }
-
-    if (mPauseListener == nullptr)
-    {
-        mPauseListener = new OITHudClickListener([this]()
-        {
-            if (mBehaviour != nullptr)
-            {
-                mBehaviour->setPaused(!mBehaviour->isPaused());
-            }
-        });
-    }
-    if (Rml::Element *el = mHudDoc->GetElementById("btn_pause"))
-    {
-        el->AddEventListener("click", mPauseListener);
-    }
-
-    if (mToggleHudListener == nullptr)
-    {
-        mToggleHudListener = new OITHudClickListener([this]()
-        {
-            mHudVisible = false;
-        });
-    }
-    if (Rml::Element *el = mHudDoc->GetElementById("btn_hide"))
-    {
-        el->AddEventListener("click", mToggleHudListener);
-    }
-
-    if (mShowHudListener == nullptr)
-    {
-        mShowHudListener = new OITHudClickListener([this]()
-        {
-            mHudVisible = true;
-        });
-    }
-    if (Rml::Element *el = mHudDoc->GetElementById("hud_mini"))
-    {
-        el->AddEventListener("click", mShowHudListener);
-    }
-}
-
-//------------------------------------------------------------------------------
-
-void OITApp::detachHudListeners()
-{
-    if (mHudDoc == nullptr)
-    {
-        return;
-    }
-
-    const char *modeBtnIds[4] = { "btn_m1", "btn_m2", "btn_m3", "btn_m4" };
-    for (int i = 0; i < 4; ++i)
-    {
-        if (mModeListeners[i] != nullptr)
-        {
-            if (Rml::Element *el = mHudDoc->GetElementById(modeBtnIds[i]))
-            {
-                el->RemoveEventListener("click", mModeListeners[i]);
-            }
-        }
-    }
-    if (mCycleListener != nullptr)
-    {
-        if (Rml::Element *el = mHudDoc->GetElementById("btn_cycle"))
-        {
-            el->RemoveEventListener("click", mCycleListener);
-        }
-    }
-    if (mPauseListener != nullptr)
-    {
-        if (Rml::Element *el = mHudDoc->GetElementById("btn_pause"))
-        {
-            el->RemoveEventListener("click", mPauseListener);
-        }
-    }
-    if (mToggleHudListener != nullptr)
-    {
-        if (Rml::Element *el = mHudDoc->GetElementById("btn_hide"))
-        {
-            el->RemoveEventListener("click", mToggleHudListener);
-        }
-    }
-    if (mShowHudListener != nullptr)
-    {
-        if (Rml::Element *el = mHudDoc->GetElementById("hud_mini"))
-        {
-            el->RemoveEventListener("click", mShowHudListener);
-        }
-    }
-}
-
-//------------------------------------------------------------------------------
-
-void OITApp::syncHudDisplay(bool force)
-{
-    if (mHudDoc == nullptr || mBehaviour == nullptr)
-    {
-        return;
-    }
-
-    const uint32_t mode = static_cast<uint32_t>(mBehaviour->getBottleClearMode());
-    const bool paused = mBehaviour->isPaused();
-    const bool visible = mHudVisible;
-    if (!force && mode == mLastHudMode && paused == mLastHudPaused && visible == mLastHudVisible)
-    {
-        return;
-    }
-
-    mLastHudMode = mode;
-    mLastHudPaused = paused;
-    mLastHudVisible = visible;
-
-    if (Rml::Element *panel = mHudDoc->GetElementById("hud_panel"))
-    {
-        panel->SetClass("hidden", !visible);
-    }
-    if (Rml::Element *mini = mHudDoc->GetElementById("hud_mini"))
-    {
-        mini->SetClass("visible", !visible);
-    }
-
-    static const char *kModeLabels[4] =
-    {
-        "<span style=\"color: #52e580;\">[1] 正常 MRT 清屏</span>",
-        "<span style=\"color: #ff6b6b;\">[2] 故障对照：Alpha=1</span>",
-        "<span style=\"color: #ff6b6b;\">[3] 故障对照：统一清 0</span>",
-        "<span style=\"color: #c299ff;\">[4] 实时 clearColorRect</span>"
-    };
-    const char *modeLabel = (mode < 4u) ? kModeLabels[mode] : "未知";
-    const char *tourLabel = paused
-        ? "<span style=\"color: #ffd166;\">已暂停</span>"
-        : "<span style=\"color: #7cc4fa;\">漫游中</span>";
-
-    if (Rml::Element *status = mHudDoc->GetElementById("line_status"))
-    {
-        status->SetInnerRML(String("当前: ") + modeLabel + "  |  镜头: " + tourLabel);
-    }
-
-    const char *modeBtnIds[4] = { "btn_m1", "btn_m2", "btn_m3", "btn_m4" };
-    const char *activeClasses[4] = { "active_ok", "active_warn", "active_warn", "active_rect" };
-    for (uint32_t i = 0; i < 4u; ++i)
-    {
-        if (Rml::Element *btn = mHudDoc->GetElementById(modeBtnIds[i]))
-        {
-            btn->SetClass(activeClasses[i], mode == i);
-        }
-    }
-
-    if (Rml::Element *btnPause = mHudDoc->GetElementById("btn_pause"))
-    {
-        btnPause->SetClass("paused", paused);
-        btnPause->SetInnerRML(paused ? "[P] 恢复镜头" : "[P] 暂停镜头");
-    }
-
-    if (mCanvas != nullptr && mCanvas->getContext() != nullptr)
-    {
-        mCanvas->getContext()->Update();
-    }
-}
-
-//------------------------------------------------------------------------------
-
-void OITApp::onPreRender()
-{
-    if (Input::getInstancePtr() != nullptr && T3D_INPUT.getKeyDown(APP_SCANCODE_H))
-    {
-        mHudVisible = !mHudVisible;
-    }
-
-    ensureHudDocument();
-    syncHudDisplay(false);
-}
-
-//------------------------------------------------------------------------------
-
-void OITApp::onRender()
-{
-    ++mClearCheck.frameCount;
-    if (mClearCheck.enqueued || mClearCheck.completed || mClearCheck.frameCount < 2u)
-    {
-        return;
-    }
-
-    enqueueClearColorSelfCheck();
-}
-
-//------------------------------------------------------------------------------
-
-void OITApp::onPostRender()
-{
-    if (!mClearCheck.enqueued || mClearCheck.completed)
-    {
-        return;
-    }
-
-    verifyClearColorSelfCheck();
-    mClearCheck.releaseResources();
-    mClearCheck.completed = true;
-}
-
-//------------------------------------------------------------------------------
-
-void OITApp::enqueueClearColorSelfCheck()
-{
-    const RHICapabilities &caps = T3D_AGENT.getRenderCapabilities();
-    if (!caps.supportsReadback)
-    {
-        T3D_LOG_INFO(LOG_TAG_APP, "G-16 ClearColor Core self-check skipped : backend does not support readback.");
-        mClearCheck.completed = true;
-        return;
-    }
-
-    auto recordCheck = [this](const char *label, bool ok)
-    {
-        if (ok)
-        {
-            ++mClearCheck.passCount;
-            T3D_LOG_INFO(LOG_TAG_APP, "G-16 ClearColor Core [PASS] %s", label);
-        }
-        else
-        {
-            ++mClearCheck.failCount;
-            T3D_LOG_ERROR(LOG_TAG_APP, "G-16 ClearColor Core [FAIL] %s", label);
-        }
-    };
-
-    // 0) Core Camera RGBA & per-attachment clear color API contract
-    if (mMainCamera != nullptr)
-    {
-        const ColorRGBA origClear = mMainCamera->getClearColor();
-        const bool origAlphaZero = (std::fabs(origClear.alpha()) < 1e-5f);
-        mMainCamera->setAttachmentClearColors({
-            ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f),
-            ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f)
-        });
-        mMainCamera->setAttachmentClearColor(2, ColorRGBA(0.5f, 0.25f, 0.75f, 0.5f));
-        const bool cameraApiOk = origAlphaZero
-            && mMainCamera->hasAttachmentClearColors()
-            && mMainCamera->getAttachmentClearColors().size() == 3u
-            && std::fabs(mMainCamera->getAttachmentClearColors()[0].alpha()) < 1e-5f
-            && std::fabs(mMainCamera->getAttachmentClearColors()[1].red() - 1.0f) < 1e-5f
-            && std::fabs(mMainCamera->getAttachmentClearColors()[2].alpha() - 0.5f) < 1e-5f;
-        mMainCamera->clearAttachmentClearColors();
-        recordCheck("Camera ColorRGBA & AttachmentClearColors API",
-            cameraApiOk && !mMainCamera->hasAttachmentClearColors());
-    }
-
-    const uint32_t kSize = 16u;
-    mClearCheck.rtRGBA8 = T3D_TEXTURE_MGR.createRenderTexture("G16-RGBA8", kSize, kSize,
-        PixelFormat::E_PF_R8G8B8A8, 1, 1, 0, false, kCPURead);
-    mClearCheck.rtRGBA16F = T3D_TEXTURE_MGR.createRenderTexture("G16-RGBA16F", kSize, kSize,
-        PixelFormat::E_PF_R16G16B16A16_FLOAT, 1, 1, 0, false, kCPURead);
-    mClearCheck.rtR32U = T3D_TEXTURE_MGR.createRenderTexture("G16-R32U", kSize, kSize,
-        PixelFormat::E_PF_R32_UINT, 1, 1, 0, false, kCPURead);
-    mClearCheck.rtMip = T3D_TEXTURE_MGR.createRenderTexture("G16-Mip", kSize, kSize,
-        PixelFormat::E_PF_R8G8B8A8, 2, 1, 0, false, kCPURead);
-    mClearCheck.rtDepth = T3D_TEXTURE_MGR.createRenderTexture("G16-Depth", kSize, kSize,
-        PixelFormat::E_PF_D24_UNORM_S8_UINT, 1, 1, 0, false, kCPUNone);
-
-    if (mClearCheck.rtRGBA8 == nullptr || mClearCheck.rtRGBA16F == nullptr
-        || mClearCheck.rtR32U == nullptr || mClearCheck.rtMip == nullptr || mClearCheck.rtDepth == nullptr)
-    {
-        recordCheck("create test render textures", false);
-        mClearCheck.releaseResources();
-        mClearCheck.completed = true;
-        return;
-    }
-
-    RenderTextures mrtColors;
-    mrtColors.push_back(mClearCheck.rtRGBA8);
-    mrtColors.push_back(mClearCheck.rtRGBA16F);
-    mrtColors.push_back(mClearCheck.rtR32U);
-    mClearCheck.mrtTarget = RenderTarget::create(mrtColors, mClearCheck.rtDepth);
-    mClearCheck.mip1Target = RenderTarget::create(mClearCheck.rtMip, TextureSubresource::mip(1),
-        nullptr, TextureSubresource{});
-    mClearCheck.depthOnlyTarget = RenderTarget::create(static_cast<RenderTexture *>(nullptr), mClearCheck.rtDepth);
-
-    const ReadbackRegion fullRegion{0, 0, Vector3::ZERO, Vector3::ZERO};
-    const ReadbackRegion mip1Region{1, 0, Vector3::ZERO, Vector3::ZERO};
-
-    // 1) Whole-target RenderTarget::clearColor(ColorRGBA) with alpha == 0.0f
-    mClearCheck.mrtTarget->clearColor(ColorRGBA(0.25f, 0.50f, 0.75f, 0.0f));
-    mClearCheck.rbAllRGBA8 = mClearCheck.rtRGBA8->map(fullRegion);
-    mClearCheck.rbAllRGBA16F = mClearCheck.rtRGBA16F->map(fullRegion);
-
-    // 2) Per-attachment RenderTarget::clearColor(index, ColorRGBA)
-    mClearCheck.mrtTarget->clearColor(ColorRGBA(1.0f, 0.0f, 0.0f, 1.0f));
-    mClearCheck.mrtTarget->clearColor(0, ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f));
-    mClearCheck.mrtTarget->clearColor(1, ColorRGBA(2.5f, -1.25f, 0.5f, 0.25f));
-    mClearCheck.mrtTarget->clearColor(2, ColorRGBA(12345.0f, 0.0f, 0.0f, 0.0f));
-    mClearCheck.rbPerAttach0 = mClearCheck.rtRGBA8->map(fullRegion);
-    mClearCheck.rbPerAttach1 = mClearCheck.rtRGBA16F->map(fullRegion);
-    mClearCheck.rbPerAttach2 = mClearCheck.rtR32U->map(fullRegion);
-
-    // 3) Batch RenderTarget::clearColor(ColorArray)
-    const ColorArray batchColors = {
-        ColorRGBA(0.2f, 0.4f, 0.6f, 0.25f),
-        ColorRGBA(-0.5f, 3.0f, 0.0f, 0.75f),
-        ColorRGBA(42.0f, 0.0f, 0.0f, 0.0f)
-    };
-    mClearCheck.mrtTarget->clearColor(batchColors);
-    mClearCheck.rbArray0 = mClearCheck.rtRGBA8->map(fullRegion);
-    mClearCheck.rbArray1 = mClearCheck.rtRGBA16F->map(fullRegion);
-    mClearCheck.rbArray2 = mClearCheck.rtR32U->map(fullRegion);
-
-    // 4) Partial ColorArray clear (only RT0 and RT1; RT2 must stay 42u)
-    const ColorArray partialColors = {
-        ColorRGBA(0.8f, 0.1f, 0.2f, 0.5f),
-        ColorRGBA(0.125f, 0.25f, 0.5f, 0.0f)
-    };
-    mClearCheck.mrtTarget->clearColor(partialColors);
-    mClearCheck.rbPartial0 = mClearCheck.rtRGBA8->map(fullRegion);
-    mClearCheck.rbPartial1 = mClearCheck.rtRGBA16F->map(fullRegion);
-    mClearCheck.rbPartial2 = mClearCheck.rtR32U->map(fullRegion);
-
-    // 5) Optional RenderTarget::clearColorRect on RGBA8, RGBA16F, R32_UINT, and mip 1 subresource
-    if (caps.supportsClearColorRect)
-    {
-        mClearCheck.testedRect = true;
-        mClearCheck.mrtTarget->clearColor(0, ColorRGBA(0.0f, 0.0f, 1.0f, 0.0f));
-        mClearCheck.mrtTarget->clearColorRect(0, ColorRGBA(1.0f, 0.5f, 0.0f, 0.5f), ClearRect{4, 2, 8, 6});
-        mClearCheck.rbRectRGBA8 = mClearCheck.rtRGBA8->map(fullRegion);
-
-        mClearCheck.mrtTarget->clearColor(1, ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
-        mClearCheck.mrtTarget->clearColorRect(1, ColorRGBA(1.5f, -0.5f, 0.25f, 0.0f), ClearRect{2, 4, 6, 5});
-        mClearCheck.rbRectRGBA16F = mClearCheck.rtRGBA16F->map(fullRegion);
-
-        mClearCheck.mrtTarget->clearColor(2, ColorRGBA(7.0f, 0.0f, 0.0f, 0.0f));
-        mClearCheck.mrtTarget->clearColorRect(2, ColorRGBA(999.0f, 0.0f, 0.0f, 0.0f), ClearRect{3, 3, 5, 4});
-        mClearCheck.rbRectR32U = mClearCheck.rtR32U->map(fullRegion);
-
-        mClearCheck.mip1Target->clearColor(0, ColorRGBA(0.0f, 1.0f, 0.0f, 0.25f));
-        mClearCheck.mip1Target->clearColorRect(0, ColorRGBA(1.0f, 0.0f, 1.0f, 0.75f), ClearRect{2, 1, 10, 4});
-        mClearCheck.rbRectMip1 = mClearCheck.rtMip->map(mip1Region);
-    }
-    else
-    {
-        ++mClearCheck.skipCount;
-        T3D_LOG_INFO(LOG_TAG_APP, "G-16 ClearColor Core [SKIP] clearColorRect (supportsClearColorRect == false)");
-    }
-
-    // 6) Core RenderTarget negative contracts
-    recordCheck("RenderTarget reject out-of-range attachmentIndex (3 on 3-RT MRT)",
-        mClearCheck.mrtTarget->clearColor(3, ColorRGBA::WHITE) == T3D_ERR_OUT_OF_BOUND);
-    recordCheck("RenderTarget reject oversized ColorArray (4 on 3-RT MRT)",
-        mClearCheck.mrtTarget->clearColor(ColorArray(4, ColorRGBA::WHITE)) == T3D_ERR_OUT_OF_BOUND);
-    if (caps.supportsClearColorRect)
-    {
-        recordCheck("RenderTarget reject clearColorRect out-of-range attachmentIndex",
-            mClearCheck.mrtTarget->clearColorRect(3, ColorRGBA::WHITE, ClearRect{0, 0, 4, 4}) == T3D_ERR_OUT_OF_BOUND);
-        recordCheck("RenderTarget reject clearColorRect negative origin",
-            mClearCheck.mrtTarget->clearColorRect(0, ColorRGBA::WHITE, ClearRect{-1, 0, 4, 4}) == T3D_ERR_INVALID_PARAM);
-        recordCheck("RenderTarget accept clearColorRect empty rect as no-op",
-            mClearCheck.mrtTarget->clearColorRect(0, ColorRGBA::WHITE, ClearRect{0, 0, 0, 4}) == T3D_OK);
-    }
-
-    recordCheck("depth-only RenderTarget clearColor(color) is no-op T3D_OK",
-        mClearCheck.depthOnlyTarget->clearColor(ColorRGBA::BLACK) == T3D_OK);
-    recordCheck("depth-only RenderTarget clearColor(0, color) returns T3D_ERR_OUT_OF_BOUND",
-        mClearCheck.depthOnlyTarget->clearColor(0, ColorRGBA::BLACK) == T3D_ERR_OUT_OF_BOUND);
-
-    mClearCheck.enqueued = true;
-}
-
-//------------------------------------------------------------------------------
-
-void OITApp::verifyClearColorSelfCheck()
-{
-    auto recordCheck = [this](const char *label, bool ok, uint32_t mismatches = 0)
-    {
-        if (ok)
-        {
-            ++mClearCheck.passCount;
-            T3D_LOG_INFO(LOG_TAG_APP, "G-16 ClearColor Core [PASS] %s (mismatched=%u)", label, mismatches);
-        }
-        else
-        {
-            ++mClearCheck.failCount;
-            T3D_LOG_ERROR(LOG_TAG_APP, "G-16 ClearColor Core [FAIL] %s (mismatched=%u)", label, mismatches);
-        }
-    };
-
-    const uint32_t kSize = 16u;
-    Buffer dst;
-    uint32_t mismatches = 0;
-
-    auto checkRGBA8 = [&](const char *label, RenderTexture *tex, ReadbackHandle handle, const ColorRGBA &expected)
-    {
-        dst.release();
-        const bool ok = (tex != nullptr) && T3D_SUCCEEDED(tex->unmap(handle, dst))
-            && verifyUniformRGBA8(dst, kSize, kSize, expected, mismatches);
-        recordCheck(label, ok, mismatches);
-    };
-    auto checkRGBA16F = [&](const char *label, RenderTexture *tex, ReadbackHandle handle, const ColorRGBA &expected)
-    {
-        dst.release();
-        const bool ok = (tex != nullptr) && T3D_SUCCEEDED(tex->unmap(handle, dst))
-            && verifyUniformRGBA16F(dst, kSize, kSize, expected, mismatches);
-        recordCheck(label, ok, mismatches);
-    };
-    auto checkR32U = [&](const char *label, RenderTexture *tex, ReadbackHandle handle, uint32_t expected)
-    {
-        dst.release();
-        const bool ok = (tex != nullptr) && T3D_SUCCEEDED(tex->unmap(handle, dst))
-            && verifyUniformR32U(dst, kSize, kSize, expected, mismatches);
-        recordCheck(label, ok, mismatches);
-    };
-
-    checkRGBA8("whole-target RenderTarget::clearColor(RGBA) RT0 RGBA8 alpha=0",
-        mClearCheck.rtRGBA8.get(), mClearCheck.rbAllRGBA8, ColorRGBA(0.25f, 0.50f, 0.75f, 0.0f));
-    checkRGBA16F("whole-target RenderTarget::clearColor(RGBA) RT1 RGBA16F alpha=0",
-        mClearCheck.rtRGBA16F.get(), mClearCheck.rbAllRGBA16F, ColorRGBA(0.25f, 0.50f, 0.75f, 0.0f));
-
-    checkRGBA8("per-attachment RenderTarget::clearColor(0) RGBA8 transparent black",
-        mClearCheck.rtRGBA8.get(), mClearCheck.rbPerAttach0, ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f));
-    checkRGBA16F("per-attachment RenderTarget::clearColor(1) RGBA16F HDR negative + alpha=0.25",
-        mClearCheck.rtRGBA16F.get(), mClearCheck.rbPerAttach1, ColorRGBA(2.5f, -1.25f, 0.5f, 0.25f));
-    checkR32U("per-attachment RenderTarget::clearColor(2) R32_UINT = 12345",
-        mClearCheck.rtR32U.get(), mClearCheck.rbPerAttach2, 12345u);
-
-    checkRGBA8("ColorArray batch RenderTarget::clearColor RT0",
-        mClearCheck.rtRGBA8.get(), mClearCheck.rbArray0, ColorRGBA(0.2f, 0.4f, 0.6f, 0.25f));
-    checkRGBA16F("ColorArray batch RenderTarget::clearColor RT1",
-        mClearCheck.rtRGBA16F.get(), mClearCheck.rbArray1, ColorRGBA(-0.5f, 3.0f, 0.0f, 0.75f));
-    checkR32U("ColorArray batch RenderTarget::clearColor RT2 R32_UINT = 42",
-        mClearCheck.rtR32U.get(), mClearCheck.rbArray2, 42u);
-
-    checkRGBA8("partial ColorArray RenderTarget::clearColor RT0 updated",
-        mClearCheck.rtRGBA8.get(), mClearCheck.rbPartial0, ColorRGBA(0.8f, 0.1f, 0.2f, 0.5f));
-    checkRGBA16F("partial ColorArray RenderTarget::clearColor RT1 updated",
-        mClearCheck.rtRGBA16F.get(), mClearCheck.rbPartial1, ColorRGBA(0.125f, 0.25f, 0.5f, 0.0f));
-    checkR32U("partial ColorArray RenderTarget::clearColor RT2 preserved = 42",
-        mClearCheck.rtR32U.get(), mClearCheck.rbPartial2, 42u);
-
-    if (mClearCheck.testedRect)
-    {
-        dst.release();
-        bool ok = T3D_SUCCEEDED(mClearCheck.rtRGBA8->unmap(mClearCheck.rbRectRGBA8, dst))
-            && verifyRectRGBA8(dst, kSize, kSize, ClearRect{4, 2, 8, 6},
-                ColorRGBA(1.0f, 0.5f, 0.0f, 0.5f), ColorRGBA(0.0f, 0.0f, 1.0f, 0.0f), mismatches);
-        recordCheck("RenderTarget::clearColorRect RT0 RGBA8 [4,2,8,6] with alpha", ok, mismatches);
-
-        dst.release();
-        ok = T3D_SUCCEEDED(mClearCheck.rtRGBA16F->unmap(mClearCheck.rbRectRGBA16F, dst))
-            && verifyRectRGBA16F(dst, kSize, kSize, ClearRect{2, 4, 6, 5},
-                ColorRGBA(1.5f, -0.5f, 0.25f, 0.0f), ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f), mismatches);
-        recordCheck("RenderTarget::clearColorRect RT1 RGBA16F [2,4,6,5]", ok, mismatches);
-
-        dst.release();
-        ok = T3D_SUCCEEDED(mClearCheck.rtR32U->unmap(mClearCheck.rbRectR32U, dst))
-            && verifyRectR32U(dst, kSize, kSize, ClearRect{3, 3, 5, 4},
-                999u, 7u, mismatches);
-        recordCheck("RenderTarget::clearColorRect RT2 R32_UINT [3,3,5,4]", ok, mismatches);
-
-        dst.release();
-        ok = T3D_SUCCEEDED(mClearCheck.rtMip->unmap(mClearCheck.rbRectMip1, dst))
-            && verifyRectRGBA8(dst, 8u, 8u, ClearRect{2, 1, 6, 4},
-                ColorRGBA(1.0f, 0.0f, 1.0f, 0.75f), ColorRGBA(0.0f, 1.0f, 0.0f, 0.25f), mismatches);
-        recordCheck("RenderTarget::clearColorRect mip1 8x8 clipped [2,1,10,4] -> [2,1,6,4]", ok, mismatches);
-    }
-
-    dst.release();
-    T3D_LOG_INFO(LOG_TAG_APP, "G-16 ClearColor Core self-check summary -> PASS=%u, FAIL=%u, SKIP=%u",
-        mClearCheck.passCount, mClearCheck.failCount, mClearCheck.skipCount);
-    T3D_ASSERT(mClearCheck.failCount == 0u);
-}
-
-//------------------------------------------------------------------------------
-
 void OITApp::applicationWillTerminate()
 {
-    detachHudListeners();
-    mHudDoc = nullptr;
-    mCanvas = nullptr;
-    mBehaviour = nullptr;
-    mClearCheck.releaseResources();
     mMainCamera = nullptr;
+    mTrayMesh = nullptr;
+    mBarMesh = nullptr;
+    mGlassPPLLMaterial = nullptr;
+    mFrontPaneMaterial = nullptr;
+    mCaseGlassMaterial = nullptr;
+    mWindowMaterial = nullptr;
+    mOpaqueMaterial = nullptr;
 }

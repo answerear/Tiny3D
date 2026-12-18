@@ -28,25 +28,16 @@
 
 #include "../Common/SampleApp.h"
 
-namespace Rml
-{
-    class ElementDocument;
-    class EventListener;
-}
-
-namespace Tiny3D
-{
-    class OITBehaviour;
-    class RmlCanvas;
-}
-
 
 /**
- * \brief Bar counter with a stained glass window behind it and a glass display case at one side
+ * \brief 引擎原生 PPLL OIT（顺序无关透明）示范工程（全标准场景树与材质管线，零 RHIContext 直调）
  * \remarks
- *   Exercises blend factors (G-10): the stained glass uses dual source blending for per
- *   channel transmittance, the display case glass fades with the blend constant as the
- *   camera walks up to it; see OITBehaviour. Direct3D11 and OpenGL 4 only.
+ *   演示 ForwardRenderPipeline 原生 PPLL OIT 能力：
+ *   - 彩色玻璃窗（A-后）：DualSource 混合（不支持双源时自动选用 Zero/SrcColor 回退材质）；
+ *   - 旋转托盘酒杯、醒酒瓶与彩色玻璃酒瓶（B）：带 LightMode="OITBuild" Pass 的材质，走逐像素链表精确排序；
+ *   - 前景护栏玻璃（A-前）与右侧展柜玻璃：各自持有独立实例 Material::setBlendConstant() 动态淡出，
+ *     分别验证 A-前 在 OIT Resolve 之后绘制，以及同 BlendState 不同 BlendConstant 独立缓存；
+ *   - 快捷键：[O] 实时切换 kOITLinkedList / kSortedAlpha，[P] 暂停巡游，[B] 切换动态合批。
  */
 class OITApp : public SampleWindowApp
 {
@@ -57,78 +48,17 @@ public:
 protected:  /// from Tiny3D::Application
     TResult applicationDidFinishLaunching(int32_t argc, char *argv[]) override;
 
-    void onPreRender() override;
-
-    void onRender() override;
-
-    void onPostRender() override;
-
     void applicationWillTerminate() override;
 
 private:
-    struct ClearColorSelfCheck
-    {
-        bool initialized {false};
-        bool enqueued {false};
-        bool completed {false};
-        uint32_t frameCount {0};
-
-        Tiny3D::RenderTexturePtr rtRGBA8;
-        Tiny3D::RenderTexturePtr rtRGBA16F;
-        Tiny3D::RenderTexturePtr rtR32U;
-        Tiny3D::RenderTexturePtr rtMip;
-        Tiny3D::RenderTexturePtr rtDepth;
-        Tiny3D::RenderTargetPtr mrtTarget;
-        Tiny3D::RenderTargetPtr mip1Target;
-        Tiny3D::RenderTargetPtr depthOnlyTarget;
-
-        Tiny3D::ReadbackHandle rbAllRGBA8;
-        Tiny3D::ReadbackHandle rbAllRGBA16F;
-        Tiny3D::ReadbackHandle rbPerAttach0;
-        Tiny3D::ReadbackHandle rbPerAttach1;
-        Tiny3D::ReadbackHandle rbPerAttach2;
-        Tiny3D::ReadbackHandle rbArray0;
-        Tiny3D::ReadbackHandle rbArray1;
-        Tiny3D::ReadbackHandle rbArray2;
-        Tiny3D::ReadbackHandle rbPartial0;
-        Tiny3D::ReadbackHandle rbPartial1;
-        Tiny3D::ReadbackHandle rbPartial2;
-        Tiny3D::ReadbackHandle rbRectRGBA8;
-        Tiny3D::ReadbackHandle rbRectRGBA16F;
-        Tiny3D::ReadbackHandle rbRectR32U;
-        Tiny3D::ReadbackHandle rbRectMip1;
-
-        bool testedRect {false};
-        uint32_t passCount {0};
-        uint32_t failCount {0};
-        uint32_t skipCount {0};
-
-        void releaseResources();
-    };
-
-    void setupUI(Tiny3D::GameObject *cameraObject);
-    void ensureHudDocument();
-    void attachHudListeners();
-    void detachHudListeners();
-    void syncHudDisplay(bool force);
-
-    void enqueueClearColorSelfCheck();
-    void verifyClearColorSelfCheck();
-
-    Tiny3D::CameraPtr mMainCamera;
-    Tiny3D::OITBehaviour *mBehaviour {nullptr};
-    Tiny3D::RmlCanvas *mCanvas {nullptr};
-    Rml::ElementDocument *mHudDoc {nullptr};
-    Rml::EventListener *mModeListeners[4] {nullptr, nullptr, nullptr, nullptr};
-    Rml::EventListener *mCycleListener {nullptr};
-    Rml::EventListener *mPauseListener {nullptr};
-    Rml::EventListener *mToggleHudListener {nullptr};
-    Rml::EventListener *mShowHudListener {nullptr};
-    bool mHudVisible {true};
-    uint32_t mLastHudMode {UINT32_MAX};
-    bool mLastHudPaused {false};
-    bool mLastHudVisible {true};
-    ClearColorSelfCheck mClearCheck;
+    Tiny3D::CameraPtr   mMainCamera;
+    Tiny3D::MaterialPtr mOpaqueMaterial;
+    Tiny3D::MaterialPtr mWindowMaterial;
+    Tiny3D::MaterialPtr mCaseGlassMaterial;
+    Tiny3D::MaterialPtr mFrontPaneMaterial;
+    Tiny3D::MaterialPtr mGlassPPLLMaterial;
+    Tiny3D::MeshPtr     mBarMesh;
+    Tiny3D::MeshPtr     mTrayMesh;
 };
 
 
