@@ -5371,6 +5371,424 @@ namespace
         PixelBuffer2DPtr    mDynamicPB;
         uint32_t            mFailures {0};
     };
+
+    /**
+     * \brief G-16 纯 RHI 层 clearColor / clearColorRect 与底层状态隔离契约回归（由 OITApp 剥离归位）
+     * \remarks
+     *   1. 整目标 clearColor(ColorRGBA) 保留 alpha == 0.0f（不写死 1.0f）；
+     *   2. 单附件 clearColor(index, ColorRGBA) 对 RGBA8 / RGBA16F（HDR 负值+小数 alpha）/ R32_UINT 独立清除；
+     *   3. IndependentBlend ColorMask=0 + 激活 scissor 状态下 clearColor(ColorArray) 必须穿透生效并恢复掩码；
+     *   4. 局部长度 ColorArray 仅更新前 N 个附件、保留尾部附件原值；
+     *   5. clearColorRect 覆盖 RGBA8 / RGBA16F / R32_UINT 及 mip 1 子资源越界裁剪与 Y 轴方向校验；
+     *   6. 负向契约：越界 attachmentIndex、超长 ColorArray、负起点 ClearRect、空矩形空操作、depth-only RT。
+     */
+    class CaseClearColorRHIContract : public ComputeCase
+    {
+    public:
+        const char *getName() const override { return "K38 clearColor RHI contract"; }
+        uint32_t getRequiredCaps() const override { return kNeedReadback; }
+        uint32_t getBackendMask() const override { return kBackendD3D11 | kBackendGL4; }
+
+        TResult setup() override
+        {
+            const uint32_t kSize = 16u;
+            mRtRGBA8 = T3D_TEXTURE_MGR.createRenderTexture("K38-RGBA8", kSize, kSize,
+                PixelFormat::E_PF_R8G8B8A8, 1, 1, 0, false, kCPURead);
+            mRtRGBA16F = T3D_TEXTURE_MGR.createRenderTexture("K38-RGBA16F", kSize, kSize,
+                PixelFormat::E_PF_R16G16B16A16_FLOAT, 1, 1, 0, false, kCPURead);
+            mRtR32U = T3D_TEXTURE_MGR.createRenderTexture("K38-R32U", kSize, kSize,
+                PixelFormat::E_PF_R32_UINT, 1, 1, 0, false, kCPURead);
+            mRtMip = T3D_TEXTURE_MGR.createRenderTexture("K38-Mip", kSize, kSize,
+                PixelFormat::E_PF_R8G8B8A8, 2, 1, 0, false, kCPURead);
+            mRtDepth = T3D_TEXTURE_MGR.createRenderTexture("K38-Depth", kSize, kSize,
+                PixelFormat::E_PF_D24_UNORM_S8_UINT, 1, 1, 0, false, kCPUNone);
+
+            if (mRtRGBA8 == nullptr || mRtRGBA16F == nullptr
+                || mRtR32U == nullptr || mRtMip == nullptr || mRtDepth == nullptr)
+            {
+                APP_LOG_DEBUG("[%s] FAILED : failed to create test render textures", getName());
+                return T3D_ERR_FAIL;
+            }
+
+            RenderTextures mrtColors;
+            mrtColors.push_back(mRtRGBA8);
+            mrtColors.push_back(mRtRGBA16F);
+            mrtColors.push_back(mRtR32U);
+            mMrtTarget = RenderTarget::create(mrtColors, mRtDepth);
+            mMip1Target = RenderTarget::create(mRtMip, TextureSubresource::mip(1),
+                nullptr, TextureSubresource{});
+            mDepthOnlyTarget = RenderTarget::create(static_cast<RenderTexture *>(nullptr), mRtDepth);
+
+            BlendDesc maskDesc;
+            maskDesc.IndependentBlendEnable = true;
+            maskDesc.RenderTargetStates[0].ColorMask = kWriteMaskNone;
+            maskDesc.RenderTargetStates[1].ColorMask = kWriteMaskRed;
+            maskDesc.RenderTargetStates[2].ColorMask = kWriteMaskNone;
+            mMaskedBlend = T3D_RENDER_STATE_MGR.loadBlendState(maskDesc);
+
+            return (mMrtTarget != nullptr && mMip1Target != nullptr && mDepthOnlyTarget != nullptr)
+                ? T3D_OK : T3D_ERR_FAIL;
+        }
+
+        TResult record() override
+        {
+            mFailures = 0;
+            mTestedRect = false;
+
+            RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
+            if (ctx == nullptr)
+            {
+                ++mFailures;
+                return T3D_ERR_FAIL;
+            }
+
+            const RHICapabilities &caps = ctx->getCapabilities();
+            const ReadbackRegion fullRegion{0, 0, Vector3::ZERO, Vector3::ZERO};
+            const ReadbackRegion mip1Region{1, 0, Vector3::ZERO, Vector3::ZERO};
+
+            auto checkContract = [this](const char *label, bool ok)
+            {
+                if (!ok)
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : %s", getName(), label);
+                    ++mFailures;
+                }
+            };
+
+            // 1. Whole-target clearColor(ColorRGBA) with alpha == 0.0f
+            ctx->setRenderTarget(mMrtTarget.get());
+            ctx->clearColor(ColorRGBA(0.25f, 0.50f, 0.75f, 0.0f));
+            mRbAllRGBA8 = ctx->map(mRtRGBA8->getPixelBuffer(), fullRegion);
+            mRbAllRGBA16F = ctx->map(mRtRGBA16F->getPixelBuffer(), fullRegion);
+
+            // 2. Per-attachment clearColor(index, ColorRGBA)
+            ctx->clearColor(ColorRGBA(1.0f, 0.0f, 0.0f, 1.0f));
+            ctx->clearColor(0, ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f));
+            ctx->clearColor(1, ColorRGBA(2.5f, -1.25f, 0.5f, 0.25f));
+            ctx->clearColor(2, ColorRGBA(12345.0f, 0.0f, 0.0f, 0.0f));
+            mRbPerAttach0 = ctx->map(mRtRGBA8->getPixelBuffer(), fullRegion);
+            mRbPerAttach1 = ctx->map(mRtRGBA16F->getPixelBuffer(), fullRegion);
+            mRbPerAttach2 = ctx->map(mRtR32U->getPixelBuffer(), fullRegion);
+
+            // 3. Batch ColorArray clear under IndependentBlend ColorMask = 0 + active scissor
+            if (mMaskedBlend != nullptr)
+            {
+                ctx->setBlendState(mMaskedBlend.get());
+            }
+            ctx->setScissorRect(0, 0, 2, 2);
+            const ColorArray batchColors = {
+                ColorRGBA(0.2f, 0.4f, 0.6f, 0.25f),
+                ColorRGBA(-0.5f, 3.0f, 0.0f, 0.75f),
+                ColorRGBA(42.0f, 0.0f, 0.0f, 0.0f)
+            };
+            ctx->clearColor(batchColors);
+            mRbArray0 = ctx->map(mRtRGBA8->getPixelBuffer(), fullRegion);
+            mRbArray1 = ctx->map(mRtRGBA16F->getPixelBuffer(), fullRegion);
+            mRbArray2 = ctx->map(mRtR32U->getPixelBuffer(), fullRegion);
+
+            // 4. Partial ColorArray clear (only RT0 and RT1; RT2 must preserve 42u)
+            const ColorArray partialColors = {
+                ColorRGBA(0.8f, 0.1f, 0.2f, 0.5f),
+                ColorRGBA(0.125f, 0.25f, 0.5f, 0.0f)
+            };
+            ctx->clearColor(partialColors);
+            mRbPartial0 = ctx->map(mRtRGBA8->getPixelBuffer(), fullRegion);
+            mRbPartial1 = ctx->map(mRtRGBA16F->getPixelBuffer(), fullRegion);
+            mRbPartial2 = ctx->map(mRtR32U->getPixelBuffer(), fullRegion);
+
+            // 5. Optional clearColorRect on RGBA8, RGBA16F, R32_UINT, and mip 1 subresource
+            if (caps.supportsClearColorRect)
+            {
+                mTestedRect = true;
+                ctx->clearColor(0, ColorRGBA(0.0f, 0.0f, 1.0f, 0.0f));
+                ctx->clearColorRect(0, ColorRGBA(1.0f, 0.5f, 0.0f, 0.5f), ClearRect{4, 2, 8, 6});
+                mRbRectRGBA8 = ctx->map(mRtRGBA8->getPixelBuffer(), fullRegion);
+
+                ctx->clearColor(1, ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
+                ctx->clearColorRect(1, ColorRGBA(1.5f, -0.5f, 0.25f, 0.0f), ClearRect{2, 4, 6, 5});
+                mRbRectRGBA16F = ctx->map(mRtRGBA16F->getPixelBuffer(), fullRegion);
+
+                ctx->clearColor(2, ColorRGBA(7.0f, 0.0f, 0.0f, 0.0f));
+                ctx->clearColorRect(2, ColorRGBA(999.0f, 0.0f, 0.0f, 0.0f), ClearRect{3, 3, 5, 4});
+                mRbRectR32U = ctx->map(mRtR32U->getPixelBuffer(), fullRegion);
+
+                ctx->setRenderTarget(mMip1Target.get());
+                ctx->clearColor(0, ColorRGBA(0.0f, 1.0f, 0.0f, 0.25f));
+                ctx->clearColorRect(0, ColorRGBA(1.0f, 0.0f, 1.0f, 0.75f), ClearRect{2, 1, 10, 4});
+                mRbRectMip1 = ctx->map(mRtMip->getPixelBuffer(), mip1Region);
+                ctx->setRenderTarget(mMrtTarget.get());
+            }
+
+            // 6. Negative contracts
+            checkContract("reject out-of-range attachmentIndex (3 on 3-RT MRT)",
+                ctx->clearColor(3, ColorRGBA::WHITE) == T3D_ERR_OUT_OF_BOUND);
+            checkContract("reject oversized ColorArray (4 on 3-RT MRT)",
+                ctx->clearColor(ColorArray(4, ColorRGBA::WHITE)) == T3D_ERR_OUT_OF_BOUND);
+            if (caps.supportsClearColorRect)
+            {
+                checkContract("reject clearColorRect out-of-range attachmentIndex",
+                    ctx->clearColorRect(3, ColorRGBA::WHITE, ClearRect{0, 0, 4, 4}) == T3D_ERR_OUT_OF_BOUND);
+                checkContract("reject clearColorRect negative origin",
+                    ctx->clearColorRect(0, ColorRGBA::WHITE, ClearRect{-1, 0, 4, 4}) == T3D_ERR_INVALID_PARAM);
+                checkContract("accept clearColorRect empty rect as no-op",
+                    ctx->clearColorRect(0, ColorRGBA::WHITE, ClearRect{0, 0, 0, 4}) == T3D_OK);
+            }
+
+            ctx->setRenderTarget(mDepthOnlyTarget.get());
+            checkContract("depth-only RT clearColor(color) is no-op T3D_OK",
+                ctx->clearColor(ColorRGBA::BLACK) == T3D_OK);
+            checkContract("depth-only RT clearColor(0, color) returns T3D_ERR_OUT_OF_BOUND",
+                ctx->clearColor(0, ColorRGBA::BLACK) == T3D_ERR_OUT_OF_BOUND);
+
+            ctx->reset();
+            return T3D_OK;
+        }
+
+        TResult verify() override
+        {
+            RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
+            if (ctx == nullptr)
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            const uint32_t kSize = 16u;
+            Buffer dst;
+
+            auto decodeHalf = [](uint16_t h) -> float
+            {
+                const uint32_t sign = (static_cast<uint32_t>(h & 0x8000u)) << 16;
+                const uint32_t exp = (h >> 10) & 0x1Fu;
+                const uint32_t mant = h & 0x03FFu;
+                uint32_t bits = 0;
+                if (exp == 0)
+                {
+                    if (mant == 0)
+                    {
+                        bits = sign;
+                    }
+                    else
+                    {
+                        uint32_t e = 127 - 14;
+                        uint32_t m = mant;
+                        while ((m & 0x0400u) == 0)
+                        {
+                            m <<= 1;
+                            --e;
+                        }
+                        m &= 0x03FFu;
+                        bits = sign | (e << 23) | (m << 13);
+                    }
+                }
+                else if (exp == 31)
+                {
+                    bits = sign | 0x7F800000u | (mant << 13);
+                }
+                else
+                {
+                    bits = sign | ((exp + (127 - 15)) << 23) | (mant << 13);
+                }
+                float out = 0.0f;
+                std::memcpy(&out, &bits, sizeof(out));
+                return out;
+            };
+
+            auto toU8 = [](float v) -> uint8_t
+            {
+                const float clamped = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+                return static_cast<uint8_t>(std::lround(clamped * 255.0f));
+            };
+
+            auto checkRGBA8 = [&](const char *label, ReadbackHandle handle, uint32_t w, uint32_t h,
+                const ClearRect &rect, const ColorRGBA &inside, const ColorRGBA &outside)
+            {
+                dst.release();
+                if (T3D_FAILED(ctx->unmap(handle, dst)) || dst.Data == nullptr || dst.DataSize < static_cast<size_t>(w) * h * 4u)
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : %s (unmap failed)", getName(), label);
+                    ++mFailures;
+                    return;
+                }
+                const uint8_t expIn[4] = { toU8(inside.red()), toU8(inside.green()), toU8(inside.blue()), toU8(inside.alpha()) };
+                const uint8_t expOut[4] = { toU8(outside.red()), toU8(outside.green()), toU8(outside.blue()), toU8(outside.alpha()) };
+                uint32_t bad = 0;
+                for (uint32_t y = 0; y < h; ++y)
+                {
+                    for (uint32_t x = 0; x < w; ++x)
+                    {
+                        const bool in = (static_cast<int32_t>(x) >= rect.x
+                            && static_cast<int32_t>(x) < rect.x + static_cast<int32_t>(rect.width)
+                            && static_cast<int32_t>(y) >= rect.y
+                            && static_cast<int32_t>(y) < rect.y + static_cast<int32_t>(rect.height));
+                        const uint8_t *exp = in ? expIn : expOut;
+                        const uint8_t *px = dst.Data + (static_cast<size_t>(y) * w + x) * 4u;
+                        for (int c = 0; c < 4; ++c)
+                        {
+                            if (std::abs(static_cast<int>(px[c]) - static_cast<int>(exp[c])) > 1)
+                            {
+                                ++bad;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (bad != 0)
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : %s (mismatched=%u)", getName(), label, bad);
+                    ++mFailures;
+                }
+            };
+
+            auto checkRGBA16F = [&](const char *label, ReadbackHandle handle, uint32_t w, uint32_t h,
+                const ClearRect &rect, const ColorRGBA &inside, const ColorRGBA &outside)
+            {
+                dst.release();
+                if (T3D_FAILED(ctx->unmap(handle, dst)) || dst.Data == nullptr || dst.DataSize < static_cast<size_t>(w) * h * 8u)
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : %s (unmap failed)", getName(), label);
+                    ++mFailures;
+                    return;
+                }
+                const float expIn[4] = { inside.red(), inside.green(), inside.blue(), inside.alpha() };
+                const float expOut[4] = { outside.red(), outside.green(), outside.blue(), outside.alpha() };
+                const uint16_t *px16 = reinterpret_cast<const uint16_t *>(dst.Data);
+                uint32_t bad = 0;
+                for (uint32_t y = 0; y < h; ++y)
+                {
+                    for (uint32_t x = 0; x < w; ++x)
+                    {
+                        const bool in = (static_cast<int32_t>(x) >= rect.x
+                            && static_cast<int32_t>(x) < rect.x + static_cast<int32_t>(rect.width)
+                            && static_cast<int32_t>(y) >= rect.y
+                            && static_cast<int32_t>(y) < rect.y + static_cast<int32_t>(rect.height));
+                        const float *exp = in ? expIn : expOut;
+                        const size_t base = (static_cast<size_t>(y) * w + x) * 4u;
+                        for (int c = 0; c < 4; ++c)
+                        {
+                            if (std::fabs(decodeHalf(px16[base + c]) - exp[c]) > 0.01f)
+                            {
+                                ++bad;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (bad != 0)
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : %s (mismatched=%u)", getName(), label, bad);
+                    ++mFailures;
+                }
+            };
+
+            auto checkR32U = [&](const char *label, ReadbackHandle handle, uint32_t w, uint32_t h,
+                const ClearRect &rect, uint32_t inside, uint32_t outside)
+            {
+                dst.release();
+                if (T3D_FAILED(ctx->unmap(handle, dst)) || dst.Data == nullptr || dst.DataSize < static_cast<size_t>(w) * h * 4u)
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : %s (unmap failed)", getName(), label);
+                    ++mFailures;
+                    return;
+                }
+                const uint32_t *px = reinterpret_cast<const uint32_t *>(dst.Data);
+                uint32_t bad = 0;
+                for (uint32_t y = 0; y < h; ++y)
+                {
+                    for (uint32_t x = 0; x < w; ++x)
+                    {
+                        const bool in = (static_cast<int32_t>(x) >= rect.x
+                            && static_cast<int32_t>(x) < rect.x + static_cast<int32_t>(rect.width)
+                            && static_cast<int32_t>(y) >= rect.y
+                            && static_cast<int32_t>(y) < rect.y + static_cast<int32_t>(rect.height));
+                        if (px[static_cast<size_t>(y) * w + x] != (in ? inside : outside))
+                        {
+                            ++bad;
+                        }
+                    }
+                }
+                if (bad != 0)
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : %s (mismatched=%u)", getName(), label, bad);
+                    ++mFailures;
+                }
+            };
+
+            const ClearRect whole{0, 0, kSize, kSize};
+            checkRGBA8("whole-target clearColor(RGBA) RT0 alpha=0",
+                mRbAllRGBA8, kSize, kSize, whole, ColorRGBA(0.25f, 0.50f, 0.75f, 0.0f), ColorRGBA::BLACK);
+            checkRGBA16F("whole-target clearColor(RGBA) RT1 alpha=0",
+                mRbAllRGBA16F, kSize, kSize, whole, ColorRGBA(0.25f, 0.50f, 0.75f, 0.0f), ColorRGBA::BLACK);
+
+            checkRGBA8("per-attachment clearColor(0) RGBA8 transparent black",
+                mRbPerAttach0, kSize, kSize, whole, ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f), ColorRGBA::BLACK);
+            checkRGBA16F("per-attachment clearColor(1) RGBA16F HDR negative + alpha=0.25",
+                mRbPerAttach1, kSize, kSize, whole, ColorRGBA(2.5f, -1.25f, 0.5f, 0.25f), ColorRGBA::BLACK);
+            checkR32U("per-attachment clearColor(2) R32_UINT = 12345",
+                mRbPerAttach2, kSize, kSize, whole, 12345u, 0u);
+
+            checkRGBA8("ColorArray batch clear RT0 under ColorMask=0 + scissor",
+                mRbArray0, kSize, kSize, whole, ColorRGBA(0.2f, 0.4f, 0.6f, 0.25f), ColorRGBA::BLACK);
+            checkRGBA16F("ColorArray batch clear RT1 under ColorMask=R + scissor",
+                mRbArray1, kSize, kSize, whole, ColorRGBA(-0.5f, 3.0f, 0.0f, 0.75f), ColorRGBA::BLACK);
+            checkR32U("ColorArray batch clear RT2 R32_UINT = 42",
+                mRbArray2, kSize, kSize, whole, 42u, 0u);
+
+            checkRGBA8("partial ColorArray clear RT0 updated",
+                mRbPartial0, kSize, kSize, whole, ColorRGBA(0.8f, 0.1f, 0.2f, 0.5f), ColorRGBA::BLACK);
+            checkRGBA16F("partial ColorArray clear RT1 updated",
+                mRbPartial1, kSize, kSize, whole, ColorRGBA(0.125f, 0.25f, 0.5f, 0.0f), ColorRGBA::BLACK);
+            checkR32U("partial ColorArray clear RT2 preserved = 42",
+                mRbPartial2, kSize, kSize, whole, 42u, 0u);
+
+            if (mTestedRect)
+            {
+                checkRGBA8("clearColorRect RT0 RGBA8 [4,2,8,6] with alpha",
+                    mRbRectRGBA8, kSize, kSize, ClearRect{4, 2, 8, 6},
+                    ColorRGBA(1.0f, 0.5f, 0.0f, 0.5f), ColorRGBA(0.0f, 0.0f, 1.0f, 0.0f));
+                checkRGBA16F("clearColorRect RT1 RGBA16F [2,4,6,5]",
+                    mRbRectRGBA16F, kSize, kSize, ClearRect{2, 4, 6, 5},
+                    ColorRGBA(1.5f, -0.5f, 0.25f, 0.0f), ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
+                checkR32U("clearColorRect RT2 R32_UINT [3,3,5,4]",
+                    mRbRectR32U, kSize, kSize, ClearRect{3, 3, 5, 4}, 999u, 7u);
+                checkRGBA8("clearColorRect mip1 8x8 clipped [2,1,10,4] -> [2,1,6,4]",
+                    mRbRectMip1, 8u, 8u, ClearRect{2, 1, 6, 4},
+                    ColorRGBA(1.0f, 0.0f, 1.0f, 0.75f), ColorRGBA(0.0f, 1.0f, 0.0f, 0.25f));
+            }
+
+            dst.release();
+            return (mFailures == 0) ? T3D_OK : T3D_ERR_FAIL;
+        }
+
+    private:
+        RenderTexturePtr    mRtRGBA8;
+        RenderTexturePtr    mRtRGBA16F;
+        RenderTexturePtr    mRtR32U;
+        RenderTexturePtr    mRtMip;
+        RenderTexturePtr    mRtDepth;
+        RenderTargetPtr     mMrtTarget;
+        RenderTargetPtr     mMip1Target;
+        RenderTargetPtr     mDepthOnlyTarget;
+        BlendStatePtr       mMaskedBlend;
+
+        ReadbackHandle      mRbAllRGBA8 {};
+        ReadbackHandle      mRbAllRGBA16F {};
+        ReadbackHandle      mRbPerAttach0 {};
+        ReadbackHandle      mRbPerAttach1 {};
+        ReadbackHandle      mRbPerAttach2 {};
+        ReadbackHandle      mRbArray0 {};
+        ReadbackHandle      mRbArray1 {};
+        ReadbackHandle      mRbArray2 {};
+        ReadbackHandle      mRbPartial0 {};
+        ReadbackHandle      mRbPartial1 {};
+        ReadbackHandle      mRbPartial2 {};
+        ReadbackHandle      mRbRectRGBA8 {};
+        ReadbackHandle      mRbRectRGBA16F {};
+        ReadbackHandle      mRbRectR32U {};
+        ReadbackHandle      mRbRectMip1 {};
+
+        bool                mTestedRect {false};
+        uint32_t            mFailures {0};
+    };
 }
 
 
@@ -5413,6 +5831,7 @@ void buildComputeCases(std::vector<ComputeCasePtr> &cases)
     cases.emplace_back(new CaseLargeReadback());
     cases.emplace_back(new CaseColorOnlyNoDepth());
     cases.emplace_back(new CaseTextureUpdateRHIContract());
+    cases.emplace_back(new CaseClearColorRHIContract());
 }
 
 uint32_t currentBackendBit()
