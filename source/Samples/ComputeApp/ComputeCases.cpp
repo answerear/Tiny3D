@@ -33,6 +33,7 @@
 #include <cstring>
 #include <cmath>
 #include <cstddef>
+#include <thread>
 
 
 using namespace Tiny3D;
@@ -5789,6 +5790,285 @@ namespace
         bool                mTestedRect {false};
         uint32_t            mFailures {0};
     };
+
+    // -------------------------------------------------------------------------
+    // K39 : 设备丢失检测与上报 RHI 契约（G-17）
+    // 1) 验证活动后端的 supportsDeviceLostDetection 能力位与真实健康态主动检测
+    // 2) 验证 getDeviceLostReasonName 全枚举覆盖
+    // 3) 用隔离的最小 RHIContext 派生类验证跨线程 reportDeviceLost 状态机：
+    //    保留首次根因、防二次覆盖、kNone 自动归类 kUnknown、consumePendingDeviceLost 消费幂等
+    // 4) 验证 Agent 门面（isDeviceLost / getDeviceLostInfo / checkDeviceLost /
+    //    addDeviceLostCallback / removeDeviceLostCallback / setExitOnDeviceLost）
+    // -------------------------------------------------------------------------
+    class MockDeviceLostContext : public RHIContext
+    {
+    public:
+        static SmartPtr<MockDeviceLostContext> create()
+        {
+            return T3D_NEW MockDeviceLostContext();
+        }
+
+        void triggerDeviceLost(const DeviceLostInfo &info)
+        {
+            reportDeviceLost(info);
+        }
+
+        TResult setViewProjectionTransform(const Matrix4 &, const Matrix4 &) override { return T3D_OK; }
+        RHIRenderTargetPtr createRenderWindow(RenderWindow *) override { return nullptr; }
+        RHIPixelBuffer2DPtr createRenderTexture(PixelBuffer2D *) override { return nullptr; }
+        TResult setRenderTarget(RenderTarget *) override { return T3D_OK; }
+        TResult resetRenderTarget() override { return T3D_OK; }
+        TResult setViewport(const Viewport &) override { return T3D_OK; }
+        TResult setScissorRect(int32_t, int32_t, uint32_t, uint32_t) override { return T3D_OK; }
+        using RHIContext::clearColor;
+        TResult clearColor(const ColorRGBA &) override { return T3D_OK; }
+        TResult clearColor(uint32_t, const ColorRGBA &) override { return T3D_OK; }
+        TResult clearDepth(Real) override { return T3D_OK; }
+        TResult clearDepthStencil(Real, uint32_t) override { return T3D_OK; }
+        TResult clearStencil(uint32_t) override { return T3D_OK; }
+        RHIBlendStatePtr createBlendState(BlendState *) override { return nullptr; }
+        RHIDepthStencilStatePtr createDepthStencilState(DepthStencilState *) override { return nullptr; }
+        RHIRasterizerStatePtr createRasterizerState(RasterizerState *) override { return nullptr; }
+        RHISamplerStatePtr createSamplerState(SamplerState *) override { return nullptr; }
+        TResult setBlendState(BlendState *) override { return T3D_OK; }
+        TResult setDepthStencilState(DepthStencilState *) override { return T3D_OK; }
+        TResult setRasterizerState(RasterizerState *) override { return T3D_OK; }
+        RHIVertexDeclarationPtr createVertexDeclaration(VertexDeclaration *) override { return nullptr; }
+        TResult setVertexDeclaration(VertexDeclaration *) override { return T3D_OK; }
+        RHIVertexBufferPtr createVertexBuffer(VertexBuffer *) override { return nullptr; }
+        TResult setVertexBuffers(uint32_t, const VertexBuffers &, const VertexStrides &, const VertexOffsets &) override { return T3D_OK; }
+        RHIIndexBufferPtr createIndexBuffer(IndexBuffer *) override { return nullptr; }
+        TResult setIndexBuffer(IndexBuffer *) override { return T3D_OK; }
+        RHIConstantBufferPtr createConstantBuffer(ConstantBuffer *) override { return nullptr; }
+        RHIStructuredBufferPtr createStructuredBuffer(StructuredBuffer *) override { return nullptr; }
+        RHIPixelBuffer1DPtr createPixelBuffer1D(PixelBuffer1D *) override { return nullptr; }
+        RHIPixelBuffer2DPtr createPixelBuffer2D(PixelBuffer2D *) override { return nullptr; }
+        RHIPixelBuffer3DPtr createPixelBuffer3D(PixelBuffer3D *) override { return nullptr; }
+        RHIPixelBufferCubemapPtr createPixelBufferCubemap(PixelBufferCubemap *) override { return nullptr; }
+        RHIShaderPtr createVertexShader(ShaderVariant *) override { return nullptr; }
+        TResult setVertexShader(ShaderVariant *) override { return T3D_OK; }
+        TResult setVSConstantBuffers(uint32_t, const ConstantBuffers &, const ConstantBufferRanges &) override { return T3D_OK; }
+        TResult setVSPixelBuffers(uint32_t, const PixelBuffers &, const TextureSubresources &) override { return T3D_OK; }
+        TResult setVSSamplers(uint32_t, const Samplers &) override { return T3D_OK; }
+        TResult setVSStructuredBuffers(uint32_t, const ShaderResourceBuffers &) override { return T3D_OK; }
+        RHIShaderPtr createPixelShader(ShaderVariant *) override { return nullptr; }
+        TResult setPixelShader(ShaderVariant *) override { return T3D_OK; }
+        TResult setPSConstantBuffers(uint32_t, const ConstantBuffers &, const ConstantBufferRanges &) override { return T3D_OK; }
+        TResult setPSPixelBuffers(uint32_t, const PixelBuffers &, const TextureSubresources &) override { return T3D_OK; }
+        TResult setPSSamplers(uint32_t, const Samplers &) override { return T3D_OK; }
+        TResult setPSStructuredBuffers(uint32_t, const ShaderResourceBuffers &) override { return T3D_OK; }
+        RHIShaderPtr createHullShader(ShaderVariant *) override { return nullptr; }
+        TResult setHullShader(ShaderVariant *) override { return T3D_OK; }
+        TResult setHSConstantBuffers(uint32_t, const ConstantBuffers &, const ConstantBufferRanges &) override { return T3D_OK; }
+        TResult setHSPixelBuffers(uint32_t, const PixelBuffers &, const TextureSubresources &) override { return T3D_OK; }
+        TResult setHSSamplers(uint32_t, const Samplers &) override { return T3D_OK; }
+        RHIShaderPtr createDomainShader(ShaderVariant *) override { return nullptr; }
+        TResult setDomainShader(ShaderVariant *) override { return T3D_OK; }
+        TResult setDSConstantBuffers(uint32_t, const ConstantBuffers &, const ConstantBufferRanges &) override { return T3D_OK; }
+        TResult setDSPixelBuffers(uint32_t, const PixelBuffers &, const TextureSubresources &) override { return T3D_OK; }
+        TResult setDSSamplers(uint32_t, const Samplers &) override { return T3D_OK; }
+        RHIShaderPtr createGeometryShader(ShaderVariant *) override { return nullptr; }
+        TResult setGeometryShader(ShaderVariant *) override { return T3D_OK; }
+        TResult setGSConstantBuffers(uint32_t, const ConstantBuffers &, const ConstantBufferRanges &) override { return T3D_OK; }
+        TResult setGSPixelBuffers(uint32_t, const PixelBuffers &, const TextureSubresources &) override { return T3D_OK; }
+        TResult setGSSamplers(uint32_t, const Samplers &) override { return T3D_OK; }
+        RHIShaderPtr createComputeShader(ShaderVariant *) override { return nullptr; }
+        TResult setComputeShader(ShaderVariant *) override { return T3D_OK; }
+        TResult setCSConstantBuffers(uint32_t, const ConstantBuffers &, const ConstantBufferRanges &) override { return T3D_OK; }
+        TResult setCSPixelBuffers(uint32_t, const PixelBuffers &, const TextureSubresources &) override { return T3D_OK; }
+        TResult setCSSamplers(uint32_t, const Samplers &) override { return T3D_OK; }
+        TResult setCSStructuredBuffers(uint32_t, const ShaderResourceBuffers &) override { return T3D_OK; }
+        TResult setCSUnorderedAccessBuffers(uint32_t, const UnorderedAccessBuffers &, const UAVInitialCounts &, const TextureSubresources &) override { return T3D_OK; }
+        TResult dispatch(uint32_t, uint32_t, uint32_t) override { return T3D_OK; }
+        TResult dispatchIndirect(RenderBuffer *, size_t) override { return T3D_OK; }
+        TResult uavBarrier(const UnorderedAccessBuffers &) override { return T3D_OK; }
+        TResult copyStructureCount(RenderBuffer *, size_t, RenderBuffer *) override { return T3D_OK; }
+        TResult compileShader(ShaderVariant *) override { return T3D_OK; }
+        TResult reflectShaderAllBindings(ShaderVariant *, ShaderConstantParams &, ShaderSamplerParams &) override { return T3D_OK; }
+        TResult reflectSamplerBindings(ShaderVariant *, ShaderSamplerParams &) override { return T3D_OK; }
+        TResult setPrimitiveType(PrimitiveType) override { return T3D_OK; }
+        TResult render(uint32_t, uint32_t, uint32_t) override { return T3D_OK; }
+        TResult render(uint32_t, uint32_t) override { return T3D_OK; }
+        TResult renderIndexedInstanced(uint32_t, uint32_t, uint32_t, int32_t, uint32_t) override { return T3D_OK; }
+        TResult renderInstanced(uint32_t, uint32_t, uint32_t, uint32_t) override { return T3D_OK; }
+        TResult renderIndexedIndirect(RenderBuffer *, size_t) override { return T3D_OK; }
+        TResult renderIndirect(RenderBuffer *, size_t) override { return T3D_OK; }
+        TResult reset() override { return T3D_OK; }
+        TResult blit(RenderTarget *, RenderTarget *, const Vector3 &, const Vector3 &, const Vector3) override { return T3D_OK; }
+        TResult blit(Texture *, RenderTarget *, const Vector3 &, const Vector3 &, const Vector3) override { return T3D_OK; }
+        TResult blit(RenderTarget *, Texture *, const Vector3 &, const Vector3 &, const Vector3) override { return T3D_OK; }
+        TResult blit(Texture *, Texture *, const Vector3 &, const Vector3 &, const Vector3) override { return T3D_OK; }
+        TResult copyBuffer(RenderBuffer *, RenderBuffer *, size_t, size_t, size_t) override { return T3D_OK; }
+        TResult generateMips(PixelBuffer *) override { return T3D_OK; }
+        TResult writeBuffer(RenderBuffer *, const Buffer &, bool, size_t) override { return T3D_OK; }
+        TResult updateTexture(PixelBuffer *, uint32_t, uint32_t, const TextureBox &, const void *, uint32_t, uint32_t) override { return T3D_OK; }
+        ReadbackHandle map(RenderBuffer *, size_t, size_t) override { return ReadbackHandle::invalid(); }
+        ReadbackHandle map(RenderBuffer *, const ReadbackRegion &) override { return ReadbackHandle::invalid(); }
+        TResult unmap(ReadbackHandle, Buffer &) override { return T3D_ERR_NOT_IMPLEMENT; }
+        TResult beginRender() override { return T3D_OK; }
+        TResult endRender() override { return T3D_OK; }
+        TResult beginPass() override { return T3D_OK; }
+        TResult endPass() override { return T3D_OK; }
+    };
+
+    class CaseDeviceLostRHIContract : public ComputeCase
+    {
+    public:
+        const char *getName() const override { return "K39 device lost detection RHI contract"; }
+        uint32_t getRequiredCaps() const override { return 0; }
+        uint32_t getBackendMask() const override { return kBackendAll; }
+
+        TResult setup() override
+        {
+            mFailures = 0;
+            return T3D_OK;
+        }
+
+        TResult record() override
+        {
+            RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
+            if (ctx == nullptr)
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            auto check = [&](const char *label, bool cond)
+            {
+                if (!cond)
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : %s", getName(), label);
+                    ++mFailures;
+                }
+            };
+
+            const RHICapabilities &caps = ctx->getCapabilities();
+            const uint32_t backendBit = currentBackendBit();
+
+            // 1) 能力位校验
+            if (backendBit == kBackendD3D11)
+            {
+                check("D3D11 supportsDeviceLostDetection == true", caps.supportsDeviceLostDetection);
+            }
+            check("Agent::getRenderCapabilities matches ctx",
+                T3D_AGENT.getRenderCapabilities().supportsDeviceLostDetection == caps.supportsDeviceLostDetection);
+
+            // 2) 真实活动上下文健康态检查
+            check("ctx->isDeviceLost() == false on healthy device", !ctx->isDeviceLost());
+            const DeviceLostInfo healthyInfo = ctx->getDeviceLostInfo();
+            check("ctx->getDeviceLostInfo().isLost() == false", !healthyInfo.isLost());
+            check("ctx->getDeviceLostInfo().reason == kNone", healthyInfo.reason == DeviceLostReason::kNone);
+            check("ctx->checkDeviceLost() == T3D_OK", ctx->checkDeviceLost() == T3D_OK);
+
+            DeviceLostInfo pending {};
+            check("ctx->consumePendingDeviceLost() == false on healthy device", !ctx->consumePendingDeviceLost(pending));
+
+            check("Agent::isDeviceLost() == false", !T3D_AGENT.isDeviceLost());
+            check("Agent::getDeviceLostInfo().isLost() == false", !T3D_AGENT.getDeviceLostInfo().isLost());
+            check("Agent::checkDeviceLost() == T3D_OK", T3D_AGENT.checkDeviceLost() == T3D_OK);
+
+            // 3) DeviceLostReason 名称表校验
+            check("reason name kNone", std::strcmp(getDeviceLostReasonName(DeviceLostReason::kNone), "None") == 0);
+            check("reason name kDeviceHung", std::strcmp(getDeviceLostReasonName(DeviceLostReason::kDeviceHung), "DeviceHung") == 0);
+            check("reason name kDeviceRemoved", std::strcmp(getDeviceLostReasonName(DeviceLostReason::kDeviceRemoved), "DeviceRemoved") == 0);
+            check("reason name kDeviceReset", std::strcmp(getDeviceLostReasonName(DeviceLostReason::kDeviceReset), "DeviceReset") == 0);
+            check("reason name kDriverInternal", std::strcmp(getDeviceLostReasonName(DeviceLostReason::kDriverInternal), "DriverInternal") == 0);
+            check("reason name kInvalidCall", std::strcmp(getDeviceLostReasonName(DeviceLostReason::kInvalidCall), "InvalidCall") == 0);
+            check("reason name kOutOfMemory", std::strcmp(getDeviceLostReasonName(DeviceLostReason::kOutOfMemory), "OutOfMemory") == 0);
+            check("reason name kContextLost", std::strcmp(getDeviceLostReasonName(DeviceLostReason::kContextLost), "ContextLost") == 0);
+            check("reason name kUnknown", std::strcmp(getDeviceLostReasonName(DeviceLostReason::kUnknown), "Unknown") == 0);
+
+            // 4) 隔离 Mock 上下文验证跨线程上报、第一现场保留与消费幂等性
+            {
+                SmartPtr<MockDeviceLostContext> mock = MockDeviceLostContext::create();
+                check("mock initial isDeviceLost == false", !mock->isDeviceLost());
+                check("mock initial checkDeviceLost == T3D_OK", mock->checkDeviceLost() == T3D_OK);
+
+                DeviceLostInfo firstInfo;
+                firstInfo.reason = DeviceLostReason::kDeviceHung;
+                firstInfo.nativeCode = static_cast<int64_t>(0x887A0006u);
+                firstInfo.backend = "Direct3D11";
+                firstInfo.operation = "IDXGISwapChain::Present";
+                firstInfo.message = "DXGI_ERROR_DEVICE_HUNG simulated on worker thread";
+
+                std::thread worker([&]() {
+                    mock->triggerDeviceLost(firstInfo);
+                });
+                worker.join();
+
+                // 第二次级联失败不应覆盖第一现场
+                DeviceLostInfo secondInfo;
+                secondInfo.reason = DeviceLostReason::kDeviceReset;
+                secondInfo.nativeCode = static_cast<int64_t>(0x887A0007u);
+                secondInfo.backend = "Direct3D11";
+                secondInfo.operation = "ID3D11DeviceContext::Map";
+                secondInfo.message = "DXGI_ERROR_DEVICE_RESET secondary cascade";
+                mock->triggerDeviceLost(secondInfo);
+
+                check("mock isDeviceLost == true after worker report", mock->isDeviceLost());
+                check("mock checkDeviceLost == T3D_ERR_RENDER_DEVICE_LOST",
+                    mock->checkDeviceLost() == T3D_ERR_RENDER_DEVICE_LOST);
+
+                const DeviceLostInfo snap = mock->getDeviceLostInfo();
+                check("mock preserves first root-cause reason", snap.reason == DeviceLostReason::kDeviceHung);
+                check("mock preserves first nativeCode", snap.nativeCode == static_cast<int64_t>(0x887A0006u));
+                check("mock preserves first operation", snap.operation == "IDXGISwapChain::Present");
+
+                DeviceLostInfo consumed {};
+                check("mock first consumePendingDeviceLost == true", mock->consumePendingDeviceLost(consumed));
+                check("mock consumed matches firstInfo",
+                    consumed.reason == firstInfo.reason
+                    && consumed.nativeCode == firstInfo.nativeCode
+                    && consumed.operation == firstInfo.operation);
+                check("mock second consumePendingDeviceLost == false (idempotent)",
+                    !mock->consumePendingDeviceLost(consumed));
+            }
+
+            // kNone 自动归类 kUnknown 验证
+            {
+                SmartPtr<MockDeviceLostContext> mock2 = MockDeviceLostContext::create();
+                DeviceLostInfo emptyReason;
+                emptyReason.reason = DeviceLostReason::kNone;
+                emptyReason.backend = "Mock";
+                emptyReason.operation = "Test";
+                emptyReason.message = "empty reason fallback";
+                mock2->triggerDeviceLost(emptyReason);
+                check("kNone normalized to kUnknown",
+                    mock2->isDeviceLost() && mock2->getDeviceLostInfo().reason == DeviceLostReason::kUnknown);
+            }
+
+            // 5) Agent 回调注册/注销与 exitOnDeviceLost 策略契约
+            {
+                check("addDeviceLostCallback(nullptr) returns 0",
+                    T3D_AGENT.addDeviceLostCallback(nullptr) == 0);
+
+                const DeviceLostCallbackHandle h1 = T3D_AGENT.addDeviceLostCallback([](const DeviceLostInfo &) {});
+                const DeviceLostCallbackHandle h2 = T3D_AGENT.addDeviceLostCallback([](const DeviceLostInfo &) {});
+                check("handles are non-zero and distinct", h1 != 0 && h2 != 0 && h1 != h2);
+
+                T3D_AGENT.removeDeviceLostCallback(0);
+                T3D_AGENT.removeDeviceLostCallback(999999999ull);
+                T3D_AGENT.removeDeviceLostCallback(h1);
+                T3D_AGENT.removeDeviceLostCallback(h2);
+
+                const bool prevExit = T3D_AGENT.isExitOnDeviceLost();
+                check("default isExitOnDeviceLost == true", prevExit);
+                T3D_AGENT.setExitOnDeviceLost(false);
+                check("setExitOnDeviceLost(false) applied", !T3D_AGENT.isExitOnDeviceLost());
+                T3D_AGENT.setExitOnDeviceLost(prevExit);
+                check("setExitOnDeviceLost restored", T3D_AGENT.isExitOnDeviceLost() == prevExit);
+            }
+
+            return T3D_OK;
+        }
+
+        TResult verify() override
+        {
+            return (mFailures == 0) ? T3D_OK : T3D_ERR_FAIL;
+        }
+
+    private:
+        uint32_t mFailures {0};
+    };
 }
 
 
@@ -5832,6 +6112,7 @@ void buildComputeCases(std::vector<ComputeCasePtr> &cases)
     cases.emplace_back(new CaseColorOnlyNoDepth());
     cases.emplace_back(new CaseTextureUpdateRHIContract());
     cases.emplace_back(new CaseClearColorRHIContract());
+    cases.emplace_back(new CaseDeviceLostRHIContract());
 }
 
 uint32_t currentBackendBit()
