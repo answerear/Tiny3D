@@ -757,6 +757,10 @@ namespace Tiny3D
             node->visitActive([](int32_t depth, TransformNode *node, Camera *camera, FrustumBound *frustum, RenderPipeline *pipeline)
             {
                 GameObject *go = node->getGameObject();
+                if ((camera->getCullingMask() & go->getCameraMask()) == 0)
+                {
+                    return;
+                }
                 Renderable *renderable = go->getComponent<Renderable>();
                 if (renderable != nullptr && renderable->isEnabled())
                 {
