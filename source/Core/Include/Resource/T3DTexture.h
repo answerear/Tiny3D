@@ -116,19 +116,23 @@ namespace Tiny3D
         uint32_t getCPUAccessMode() const { return mCPUAccessMode; }
 
         /**
-         * \brief 将本纹理的全部或子区域拷贝（blit）到目标纹理
+         * \brief 将本纹理的全部、子区域或指定子资源拷贝（blit）到目标纹理
          * \param [in] dst : 目标纹理（不可为 nullptr 且须已创建像素缓冲）
          * \param [in] srcOffset : 源起始像素坐标，默认 (0, 0, 0)
-         * \param [in] srcSize : 拷贝像素尺寸，全 0 表示整张源纹理
+         * \param [in] srcSize : 拷贝像素尺寸，全 0 表示整张所选 mip 区域（源与目标尺寸不同时自动线性缩放）
          * \param [in] dstOffset : 目标起始像素坐标，默认 (0, 0, 0)
+         * \param [in] srcSubresource : 源子资源范围（mipLevel 与数组/Cube 面范围），默认整张纹理
+         * \param [in] dstSubresource : 目标子资源范围（mipLevel 与数组/Cube 面范围），默认整张纹理
          * \return 成功返回 T3D_OK；资源或活动 RHI 上下文无效时返回 T3D_ERR_INVALID_POINTER
-         * \remarks 与 Texture::update 一样可从主线程入队。若紧接 map 做读回校验，
-         *          建议与 map 同在 Application::onRender 中按「先 blitTo、后 map」顺序调用，以保证同一帧命令序可见。
+         * \remarks 与 Texture::update 一样可从主线程入队。支持 Cubemap 整张 6 面或单面带缩放/跨格式 blit。
+         *          若紧接 map 做读回校验，建议与 map 同在 Application::onRender 中按「先 blitTo、后 map」顺序调用，以保证同一帧命令序可见。
          */
         TResult blitTo(Texture *dst,
             const Vector3 &srcOffset = Vector3::ZERO,
             const Vector3 &srcSize = Vector3::ZERO,
-            const Vector3 &dstOffset = Vector3::ZERO) const;
+            const Vector3 &dstOffset = Vector3::ZERO,
+            const TextureSubresource &srcSubresource = TextureSubresource(),
+            const TextureSubresource &dstSubresource = TextureSubresource()) const;
 
         /**
          * \brief 让活动 RHI 上下文读回本纹理的一块区域

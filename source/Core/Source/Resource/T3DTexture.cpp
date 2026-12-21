@@ -167,7 +167,9 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     TResult Texture::blitTo(Texture *dst, const Vector3 &srcOffset /* = Vector3::ZERO */,
-        const Vector3 &srcSize /* = Vector3::ZERO */, const Vector3 &dstOffset /* = Vector3::ZERO */) const
+        const Vector3 &srcSize /* = Vector3::ZERO */, const Vector3 &dstOffset /* = Vector3::ZERO */,
+        const TextureSubresource &srcSubresource /* = TextureSubresource() */,
+        const TextureSubresource &dstSubresource /* = TextureSubresource() */) const
     {
         if (getPixelBuffer() == nullptr || dst == nullptr || dst->getPixelBuffer() == nullptr)
         {
@@ -182,7 +184,7 @@ namespace Tiny3D
             return T3D_ERR_INVALID_POINTER;
         }
 
-        return ctx->blit(const_cast<Texture *>(this), dst, srcOffset, srcSize, dstOffset);
+        return ctx->blit(const_cast<Texture *>(this), dst, srcOffset, srcSize, dstOffset, srcSubresource, dstSubresource);
     }
 
     //--------------------------------------------------------------------------
