@@ -18,13 +18,13 @@
 
 ## 0. 结论
 
-**G-01～G-13、G-15、G-16、G-17 在 D3D11 / GL4 上已落地**（各条「待做」与其它后端缺口见对应条目）。RHI 的执行层与资源描述层已足以支撑：前向渲染、方向光 / 点光阴影、HDR + Bloom + 色调映射、sRGB / BC 纹理、Compute 逐级 mip、软粒子、遮挡查询、GPU Profiler、调试标注、双源混合、PS UAV OIT、环形常量缓冲按偏移绑定、Flip 交换链、CPU 到 GPU 的纹理子区域 / 任意行距更新、按附件带 Alpha 及矩形区域清除颜色、以及设备丢失检测与主线程安全点上报。
+**G-01～G-17 在 D3D11 / GL4 上已全部落地**（各条「待做」与其它后端缺口见对应条目）。RHI 的执行层与资源描述层已足以支撑：前向渲染、方向光 / 点光阴影、实时反射探针与 Cubemap 带缩放/跨格式/子资源级 blit、HDR + Bloom + 色调映射、sRGB / BC 纹理、Compute 逐级 mip、软粒子、遮挡查询、GPU Profiler、调试标注、双源混合、PS UAV OIT、环形常量缓冲按偏移绑定、Flip 交换链、CPU 到 GPU 的纹理子区域 / 任意行距更新、按附件带 Alpha 及矩形区域清除颜色、以及设备丢失检测与主线程安全点上报。
 
 当前卡点不在「格式 / 子资源 / 查询这些大块能力还没有」，而在三类工作：
 
-1. **已完成条目上的尾巴**：sRGB 后缓冲（G-02 / G-09）、SampleMask（G-10）、普通纹理的运行时 mip（G-04）、`.hdr` / `.exr` 导入与 BC6H（G-01 / G-02）、Cubemap 带缩放 blit（G-14）；
-2. **2026-12-16 复查新发现的缺口（G-18～G-20）**：Reversed-Z、子资源拷贝 / Min-Max 采样器、保守光栅化与多视口等；
-3. **引擎层与验证层**：内置材质仍是 Blinn-Phong（`Tiny3D-Capability-Status-todo.md` GAP-05），只有 `ForwardRenderPipeline`；`CascadedShadowApp` / `ReflectionProbeApp` 尚未创建，若干 Sample 只带 HLSL / GLSL，不满足 §7.1 第 8 条「跨后端可降级」。
+1. **已完成条目上的尾巴**：sRGB 后缓冲（G-02 / G-09）、SampleMask（G-10）、普通纹理的运行时 mip（G-04）、`.hdr` / `.exr` 导入与 BC6H（G-01 / G-02）；
+2. **2026-12-16 复查新发现的缺口（G-18～G-20）**：Reversed-Z、Min-Max 归约采样器（G-19 的子资源拷贝部分已随 G-14 提前落地）、保守光栅化与多视口等；
+3. **引擎层与验证层**：内置材质仍是 Blinn-Phong（`Tiny3D-Capability-Status-todo.md` GAP-05），只有 `ForwardRenderPipeline`；`CascadedShadowApp` 尚未创建，若干旧 Sample 只带 HLSL / GLSL，不满足 §7.1 第 8 条「跨后端可降级」。
 
 D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / 引擎描述。条目默认是**跨后端改动**：先扩接口与能力位，再让各后端跟进。
 
@@ -38,7 +38,7 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 | HDR + Bloom + 色调映射 | ✅ RHI 可用（HDRApp） | 内置材质仍是 Blinn-Phong；sRGB 后缓冲见 G-09；HDRI 导入见 G-01 / G-02 待做 |
 | sRGB / BC 纹理 | ✅ RHI 可用（SRGBApp、imgconv） | sRGB 后缓冲（G-09）；BC6H / `.hdr`·`.exr`；HDRApp 场景贴图尚未切到 sRGB + BC |
 | 点光源阴影 + 渲染纹理 mip | ✅ RHI 可用（PointLightShadowApp） | 监控屏幕场景未做完；Vulkan 等后端缺降级路径 |
-| CSM / 反射探针 / IBL | ⚠️ RHI 已具备数组 / Cube / mip | `CascadedShadowApp`、`ReflectionProbeApp` 未建；G-14；分层渲染 Sample 未做 |
+| CSM / 反射探针 / IBL | ✅ 反射探针与 Cube 缩放 blit 可用（ReflectionProbeApp，D3D11 / GL4）；⚠️ CSM 待建 Sample | `CascadedShadowApp` 未建；分层渲染 Sample 未做 |
 | SSAO / SSR / TAA / 运动模糊 | ⚠️ RHI 格式与子资源已够 | 缺效果实现；Hi-Z 还需要 G-19 的 Min/Max 采样器或子资源拷贝更顺手 |
 | 延迟渲染 G-Buffer | ⚠️ RHI 格式、MRT 与按附件清颜色（G-16）已够 | 缺延迟管线 |
 | 软粒子、贴花（边测深度边采样深度） | ✅ 可用（D3D11、GL4） | — |
@@ -224,7 +224,8 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 
 | 项目     | 内容                                                                                                                         |
 | ------ | -------------------------------------------------------------------------------------------------------------------------- |
-| **状态** | ❌ 缺失                                                                                                                       |
+| **状态** | ✅ 已完成（D3D11、GL4 编译并实机可视化 + 读回验证通过；Vulkan / Console / Null 后端已编译；GLES3 / Metal 已实现但本机未编译） |
+| **实现** | 1) **RHI 与 Core 子资源级 blit 接口（同时奠定 G-19 子资源拷贝底座）**：`T3DRHIContext.h` 4 个 `blit(...)` 重载与 `Texture::blitTo(...)`（`T3DTexture.h/.cpp`）末尾统一追加默认参数 `const TextureSubresource &srcSubresource = TextureSubresource(), const TextureSubresource &dstSubresource = TextureSubresource()`（完全向后兼容既有调用点，既支持整张 6 面 Cubemap 一次 blit，也支持指定任意 `mipLevel` 与单个 `arraySlice/face`）； 2) **主线程统一前置校验**：`RHICapabilities::checkBlitSubresources()`（`T3DRHICapabilities.h/.cpp`）在入队前同步校验空指针、`Usage::kImmutable` 目标、颜色/深度混拷、负偏移或尺寸、子资源越界（返回 `T3D_ERR_OUT_OF_BOUND`）、源/目标层数不匹配、同资源子资源重叠、以及缩放或跨格式要求目标可作 RT 且非同源，杜绝异步 RHI 线程静默失败； 3) **D3D11 后端**：`setupBlitQuad()` 新增动态常量缓冲 `mBlitSubresourceCB`（`gFaceOrSlice`、`gCubeIndex`、`gSrcMip`）与 4 套采样像素着色器：`mBlitPS`（2D `SampleLevel`）、`mBlit2DArrayPS`（`Texture2DArray`）、`mBlitCubePS`（`TextureCube`，按 D3D11 标准面朝向将 2D UV 转 3D 采样方向并启用硬件无缝过滤）、`mBlitCubeArrayPS`（FL 10.1+ `ps_4_1`）；采样器改为 `CLAMP + LINEAR`，混合状态改为覆盖语义（`BlendEnable = FALSE`）；`resolveBlitEndpoint` 补齐 `TT_CUBE` / `TT_CUBE_ARRAY` SRV 与 `RenderTarget` 默认附件子资源回填；`doBlit` 扩展四级路径（整资源 `CopyResource` → 逐层 `CopySubresourceRegion(D3D11CalcSubresource)` → MSAA `ResolveSubresource` → 逐层全屏四边形缩放/跨格式绘制，通过 `getD3DRTView(buf, slice(dstSlice, dstMip))` 取单面/单级 mip RTV），并在 `blitRegion` 中完整保存/恢复 PS CB0 与 SRV 0..7 且清理 RTV 冲突槽位避免 SRV/RTV hazard； 4) **GL4 后端**：`GL4RenderWindow::init` 开启 `GL_TEXTURE_CUBE_MAP_SEAMLESS`；`GL4Context::blit` 接入 `checkBlitSubresources`，`attachScratchFBO` 支持 `mipLevel`；`doBlit` 支持任意 mip 与单面/整张 6 面 Cube（同格式无缩放走 `glCopyImageSubData`，缩放或跨格式且涉及 Cube/Array/非0 mip 走 scratch FBO 逐面 `glBlitFramebuffer(..., GL_LINEAR)` 并校核 `glCheckFramebufferStatus`）； 5) **Vulkan / GLES3 / Metal / Console / Null**：Vulkan 补齐 `Texture/RT -> Texture` 的 `vkCmdBlitImage`（支持 mip、baseArrayLayer、layerCount、Cubemap，禁止在活跃 render pass 内调用）；GLES3 支持 `TT_CUBE` 与 `TextureSubresource` 的逐面 `glBlitFramebuffer`；Metal 支持子资源层/mip 拷贝并在缩放/跨格式时返回 `T3D_ERR_NOT_IMPLEMENT`；Null 与 3 个 Console 上下文同步签名； 6) **Core 引擎层顺带修复**：修复 `GameObject::frustumCulling` 未逐节点校验 `camera->getCullingMask() & go->getCameraMask()` 的历史遗漏，使反射探针相机按 `CullingMask` 剔除展品层真正生效，同时消除反射探针自拍造成的 SRV/RTV hazard。 **验证**：`T3DCore`、`T3DCoreEditor`、`D3D11Renderer`、`D3D11RendererConsole`、`GL4Renderer`、`GL4RendererConsole`、`VKRenderer`、`VKRendererConsole`、`NullRenderer`、`ReflectionProbeApp`、`TextureUpdateApp` Debug 编译零错误通过；新建独立可视化验证 Sample `ReflectionProbeApp`（见 §7.2 / §7.3，纯 Core 门面驱动、零直调 `RHIContext`）在 D3D11 与 GL4 实机运行并截图验收一致（汽车展厅四面主题墙、移动灯箱、旋转转台跑车、镀铬/拉丝铝/磨砂金/哑光白 4 座展品与实时探针倒影/漫反射环境光均正常无接缝），且第 3 帧补充读回与负向自检两后端均 `PASS=8, FAIL=0, SKIP=0`（6 面 64²→16² RGBA8 缩放、单面 face 4→face 2 64²→8² 不污染 face 0、6 面 RGBA8→RGBA16F 跨格式缩放、实时探针 16² 漫反射 6 面 RGB 两后端逐通道完全一致 `+X(101,119,138) -X(131,110,111) +Y(147,151,157) -Y(101,104,113) +Z(127,125,111) -Z(102,124,128)`），D3D11 Debug Layer 与 GL Debug Context 均 0 error / 0 warning；回归 `TextureUpdateApp`（D3D11 `18/18`、GL4 `17/17`）无回归。 **待做**：Vulkan 仅编译通过未运行验证；GLES3 / Metal 本机未编译、未运行（Metal 缩放/跨格式 blit 尚需 render pass 路径） |
 | **现状** | 已在 `D3D11-Renderer-Backend-todo.md`「待办」中登记：全屏四边形 `blit` 路径缺 Cube 采样 shader。`blit` 的三级降级（同尺寸拷贝 → Resolve → 全屏四边形）目前只覆盖 2D 源 |
 | **缺少** | Cube → Cube（可带缩放 / 跨格式）的拷贝路径；最好同时能选单个面或整张 Cube                                                                             |
 | **影响** | IBL 预过滤后拷贝低分辨率漫反射环境图、反射探针降采样、Cube 面之间的缩放装配都做不了。`ReflectionProbeApp`（§7.3）的「环境光」检查点依赖本条                                     |
@@ -329,12 +330,13 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 | 5 | G-10～G-13 | **已完成**（D3D11、GL4 为主；SampleMask、其它后端见各条待做） |
 | 6 | G-15、G-16 | **已完成**（D3D11、GL4 编译并运行验证；其它后端见各条待做） |
 | 7 | G-17 | **已完成**（D3D11、GL4 编译并运行验证；Vulkan / GLES3 / Metal 已按各自语义对齐，完整设备与资源在线重建留待后续） |
-| 8 | G-14 + G-19 | 与 `ReflectionProbeApp` / Hi-Z 一起做；子资源拷贝与 Cube blit 共用设计 |
-| 9 | G-18 | Reversed-Z。影响投影与深度后处理，需单独回归阴影与软粒子 |
-| 10 | G-20 各子项 | 按需拆开；Conservative 至少先做到「不支持就拒绝」 |
-| 11 | 已完成条目的尾巴 | sRGB 后缓冲、SampleMask、普通纹理 `generateMips`、HDRI / BC6H、`CascadedShadowApp` / `ReflectionProbeApp`、§7.1 第 8 条跨后端降级 |
+| 8 | G-14 | **已完成**（D3D11、GL4 编译并实机可视化 + 读回验证通过，已新建 `ReflectionProbeApp`；同步为 G-19 落地了 `blit` 子资源参数底座） |
+| 9 | G-19 | Min / Max 归约采样器（子资源级 `blit` 已随 G-14 落地，余下 `copyTexture` 补齐与 Hi-Z Min/Max 采样器） |
+| 10 | G-18 | Reversed-Z。影响投影与深度后处理，需单独回归阴影与软粒子 |
+| 11 | G-20 各子项 | 按需拆开；Conservative 至少先做到「不支持就拒绝」 |
+| 12 | 已完成条目的尾巴 | sRGB 后缓冲、SampleMask、普通纹理 `generateMips`、HDRI / BC6H、`CascadedShadowApp`、§7.1 第 8 条跨后端降级 |
 
-验证方案见 §7。G-15 已有独立可视化 Sample `TextureUpdateApp`（见 §7.2 / §7.3）；G-16 已挂入 `OITApp`（含 22 项读回与负向契约自检）；G-17～G-20 的专用 Sample 尚未规划，能挂到现有 Sample 的优先挂（例如 G-14 / G-19 挂 `ReflectionProbeApp`）。
+验证方案见 §7。**统一原则：凡是能通过画面直观呈现的能力，一律新建独立的可视化 Sample 验证，不再往 `ComputeApp` 追加用例，也不要把新条目挂进某个已有 Sample 里只做读回 / 打日志验证。** 目前 G-15 已有独立可视化 Sample `TextureUpdateApp`，G-14 已有独立可视化 Sample `ReflectionProbeApp`（见 §7.2 / §7.3）；G-16 在 `OITApp` 挂了读回自检（历史上已落地，后续不再沿用该做法）；G-18、G-19（Min/Max 采样器）与 G-20 中具备视觉表现的子项，推进实现时均应各自规划并新建独立可视化 Sample。
 
 ---
 
@@ -342,18 +344,18 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 
 ### 7.1 原则
 
-1. **不再往 `ComputeApp` 里加用例。** 它已经接近 1 万行，而且是「跑完看 PASS / FAIL」的数据比对，看不到画面。
+1. **能可视化验证的一律新建可视化 Sample，禁止塞进 `ComputeApp` 或挂靠已有 Sample 只做打日志验证。** `ComputeApp` 已经接近 1 万行，且只是「跑完看 PASS / FAIL」的日志数据比对，看不到画面；把新功能硬塞进无关的现有 Sample 里跑一轮读回自检然后打日志，同样背离可视化验证目标。**凡是具备可见渲染效果或视觉差异的能力，必须新建独立的可视化 Sample（或落入 §7.2 已规划的对应新建 Sample，如 `ReflectionProbeApp` / `CascadedShadowApp`）通过真实画面验收**；只有完全没有画面的纯运行时状态机 / 底层错误契约（例如 G-17 设备丢失上报），才允许采用纯日志 / 状态校验。
 2. **用真实场景里的真实效果验证。** 每个 Sample 都是一个具体场景（地下仓库、夜晚街道、汽车展厅……），被验证的功能在场景里是真正在用的，就像 `SkyboxApp` 里真的有一个天空盒。看这个效果对不对，就是验证。**不做**调试可视化：不把 Cube 六个面展开显示，不把 mip 链排成一条，不放测试图网格，也不用按级联编号着色这类调试着色模式。
 3. **按真实用法组合条目。** 一个场景里本来就会一起出现的功能放在同一个 Sample，例如 HDR、Bloom 和 sRGB 纹理都放在夜景里，不为了验证某一项单独搭场景。
 4. **场景要动。** 光源、物体或相机持续运动。「只渲染了第一帧」「读到上一帧的旧数据」这类错误，在静止画面里看不出来。
 5. **相机按预设路径自动移动。** 现有 Samples 都没有按键处理，所以相机沿固定路线运动，路线要经过需要观察的位置（贴近物体、远眺、穿过明暗交界等）。
 6. **检查点用场景里的效果来描述。** 写清楚「正确时这个场景看起来是什么样」和「出错时通常会看到什么」，让人看画面就能判断，不用读日志。
-7. **数据校验只作补充。** 画面上看不出精确值的内容（例如 timestamp 的数值是否合理），可以在对应 Sample 的 `onPostRender` 里校验并打日志，但不能取代画面验证。
+7. **数据校验只作补充，不得取代新建可视化 Sample。** 画面上看不出精确值的内容（例如 timestamp 的数值是否合理、特定边界的像素读回），可以在**该功能对应的可视化 Sample** 的 `onPostRender` 里补充校验并打日志，但绝不能用「挂到已有 Sample / `ComputeApp` 打日志」代替画面验证。
 8. **跨后端。** 每个 Sample 至少在 D3D11 和 GL4 上跑通。后端不支持某项能力时，场景退回到不带该效果的版本，并在日志里说明原因，不能黑屏。
 9. **场景资产。** 优先用内置几何体和现有 Samples 的资源搭建；需要新模型或贴图时放在对应 Sample 自己的资源目录下。
 10. **按主要验证的功能命名。** 与现有 `ShadowApp`、`LightApp`、`SkyboxApp` 一致，用功能名加 `App`，不用场景名。同一功能已有 Sample 时加限定词区分，例如方向光阴影已是 `ShadowApp`，点光源阴影叫 `PointLightShadowApp`。场景内容写在各 Sample 的说明里。
 
-> **2026-12-16 复查**：第 8 条尚未落实。`PointLightShadowApp`、`SoftParticleApp`、`OITApp`、`OcclusionCullingApp` 等只带 HLSL / GLSL 源码，在 Vulkan 上打 error 后往往只剩清屏颜色，不满足「退回不带该效果的版本」。应单独排期：无 SPIR-V / 无能力时走日志说明 + 无效果降级，禁止黑屏或空场景硬失败。G-15～G-20 的验证优先挂到现有 Sample 或上述待建 Sample，不另开一套原则。
+> **2026-12-16 复查 & 2026-12-21 补充**：第 8 条尚未落实。`PointLightShadowApp`、`SoftParticleApp`、`OITApp`、`OcclusionCullingApp` 等只带 HLSL / GLSL 源码，在 Vulkan 上打 error 后往往只剩清屏颜色，不满足「退回不带该效果的版本」。应单独排期：无 SPIR-V / 无能力时走日志说明 + 无效果降级，禁止黑屏或空场景硬失败。**2026-12-21 明确重申第 1 条与第 7 条**：后续推进 G-14、G-18、G-19、G-20 时，凡是能够可视化验证的能力，一律新建独立可视化 Sample（或实现 §7.2 中对应的待建可视化 Sample），不再往 `ComputeApp` 新增用例，也不再挂进已有 Sample 仅靠读回和日志输出验收。
 
 ### 7.2 Sample 与条目对应
 
@@ -363,7 +365,7 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 | `SRGBApp` | 静态测试图（灰阶、色条、暗部渐变、棋盘格），附读回自检 | G-02（sRGB） | ✅ 已有（D3D11 / GL4） |
 | `PointLightShadowApp` | 地下仓库，一盏吊灯来回摆动，墙上挂着监控屏幕 | G-03、G-04 | ✅ 初版已有；监控屏幕未做 |
 | `CascadedShadowApp` | 阳光下的大片山地森林，相机低空飞越 | G-03（`TT_2D_ARRAY` / 分层渲染） | ❌ 未建 |
-| `ReflectionProbeApp` | 汽车展厅，转台上的汽车和金属展品 | G-02、G-03、G-04、G-14（+ G-19） | ❌ 未建 |
+| `ReflectionProbeApp` | 汽车展厅，转台上的汽车和金属展品 | G-02、G-03、G-04、G-14（+ G-19 子资源 blit） | ✅ 已有（D3D11 / GL4 实机画面与读回自检 8/8 通过） |
 | `SoftParticleApp` | 夜间营地，篝火、烟雾、帐篷 | G-06 | ✅ 已有 |
 | `OcclusionCullingApp` | 高楼林立的城市街区，相机沿街行驶 | G-07、G-08、G-09、G-13 | ✅ 已有；RmlUi 面板与 RenderDoc 截图未做 |
 | `OITApp` | 酒吧吧台，玻璃杯、彩色酒瓶、玻璃展柜 | G-10、G-11、G-12、G-16 | ✅ 已有（含 G-16 读回与负向契约自检） |
@@ -459,6 +461,11 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 | 粗糙度（G-04） | 镀铬是清晰的镜面，拉丝铝的倒影略模糊，磨砂金属只剩柔和的明暗 | 所有材质的倒影都一样清晰，或粗糙表面上出现闪烁的亮点 |
 | 环境光（G-14） | 车身暗部带有展厅墙面颜色的环境光，整体协调 | 车身某些朝向有明显的色块或接缝，说明 Cube 缩放 blit 有面丢失或错位 |
 | sRGB 基础色（G-02） | 车漆颜色饱满，和参考色一致 | 车漆发灰或颜色过深 |
+
+**当前进度（覆盖 G-02、G-03、G-04、G-14）**：`source/Samples/ReflectionProbeApp` 已实现并接入 `source/Samples/CMakeLists.txt`，全程由 Core 门面驱动（`Camera` + `RenderTexture` + `Texture::generateMips()` + `Texture::blitTo(..., srcSub, dstSub)` + `ForwardRenderPipeline`，零直调 `RHIContext`），并支持无 HLSL/GLSL 后端安全降级（满足 §7.1 第 8 条）。D3D11 与 GL4 实机运行截图验收上述 5 项检查点全部成立且两后端画面一致（~230 FPS）：
+
+- **场景与实时探针**：四面高区分度主题色墙（+X 钴蓝、-X 暖红橙、+Z 琥珀金、-Z 翡翠青）、大理石棋盘地板、天花灯带、4 块周期往复滑动的彩色发光灯箱、中央旋转转台与流线曲面跑车（sRGB 车漆贴图 + 赛车双白条纹）、四周 4 座金属展台（镀铬镜面球、拉丝铝圆环、磨砂金球、纯哑光白环境光球），相机沿 Catmull-Rom 路径自动环绕展台。6 台探针面相机（`order = -10..-5`，`cullingMask = kShowroomLayerMask`）每帧渲染至 `256²` `TT_CUBE` 颜色 RT（`mipmaps = 9`，G-03）→ `ReflectionProbeSyncBehaviour::onPreRender` 调 `generateMips()`（G-04）→ `blitTo(mProbeIrradCube, ..., mip(2), mip(0))` 整张 6 面带缩放 blit 至 `16²` 漫反射环境 Cube（G-14）。
+- **补充读回与负向自检**：第 3 帧在 `onRender` / `onPostRender` 完成 8 项校验（越界 mip/slice、层数不匹配、`kImmutable` 目标、同资源重叠、负偏移负向校验；64²→16² 6 面 RGBA8 缩放读回；64²→8² 单面 `face 4 → face 2` 缩放且 `face 0` 零污染读回；64²→16² 6 面 `RGBA8 → RGBA16F` 跨格式缩放读回；实时探针 `16²` 漫反射 Cube 6 面 RGB 朝向校验）。D3D11 与 GL4 均 `PASS=8, FAIL=0, SKIP=0`，实时探针 6 面均值逐通道一致（`+X(101,119,138) -X(131,110,111) +Y(147,151,157) -Y(101,104,113) +Z(127,125,111) -Z(102,124,128)`），D3D11 Debug Layer 与 GL Debug Context 均 0 error / 0 warning。
 
 #### `SoftParticleApp`：夜间营地（G-06）
 
@@ -560,12 +567,15 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 
 ### 7.4 补充的数据校验
 
+> **约束（2026-12-21）**：本节仅作为对应可视化 Sample 画面检查之外的**补充数值校验**。后续凡能可视化验证的新条目，必须先按 §7.1 / §7.2 新建独立可视化 Sample，禁止把验证全量塞进 `ComputeApp` 或挂靠到既有 Sample 里仅做日志自检（下表 G-15～G-17 的 `ComputeApp` 条目为历史遗留，不再新增）。
+
 以下内容在画面上看不出精确值，作为补充放在对应 Sample 的 `onPostRender` 里，结果输出到日志：
 
 | 条目 | 所在 Sample | 校验内容 |
 |---|---|---|
 | G-07 | `OcclusionCullingApp` | 各 Pass 的 timestamp 之和与 CPU 侧测得的 GPU 帧时间处于同一量级。**已实现**：顶层分组之和与整帧 GPU 时间相差 < 0.01 ms；同时打出 pipeline statistics 与可见数量 |
 | G-13 | `OcclusionCullingApp` | 同一帧中，按偏移绑定路径和旧路径的 CPU 提交耗时对比。**已实现**：D3D11 `22.680 ms` vs `47.685 ms`（2.10x）；GL4 `20.277 ms` vs `46.676 ms`（2.30x） |
+| G-14 | `ReflectionProbeApp` | 第 3 帧对 Cubemap 缩放 blit 负向契约（越界 mip/slice、层数不匹配、`kImmutable`、同资源、负偏移）、64²→16² 6 面 RGBA8 缩放、64²→8² 单面指定（`face 4 → face 2` 且不污染 `face 0`）、64²→16² `RGBA8 → RGBA16F` 跨格式缩放及实时探针 `16²` 漫反射 Cube 6 面朝向均值做 GPU 读回校验。**已实现**：D3D11 与 GL4 均 `8/8` PASS，两后端 6 面均值逐通道一致 |
 | G-15 | `TextureUpdateApp` | 第 2 帧对 6 座展台（含 Booth 1 `kDynamic -> blitTo -> map`、多 Mip、BC3、2DArray、3D、Cubemap）及原 `TextureApp` 61×37 读回冒烟做逐字节 GPU 读回校验与引擎层负向校验。**已实现**：D3D11 18/18 PASS、GL4 17/17 PASS，全部 `mismatched=0`（纯 RHI `writeBuffer` 拒绝纹理契约归位 `ComputeApp` `K37`） |
 | G-16 | `OITApp` / `ComputeApp` | `OITApp` 零 `RHIContext` 直调，第 2 帧通过 Core 门面（`Camera` RGBA & `AttachmentClearColors`、`RenderTarget::clearColor*` / `clearColorRect`、`RenderTexture::map/unmap`）对 3 附件 MRT（`RGBA8`、`RGBA16F`、`R32_UINT`）+ `mipmaps=2` 渲染纹理 + depth-only RT 做引擎层读回与负向自检。**已实现**：D3D11 23/23 PASS、GL4 23/23 PASS，全部 `mismatched=0`（纯 RHI `IndependentBlend ColorMask=0` + scissor 穿透与负向契约归位 `ComputeApp` **`K38`**，D3D11 / GL4 均 `37/37` PASS） |
 | G-17 | `ComputeApp` | `ComputeApp` **`K39 device lost detection RHI contract`**：校验 `supportsDeviceLostDetection` 能力位、活动设备健康态主动探测（`GetDeviceRemovedReason` / `glGetGraphicsResetStatus`）、普通 API 错误不误报设备丢失、跨线程 `reportDeviceLost` 首次根因保留、`consumePendingDeviceLost` 幂等性与 `Agent` 回调/退出策略契约。**已实现**：D3D11 与 GL4 均 `38/38` PASS |
