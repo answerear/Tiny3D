@@ -47,6 +47,10 @@ namespace Tiny3D
     using PostEngineRender = TFunction<void()>;
     /// 帧末安全点执行的任务，由 postFrameEndTask 投递
     using FrameEndTask = TFunction<void()>;
+    /// GPU 设备丢失通知回调（由 Agent 在主线程安全点触发，每次设备丢失仅触发一次）
+    using DeviceLostCallback = TFunction<void(const DeviceLostInfo &)>;
+    /// 设备丢失回调注册句柄（0 表示无效句柄）
+    using DeviceLostCallbackHandle = uint64_t;
 
     /**
      * \brief 主线程与 RHI 线程单帧分项耗时快照（单位：毫秒）
@@ -296,6 +300,50 @@ namespace Tiny3D
          */
         const RHICapabilities &getRenderCapabilities() const;
 
+        /**
+         * \brief 查询当前活动渲染设备是否已丢失（只读门面，线程安全）
+         * \return 存在活动 RHI 上下文且已发生设备丢失时返回 true，否则返回 false
+         */
+        bool isDeviceLost() const;
+
+        /**
+         * \brief 获取首次触发 GPU 设备丢失的诊断信息快照
+         * \return 存在活动 RHI 上下文时返回其 DeviceLostInfo；否则返回默认空快照
+         */
+        DeviceLostInfo getDeviceLostInfo() const;
+
+        /**
+         * \brief 主动检测当前活动渲染设备状态并在丢失时分发通知
+         * \return 设备正常或无活动上下文时返回 T3D_OK；检测到设备丢失时返回 T3D_ERR_RENDER_DEVICE_LOST
+         */
+        TResult checkDeviceLost();
+
+        /**
+         * \brief 注册 GPU 设备丢失回调（始终在主线程安全点调用，每个失效设备仅触发一次）
+         * \param [in] callback : 回调函数；为空时返回 0
+         * \return 非零注册句柄，用于后续 removeDeviceLostCallback 注销
+         */
+        DeviceLostCallbackHandle addDeviceLostCallback(DeviceLostCallback callback);
+
+        /**
+         * \brief 按句柄注销 GPU 设备丢失回调（允许在回调执行期间安全注销）
+         * \param [in] handle : addDeviceLostCallback 返回的句柄；0 或不存在的句柄将被忽略
+         */
+        void removeDeviceLostCallback(DeviceLostCallbackHandle handle);
+
+        /**
+         * \brief 设置发生不可恢复的 GPU 设备丢失时是否自动退出主循环
+         * \param [in] enable : true（默认）在触发完所有回调后自动将 mIsRunning 置为 false 以干净退出；
+         *                      false 交由上层回调自行决定弹窗提示或退出时机（可调用 requestExit()）
+         */
+        void setExitOnDeviceLost(bool enable) { mExitOnDeviceLost = enable; }
+
+        /// 查询发生 GPU 设备丢失时是否默认自动退出主循环
+        bool isExitOnDeviceLost() const { return mExitOnDeviceLost; }
+
+        /// 请求干净退出主循环（将 mIsRunning 置为 false）
+        void requestExit() { mIsRunning = false; }
+
         /// 返回当前渲染管线（默认是 ForwardRenderPipeline，初始化前为 nullptr）
         RenderPipeline *getRenderPipeline() const;
 
@@ -542,6 +590,11 @@ namespace Tiny3D
          */
         void waitRHIBatch();
 
+        /**
+         * \brief 在主线程安全点消费活动 RHI 上下文待分发的设备丢失事件，通知上层回调并按策略决定是否干净退出
+         */
+        void dispatchPendingDeviceLost();
+
     protected:
         typedef TMap<String, Plugin*>       Plugins;
         typedef Plugins::iterator           PluginsItr;
@@ -556,6 +609,13 @@ namespace Tiny3D
         using RenderWindows = TMap<String, RenderWindowPtr>;
 
         using FrameEndTasks = TList<FrameEndTask>;
+
+        struct DeviceLostCallbackEntry
+        {
+            DeviceLostCallbackHandle    handle {0};
+            DeviceLostCallback          callback {nullptr};
+        };
+        using DeviceLostCallbacks = TArray<DeviceLostCallbackEntry>;
 
         AssignableObjectManagerPtr  mAssignableObjMgr {nullptr};    ///< 异步赋值对象管理器
 
@@ -616,6 +676,9 @@ namespace Tiny3D
         bool                    mRHIBatchInFlight {false};          ///< beginFrame 发出的那批命令是否还没等过
 
         FrameEndTasks           mFrameEndTasks {};                  ///< 帧末安全点待执行的任务
+        DeviceLostCallbacks     mDeviceLostCallbacks {};            ///< GPU 设备丢失回调列表
+        DeviceLostCallbackHandle mNextDeviceLostCallbackHandle {1}; ///< 下一个分配的设备丢失回调句柄
+        bool                    mExitOnDeviceLost {true};           ///< 设备丢失后是否默认干净退出主循环
 
         bool                    mIsRunning {false};                 ///< 主循环是否在运行
     };

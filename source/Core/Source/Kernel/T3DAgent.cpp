@@ -110,6 +110,7 @@ namespace Tiny3D
 
         // 帧循环已经结束，残留的任务捕获的对象正在被拆掉，不能再让它们跑
         mFrameEndTasks.clear();
+        mDeviceLostCallbacks.clear();
 
         // UI 的字体图集和文档缓存要在 RHI 销毁之前释放。插件 unload 发生在本函数末尾，
         // 那时渲染器已经拆掉，所以不能把 Rml::Shutdown 放到插件 shutdown 里。
@@ -735,12 +736,18 @@ namespace Tiny3D
     {
         const int64_t recordStartUs = DateTime::currentMicroSeconds();
 
+        auto ctx = mActiveRHIRenderer->getContext();
+        if (ctx != nullptr && ctx->isDeviceLost())
+        {
+            // 设备已失效时跳过所有渲染与呈现提交，在主线程安全点完成通知与干净退出
+            dispatchPendingDeviceLost();
+            return;
+        }
+
         if (preRender != nullptr)
         {
             preRender();
         }
-
-        auto ctx = mActiveRHIRenderer->getContext();
 
         // 开始一帧渲染（Vulkan: waitFence + acquire + beginCmdBuf）
         ctx->beginRender();
@@ -771,6 +778,12 @@ namespace Tiny3D
         for (auto win : mRenderWindows)
         {
             win.second->swapBuffers();
+        }
+
+        // 单线程模式下 swapBuffers 当场执行完毕，此处即可及时分发设备丢失事件
+        if (ctx != nullptr && ctx->isDeviceLost())
+        {
+            dispatchPendingDeviceLost();
         }
 
         mRenderStateMgr->GC();
@@ -965,6 +978,9 @@ namespace Tiny3D
 
         // 本帧若已经被 syncRHIThread 等过（GPU 读回路径），这里就不能再等一次
         waitRHIBatch();
+
+        // RHI 线程已完成上一帧命令（含 Present），在主线程安全点消费并通知新发生的设备丢失
+        dispatchPendingDeviceLost();
 
         // 更新动画
         if (mAniPlayerMgr != nullptr)
@@ -1622,6 +1638,119 @@ namespace Tiny3D
 
         static const RHICapabilities sDefaultCapabilities {};
         return sDefaultCapabilities;
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool Agent::isDeviceLost() const
+    {
+        RHIContextPtr ctx = getActiveRHIContext();
+        return (ctx != nullptr) && ctx->isDeviceLost();
+    }
+
+    //--------------------------------------------------------------------------
+
+    DeviceLostInfo Agent::getDeviceLostInfo() const
+    {
+        RHIContextPtr ctx = getActiveRHIContext();
+        if (ctx != nullptr)
+        {
+            return ctx->getDeviceLostInfo();
+        }
+        return DeviceLostInfo {};
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Agent::checkDeviceLost()
+    {
+        RHIContextPtr ctx = getActiveRHIContext();
+        if (ctx == nullptr)
+        {
+            return T3D_OK;
+        }
+
+        const TResult ret = ctx->checkDeviceLost();
+        if (ret == T3D_ERR_RENDER_DEVICE_LOST)
+        {
+            dispatchPendingDeviceLost();
+        }
+        return ret;
+    }
+
+    //--------------------------------------------------------------------------
+
+    DeviceLostCallbackHandle Agent::addDeviceLostCallback(DeviceLostCallback callback)
+    {
+        if (callback == nullptr)
+        {
+            return 0;
+        }
+
+        const DeviceLostCallbackHandle handle = mNextDeviceLostCallbackHandle++;
+        mDeviceLostCallbacks.push_back(DeviceLostCallbackEntry{ handle, std::move(callback) });
+        return handle;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void Agent::removeDeviceLostCallback(DeviceLostCallbackHandle handle)
+    {
+        if (handle == 0)
+        {
+            return;
+        }
+
+        for (auto itr = mDeviceLostCallbacks.begin(); itr != mDeviceLostCallbacks.end(); ++itr)
+        {
+            if (itr->handle == handle)
+            {
+                mDeviceLostCallbacks.erase(itr);
+                break;
+            }
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void Agent::dispatchPendingDeviceLost()
+    {
+        RHIContextPtr ctx = getActiveRHIContext();
+        if (ctx == nullptr)
+        {
+            return;
+        }
+
+        DeviceLostInfo info;
+        if (!ctx->consumePendingDeviceLost(info))
+        {
+            return;
+        }
+
+        T3D_LOG_ERROR(LOG_TAG_ENGINE,
+            "Dispatching GPU device lost event: backend=[%s], op=[%s], reason=[%s], nativeCode=[0x%08llX], detail=[%s]",
+            info.backend.c_str(),
+            info.operation.c_str(),
+            getDeviceLostReasonName(info.reason),
+            static_cast<unsigned long long>(static_cast<uint64_t>(info.nativeCode)),
+            info.message.c_str());
+
+        // 拷贝快照执行，允许回调内部安全调用 removeDeviceLostCallback / addDeviceLostCallback
+        DeviceLostCallbacks snapshot = mDeviceLostCallbacks;
+        for (const auto &entry : snapshot)
+        {
+            if (entry.callback != nullptr)
+            {
+                entry.callback(info);
+            }
+        }
+
+        if (mExitOnDeviceLost)
+        {
+            T3D_LOG_ERROR(LOG_TAG_ENGINE,
+                "GPU device lost is unrecoverable; stopping main loop cleanly (setExitOnDeviceLost(false) to override).");
+            mIsRunning = false;
+        }
     }
 
     //--------------------------------------------------------------------------
