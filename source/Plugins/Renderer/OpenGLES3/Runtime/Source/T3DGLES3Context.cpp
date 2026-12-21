@@ -126,6 +126,7 @@ namespace Tiny3D
         mCapabilities.supportsConstantBufferOffset = true;
         mCapabilities.supportsConstantBufferNoOverwrite = true;
         mCapabilities.supportsClearColorRect = true;
+        mCapabilities.supportsDeviceLostDetection = true;
         if (eglGetCurrentContext() != EGL_NO_CONTEXT)
         {
             GLint uboAlign = 256;
@@ -256,8 +257,18 @@ namespace Tiny3D
 
     TResult GLES3Context::swapBackBuffer(GLES3RenderWindow *renderWindow)
     {
+        if (isDeviceLost())
+        {
+            return T3D_ERR_RENDER_DEVICE_LOST;
+        }
+
         auto lambda = [this](GLES3RenderWindowPtr renderWindow)
         {
+            if (isDeviceLost())
+            {
+                return static_cast<TResult>(T3D_ERR_RENDER_DEVICE_LOST);
+            }
+
             TResult ret = T3D_OK;
 
             do
@@ -272,8 +283,25 @@ namespace Tiny3D
 
                 if (!eglSwapBuffers(mEGLDisplay, surface))
                 {
-                    ret = T3D_ERR_GLES3_PRESENT;
-                    T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "eglSwapBuffers failed ! EGL error=0x%04X", eglGetError());
+                    const EGLint err = eglGetError();
+                    if (err == EGL_CONTEXT_LOST)
+                    {
+                        DeviceLostInfo info;
+                        info.reason = DeviceLostReason::kContextLost;
+                        info.nativeCode = static_cast<int64_t>(err);
+                        info.backend = "OpenGLES3";
+                        info.operation = "eglSwapBuffers";
+                        info.message = "EGL_CONTEXT_LOST (0x300E): Power management or system event invalidated the EGL context";
+                        T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER,
+                            "EGL context lost during eglSwapBuffers ! EGL error=0x%04X", err);
+                        reportDeviceLost(info);
+                        ret = T3D_ERR_RENDER_DEVICE_LOST;
+                    }
+                    else
+                    {
+                        ret = T3D_ERR_GLES3_PRESENT;
+                        T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "eglSwapBuffers failed ! EGL error=0x%04X", err);
+                    }
                     break;
                 }
             } while (false);

@@ -283,6 +283,10 @@ namespace Tiny3D
             mCapabilities.constantBufferOffsetAlignment = (uboAlign > 0) ? static_cast<uint32_t>(uboAlign) : 1u;
         }
         mCapabilities.supportsClearColorRect = true;
+        // GL 4.5 核心 / GL_KHR_robustness / GL_ARB_robustness 提供 glGetGraphicsResetStatus
+        mCapabilities.supportsDeviceLostDetection = (glad_glGetGraphicsResetStatus != nullptr)
+            || (glad_glGetGraphicsResetStatusKHR != nullptr)
+            || (glad_glGetGraphicsResetStatusARB != nullptr);
 
         if (has43)
         {

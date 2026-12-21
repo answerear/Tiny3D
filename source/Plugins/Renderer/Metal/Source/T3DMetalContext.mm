@@ -46,6 +46,8 @@
 #import <QuartzCore/CAMetalLayer.h>
 
 #include <algorithm>
+#include <memory>
+#include <mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -274,6 +276,14 @@ namespace Tiny3D
         uint64_t                    encoderGen {0};
         /// 编码器打开期间结束的命令缓冲分组，编码器结束后再弹
         uint32_t                    deferredCmdPops {0};
+
+        /// 保护异步 addCompletedHandler 回调与析构之间的生命周期安全
+        struct CallbackGuard
+        {
+            std::mutex mutex;
+            bool alive {true};
+        };
+        std::shared_ptr<CallbackGuard> callbackGuard {std::make_shared<CallbackGuard>()};
     };
 
     //--------------------------------------------------------------------------
@@ -301,6 +311,11 @@ namespace Tiny3D
     {
         if (mImpl != nullptr)
         {
+            if (mImpl->callbackGuard != nullptr)
+            {
+                std::lock_guard<std::mutex> lock(mImpl->callbackGuard->mutex);
+                mImpl->callbackGuard->alive = false;
+            }
             mImpl->encoder = nil;
             mImpl->cmd = nil;
             mImpl->psoCache.clear();
@@ -379,6 +394,7 @@ namespace Tiny3D
         mCapabilities.supportsConstantBufferOffset = true;
         mCapabilities.supportsConstantBufferNoOverwrite = true;
         mCapabilities.constantBufferOffsetAlignment = 256u;
+        mCapabilities.supportsDeviceLostDetection = true;
     }
 
     //--------------------------------------------------------------------------
@@ -2273,6 +2289,56 @@ namespace Tiny3D
         if (drawable != nil)
         {
             [mImpl->cmd presentDrawable:drawable];
+        }
+
+        if (!isDeviceLost() && mImpl->callbackGuard != nullptr)
+        {
+            std::shared_ptr<Impl::CallbackGuard> guard = mImpl->callbackGuard;
+            MetalContext *self = this;
+            [mImpl->cmd addCompletedHandler:^(id<MTLCommandBuffer> cb) {
+                if (cb.status != MTLCommandBufferStatusError)
+                {
+                    return;
+                }
+                NSError *err = cb.error;
+                const NSInteger code = (err != nil) ? err.code : 0;
+                DeviceLostReason reason = DeviceLostReason::kNone;
+                switch (code)
+                {
+                case MTLCommandBufferErrorTimeout:
+                    reason = DeviceLostReason::kDeviceHung;
+                    break;
+                case MTLCommandBufferErrorInternal:
+                case MTLCommandBufferErrorPageFault:
+                    reason = DeviceLostReason::kDriverInternal;
+                    break;
+                case MTLCommandBufferErrorBlacklisted:
+                case MTLCommandBufferErrorNotPermitted:
+                    reason = DeviceLostReason::kDeviceRemoved;
+                    break;
+                case MTLCommandBufferErrorOutOfMemory:
+                    reason = DeviceLostReason::kOutOfMemory;
+                    break;
+                default:
+                    return;
+                }
+
+                std::lock_guard<std::mutex> lock(guard->mutex);
+                if (!guard->alive)
+                {
+                    return;
+                }
+
+                DeviceLostInfo info;
+                info.reason = reason;
+                info.nativeCode = static_cast<int64_t>(code);
+                info.backend = "Metal";
+                info.operation = "MTLCommandBuffer::commit";
+                info.message = (err != nil && err.localizedDescription != nil)
+                    ? String([err.localizedDescription UTF8String])
+                    : String("MTLCommandBuffer completed with fatal GPU error");
+                self->reportDeviceLost(info);
+            }];
         }
 
         [mImpl->cmd commit];

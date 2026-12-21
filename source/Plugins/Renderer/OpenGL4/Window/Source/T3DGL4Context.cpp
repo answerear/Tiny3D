@@ -168,10 +168,114 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    bool GL4Context::checkGraphicsResetStatus(const char *operation)
+    {
+        if (isDeviceLost())
+        {
+            return true;
+        }
+
+        GLenum status = GL_NO_ERROR;
+        if (glad_glGetGraphicsResetStatus != nullptr)
+        {
+            status = glad_glGetGraphicsResetStatus();
+        }
+        else if (glad_glGetGraphicsResetStatusKHR != nullptr)
+        {
+            status = glad_glGetGraphicsResetStatusKHR();
+        }
+        else if (glad_glGetGraphicsResetStatusARB != nullptr)
+        {
+            status = glad_glGetGraphicsResetStatusARB();
+        }
+        else
+        {
+            return false;
+        }
+
+        if (status == GL_NO_ERROR)
+        {
+            return false;
+        }
+
+        DeviceLostInfo info;
+        info.backend = "OpenGL4";
+        info.operation = (operation != nullptr) ? operation : "glGetGraphicsResetStatus";
+        info.nativeCode = static_cast<int64_t>(status);
+
+        switch (status)
+        {
+        case 0x8253: // GL_GUILTY_CONTEXT_RESET
+            info.reason = DeviceLostReason::kDeviceReset;
+            info.message = "GL_GUILTY_CONTEXT_RESET (0x8253): GPU reset caused by this OpenGL context";
+            break;
+        case 0x8254: // GL_INNOCENT_CONTEXT_RESET
+            info.reason = DeviceLostReason::kDeviceReset;
+            info.message = "GL_INNOCENT_CONTEXT_RESET (0x8254): GPU reset caused by another context or driver reset";
+            break;
+        case 0x8255: // GL_UNKNOWN_CONTEXT_RESET
+            info.reason = DeviceLostReason::kContextLost;
+            info.message = "GL_UNKNOWN_CONTEXT_RESET (0x8255): GPU reset occurred for an unknown reason";
+            break;
+        default:
+            info.reason = DeviceLostReason::kContextLost;
+            info.message = "OpenGL graphics reset detected";
+            break;
+        }
+
+        T3D_LOG_ERROR(LOG_TAG_GL4RENDERER,
+            "OpenGL4 context reset detected during %s ! status=0x%04X (%s)",
+            info.operation.c_str(), static_cast<unsigned int>(status), info.message.c_str());
+
+        reportDeviceLost(info);
+        return true;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GL4Context::checkDeviceLost()
+    {
+        if (isDeviceLost())
+        {
+            return T3D_ERR_RENDER_DEVICE_LOST;
+        }
+
+        if (!mCapabilities.supportsDeviceLostDetection)
+        {
+            return T3D_OK;
+        }
+
+        // OpenGL API 仅可在当前绑定了 GL 上下文的线程直接调用；多线程下由 RHI 线程每帧 swapBackBuffer 持续检测
+        bool hasCurrentContext = false;
+#if defined(T3D_OS_WINDOWS)
+        hasCurrentContext = (::wglGetCurrentContext() != nullptr);
+#elif defined(T3D_OS_LINUX)
+        hasCurrentContext = (glXGetCurrentContext() != nullptr);
+#endif
+        if (hasCurrentContext && checkGraphicsResetStatus("glGetGraphicsResetStatus"))
+        {
+            return T3D_ERR_RENDER_DEVICE_LOST;
+        }
+
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
     TResult GL4Context::swapBackBuffer(GL4RenderWindow *renderWindow)
     {
+        if (isDeviceLost())
+        {
+            return T3D_ERR_RENDER_DEVICE_LOST;
+        }
+
         auto lambda = [this](GL4RenderWindowPtr renderWindow)
         {
+            if (isDeviceLost())
+            {
+                return static_cast<TResult>(T3D_ERR_RENDER_DEVICE_LOST);
+            }
+
             TResult ret = T3D_OK;
 
             do
@@ -185,13 +289,25 @@ namespace Tiny3D
 #if defined(T3D_OS_WINDOWS)
                 if (!::SwapBuffers(renderWindow->GLDeviceContext))
                 {
-                    ret = T3D_ERR_GL4_PRESENT;
-                    T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "SwapBuffers failed !");
+                    if (checkGraphicsResetStatus("wglSwapBuffers"))
+                    {
+                        ret = T3D_ERR_RENDER_DEVICE_LOST;
+                    }
+                    else
+                    {
+                        ret = T3D_ERR_GL4_PRESENT;
+                        T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "SwapBuffers failed !");
+                    }
                     break;
                 }
 #elif defined(T3D_OS_LINUX)
                 glXSwapBuffers(renderWindow->GLDisplay, renderWindow->GLWindow);
 #endif
+                if (checkGraphicsResetStatus("GL4Context::swapBackBuffer"))
+                {
+                    ret = T3D_ERR_RENDER_DEVICE_LOST;
+                    break;
+                }
             } while (false);
 
             trimStagingPool();

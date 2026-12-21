@@ -583,6 +583,7 @@ namespace Tiny3D
         mCapabilities.supportsConstantBufferOffset = true;
         mCapabilities.supportsConstantBufferNoOverwrite = true;
         mCapabilities.constantBufferOffsetAlignment = static_cast<uint32_t>(props.limits.minUniformBufferOffsetAlignment);
+        mCapabilities.supportsDeviceLostDetection = true;
 
         {
             uint32_t queueFamilyCount = 0;
@@ -669,8 +670,37 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    bool VKContext::handleVkResult(VkResult vr, const char *operation)
+    {
+        if (vr != VK_ERROR_DEVICE_LOST)
+        {
+            return false;
+        }
+
+        DeviceLostInfo info;
+        info.reason = DeviceLostReason::kDeviceRemoved;
+        info.nativeCode = static_cast<int64_t>(vr);
+        info.backend = "Vulkan";
+        info.operation = (operation != nullptr) ? operation : "Vulkan";
+        info.message = "VK_ERROR_DEVICE_LOST: Logical or physical Vulkan device has been lost";
+
+        T3D_LOG_ERROR(LOG_TAG_VKRENDERER,
+            "Vulkan device lost during %s ! VkResult=%d",
+            info.operation.c_str(), static_cast<int>(vr));
+
+        reportDeviceLost(info);
+        return true;
+    }
+
+    //--------------------------------------------------------------------------
+
     TResult VKContext::swapBackBuffer(VKRenderWindow *renderWindow)
     {
+        if (isDeviceLost())
+        {
+            return T3D_ERR_RENDER_DEVICE_LOST;
+        }
+
         TResult ret = T3D_OK;
 
         // Present
@@ -686,7 +716,11 @@ namespace Tiny3D
         presentInfo.pSwapchains = swapChains;
         presentInfo.pImageIndices = &mCurrentImageIndex;
 
-        vkQueuePresentKHR(mVkPresentQueue, &presentInfo);
+        const VkResult presentRes = vkQueuePresentKHR(mVkPresentQueue, &presentInfo);
+        if (handleVkResult(presentRes, "vkQueuePresentKHR"))
+        {
+            return T3D_ERR_RENDER_DEVICE_LOST;
+        }
 
         // Advance frame index
         mCurrentFrame = (mCurrentFrame + 1) % MAX_FRAMES_IN_FLIGHT;
@@ -698,21 +732,34 @@ namespace Tiny3D
 
     TResult VKContext::beginRender()
     {
+        if (isDeviceLost())
+        {
+            return T3D_ERR_RENDER_DEVICE_LOST;
+        }
+
         if (mCurrentRenderWindow == nullptr)
             return T3D_OK;
 
         TResult ret = T3D_OK;
 
         // Wait for this frame's fence
-        vkWaitForFences(mVkDevice, 1, &mVkInFlightFences[mCurrentFrame], VK_TRUE, UINT64_MAX);
+        const VkResult waitRes = vkWaitForFences(mVkDevice, 1, &mVkInFlightFences[mCurrentFrame], VK_TRUE, UINT64_MAX);
+        if (handleVkResult(waitRes, "vkWaitForFences"))
+        {
+            return T3D_ERR_RENDER_DEVICE_LOST;
+        }
         vkResetFences(mVkDevice, 1, &mVkInFlightFences[mCurrentFrame]);
 
         // Reset descriptor pool to reclaim all descriptor sets from previous frame
         vkResetDescriptorPool(mVkDevice, mVkDescriptorPools[mCurrentFrame], 0);
 
         // Acquire next image
-        vkAcquireNextImageKHR(mVkDevice, mCurrentRenderWindow->VkSwapChain, UINT64_MAX,
+        const VkResult acquireRes = vkAcquireNextImageKHR(mVkDevice, mCurrentRenderWindow->VkSwapChain, UINT64_MAX,
             mVkImageAvailableSemaphores[mCurrentFrame], VK_NULL_HANDLE, &mCurrentImageIndex);
+        if (handleVkResult(acquireRes, "vkAcquireNextImageKHR"))
+        {
+            return T3D_ERR_RENDER_DEVICE_LOST;
+        }
         mCurrentRenderWindow->VkCurrentImageIndex = mCurrentImageIndex;
 
         // Reset and begin command buffer
@@ -743,6 +790,12 @@ namespace Tiny3D
 
     TResult VKContext::endRender()
     {
+        if (isDeviceLost())
+        {
+            mFrameRecording = false;
+            return T3D_ERR_RENDER_DEVICE_LOST;
+        }
+
         if (mCurrentRenderWindow == nullptr)
             return T3D_OK;
 
@@ -783,7 +836,11 @@ namespace Tiny3D
         submitInfo.signalSemaphoreCount = 1;
         submitInfo.pSignalSemaphores = signalSemaphores;
 
-        vkQueueSubmit(mVkGraphicsQueue, 1, &submitInfo, mVkInFlightFences[mCurrentFrame]);
+        const VkResult submitRes = vkQueueSubmit(mVkGraphicsQueue, 1, &submitInfo, mVkInFlightFences[mCurrentFrame]);
+        if (handleVkResult(submitRes, "vkQueueSubmit"))
+        {
+            return T3D_ERR_RENDER_DEVICE_LOST;
+        }
 
         return ret;
     }
@@ -4737,8 +4794,12 @@ namespace Tiny3D
         submitInfo.commandBufferCount = 1;
         submitInfo.pCommandBuffers = &commandBuffer;
 
-        vkQueueSubmit(mVkGraphicsQueue, 1, &submitInfo, VK_NULL_HANDLE);
-        vkQueueWaitIdle(mVkGraphicsQueue);
+        const VkResult submitRes = vkQueueSubmit(mVkGraphicsQueue, 1, &submitInfo, VK_NULL_HANDLE);
+        if (!handleVkResult(submitRes, "vkQueueSubmit(SingleTime)"))
+        {
+            const VkResult waitRes = vkQueueWaitIdle(mVkGraphicsQueue);
+            handleVkResult(waitRes, "vkQueueWaitIdle(SingleTime)");
+        }
 
         vkFreeCommandBuffers(mVkDevice, mVkCommandPool, 1, &commandBuffer);
     }

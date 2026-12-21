@@ -404,6 +404,8 @@ namespace Tiny3D
 
         /// 按物理设备属性填充 mCapabilities
         void fillCapabilities();
+        /// 监测 VK_ERROR_DEVICE_LOST 并上报设备丢失；返回 true 表示已发生设备丢失
+        bool handleVkResult(VkResult vr, const char *operation);
 
         /// 查询 VK_EXT_debug_utils 的函数指针，实例没开扩展时保持为空
         void loadDebugUtils();

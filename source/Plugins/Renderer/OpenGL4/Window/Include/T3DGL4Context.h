@@ -209,6 +209,9 @@ namespace Tiny3D
         TResult beginPass() override { return T3D_OK; }
         TResult endPass() override { return T3D_OK; }
 
+        /// 主动查询 glGetGraphicsResetStatus（仅在当前线程已绑定 GL 上下文时直接查询，否则返回已缓存状态）
+        TResult checkDeviceLost() override;
+
     protected:
         GL4Context();
         ~GL4Context() override;
@@ -734,6 +737,9 @@ namespace Tiny3D
         uint32_t mWindowProxySamples {1};
         /// 正在画到中间 FBO 的窗口；非空时该窗口的最新内容在中间 FBO 里，尚未拷回 backbuffer
         GL4RenderWindow *mWindowProxyOwner {nullptr};
+
+        /// 在持有 GL 上下文的线程上检查 glGetGraphicsResetStatus，检测到重置时上报并返回 true
+        bool checkGraphicsResetStatus(const char *operation);
 
         uint32_t mNextReadbackIndex {0};
         uint32_t mReadbackGeneration {1};
