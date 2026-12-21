@@ -1039,6 +1039,252 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    TResult RHICapabilities::checkBlitSubresources(const char *tag, const char *func,
+        const Texture *srcTex, const RenderTarget *srcRT,
+        const Texture *dstTex, const RenderTarget *dstRT,
+        const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
+    {
+        struct EndpointMeta
+        {
+            uint32_t width {0};
+            uint32_t height {0};
+            uint32_t mipLevels {1};
+            uint32_t arraySize {1};
+            PixelFormat format {PixelFormat::E_PF_UNKNOWN};
+            bool isWindow {false};
+            bool isImmutable {false};
+            bool canRenderTarget {false};
+            bool isDepth {false};
+            const PixelBuffer *pb {nullptr};
+        };
+
+        auto describeEndpoint = [&](const Texture *tex, const RenderTarget *rt, bool asSource,
+            TextureSubresource &sub, EndpointMeta &out) -> TResult
+        {
+            const Texture *effectiveTex = tex;
+            if (rt != nullptr)
+            {
+                if (rt->getType() == RenderTarget::Type::E_RT_WINDOW)
+                {
+                    if (rt->getRenderWindow() == nullptr)
+                    {
+                        T3D_LOG_ERROR(tag, "%s : %s render window is null !", func, asSource ? "source" : "destination");
+                        return T3D_ERR_INVALID_POINTER;
+                    }
+                    const auto &winDesc = rt->getRenderWindow()->getDescriptor();
+                    out.width = winDesc.Width;
+                    out.height = winDesc.Height;
+                    out.mipLevels = 1;
+                    out.arraySize = 1;
+                    out.isWindow = true;
+                    out.canRenderTarget = true;
+                    return T3D_OK;
+                }
+                if (rt->getNumOfRenderTextures() > 0 && rt->getRenderTexture() != nullptr)
+                {
+                    effectiveTex = rt->getRenderTexture().get();
+                    if (sub.isDefault())
+                    {
+                        sub = rt->getColorSubresource(0);
+                    }
+                }
+                else if (rt->getDepthStencil() != nullptr)
+                {
+                    effectiveTex = rt->getDepthStencil().get();
+                    if (sub.isDefault())
+                    {
+                        sub = rt->getDepthStencilSubresource();
+                    }
+                }
+                else
+                {
+                    T3D_LOG_ERROR(tag, "%s : %s render target has no attachment !", func, asSource ? "source" : "destination");
+                    return T3D_ERR_INVALID_POINTER;
+                }
+            }
+
+            if (effectiveTex == nullptr || effectiveTex->getPixelBuffer() == nullptr
+                || effectiveTex->getPixelBuffer()->getRHIResource() == nullptr)
+            {
+                T3D_LOG_ERROR(tag, "%s : %s texture is null or has no RHI resource !", func, asSource ? "source" : "destination");
+                return T3D_ERR_INVALID_POINTER;
+            }
+
+            const PixelBuffer *pb = effectiveTex->getPixelBuffer();
+            out.pb = pb;
+            out.isImmutable = (pb->getUsage() == Usage::kImmutable);
+            out.canRenderTarget = (effectiveTex->getTextureType() == TEXTURE_TYPE::TT_RENDER_TEXTURE);
+
+            switch (pb->getType())
+            {
+            case RenderResource::Type::kPixelBuffer1D:
+                {
+                    const auto &desc = static_cast<const PixelBuffer1D *>(pb)->getDescriptor();
+                    out.width = desc.width;
+                    out.height = 1;
+                    out.mipLevels = std::max<uint32_t>(1u, desc.mipmaps);
+                    out.arraySize = std::max<uint32_t>(1u, desc.arraySize);
+                    out.format = desc.format;
+                }
+                break;
+            case RenderResource::Type::kPixelBuffer2D:
+                {
+                    const auto &desc = static_cast<const PixelBuffer2D *>(pb)->getDescriptor();
+                    out.width = desc.width;
+                    out.height = desc.height;
+                    out.mipLevels = std::max<uint32_t>(1u, desc.mipmaps);
+                    out.arraySize = std::max<uint32_t>(1u, desc.arraySize);
+                    out.format = desc.format;
+                }
+                break;
+            case RenderResource::Type::kPixelBuffer3D:
+                {
+                    const auto &desc = static_cast<const PixelBuffer3D *>(pb)->getDescriptor();
+                    out.width = desc.width;
+                    out.height = desc.height;
+                    out.mipLevels = std::max<uint32_t>(1u, desc.mipmaps);
+                    out.arraySize = 1;
+                    out.format = desc.format;
+                }
+                break;
+            case RenderResource::Type::kPixelBufferCubemap:
+                {
+                    const auto &desc = static_cast<const PixelBufferCubemap *>(pb)->getDescriptor();
+                    out.width = desc.width;
+                    out.height = desc.height;
+                    out.mipLevels = std::max<uint32_t>(1u, desc.mipmaps);
+                    out.arraySize = std::max<uint32_t>(PixelBufferCubemap::FACE_COUNT, desc.arraySize);
+                    out.format = desc.format;
+                }
+                break;
+            default:
+                T3D_LOG_ERROR(tag, "%s : unsupported %s pixel buffer type !", func, asSource ? "source" : "destination");
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            out.isDepth = PixelFormatUtil::isDepthFormat(out.format);
+            return T3D_OK;
+        };
+
+        TextureSubresource effSrcSub = srcSubresource;
+        TextureSubresource effDstSub = dstSubresource;
+        EndpointMeta srcMeta {}, dstMeta {};
+
+        TResult ret = describeEndpoint(srcTex, srcRT, true, effSrcSub, srcMeta);
+        if (T3D_FAILED(ret))
+        {
+            return ret;
+        }
+        ret = describeEndpoint(dstTex, dstRT, false, effDstSub, dstMeta);
+        if (T3D_FAILED(ret))
+        {
+            return ret;
+        }
+
+        if (dstMeta.isImmutable)
+        {
+            T3D_LOG_ERROR(tag, "%s : destination texture is Usage::kImmutable and cannot be a blit destination !", func);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (srcMeta.isDepth != dstMeta.isDepth)
+        {
+            T3D_LOG_ERROR(tag, "%s : cannot blit between color and depth/stencil resources !", func);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (srcOffset.x() < 0.0f || srcOffset.y() < 0.0f || srcOffset.z() < 0.0f
+            || dstOffset.x() < 0.0f || dstOffset.y() < 0.0f || dstOffset.z() < 0.0f
+            || size.x() < 0.0f || size.y() < 0.0f || size.z() < 0.0f)
+        {
+            T3D_LOG_ERROR(tag, "%s : negative offset or size is not allowed !", func);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        TextureSubresource resolvedSrc {}, resolvedDst {};
+        if (!effSrcSub.resolve(srcMeta.mipLevels, srcMeta.arraySize, resolvedSrc))
+        {
+            T3D_LOG_ERROR(tag, "%s : source subresource [mip=%u x %u, slice=%u x %u] out of range [mips=%u, slices=%u] !",
+                func, effSrcSub.mipLevel, effSrcSub.mipCount, effSrcSub.firstSlice, effSrcSub.sliceCount,
+                srcMeta.mipLevels, srcMeta.arraySize);
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+        if (!effDstSub.resolve(dstMeta.mipLevels, dstMeta.arraySize, resolvedDst))
+        {
+            T3D_LOG_ERROR(tag, "%s : destination subresource [mip=%u x %u, slice=%u x %u] out of range [mips=%u, slices=%u] !",
+                func, effDstSub.mipLevel, effDstSub.mipCount, effDstSub.firstSlice, effDstSub.sliceCount,
+                dstMeta.mipLevels, dstMeta.arraySize);
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        if (resolvedSrc.sliceCount != resolvedDst.sliceCount)
+        {
+            T3D_LOG_ERROR(tag, "%s : slice count mismatch (src slices=%u, dst slices=%u) !",
+                func, resolvedSrc.sliceCount, resolvedDst.sliceCount);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const uint32_t srcMipW = TextureSubresource::getMipSize(srcMeta.width, resolvedSrc.mipLevel);
+        const uint32_t srcMipH = TextureSubresource::getMipSize(srcMeta.height, resolvedSrc.mipLevel);
+        const uint32_t dstMipW = TextureSubresource::getMipSize(dstMeta.width, resolvedDst.mipLevel);
+        const uint32_t dstMipH = TextureSubresource::getMipSize(dstMeta.height, resolvedDst.mipLevel);
+
+        const bool isFullCopy = (size == Vector3::ZERO);
+        const Real srcRectW = isFullCopy ? std::max<Real>(0.0f, static_cast<Real>(srcMipW) - srcOffset.x()) : size.x();
+        const Real srcRectH = isFullCopy
+            ? std::max<Real>(0.0f, static_cast<Real>(srcMipH) - srcOffset.y())
+            : ((srcMipH == 1 && size.y() == 0.0f) ? 1.0f : size.y());
+        const Real dstRectW = isFullCopy ? std::max<Real>(0.0f, static_cast<Real>(dstMipW) - dstOffset.x()) : size.x();
+        const Real dstRectH = isFullCopy
+            ? std::max<Real>(0.0f, static_cast<Real>(dstMipH) - dstOffset.y())
+            : ((dstMipH == 1 && size.y() == 0.0f) ? 1.0f : size.y());
+
+        if (srcRectW <= 0.0f || srcRectH <= 0.0f || dstRectW <= 0.0f || dstRectH <= 0.0f)
+        {
+            T3D_LOG_ERROR(tag, "%s : effective copy size is zero !", func);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (srcOffset.x() + srcRectW > static_cast<Real>(srcMipW)
+            || srcOffset.y() + srcRectH > static_cast<Real>(srcMipH)
+            || dstOffset.x() + dstRectW > static_cast<Real>(dstMipW)
+            || dstOffset.y() + dstRectH > static_cast<Real>(dstMipH))
+        {
+            T3D_LOG_ERROR(tag, "%s : copy rectangle exceeds mip bounds !", func);
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        const bool sameResource = (srcMeta.pb != nullptr && srcMeta.pb == dstMeta.pb);
+        const bool sameSubRange = sameResource
+            && resolvedSrc.mipLevel == resolvedDst.mipLevel
+            && (resolvedSrc.firstSlice < resolvedDst.firstSlice + resolvedDst.sliceCount)
+            && (resolvedDst.firstSlice < resolvedSrc.firstSlice + resolvedSrc.sliceCount);
+        if (sameSubRange)
+        {
+            T3D_LOG_ERROR(tag, "%s : source and destination overlap on the same subresource !", func);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const bool isScaled = (srcRectW != dstRectW || srcRectH != dstRectH);
+        const bool isCrossFormat = (!srcMeta.isWindow && !dstMeta.isWindow && srcMeta.format != dstMeta.format);
+        if ((isScaled || isCrossFormat) && !dstMeta.canRenderTarget)
+        {
+            T3D_LOG_ERROR(tag, "%s : scaled or cross-format blit requires destination to be a RenderTexture or RenderWindow !", func);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if ((isScaled || isCrossFormat) && sameResource)
+        {
+            T3D_LOG_ERROR(tag, "%s : scaled or cross-format blit cannot use the same texture as both source and destination !", func);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
     void RHICapabilities::logFormatSupport(const char *tag) const
     {
         // 一个字母一位，不支持的位打 '-'，列宽固定方便在日志里对齐比较

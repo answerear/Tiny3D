@@ -487,6 +487,28 @@ namespace Tiny3D
             uint32_t &outX, uint32_t &outY, uint32_t &outWidth, uint32_t &outHeight, uint32_t &outTargetHeight);
 
         /**
+         * \brief 校验 blit 源/目标（Texture 或 RenderTarget）的子资源范围、层数匹配、负偏移与可变性
+         * \param [in] tag : 错误日志标签
+         * \param [in] func : 写入日志的函数名
+         * \param [in] srcTex : 源纹理（与 srcRT 二选一）
+         * \param [in] srcRT : 源渲染目标（与 srcTex 二选一）
+         * \param [in] dstTex : 目标纹理（与 dstRT 二选一）
+         * \param [in] dstRT : 目标渲染目标（与 dstTex 二选一）
+         * \param [in] srcOffset : 源区域偏移
+         * \param [in] size : 传输区域尺寸
+         * \param [in] dstOffset : 目标区域偏移
+         * \param [in] srcSubresource : 源子资源范围
+         * \param [in] dstSubresource : 目标子资源范围
+         * \return 合法返回 T3D_OK；空指针返回 T3D_ERR_INVALID_POINTER；越界返回 T3D_ERR_OUT_OF_BOUND；
+         *         其余非法或不兼容参数返回 T3D_ERR_INVALID_PARAM
+         */
+        static TResult checkBlitSubresources(const char *tag, const char *func,
+            const Texture *srcTex, const RenderTarget *srcRT,
+            const Texture *dstTex, const RenderTarget *dstRT,
+            const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
+            const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource);
+
+        /**
          * \brief 把 formatSupport 按格式打到日志
          * \param [in] tag : 日志标签
          * \note 跳过下标 0（E_PF_UNKNOWN），从 1 打印到 kPixelFormatCount - 1。每位用字母或 '-' 表示
