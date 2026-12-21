@@ -33,6 +33,7 @@
 #include "Kernel/T3DAgent.h"
 
 #include <chrono>
+#include <cstdio>
 #include <dxgi1_5.h>
 
 
@@ -72,6 +73,67 @@ namespace Tiny3D
             case 1: return "staging texture";
             case 2: return "resolve texture";
             default: return "unknown";
+            }
+        }
+
+        bool isDeviceLostHRESULT(HRESULT hr)
+        {
+            return hr == DXGI_ERROR_DEVICE_REMOVED
+                || hr == DXGI_ERROR_DEVICE_RESET
+                || hr == DXGI_ERROR_DEVICE_HUNG
+                || hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR;
+        }
+
+        void classifyD3D11DeviceRemovedReason(HRESULT reasonHr,
+            DeviceLostReason &outReason, const char *&outCodeName, const char *&outDescription)
+        {
+            switch (reasonHr)
+            {
+            case S_OK:
+                outReason = DeviceLostReason::kNone;
+                outCodeName = "S_OK";
+                outDescription = "Device is healthy";
+                break;
+            case DXGI_ERROR_DEVICE_HUNG:
+                outReason = DeviceLostReason::kDeviceHung;
+                outCodeName = "DXGI_ERROR_DEVICE_HUNG";
+                outDescription = "GPU stopped responding to commands (possible TDR timeout or malformed GPU workload)";
+                break;
+            case DXGI_ERROR_DEVICE_REMOVED:
+                outReason = DeviceLostReason::kDeviceRemoved;
+                outCodeName = "DXGI_ERROR_DEVICE_REMOVED";
+                outDescription = "Video card was physically removed or graphics driver upgrade/reset occurred";
+                break;
+            case DXGI_ERROR_DEVICE_RESET:
+                outReason = DeviceLostReason::kDeviceReset;
+                outCodeName = "DXGI_ERROR_DEVICE_RESET";
+                outDescription = "Graphics device failed due to badly formed commands and was reset by the driver";
+                break;
+            case DXGI_ERROR_DRIVER_INTERNAL_ERROR:
+                outReason = DeviceLostReason::kDriverInternal;
+                outCodeName = "DXGI_ERROR_DRIVER_INTERNAL_ERROR";
+                outDescription = "Graphics driver encountered an internal error";
+                break;
+            case DXGI_ERROR_INVALID_CALL:
+                outReason = DeviceLostReason::kInvalidCall;
+                outCodeName = "DXGI_ERROR_INVALID_CALL";
+                outDescription = "Application provided invalid parameters or state causing device removal";
+                break;
+            case E_OUTOFMEMORY:
+                outReason = DeviceLostReason::kOutOfMemory;
+                outCodeName = "E_OUTOFMEMORY";
+                outDescription = "Insufficient GPU or system memory";
+                break;
+            case DXGI_ERROR_ACCESS_DENIED:
+                outReason = DeviceLostReason::kUnknown;
+                outCodeName = "DXGI_ERROR_ACCESS_DENIED";
+                outDescription = "Access to graphics device was denied";
+                break;
+            default:
+                outReason = DeviceLostReason::kUnknown;
+                outCodeName = "UNKNOWN_HRESULT";
+                outDescription = "Unrecognized D3D11/DXGI device removal HRESULT";
+                break;
             }
         }
     }
@@ -288,6 +350,8 @@ namespace Tiny3D
             mCapabilities.supportsClearColorRect = false;
         }
         mCapabilities.constantBufferOffsetAlignment = mCapabilities.supportsConstantBufferOffset ? 256u : 0u;
+        // D3D11 恒支持通过 ID3D11Device::GetDeviceRemovedReason 探测设备丢失
+        mCapabilities.supportsDeviceLostDetection = true;
 
         if (hasFullCompute)
         {
@@ -592,10 +656,94 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    TResult D3D11Context::checkDeviceLost()
+    {
+        if (isDeviceLost())
+        {
+            return T3D_ERR_RENDER_DEVICE_LOST;
+        }
+
+        if (mD3DDevice == nullptr)
+        {
+            return T3D_OK;
+        }
+
+        // 设备未带 D3D11_CREATE_DEVICE_SINGLETHREADED，GetDeviceRemovedReason 可安全跨线程调用
+        const HRESULT reason = mD3DDevice->GetDeviceRemovedReason();
+        if (reason != S_OK)
+        {
+            handleDeviceError(reason, "ID3D11Device::GetDeviceRemovedReason");
+            return T3D_ERR_RENDER_DEVICE_LOST;
+        }
+
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool D3D11Context::handleDeviceError(HRESULT hr, const char *operation)
+    {
+        if (SUCCEEDED(hr) && hr == S_OK)
+        {
+            return false;
+        }
+
+        HRESULT removedReason = S_OK;
+        if (mD3DDevice != nullptr)
+        {
+            removedReason = mD3DDevice->GetDeviceRemovedReason();
+        }
+
+        if (removedReason == S_OK && !isDeviceLostHRESULT(hr))
+        {
+            return false;
+        }
+
+        const HRESULT effectiveHr = (removedReason != S_OK) ? removedReason : hr;
+        DeviceLostReason classified = DeviceLostReason::kUnknown;
+        const char *codeName = "UNKNOWN_HRESULT";
+        const char *description = "Unknown D3D11 device removal reason";
+        classifyD3D11DeviceRemovedReason(effectiveHr, classified, codeName, description);
+
+        char detailBuf[512] {};
+        snprintf(detailBuf, sizeof(detailBuf),
+            "%s (hr=0x%08lX, GetDeviceRemovedReason=0x%08lX): %s",
+            codeName,
+            static_cast<unsigned long>(hr),
+            static_cast<unsigned long>(removedReason),
+            description);
+
+        DeviceLostInfo info;
+        info.reason = classified;
+        info.nativeCode = static_cast<int64_t>(static_cast<uint32_t>(effectiveHr));
+        info.backend = "Direct3D11";
+        info.operation = (operation != nullptr) ? operation : "D3D11";
+        info.message = detailBuf;
+
+        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER,
+            "D3D11 device lost during %s ! %s",
+            info.operation.c_str(), info.message.c_str());
+
+        reportDeviceLost(info);
+        return true;
+    }
+
+    //--------------------------------------------------------------------------
+
     TResult D3D11Context::swapBackBuffer(D3D11RenderWindow *renderWindow)
     {
+        if (isDeviceLost())
+        {
+            return T3D_ERR_RENDER_DEVICE_LOST;
+        }
+
         auto lambda = [this](const D3D11RenderWindowPtr &renderWindow)
         {
+            if (isDeviceLost())
+            {
+                return static_cast<TResult>(T3D_ERR_RENDER_DEVICE_LOST);
+            }
+
             TResult ret = T3D_OK;
             do
             {
@@ -621,8 +769,16 @@ namespace Tiny3D
                 HRESULT hr = renderWindow->D3DSwapChain->Present(renderWindow->PresentSyncInterval, presentFlags);
                 if (FAILED(hr))
                 {
-                    ret = T3D_ERR_D3D11_PRESENT;
-                    T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Present failed ! DX ERROR [%d]", hr);
+                    if (handleDeviceError(hr, "IDXGISwapChain::Present"))
+                    {
+                        ret = T3D_ERR_RENDER_DEVICE_LOST;
+                    }
+                    else
+                    {
+                        ret = T3D_ERR_D3D11_PRESENT;
+                        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Present failed ! DX ERROR [0x%08lX]",
+                            static_cast<unsigned long>(hr));
+                    }
                     break;
                 }
             } while (false);
@@ -811,8 +967,16 @@ namespace Tiny3D
 
                 if (used == nullptr)
                 {
-                    ret = T3D_ERR_D3D11_CREATE_FAILED;
-                    T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Create swap chain failed ! DX ERROR [%d]", hr);
+                    if (handleDeviceError(hr, "IDXGIFactory::CreateSwapChain"))
+                    {
+                        ret = T3D_ERR_RENDER_DEVICE_LOST;
+                    }
+                    else
+                    {
+                        ret = T3D_ERR_D3D11_CREATE_FAILED;
+                        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Create swap chain failed ! DX ERROR [0x%08lX]",
+                            static_cast<unsigned long>(hr));
+                    }
                     break;
                 }
 
@@ -1152,8 +1316,10 @@ namespace Tiny3D
                 if (FAILED(hr))
                 {
                     // 错误
-                    ret = T3D_ERR_D3D11_CREATE_TEXTURE2D;
-                    T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to create color texture when create render texture ! DX ERROR [%d]", hr);
+                    ret = handleDeviceError(hr, "ID3D11Device::CreateTexture2D(RenderTexture)")
+                        ? T3D_ERR_RENDER_DEVICE_LOST : T3D_ERR_D3D11_CREATE_TEXTURE2D;
+                    T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to create color texture when create render texture ! DX ERROR [0x%08lX]",
+                        static_cast<unsigned long>(hr));
                     break;
                 }
 
@@ -1167,8 +1333,10 @@ namespace Tiny3D
                     if (FAILED(hr))
                     {
                         // 错误
-                        ret = T3D_ERR_D3D11_CREATE_TEXTURE2D;
-                        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to create resolved color texture when create render texture ! DX ERROR [%d]", hr);
+                        ret = handleDeviceError(hr, "ID3D11Device::CreateTexture2D(ResolveTexture)")
+                            ? T3D_ERR_RENDER_DEVICE_LOST : T3D_ERR_D3D11_CREATE_TEXTURE2D;
+                        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to create resolved color texture when create render texture ! DX ERROR [0x%08lX]",
+                            static_cast<unsigned long>(hr));
                         break;
                     }
                 }
@@ -1293,8 +1461,10 @@ namespace Tiny3D
                 if (FAILED(hr))
                 {
                     // 错误
-                    ret = T3D_ERR_D3D11_CREATE_TEXTURE2D;
-                    T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to craeteDepthStencilTexture when create render texture for depth & stencil ! DX ERROR [%d]", hr);
+                    ret = handleDeviceError(hr, "ID3D11Device::CreateTexture2D(DepthStencil)")
+                        ? T3D_ERR_RENDER_DEVICE_LOST : T3D_ERR_D3D11_CREATE_TEXTURE2D;
+                    T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to craeteDepthStencilTexture when create render texture for depth & stencil ! DX ERROR [0x%08lX]",
+                        static_cast<unsigned long>(hr));
                     break;
                 }
 
@@ -1517,9 +1687,19 @@ namespace Tiny3D
 
     TResult D3D11Context::resizeRenderWindow(D3D11RenderWindow *rw, uint32_t w, uint32_t h)
     {
+        if (isDeviceLost())
+        {
+            return T3D_ERR_RENDER_DEVICE_LOST;
+        }
+
         D3D11RenderWindow *pD3DRenderWindow = rw;
         auto lambda = [this](const D3D11RenderWindowPtr &pD3DRenderWindow, uint32_t w, uint32_t h)
         {
+            if (isDeviceLost())
+            {
+                return static_cast<TResult>(T3D_ERR_RENDER_DEVICE_LOST);
+            }
+
             TResult ret = T3D_OK;
 
             do
@@ -1536,8 +1716,16 @@ namespace Tiny3D
                 HRESULT hr = pD3DRenderWindow->D3DSwapChain->ResizeBuffers(0, 0, 0, DXGI_FORMAT_UNKNOWN, pD3DRenderWindow->SwapChainFlags);
                 if (FAILED(hr))
                 {
-                    ret = T3D_ERR_D3D11_RESIZE_BUFFERS;
-                    T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Resize render window failed ! DX ERROR [%d]", hr);
+                    if (handleDeviceError(hr, "IDXGISwapChain::ResizeBuffers"))
+                    {
+                        ret = T3D_ERR_RENDER_DEVICE_LOST;
+                    }
+                    else
+                    {
+                        ret = T3D_ERR_D3D11_RESIZE_BUFFERS;
+                        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Resize render window failed ! DX ERROR [0x%08lX]",
+                            static_cast<unsigned long>(hr));
+                    }
                     break;
                 }
 
@@ -2822,8 +3010,10 @@ namespace Tiny3D
                     HRESULT hr = mD3DDevice->CreateBuffer(&d3dDesc, pInitData, &pD3DBuffer);
                     if (FAILED(hr))
                     {
-                        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to create vertex buffer ! DX ERROR [%d]", hr);
-                        ret = T3D_ERR_D3D11_CREATE_BUFFER;
+                        ret = handleDeviceError(hr, "ID3D11Device::CreateBuffer(VertexBuffer)")
+                            ? T3D_ERR_RENDER_DEVICE_LOST : T3D_ERR_D3D11_CREATE_BUFFER;
+                        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to create vertex buffer ! DX ERROR [0x%08lX]",
+                            static_cast<unsigned long>(hr));
                         break;
                     }
 
@@ -2979,8 +3169,10 @@ namespace Tiny3D
                     HRESULT hr = mD3DDevice->CreateBuffer(&d3dDesc, pInitData, &pD3DBuffer);
                     if (FAILED(hr))
                     {
-                        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to create index buffer ! DX ERROR [%d]", hr);
-                        ret = T3D_ERR_D3D11_CREATE_BUFFER;
+                        ret = handleDeviceError(hr, "ID3D11Device::CreateBuffer(IndexBuffer)")
+                            ? T3D_ERR_RENDER_DEVICE_LOST : T3D_ERR_D3D11_CREATE_BUFFER;
+                        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to create index buffer ! DX ERROR [0x%08lX]",
+                            static_cast<unsigned long>(hr));
                         break;
                     }
 
@@ -3078,8 +3270,10 @@ namespace Tiny3D
                     HRESULT hr = mD3DDevice->CreateBuffer(&d3dDesc, pInitData, &pD3DBuffer);
                     if (FAILED(hr))
                     {
-                        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to create constant buffer ! DX ERROR [%d]", hr);
-                        ret = T3D_ERR_D3D11_CREATE_BUFFER;
+                        ret = handleDeviceError(hr, "ID3D11Device::CreateBuffer(ConstantBuffer)")
+                            ? T3D_ERR_RENDER_DEVICE_LOST : T3D_ERR_D3D11_CREATE_BUFFER;
+                        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to create constant buffer ! DX ERROR [0x%08lX]",
+                            static_cast<unsigned long>(hr));
                         break;
                     }
 
@@ -3171,8 +3365,10 @@ namespace Tiny3D
                     HRESULT hr = mD3DDevice->CreateBuffer(&d3dDesc, pInitData, &pD3DBuffer);
                     if (FAILED(hr))
                     {
-                        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to create structured buffer ! DX ERROR [%d]", hr);
-                        ret = T3D_ERR_D3D11_CREATE_BUFFER;
+                        ret = handleDeviceError(hr, "ID3D11Device::CreateBuffer(StructuredBuffer)")
+                            ? T3D_ERR_RENDER_DEVICE_LOST : T3D_ERR_D3D11_CREATE_BUFFER;
+                        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to create structured buffer ! DX ERROR [0x%08lX]",
+                            static_cast<unsigned long>(hr));
                         break;
                     }
 
@@ -3557,8 +3753,10 @@ namespace Tiny3D
                 HRESULT hr = mD3DDevice->CreateTexture1D(&d3dDesc, subresources.empty() ? nullptr : subresources.data(), &pD3DTex1D);
                 if (FAILED(hr))
                 {
-                    T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to create texture1d ! DX ERROR [%d]", hr);
-                    ret = T3D_ERR_D3D11_CREATE_TEXTURE1D;
+                    ret = handleDeviceError(hr, "ID3D11Device::CreateTexture1D")
+                        ? T3D_ERR_RENDER_DEVICE_LOST : T3D_ERR_D3D11_CREATE_TEXTURE1D;
+                    T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to create texture1d ! DX ERROR [0x%08lX]",
+                        static_cast<unsigned long>(hr));
                     break;
                 }
 
@@ -3724,8 +3922,10 @@ namespace Tiny3D
                 HRESULT hr = mD3DDevice->CreateTexture2D(&d3dDesc, subresources.empty() ? nullptr : subresources.data(), &pD3DTex2D);
                 if (FAILED(hr))
                 {
-                    T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to create texture2d ! DX ERROR [%d]", hr);
-                    ret = T3D_ERR_D3D11_CREATE_TEXTURE2D;
+                    ret = handleDeviceError(hr, "ID3D11Device::CreateTexture2D")
+                        ? T3D_ERR_RENDER_DEVICE_LOST : T3D_ERR_D3D11_CREATE_TEXTURE2D;
+                    T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to create texture2d ! DX ERROR [0x%08lX]",
+                        static_cast<unsigned long>(hr));
                     break;
                 }
                 
@@ -3838,8 +4038,10 @@ namespace Tiny3D
                 HRESULT hr = mD3DDevice->CreateTexture3D(&d3dDesc, subresources.empty() ? nullptr : subresources.data(), &pD3DTex3D);
                 if (FAILED(hr))
                 {
-                    T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to create texture3d ! DX ERROR [%d]", hr);
-                    ret = T3D_ERR_D3D11_CREATE_TEXTURE3D;
+                    ret = handleDeviceError(hr, "ID3D11Device::CreateTexture3D")
+                        ? T3D_ERR_RENDER_DEVICE_LOST : T3D_ERR_D3D11_CREATE_TEXTURE3D;
+                    T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to create texture3d ! DX ERROR [0x%08lX]",
+                        static_cast<unsigned long>(hr));
                     break;
                 }
 
@@ -3964,8 +4166,10 @@ namespace Tiny3D
                 HRESULT hr = mD3DDevice->CreateTexture2D(&d3dDesc, subresources.empty() ? nullptr : subresources.data(), &pD3DTex2D);
                 if (FAILED(hr))
                 {
-                    T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to create cubemap texture ! DX ERROR [%d]", hr);
-                    ret = T3D_ERR_D3D11_CREATE_TEXTURE2D;
+                    ret = handleDeviceError(hr, "ID3D11Device::CreateTexture2D(Cubemap)")
+                        ? T3D_ERR_RENDER_DEVICE_LOST : T3D_ERR_D3D11_CREATE_TEXTURE2D;
+                    T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to create cubemap texture ! DX ERROR [0x%08lX]",
+                        static_cast<unsigned long>(hr));
                     break;
                 }
 
@@ -6281,8 +6485,16 @@ namespace Tiny3D
                 HRESULT hr = mD3DDeviceContext->Map(request->Staging, 0, D3D11_MAP_READ, 0, &mapped);
                 if (FAILED(hr))
                 {
-                    T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "unmap : failed to map staging resource ! DX ERROR [%d]", hr);
-                    request->CopyResult = T3D_ERR_D3D11_MAP_RESOURCE;
+                    if (handleDeviceError(hr, "ID3D11DeviceContext::Map(Readback)"))
+                    {
+                        request->CopyResult = T3D_ERR_RENDER_DEVICE_LOST;
+                    }
+                    else
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "unmap : failed to map staging resource ! DX ERROR [0x%08lX]",
+                            static_cast<unsigned long>(hr));
+                        request->CopyResult = T3D_ERR_D3D11_MAP_RESOURCE;
+                    }
                     return request->CopyResult;
                 }
 
@@ -6423,8 +6635,16 @@ namespace Tiny3D
                     HRESULT hr = mD3DDeviceContext->Map(pD3DResource, 0, d3dMapType, 0, &d3dMapData);
                     if (FAILED(hr))
                     {
-                        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to map data when write buffer ! DX ERROR [%d]", hr);
-                        ret = T3D_ERR_D3D11_MAP_RESOURCE;
+                        if (handleDeviceError(hr, "ID3D11DeviceContext::Map(WriteBuffer)"))
+                        {
+                            ret = T3D_ERR_RENDER_DEVICE_LOST;
+                        }
+                        else
+                        {
+                            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to map data when write buffer ! DX ERROR [0x%08lX]",
+                                static_cast<unsigned long>(hr));
+                            ret = T3D_ERR_D3D11_MAP_RESOURCE;
+                        }
                         break;
                     }
 
@@ -6563,8 +6783,16 @@ namespace Tiny3D
                     HRESULT hr = mD3DDeviceContext->Map(pD3DResource, subresource, mapType, 0, &mapped);
                     if (FAILED(hr))
                     {
-                        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "updateTexture : Map failed ! DX ERROR [%d]", hr);
-                        ret = T3D_ERR_D3D11_MAP_RESOURCE;
+                        if (handleDeviceError(hr, "ID3D11DeviceContext::Map(UpdateTexture)"))
+                        {
+                            ret = T3D_ERR_RENDER_DEVICE_LOST;
+                        }
+                        else
+                        {
+                            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "updateTexture : Map failed ! DX ERROR [0x%08lX]",
+                                static_cast<unsigned long>(hr));
+                            ret = T3D_ERR_D3D11_MAP_RESOURCE;
+                        }
                         break;
                     }
 
@@ -6657,7 +6885,12 @@ namespace Tiny3D
         HRESULT hrMap = mD3DDeviceContext->Map(mBlitVB, 0, D3D11_MAP_WRITE_DISCARD, 0, &mappedVB);
         if (FAILED(hrMap))
         {
-            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "blitRegion : failed to map blit vertex buffer ! DX ERROR [%d]", hrMap);
+            if (handleDeviceError(hrMap, "ID3D11DeviceContext::Map(BlitVB)"))
+            {
+                return T3D_ERR_RENDER_DEVICE_LOST;
+            }
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "blitRegion : failed to map blit vertex buffer ! DX ERROR [0x%08lX]",
+                static_cast<unsigned long>(hrMap));
             return T3D_ERR_D3D11_MAP_RESOURCE;
         }
         memcpy(mappedVB.pData, vertices, sizeof(vertices));
@@ -8356,6 +8589,7 @@ namespace Tiny3D
 
             if (FAILED(hr))
             {
+                handleDeviceError(hr, "ID3D11DeviceContext::GetData");
                 status = QueryStatus::kInvalid;
             }
 

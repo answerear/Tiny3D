@@ -844,6 +844,9 @@ namespace Tiny3D
         TResult beginPass() override { return T3D_OK; }
         TResult endPass() override { return T3D_OK; }
 
+        /// 主动查询 ID3D11Device::GetDeviceRemovedReason（线程安全）
+        TResult checkDeviceLost() override;
+
         ID3D11Device *getD3DDevice() const { return mD3DDevice; }
 
         ID3D11DeviceContext *getD3DDeviceContext() const { return mD3DDeviceContext; }
@@ -859,7 +862,12 @@ namespace Tiny3D
          * \brief 按已创建设备的 feature level 填充 mCapabilities
          * \note 必须在 mFeatureLevel 确定之后、任何资源创建之前调用
          */
+        /// 按设备特性级别、D3D11.1 选项与格式支持填充 mCapabilities
         void fillCapabilities();
+
+        /// 在关键 D3D11 / DXGI API 返回 FAILED(hr) 时调用 GetDeviceRemovedReason，
+        /// 确认设备已移除/重置时格式化可读原因、上报基类并返回 true
+        bool handleDeviceError(HRESULT hr, const char *operation);
 
         /// 用 CheckFormatSupport 查询单个格式的 PixelFormatSupportFlags
         uint32_t queryFormatSupport(PixelFormat format, bool hasFullCompute) const;
