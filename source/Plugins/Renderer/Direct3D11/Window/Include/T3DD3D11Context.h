@@ -697,48 +697,24 @@ namespace Tiny3D
         TResult reset() override;
 
         /**
-         * \brief 从源渲染目标传输图像数据到目标渲染目标，其中 src 和 dst 维度要相同
-         * \param [in] src : 源渲染目标
-         * \param [in] dst : 目标渲染目标
-         * \param [in] srcOffset : 源偏移，一个 3D 的偏移，按照 src 资源的维度去取 srcOffset 的维度
-         * \param [in] size : 传输的大小，一个 3D 体积的大小，按照 src 资源的维度去取 size 的维度
-         * \param [in] dstOffset : 目标便宜，一个 3D 的偏移，按照 src 资源的维度去取 dstOffset 的维度
-         * \return 调用成功返回 T3D_OK
+         * \brief 从源渲染目标传输图像数据到目标渲染目标
          */
-        TResult blit(RenderTarget *src, RenderTarget *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO) override;
+        TResult blit(RenderTarget *src, RenderTarget *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO, const TextureSubresource &srcSubresource = TextureSubresource(), const TextureSubresource &dstSubresource = TextureSubresource()) override;
 
         /**
-         * \brief 从源纹理传输图像数据到目标渲染目标，其中 src 和 dst 维度要相同
-         * \param [in] src : 源纹理
-         * \param [in] dst : 目标渲染目标
-         * \param [in] srcOffset : 源偏移，一个 3D 的偏移，按照 src 资源的维度去取 srcOffset 的维度
-         * \param [in] size : 传输的大小，一个 3D 体积的大小，按照 src 资源的维度去取 size 的维度
-         * \param [in] dstOffset : 目标便宜，一个 3D 的偏移，按照 src 资源的维度去取 dstOffset 的维度
-         * \return 调用成功返回 T3D_OK
+         * \brief 从源纹理传输图像数据到目标渲染目标
          */
-        TResult blit(Texture *src, RenderTarget *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO) override;
+        TResult blit(Texture *src, RenderTarget *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO, const TextureSubresource &srcSubresource = TextureSubresource(), const TextureSubresource &dstSubresource = TextureSubresource()) override;
 
         /**
          * \brief 从源渲染目标传输图像数据到目标纹理
-         * \param [in] src : 源渲染目标
-         * \param [in] dst : 目标纹理
-         * \param [in] srcOffset : 源偏移，一个 3D 的偏移，按照 src 资源的维度去取 srcOffset 的维度
-         * \param [in] size : 传输的大小，一个 3D 体积的大小，按照 src 资源的维度去取 size 的维度
-         * \param [in] dstOffset : 目标便宜，一个 3D 的偏移，按照 src 资源的维度去取 dstOffset 的维度
-         * \return 调用成功返回 T3D_OK
          */
-        TResult blit(RenderTarget *src, Texture *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO) override;
+        TResult blit(RenderTarget *src, Texture *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO, const TextureSubresource &srcSubresource = TextureSubresource(), const TextureSubresource &dstSubresource = TextureSubresource()) override;
 
         /**
          * \brief 从源纹理传输图像数据到目标纹理
-         * \param [in] src : 源纹理
-         * \param [in] dst : 目标纹理
-         * \param [in] srcOffset : 源偏移，一个 3D 的偏移，按照 src 资源的维度去取 srcOffset 的维度
-         * \param [in] size : 传输的大小，一个 3D 体积的大小，按照 src 资源的维度去取 size 的维度
-         * \param [in] dstOffset : 目标便宜，一个 3D 的偏移，按照 src 资源的维度去取 dstOffset 的维度
-         * \return 调用成功返回 T3D_OK
          */
-        TResult blit(Texture *src, Texture *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO) override;
+        TResult blit(Texture *src, Texture *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO, const TextureSubresource &srcSubresource = TextureSubresource(), const TextureSubresource &dstSubresource = TextureSubresource()) override;
 
         /**
          * \brief 从源缓冲区复制整个缓冲区数据到目标缓冲区
@@ -888,20 +864,22 @@ namespace Tiny3D
 
         void setupBlitQuad();
 
+        enum class BlitSourceKind : uint32_t
+        {
+            kTexture2D = 0,
+            kTexture2DArray,
+            kTextureCube,
+            kTextureCubeArray,
+        };
+
         /**
-         * \brief 用全屏四边形把源纹理的一块矩形区域绘制到目标 RTV 的一块矩形区域
-         * \param [in] pD3DSRV : 源纹理的着色器资源视图
-         * \param [in] pD3DRTView : 目标渲染目标视图
-         * \param [in] pD3DDSView : 目标深度模板视图，可为 nullptr
-         * \param [in] srcWidth : 源纹理完整宽度，用于把 srcOffset / srcSize 归一化成 UV
-         * \param [in] srcHeight : 源纹理完整高度
-         * \param [in] srcOffset : 源矩形左上角（像素）
-         * \param [in] srcSize : 源矩形尺寸（像素）
-         * \param [in] dstOffset : 目标矩形左上角（像素）
-         * \param [in] dstSize : 目标矩形尺寸（像素），与 srcSize 不等时发生缩放
-         * \return 调用成功返回 T3D_OK
+         * \brief 用全屏四边形把源纹理（2D / 2DArray / Cube / CubeArray）的一块矩形区域绘制到目标 RTV 的一块矩形区域
          */
-        TResult blitRegion(ID3D11ShaderResourceView *pD3DSRV, ID3D11RenderTargetView *pD3DRTView, ID3D11DepthStencilView *pD3DDSView, uint32_t srcWidth, uint32_t srcHeight, const Vector3 &srcOffset, const Vector3 &srcSize, const Vector3 &dstOffset, const Vector3 &dstSize);
+        TResult blitRegion(ID3D11ShaderResourceView *pD3DSRV, ID3D11RenderTargetView *pD3DRTView, ID3D11DepthStencilView *pD3DDSView,
+            uint32_t srcWidth, uint32_t srcHeight, const Vector3 &srcOffset, const Vector3 &srcSize,
+            const Vector3 &dstOffset, const Vector3 &dstSize,
+            BlitSourceKind sourceKind = BlitSourceKind::kTexture2D,
+            uint32_t faceOrSlice = 0, uint32_t cubeIndex = 0, uint32_t srcMipLevel = 0);
 
         /**
          * \brief 把扁平像素数据按 [arraySlice][mipLevel] 顺序切分为 D3D11 子资源数组
@@ -931,12 +909,22 @@ namespace Tiny3D
             ID3D11RenderTargetView      *RTView {nullptr};
             /// 目标深度模板视图，可为 nullptr
             ID3D11DepthStencilView      *DSView {nullptr};
-            /// 资源宽度
+            /// 底层 RenderTexture 的 RHI 对象，用于按子资源获取单层/单级 mip RTV
+            D3D11PixelBuffer2D          *RenderTexBuf {nullptr};
+            /// 资源宽度（mip 0）
             uint32_t                     Width {0};
-            /// 资源高度
+            /// 资源高度（mip 0）
             uint32_t                     Height {0};
-            /// 资源深度，非 3D 资源为 1
+            /// 资源深度（mip 0），非 3D 资源为 1
             uint32_t                     Depth {1};
+            /// mip 层数
+            uint32_t                     MipLevels {1};
+            /// 数组层数（Cubemap 为 6 * cubeCount）
+            uint32_t                     ArraySize {1};
+            /// 是否为立方体贴图（TT_CUBE / TT_CUBE_ARRAY / Cube RenderTexture）
+            bool                         IsCubemap {false};
+            /// 是否为深度/模板纹理
+            bool                         IsDepth {false};
             /// 资源的 DXGI 格式
             DXGI_FORMAT                  Format {DXGI_FORMAT_UNKNOWN};
             /// 资源的 MSAA 采样数
@@ -965,9 +953,10 @@ namespace Tiny3D
          * \param [in] rt : 源或目标渲染目标
          * \param [in] asSource : true 表示作为拷贝源
          * \param [out] out : 解析结果
+         * \param [in,out] subresource : 默认态时由纹理型 RenderTarget 回填 attachment 0 所选子资源
          * \return 底层资源未创建时返回对应错误码
          */
-        TResult resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out);
+        TResult resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out, TextureSubresource &subresource);
 
         /**
          * \brief 判断两个端点能否直接用 D3D11 的拷贝 API 传输
@@ -980,14 +969,9 @@ namespace Tiny3D
 
         /**
          * \brief 在两个已解析端点之间执行传输，按兼容性依次尝试直接拷贝、MSAA Resolve、全屏四边形绘制
-         * \param [in] src : 源端点
-         * \param [in] dst : 目标端点
-         * \param [in] srcOffset : 源偏移
-         * \param [in] size : 传输尺寸，Vector3::ZERO 表示整资源
-         * \param [in] dstOffset : 目标偏移
-         * \return 无可用路径时返回 T3D_ERR_D3D11_INCOMPATIBLE_COPY
          */
-        TResult doBlit(const BlitEndpoint &src, const BlitEndpoint &dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset);
+        TResult doBlit(const BlitEndpoint &src, const BlitEndpoint &dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
+            const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource);
 
         /**
          * \brief 从渲染缓冲区取出底层 D3D11 资源
@@ -1487,15 +1471,23 @@ namespace Tiny3D
 
         /// 用于 blit 的 vertex buffer
         ID3D11Buffer        *mBlitVB {nullptr};
+        /// 用于 blit 的子资源参数常量缓冲（face/slice、cubeIndex、srcMip）
+        ID3D11Buffer        *mBlitSubresourceCB {nullptr};
         /// 用于 blit 的 input layout
         ID3D11InputLayout   *mBlitLayout {nullptr};
         /// 用于 blit 的 vertex shader
         ID3D11VertexShader  *mBlitVS {nullptr};
-        /// 用于 blit 的 pixel shader
+        /// 用于 blit 的 2D pixel shader（支持按 mip 采样）
         ID3D11PixelShader   *mBlitPS {nullptr};
-        /// 用于 blit 的 sampler state
+        /// 用于 blit 的 2DArray pixel shader
+        ID3D11PixelShader   *mBlit2DArrayPS {nullptr};
+        /// 用于 blit 的 Cubemap pixel shader
+        ID3D11PixelShader   *mBlitCubePS {nullptr};
+        /// 用于 blit 的 CubemapArray pixel shader（FL 10.1+）
+        ID3D11PixelShader   *mBlitCubeArrayPS {nullptr};
+        /// 用于 blit 的 sampler state（CLAMP + LINEAR）
         ID3D11SamplerState      *mBlitSamplerState {nullptr};
-        /// 用于 blit 的 blend state
+        /// 用于 blit 的不透明覆盖 blend state（BlendEnable = FALSE）
         ID3D11BlendState        *mBlitBState {nullptr};
         /// 用于 blit 的 depth stencil state
         ID3D11DepthStencilState *mBlitDSState {nullptr};

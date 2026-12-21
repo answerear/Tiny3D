@@ -524,7 +524,8 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     TResult VKConsoleContext::blit(RenderTarget *src, RenderTarget *dst,
-        const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset)
+        const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
         return T3D_OK;
     }
@@ -532,7 +533,8 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     TResult VKConsoleContext::blit(Texture *src, RenderTarget *dst,
-        const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset)
+        const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
         return T3D_OK;
     }
@@ -540,7 +542,8 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     TResult VKConsoleContext::blit(RenderTarget *src, Texture *dst,
-        const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset)
+        const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
         return T3D_OK;
     }
@@ -548,7 +551,8 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     TResult VKConsoleContext::blit(Texture *src, Texture *dst,
-        const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset)
+        const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
         return T3D_OK;
     }

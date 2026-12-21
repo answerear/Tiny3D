@@ -184,9 +184,13 @@ namespace Tiny3D
         clearPSUAVs();
 
         D3D_SAFE_RELEASE(mBlitVB)
+        D3D_SAFE_RELEASE(mBlitSubresourceCB)
         D3D_SAFE_RELEASE(mBlitLayout)
         D3D_SAFE_RELEASE(mBlitVS)
         D3D_SAFE_RELEASE(mBlitPS)
+        D3D_SAFE_RELEASE(mBlit2DArrayPS)
+        D3D_SAFE_RELEASE(mBlitCubePS)
+        D3D_SAFE_RELEASE(mBlitCubeArrayPS)
         D3D_SAFE_RELEASE(mBlitSamplerState)
         D3D_SAFE_RELEASE(mBlitBState)
         D3D_SAFE_RELEASE(mBlitDSState)
@@ -521,6 +525,16 @@ namespace Tiny3D
         HRESULT hr = mD3DDevice->CreateBuffer(&bd, &initData, &mBlitVB);
         T3D_ASSERT(SUCCEEDED(hr));
 
+        // 创建子资源参数常量缓冲（供 2D/2DArray/Cube/CubeArray 采样 shader 选择面、层与 mip）
+        D3D11_BUFFER_DESC cbd;
+        memset(&cbd, 0, sizeof(cbd));
+        cbd.Usage = D3D11_USAGE_DYNAMIC;
+        cbd.ByteWidth = 16;
+        cbd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        cbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        hr = mD3DDevice->CreateBuffer(&cbd, nullptr, &mBlitSubresourceCB);
+        T3D_ASSERT(SUCCEEDED(hr));
+
         // 编译顶点着色器
         const String vs =
             "struct VS_INPUT\n"
@@ -552,9 +566,47 @@ namespace Tiny3D
         T3D_ASSERT(SUCCEEDED(hr));        
         mD3DDevice->CreateVertexShader(vertexShaderBlob->GetBufferPointer(), vertexShaderBlob->GetBufferSize(), nullptr, &mBlitVS);
         D3D_SAFE_RELEASE(errorMsgBlob);
-        
-        // 编译像素着色器
-        const String ps =
+
+        auto compileBlitPS = [this, shaderCompileFlags](const char *src, const char *name, const char *target, ID3D11PixelShader **outPS)
+        {
+            ID3DBlob *psBlob = nullptr;
+            ID3DBlob *errBlob = nullptr;
+            HRESULT compileHr = D3DCompile(src, strlen(src), name, nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE,
+                "PS", target, shaderCompileFlags, 0, &psBlob, &errBlob);
+            if (FAILED(compileHr))
+            {
+                String errText;
+                if (errBlob != nullptr)
+                {
+                    errText.assign(static_cast<const char *>(errBlob->GetBufferPointer()), errBlob->GetBufferSize());
+                }
+                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "setupBlitQuad : failed to compile %s (%s): %s",
+                    name, target, errText.c_str());
+                D3D_SAFE_RELEASE(errBlob);
+                D3D_SAFE_RELEASE(psBlob);
+                return false;
+            }
+            HRESULT createHr = mD3DDevice->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(), nullptr, outPS);
+            D3D_SAFE_RELEASE(errBlob);
+            D3D_SAFE_RELEASE(psBlob);
+            if (FAILED(createHr))
+            {
+                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "setupBlitQuad : failed to create pixel shader %s ! DX ERROR [0x%08lX]",
+                    name, static_cast<unsigned long>(createHr));
+                return false;
+            }
+            return true;
+        };
+
+        // 2D 采样像素着色器（支持按 gSrcMip 精确采样）
+        const char *ps2D =
+            "cbuffer BlitSubresourceParams : register(b0)\n"
+            "{\n"
+            "    uint  gFaceOrSlice;\n"
+            "    uint  gCubeIndex;\n"
+            "    float gSrcMip;\n"
+            "    float gPad;\n"
+            "};\n"
             "Texture2D gSrcTexture : register(t0);\n"
             "SamplerState gSampler : register(s0);\n"
             "struct PS_INPUT\n"
@@ -564,21 +616,105 @@ namespace Tiny3D
             "};\n"
             "float4 PS(PS_INPUT input) : SV_Target\n"
             "{\n"
-            "    float4 color = gSrcTexture.Sample(gSampler, input.Tex);\n"
-            "    return color;\n"
+            "    return gSrcTexture.SampleLevel(gSampler, input.Tex, gSrcMip);\n"
             "}";
-        
-        ID3DBlob* pixelShaderBlob = nullptr;
-        hr = D3DCompile(ps.c_str(), ps.length(), "BlitPixelShader.hlsl", nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE, "PS", "ps_4_0", shaderCompileFlags, 0, &pixelShaderBlob, &errorMsgBlob);
-        String strError;
-        if (errorMsgBlob != nullptr)
+        const bool ok2D = compileBlitPS(ps2D, "BlitPixelShader2D.hlsl", "ps_4_0", &mBlitPS);
+        T3D_ASSERT(ok2D);
+
+        // 2DArray 采样像素着色器
+        const char *ps2DArray =
+            "cbuffer BlitSubresourceParams : register(b0)\n"
+            "{\n"
+            "    uint  gFaceOrSlice;\n"
+            "    uint  gCubeIndex;\n"
+            "    float gSrcMip;\n"
+            "    float gPad;\n"
+            "};\n"
+            "Texture2DArray gSrcTexture : register(t0);\n"
+            "SamplerState gSampler : register(s0);\n"
+            "struct PS_INPUT\n"
+            "{\n"
+            "    float4 Pos : SV_POSITION;\n"
+            "    float2 Tex : TEXCOORD0;\n"
+            "};\n"
+            "float4 PS(PS_INPUT input) : SV_Target\n"
+            "{\n"
+            "    return gSrcTexture.SampleLevel(gSampler, float3(input.Tex, float(gFaceOrSlice)), gSrcMip);\n"
+            "}";
+        const bool ok2DArray = compileBlitPS(ps2DArray, "BlitPixelShader2DArray.hlsl", "ps_4_0", &mBlit2DArrayPS);
+        T3D_ASSERT(ok2DArray);
+
+        // Cubemap 采样像素着色器（按 D3D11 标准面朝向把 2D UV 映射为 3D 方向，硬件支持无缝跨面过滤）
+        const char *psCube =
+            "cbuffer BlitSubresourceParams : register(b0)\n"
+            "{\n"
+            "    uint  gFaceOrSlice;\n"
+            "    uint  gCubeIndex;\n"
+            "    float gSrcMip;\n"
+            "    float gPad;\n"
+            "};\n"
+            "TextureCube gSrcTexture : register(t0);\n"
+            "SamplerState gSampler : register(s0);\n"
+            "struct PS_INPUT\n"
+            "{\n"
+            "    float4 Pos : SV_POSITION;\n"
+            "    float2 Tex : TEXCOORD0;\n"
+            "};\n"
+            "float3 uvToCubeDir(uint face, float2 uv)\n"
+            "{\n"
+            "    float a = uv.x * 2.0f - 1.0f;\n"
+            "    float b = 1.0f - uv.y * 2.0f;\n"
+            "    if (face == 0u) return float3( 1.0f,    b,   -a);\n"
+            "    if (face == 1u) return float3(-1.0f,    b,    a);\n"
+            "    if (face == 2u) return float3(    a, 1.0f,   -b);\n"
+            "    if (face == 3u) return float3(    a,-1.0f,    b);\n"
+            "    if (face == 4u) return float3(    a,    b, 1.0f);\n"
+            "    return                 float3(   -a,    b,-1.0f);\n"
+            "}\n"
+            "float4 PS(PS_INPUT input) : SV_Target\n"
+            "{\n"
+            "    float3 dir = uvToCubeDir(gFaceOrSlice, input.Tex);\n"
+            "    return gSrcTexture.SampleLevel(gSampler, dir, gSrcMip);\n"
+            "}";
+        const bool okCube = compileBlitPS(psCube, "BlitPixelShaderCube.hlsl", "ps_4_0", &mBlitCubePS);
+        T3D_ASSERT(okCube);
+
+        // CubemapArray 采样像素着色器（需要 FL 10.1 / ps_4_1）
+        if (mFeatureLevel >= D3D_FEATURE_LEVEL_10_1)
         {
-            strError.assign((const char *)errorMsgBlob->GetBufferPointer(), errorMsgBlob->GetBufferSize());
+            const char *psCubeArray =
+                "cbuffer BlitSubresourceParams : register(b0)\n"
+                "{\n"
+                "    uint  gFaceOrSlice;\n"
+                "    uint  gCubeIndex;\n"
+                "    float gSrcMip;\n"
+                "    float gPad;\n"
+                "};\n"
+                "TextureCubeArray gSrcTexture : register(t0);\n"
+                "SamplerState gSampler : register(s0);\n"
+                "struct PS_INPUT\n"
+                "{\n"
+                "    float4 Pos : SV_POSITION;\n"
+                "    float2 Tex : TEXCOORD0;\n"
+                "};\n"
+                "float3 uvToCubeDir(uint face, float2 uv)\n"
+                "{\n"
+                "    float a = uv.x * 2.0f - 1.0f;\n"
+                "    float b = 1.0f - uv.y * 2.0f;\n"
+                "    if (face == 0u) return float3( 1.0f,    b,   -a);\n"
+                "    if (face == 1u) return float3(-1.0f,    b,    a);\n"
+                "    if (face == 2u) return float3(    a, 1.0f,   -b);\n"
+                "    if (face == 3u) return float3(    a,-1.0f,    b);\n"
+                "    if (face == 4u) return float3(    a,    b, 1.0f);\n"
+                "    return                 float3(   -a,    b,-1.0f);\n"
+                "}\n"
+                "float4 PS(PS_INPUT input) : SV_Target\n"
+                "{\n"
+                "    float3 dir = uvToCubeDir(gFaceOrSlice, input.Tex);\n"
+                "    return gSrcTexture.SampleLevel(gSampler, float4(dir, float(gCubeIndex)), gSrcMip);\n"
+                "}";
+            compileBlitPS(psCubeArray, "BlitPixelShaderCubeArray.hlsl", "ps_4_1", &mBlitCubeArrayPS);
         }
-        T3D_ASSERT(SUCCEEDED(hr));        
-        mD3DDevice->CreatePixelShader(pixelShaderBlob->GetBufferPointer(), pixelShaderBlob->GetBufferSize(), nullptr, &mBlitPS);
-        T3D_ASSERT(SUCCEEDED(hr));
-        D3D_SAFE_RELEASE(errorMsgBlob);
         
         // 创建输入布局
         D3D11_INPUT_ELEMENT_DESC layout[] =
@@ -589,32 +725,31 @@ namespace Tiny3D
         hr = mD3DDevice->CreateInputLayout(layout, ARRAYSIZE(layout), vertexShaderBlob->GetBufferPointer(), vertexShaderBlob->GetBufferSize(), &mBlitLayout);
         T3D_ASSERT(SUCCEEDED(hr));
         
-        // 创建 sampler state
+        // 创建 sampler state（CLAMP + LINEAR，防止边界渗色）
         D3D11_SAMPLER_DESC sampDesc;
         memset(&sampDesc, 0, sizeof(sampDesc));
         sampDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-        sampDesc.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
-        sampDesc.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
-        sampDesc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+        sampDesc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sampDesc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sampDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
         sampDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
         sampDesc.MinLOD = 0;
         sampDesc.MaxLOD = D3D11_FLOAT32_MAX;
         hr = mD3DDevice->CreateSamplerState(&sampDesc, &mBlitSamplerState);
         T3D_ASSERT(SUCCEEDED(hr));
 
-        // 创建 blend state
+        // 创建不透明覆盖 blend state（与 CopyResource / glBlitFramebuffer 语义一致，不丢弃或预乘 Alpha）
         D3D11_BLEND_DESC blendDesc = {};
-        blendDesc.AlphaToCoverageEnable = FALSE; // 禁用Alpha到覆盖
-        blendDesc.IndependentBlendEnable = FALSE; // 禁用独立混合
-        // 设置RenderTarget[0]的混合状态
-        blendDesc.RenderTarget[0].BlendEnable = TRUE; // 启用混合
-        blendDesc.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA; // 源颜色混合因子：源Alpha
-        blendDesc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA; // 目标颜色混合因子：1 - 源Alpha
-        blendDesc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD; // 颜色混合操作：加法
-        blendDesc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE; // 源Alpha混合因子：1
-        blendDesc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO; // 目标Alpha混合因子：0
-        blendDesc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD; // Alpha混合操作：加法
-        blendDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL; // 启用所有颜色通道
+        blendDesc.AlphaToCoverageEnable = FALSE;
+        blendDesc.IndependentBlendEnable = FALSE;
+        blendDesc.RenderTarget[0].BlendEnable = FALSE;
+        blendDesc.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+        blendDesc.RenderTarget[0].DestBlend = D3D11_BLEND_ZERO;
+        blendDesc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+        blendDesc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+        blendDesc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
+        blendDesc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        blendDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
         hr = mD3DDevice->CreateBlendState(&blendDesc, &mBlitBState);
         T3D_ASSERT(SUCCEEDED(hr));
 
@@ -651,7 +786,6 @@ namespace Tiny3D
         T3D_ASSERT(SUCCEEDED(hr));
         
         D3D_SAFE_RELEASE(vertexShaderBlob);
-        D3D_SAFE_RELEASE(pixelShaderBlob);
     }
 
     //--------------------------------------------------------------------------
@@ -5513,7 +5647,8 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult D3D11Context::blit(RenderTarget *src, RenderTarget *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset)
+    TResult D3D11Context::blit(RenderTarget *src, RenderTarget *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
         if (src == nullptr || dst == nullptr)
         {
@@ -5521,31 +5656,40 @@ namespace Tiny3D
             return T3D_ERR_INVALID_POINTER;
         }
 
-        auto lambda = [this](const RenderTargetPtr &pSrc, const RenderTargetPtr &pDst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset)
+        TResult checkRet = RHICapabilities::checkBlitSubresources(LOG_TAG_D3D11RENDERER, "blit",
+            nullptr, src, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+        if (T3D_FAILED(checkRet))
+        {
+            return checkRet;
+        }
+
+        auto lambda = [this](const RenderTargetPtr &pSrc, const RenderTargetPtr &pDst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
+            TextureSubresource srcSub, TextureSubresource dstSub)
         {
             BlitEndpoint srcEndpoint;
-            TResult ret = resolveBlitEndpoint(pSrc.get(), true, srcEndpoint);
+            TResult ret = resolveBlitEndpoint(pSrc.get(), true, srcEndpoint, srcSub);
             if (T3D_FAILED(ret))
             {
                 return ret;
             }
 
             BlitEndpoint dstEndpoint;
-            ret = resolveBlitEndpoint(pDst.get(), false, dstEndpoint);
+            ret = resolveBlitEndpoint(pDst.get(), false, dstEndpoint, dstSub);
             if (T3D_FAILED(ret))
             {
                 return ret;
             }
 
-            return doBlit(srcEndpoint, dstEndpoint, srcOffset, size, dstOffset);
+            return doBlit(srcEndpoint, dstEndpoint, srcOffset, size, dstOffset, srcSub, dstSub);
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
     }
 
     //--------------------------------------------------------------------------
 
-    TResult D3D11Context::blit(Texture *src, RenderTarget *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset)
+    TResult D3D11Context::blit(Texture *src, RenderTarget *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
         if (src == nullptr || dst == nullptr)
         {
@@ -5553,7 +5697,15 @@ namespace Tiny3D
             return T3D_ERR_INVALID_POINTER;
         }
 
-        auto lambda = [this](const TexturePtr &pSrc, const RenderTargetPtr &pDst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset)
+        TResult checkRet = RHICapabilities::checkBlitSubresources(LOG_TAG_D3D11RENDERER, "blit",
+            src, nullptr, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+        if (T3D_FAILED(checkRet))
+        {
+            return checkRet;
+        }
+
+        auto lambda = [this](const TexturePtr &pSrc, const RenderTargetPtr &pDst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
+            TextureSubresource srcSub, TextureSubresource dstSub)
         {
             BlitEndpoint srcEndpoint;
             TResult ret = resolveBlitEndpoint(pSrc.get(), true, srcEndpoint);
@@ -5563,21 +5715,22 @@ namespace Tiny3D
             }
 
             BlitEndpoint dstEndpoint;
-            ret = resolveBlitEndpoint(pDst.get(), false, dstEndpoint);
+            ret = resolveBlitEndpoint(pDst.get(), false, dstEndpoint, dstSub);
             if (T3D_FAILED(ret))
             {
                 return ret;
             }
 
-            return doBlit(srcEndpoint, dstEndpoint, srcOffset, size, dstOffset);
+            return doBlit(srcEndpoint, dstEndpoint, srcOffset, size, dstOffset, srcSub, dstSub);
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
     }
 
     //--------------------------------------------------------------------------
 
-    TResult D3D11Context::blit(RenderTarget *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset)
+    TResult D3D11Context::blit(RenderTarget *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
         if (src == nullptr || dst == nullptr)
         {
@@ -5585,10 +5738,18 @@ namespace Tiny3D
             return T3D_ERR_INVALID_POINTER;
         }
 
-        auto lambda = [this](const RenderTargetPtr &pSrc, const TexturePtr &pDst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset)
+        TResult checkRet = RHICapabilities::checkBlitSubresources(LOG_TAG_D3D11RENDERER, "blit",
+            nullptr, src, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+        if (T3D_FAILED(checkRet))
+        {
+            return checkRet;
+        }
+
+        auto lambda = [this](const RenderTargetPtr &pSrc, const TexturePtr &pDst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
+            TextureSubresource srcSub, TextureSubresource dstSub)
         {
             BlitEndpoint srcEndpoint;
-            TResult ret = resolveBlitEndpoint(pSrc.get(), true, srcEndpoint);
+            TResult ret = resolveBlitEndpoint(pSrc.get(), true, srcEndpoint, srcSub);
             if (T3D_FAILED(ret))
             {
                 return ret;
@@ -5601,15 +5762,16 @@ namespace Tiny3D
                 return ret;
             }
 
-            return doBlit(srcEndpoint, dstEndpoint, srcOffset, size, dstOffset);
+            return doBlit(srcEndpoint, dstEndpoint, srcOffset, size, dstOffset, srcSub, dstSub);
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), TexturePtr(dst), srcOffset, size, dstOffset);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), TexturePtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
     }
 
     //--------------------------------------------------------------------------
 
-    TResult D3D11Context::blit(Texture *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset)
+    TResult D3D11Context::blit(Texture *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
         if (src == nullptr || dst == nullptr)
         {
@@ -5617,7 +5779,15 @@ namespace Tiny3D
             return T3D_ERR_INVALID_POINTER;
         }
 
-        auto lambda = [this](const TexturePtr &pSrc, const TexturePtr &pDst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset)
+        TResult checkRet = RHICapabilities::checkBlitSubresources(LOG_TAG_D3D11RENDERER, "blit",
+            src, nullptr, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+        if (T3D_FAILED(checkRet))
+        {
+            return checkRet;
+        }
+
+        auto lambda = [this](const TexturePtr &pSrc, const TexturePtr &pDst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
+            TextureSubresource srcSub, TextureSubresource dstSub)
         {
             BlitEndpoint srcEndpoint;
             TResult ret = resolveBlitEndpoint(pSrc.get(), true, srcEndpoint);
@@ -5633,10 +5803,10 @@ namespace Tiny3D
                 return ret;
             }
 
-            return doBlit(srcEndpoint, dstEndpoint, srcOffset, size, dstOffset);
+            return doBlit(srcEndpoint, dstEndpoint, srcOffset, size, dstOffset, srcSub, dstSub);
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), TexturePtr(dst), srcOffset, size, dstOffset);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), TexturePtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
     }
 
     //--------------------------------------------------------------------------
@@ -6851,7 +7021,10 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult D3D11Context::blitRegion(ID3D11ShaderResourceView *pD3DSRV, ID3D11RenderTargetView *pD3DRTView, ID3D11DepthStencilView *pD3DDSView, uint32_t srcWidth, uint32_t srcHeight, const Vector3 &srcOffset, const Vector3 &srcSize, const Vector3 &dstOffset, const Vector3 &dstSize)
+    TResult D3D11Context::blitRegion(ID3D11ShaderResourceView *pD3DSRV, ID3D11RenderTargetView *pD3DRTView, ID3D11DepthStencilView *pD3DDSView,
+        uint32_t srcWidth, uint32_t srcHeight, const Vector3 &srcOffset, const Vector3 &srcSize,
+        const Vector3 &dstOffset, const Vector3 &dstSize,
+        BlitSourceKind sourceKind, uint32_t faceOrSlice, uint32_t cubeIndex, uint32_t srcMipLevel)
     {
         if (pD3DSRV == nullptr || pD3DRTView == nullptr)
         {
@@ -6863,6 +7036,30 @@ namespace Tiny3D
         {
             T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "blitRegion : invalid source size [%u x %u] !", srcWidth, srcHeight);
             return T3D_ERR_INVALID_PARAM;
+        }
+
+        ID3D11PixelShader *targetPS = mBlitPS;
+        switch (sourceKind)
+        {
+        case BlitSourceKind::kTexture2D:
+            targetPS = mBlitPS;
+            break;
+        case BlitSourceKind::kTexture2DArray:
+            targetPS = mBlit2DArrayPS;
+            break;
+        case BlitSourceKind::kTextureCube:
+            targetPS = mBlitCubePS;
+            break;
+        case BlitSourceKind::kTextureCubeArray:
+            targetPS = mBlitCubeArrayPS;
+            break;
+        }
+
+        if (targetPS == nullptr || mBlitSubresourceCB == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "blitRegion : required blit shader for sourceKind [%u] is unavailable !",
+                static_cast<uint32_t>(sourceKind));
+            return T3D_ERR_D3D11_UNSUPPORTED_OPERATION;
         }
 
         // 把源矩形归一化成 UV，写进动态顶点缓冲，四边形位置固定占满整个 viewport，
@@ -6896,6 +7093,30 @@ namespace Tiny3D
         memcpy(mappedVB.pData, vertices, sizeof(vertices));
         mD3DDeviceContext->Unmap(mBlitVB, 0);
 
+        struct BlitSubresourceCBData
+        {
+            uint32_t faceOrSlice;
+            uint32_t cubeIndex;
+            float    srcMip;
+            float    pad;
+        };
+        BlitSubresourceCBData cbData { faceOrSlice, cubeIndex, static_cast<float>(srcMipLevel), 0.0f };
+        D3D11_MAPPED_SUBRESOURCE mappedCB;
+        memset(&mappedCB, 0, sizeof(mappedCB));
+        HRESULT hrCB = mD3DDeviceContext->Map(mBlitSubresourceCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &mappedCB);
+        if (FAILED(hrCB))
+        {
+            if (handleDeviceError(hrCB, "ID3D11DeviceContext::Map(BlitSubresourceCB)"))
+            {
+                return T3D_ERR_RENDER_DEVICE_LOST;
+            }
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "blitRegion : failed to map blit constant buffer ! DX ERROR [0x%08lX]",
+                static_cast<unsigned long>(hrCB));
+            return T3D_ERR_D3D11_MAP_RESOURCE;
+        }
+        memcpy(mappedCB.pData, &cbData, sizeof(cbData));
+        mD3DDeviceContext->Unmap(mBlitSubresourceCB, 0);
+
         // current render target
         ID3D11RenderTargetView *pCurRTV = nullptr;
         ID3D11DepthStencilView *pCurDSV = nullptr;
@@ -6921,8 +7142,8 @@ namespace Tiny3D
         ID3D11RasterizerState *pCurRState = nullptr;
         mD3DDeviceContext->RSGetState(&pCurRState);
 
-        // blit 会改 slot 0 的顶点缓冲、输入布局、图元拓扑、PS 采样器、PS 着色器和 SRV。
-        // 这些 Get* 都会 AddRef，画完必须设回去再 Release。
+        // blit 会改 slot 0 的顶点缓冲、输入布局、图元拓扑、PS 采样器、PS 常量缓冲、着色器和 SRV。
+        // 同时检查当前 PS SRV 0..7 是否有与目标 RTV 同资源的绑定，先暂清以避免 SRV/RTV hazard 警告。
         ID3D11Buffer *pCurVB = nullptr;
         UINT curVBStride = 0;
         UINT curVBOffset = 0;
@@ -6937,13 +7158,41 @@ namespace Tiny3D
         ID3D11SamplerState *pCurSampler = nullptr;
         mD3DDeviceContext->PSGetSamplers(0, 1, &pCurSampler);
 
+        ID3D11Buffer *pCurPSCB = nullptr;
+        mD3DDeviceContext->PSGetConstantBuffers(0, 1, &pCurPSCB);
+
         ID3D11VertexShader *pCurVS = nullptr;
         ID3D11PixelShader *pCurPS = nullptr;
         mD3DDeviceContext->VSGetShader(&pCurVS, nullptr, nullptr);
         mD3DDeviceContext->PSGetShader(&pCurPS, nullptr, nullptr);
 
-        ID3D11ShaderResourceView *pCurSRV = nullptr;
-        mD3DDeviceContext->PSGetShaderResources(0, 1, &pCurSRV);
+        constexpr UINT kBlitSavedSRVSlots = 8;
+        ID3D11ShaderResourceView *pCurSRVs[kBlitSavedSRVSlots] = {};
+        mD3DDeviceContext->PSGetShaderResources(0, kBlitSavedSRVSlots, pCurSRVs);
+
+        ID3D11Resource *pDstRes = nullptr;
+        pD3DRTView->GetResource(&pDstRes);
+        ID3D11ShaderResourceView *nullSRV = nullptr;
+        for (UINT s = 0; s < kBlitSavedSRVSlots; ++s)
+        {
+            if (pCurSRVs[s] == nullptr)
+            {
+                continue;
+            }
+            if (s == 0)
+            {
+                mD3DDeviceContext->PSSetShaderResources(0, 1, &nullSRV);
+                continue;
+            }
+            ID3D11Resource *srvRes = nullptr;
+            pCurSRVs[s]->GetResource(&srvRes);
+            if (srvRes == pDstRes)
+            {
+                mD3DDeviceContext->PSSetShaderResources(s, 1, &nullSRV);
+            }
+            D3D_SAFE_RELEASE(srvRes);
+        }
+        D3D_SAFE_RELEASE(pDstRes);
 
         // set render target
         bindOutputMerger(1, &pD3DRTView, pD3DDSView);
@@ -6978,28 +7227,29 @@ namespace Tiny3D
         // 设置输入布局
         mD3DDeviceContext->IASetInputLayout(mBlitLayout);
 
-        // 设置源纹理为像素着色器的输入
+        // 设置源纹理与参数常量缓冲
         mD3DDeviceContext->PSSetShaderResources(0, 1, &pD3DSRV);
-        
-        // 设置纹理采样
+        mD3DDeviceContext->PSSetConstantBuffers(0, 1, &mBlitSubresourceCB);
         mD3DDeviceContext->PSSetSamplers(0, 1, &mBlitSamplerState);
         
         // 设置顶点和像素着色器
         mD3DDeviceContext->VSSetShader(mBlitVS, nullptr, 0);
-        mD3DDeviceContext->PSSetShader(mBlitPS, nullptr, 0);
+        mD3DDeviceContext->PSSetShader(targetPS, nullptr, 0);
 
         // 绘制全屏四边形
         mD3DDeviceContext->Draw(4, 0);
 
-        // 还原进入前的管线。采样器数量必须是 1：传 0 是空操作，slot 0 会一直挂着 blit 采样器。
+        // 还原进入前的管线：先摘除我们绑的 SRV 再恢复 OM，最后恢复原 SRV，杜绝 SRV/RTV hazard。
+        mD3DDeviceContext->PSSetShaderResources(0, 1, &nullSRV);
+        bindOutputMerger(1, &pCurRTV, pCurDSV);
+        mD3DDeviceContext->PSSetShaderResources(0, kBlitSavedSRVSlots, pCurSRVs);
+        mD3DDeviceContext->PSSetConstantBuffers(0, 1, &pCurPSCB);
         mD3DDeviceContext->PSSetSamplers(0, 1, &pCurSampler);
-        mD3DDeviceContext->PSSetShaderResources(0, 1, &pCurSRV);
         mD3DDeviceContext->VSSetShader(pCurVS, nullptr, 0);
         mD3DDeviceContext->PSSetShader(pCurPS, nullptr, 0);
         mD3DDeviceContext->IASetVertexBuffers(0, 1, &pCurVB, &curVBStride, &curVBOffset);
         mD3DDeviceContext->IASetInputLayout(pCurLayout);
         mD3DDeviceContext->IASetPrimitiveTopology(curTopology);
-        bindOutputMerger(1, &pCurRTV, pCurDSV);
         mD3DDeviceContext->RSSetViewports(1, &originalVP);
         mD3DDeviceContext->OMSetBlendState(pCurBState, curBlendFactor, curSampleMask);
         mD3DDeviceContext->OMSetDepthStencilState(pCurDSState, curStencilRef);
@@ -7013,9 +7263,13 @@ namespace Tiny3D
         D3D_SAFE_RELEASE(pCurVB);
         D3D_SAFE_RELEASE(pCurLayout);
         D3D_SAFE_RELEASE(pCurSampler);
+        D3D_SAFE_RELEASE(pCurPSCB);
         D3D_SAFE_RELEASE(pCurVS);
         D3D_SAFE_RELEASE(pCurPS);
-        D3D_SAFE_RELEASE(pCurSRV);
+        for (UINT s = 0; s < kBlitSavedSRVSlots; ++s)
+        {
+            D3D_SAFE_RELEASE(pCurSRVs[s]);
+        }
         
         return T3D_OK;
     }
@@ -7041,6 +7295,9 @@ namespace Tiny3D
                 out.Width = desc.Width;
                 out.Height = 1;
                 out.Depth = 1;
+                out.MipLevels = std::max<uint32_t>(1u, desc.MipLevels);
+                out.ArraySize = std::max<uint32_t>(1u, desc.ArraySize);
+                out.IsCubemap = false;
                 out.Format = desc.Format;
                 out.SampleCount = 1;
             }
@@ -7052,6 +7309,9 @@ namespace Tiny3D
                 out.Width = desc.Width;
                 out.Height = desc.Height;
                 out.Depth = 1;
+                out.MipLevels = std::max<uint32_t>(1u, desc.MipLevels);
+                out.ArraySize = std::max<uint32_t>(1u, desc.ArraySize);
+                out.IsCubemap = (desc.MiscFlags & D3D11_RESOURCE_MISC_TEXTURECUBE) != 0;
                 out.Format = desc.Format;
                 out.SampleCount = desc.SampleDesc.Count;
             }
@@ -7063,6 +7323,9 @@ namespace Tiny3D
                 out.Width = desc.Width;
                 out.Height = desc.Height;
                 out.Depth = desc.Depth;
+                out.MipLevels = std::max<uint32_t>(1u, desc.MipLevels);
+                out.ArraySize = 1;
+                out.IsCubemap = false;
                 out.Format = desc.Format;
                 out.SampleCount = 1;
             }
@@ -7115,6 +7378,7 @@ namespace Tiny3D
                 out.SRView = d3dBuffer->D3DSRView;
                 out.RTView = d3dBuffer->D3DRTView;
                 out.DSView = d3dBuffer->D3DDSView;
+                out.IsDepth = (d3dBuffer->D3DDSView != nullptr);
             }
             break;
         case TEXTURE_TYPE::TT_3D:
@@ -7127,10 +7391,11 @@ namespace Tiny3D
         case TEXTURE_TYPE::TT_CUBE:
         case TEXTURE_TYPE::TT_CUBE_ARRAY:
             {
-                // 整资源拷贝可用；区域拷贝的全屏四边形路径需要专门的 cube 采样 shader，
-                // 所以这里不给 SRView，doBlit 遇到需要缩放时会明确报错
+                // 普通 Cubemap / CubemapArray 具备 SRView，可作为整张或单面带缩放 blit 的源；
+                // 但创建时无 D3D11_BIND_RENDER_TARGET，不能作为缩放 blit 的目标（同尺寸同格式仍支持直接拷贝）
                 D3D11PixelBufferCubemap *d3dBuffer = static_cast<D3D11PixelBufferCubemap *>(rhiResource.get());
                 out.Resource = d3dBuffer->D3DTexture;
+                out.SRView = d3dBuffer->D3DSRView;
             }
             break;
         case TEXTURE_TYPE::TT_RENDER_TEXTURE:
@@ -7139,6 +7404,8 @@ namespace Tiny3D
                 out.SRView = d3dBuffer->D3DSRView;
                 out.RTView = d3dBuffer->D3DRTView;
                 out.DSView = d3dBuffer->D3DDSView;
+                out.RenderTexBuf = d3dBuffer;
+                out.IsDepth = (d3dBuffer->D3DDSView != nullptr && d3dBuffer->D3DRTView == nullptr);
 
                 if (asSource && d3dBuffer->D3DResolveTex != nullptr)
                 {
@@ -7172,7 +7439,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult D3D11Context::resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out)
+    TResult D3D11Context::resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out, TextureSubresource &subresource)
     {
         if (rt == nullptr)
         {
@@ -7224,6 +7491,10 @@ namespace Tiny3D
         }
 
         // MRT 场景下 blit 语义上只处理 attachment 0
+        if (subresource.isDefault())
+        {
+            subresource = rt->getColorSubresource(0);
+        }
         TResult ret = resolveBlitEndpoint(rt->getRenderTexture().get(), asSource, out);
         if (T3D_FAILED(ret))
         {
@@ -7254,12 +7525,15 @@ namespace Tiny3D
             return src.SampleCount == 1 && dst.SampleCount == 1;
         }
 
-        return src.Width == dst.Width && src.Height == dst.Height && src.Depth == dst.Depth && src.SampleCount == dst.SampleCount;
+        return src.Width == dst.Width && src.Height == dst.Height && src.Depth == dst.Depth
+            && src.MipLevels == dst.MipLevels && src.ArraySize == dst.ArraySize
+            && src.SampleCount == dst.SampleCount;
     }
 
     //--------------------------------------------------------------------------
 
-    TResult D3D11Context::doBlit(const BlitEndpoint &src, const BlitEndpoint &dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset)
+    TResult D3D11Context::doBlit(const BlitEndpoint &src, const BlitEndpoint &dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
         if (src.Resource == nullptr || dst.Resource == nullptr)
         {
@@ -7267,64 +7541,220 @@ namespace Tiny3D
             return T3D_ERR_INVALID_POINTER;
         }
 
-        if (src.Resource == dst.Resource)
+        if (src.IsDepth != dst.IsDepth)
         {
-            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "doBlit : source and destination are the same resource, behaviour is undefined !");
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "doBlit : cannot blit between color and depth/stencil resources !");
             return T3D_ERR_D3D11_INCOMPATIBLE_COPY;
         }
 
-        if (size == Vector3::ZERO)
+        TextureSubresource resolvedSrc;
+        if (!srcSubresource.resolve(src.MipLevels, src.ArraySize, resolvedSrc))
         {
-            // 整资源传输
-            if (isDirectCopyCompatible(src, dst, false))
-            {
-                mD3DDeviceContext->CopyResource(dst.Resource, src.Resource);
-                return T3D_OK;
-            }
-
-            if (src.SampleCount > 1 && dst.SampleCount == 1 && src.Width == dst.Width && src.Height == dst.Height)
-            {
-                mD3DDeviceContext->ResolveSubresource(dst.Resource, 0, src.Resource, 0, dst.Format);
-                return T3D_OK;
-            }
-
-            if (src.SRView != nullptr && dst.RTView != nullptr)
-            {
-                // 跨格式或需要缩放，走全屏四边形
-                return blitRegion(src.SRView, dst.RTView, dst.DSView, src.Width, src.Height,
-                    Vector3::ZERO, Vector3(static_cast<Real>(src.Width), static_cast<Real>(src.Height), 1.0f),
-                    Vector3::ZERO, Vector3(static_cast<Real>(dst.Width), static_cast<Real>(dst.Height), 1.0f));
-            }
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "doBlit : source subresource [mip %u x %u, slice %u x %u] out of range [mips=%u, slices=%u] !",
+                srcSubresource.mipLevel, srcSubresource.mipCount, srcSubresource.firstSlice, srcSubresource.sliceCount,
+                src.MipLevels, src.ArraySize);
+            return T3D_ERR_OUT_OF_BOUND;
         }
-        else
+
+        TextureSubresource resolvedDst;
+        if (!dstSubresource.resolve(dst.MipLevels, dst.ArraySize, resolvedDst))
         {
-            // 区域传输
-            if (isDirectCopyCompatible(src, dst, true))
-            {
-                D3D11_BOX box;
-                box.left = static_cast<UINT>(srcOffset.x());
-                box.top = static_cast<UINT>(srcOffset.y());
-                box.front = static_cast<UINT>(srcOffset.z());
-                box.right = static_cast<UINT>(srcOffset.x() + size.x());
-                box.bottom = static_cast<UINT>(srcOffset.y() + size.y());
-                box.back = std::max<UINT>(1, static_cast<UINT>(srcOffset.z() + size.z()));
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "doBlit : destination subresource [mip %u x %u, slice %u x %u] out of range [mips=%u, slices=%u] !",
+                dstSubresource.mipLevel, dstSubresource.mipCount, dstSubresource.firstSlice, dstSubresource.sliceCount,
+                dst.MipLevels, dst.ArraySize);
+            return T3D_ERR_OUT_OF_BOUND;
+        }
 
-                mD3DDeviceContext->CopySubresourceRegion(dst.Resource, 0,
-                    static_cast<UINT>(dstOffset.x()), static_cast<UINT>(dstOffset.y()), static_cast<UINT>(dstOffset.z()),
-                    src.Resource, 0, &box);
-                return T3D_OK;
+        const bool isFullCopy = (size == Vector3::ZERO);
+
+        // 检查层数兼容性：要么一一对应（如 6 面 Cube -> 6 面 Cube、1 面 -> 1 面），要么单层到单层
+        if (resolvedSrc.sliceCount != resolvedDst.sliceCount)
+        {
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER,
+                "doBlit : slice count mismatch (src slices=%u, dst slices=%u); select a single slice explicitly when blitting across dimensions !",
+                resolvedSrc.sliceCount, resolvedDst.sliceCount);
+            return T3D_ERR_D3D11_INCOMPATIBLE_COPY;
+        }
+
+        const uint32_t sliceCount = resolvedSrc.sliceCount;
+        const uint32_t srcMipW = TextureSubresource::getMipSize(src.Width, resolvedSrc.mipLevel);
+        const uint32_t srcMipH = TextureSubresource::getMipSize(src.Height, resolvedSrc.mipLevel);
+        const uint32_t srcMipD = TextureSubresource::getMipSize(src.Depth, resolvedSrc.mipLevel);
+        const uint32_t dstMipW = TextureSubresource::getMipSize(dst.Width, resolvedDst.mipLevel);
+        const uint32_t dstMipH = TextureSubresource::getMipSize(dst.Height, resolvedDst.mipLevel);
+        const uint32_t dstMipD = TextureSubresource::getMipSize(dst.Depth, resolvedDst.mipLevel);
+
+        if (srcOffset.x() < 0.0f || srcOffset.y() < 0.0f || srcOffset.z() < 0.0f
+            || dstOffset.x() < 0.0f || dstOffset.y() < 0.0f || dstOffset.z() < 0.0f
+            || size.x() < 0.0f || size.y() < 0.0f || size.z() < 0.0f)
+        {
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "doBlit : negative offset or size is not allowed !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const Real srcRectW = isFullCopy
+            ? std::max<Real>(0.0f, static_cast<Real>(srcMipW) - srcOffset.x())
+            : size.x();
+        const Real srcRectH = isFullCopy
+            ? std::max<Real>(0.0f, static_cast<Real>(srcMipH) - srcOffset.y())
+            : size.y();
+        const Real dstRectW = isFullCopy
+            ? std::max<Real>(0.0f, static_cast<Real>(dstMipW) - dstOffset.x())
+            : size.x();
+        const Real dstRectH = isFullCopy
+            ? std::max<Real>(0.0f, static_cast<Real>(dstMipH) - dstOffset.y())
+            : size.y();
+
+        if (srcRectW <= 0.0f || srcRectH <= 0.0f || dstRectW <= 0.0f || dstRectH <= 0.0f)
+        {
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "doBlit : effective copy size is zero !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (srcOffset.x() + srcRectW > static_cast<Real>(srcMipW)
+            || srcOffset.y() + srcRectH > static_cast<Real>(srcMipH)
+            || dstOffset.x() + dstRectW > static_cast<Real>(dstMipW)
+            || dstOffset.y() + dstRectH > static_cast<Real>(dstMipH))
+        {
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "doBlit : copy rectangle exceeds mip bounds !");
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        const bool sameResource = (src.Resource == dst.Resource);
+        const bool sameSubresourceRange = sameResource
+            && resolvedSrc.mipLevel == resolvedDst.mipLevel
+            && (resolvedSrc.firstSlice < resolvedDst.firstSlice + sliceCount)
+            && (resolvedDst.firstSlice < resolvedSrc.firstSlice + sliceCount);
+        if (sameSubresourceRange)
+        {
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "doBlit : source and destination overlap on the same subresource !");
+            return T3D_ERR_D3D11_INCOMPATIBLE_COPY;
+        }
+
+        const bool isScaled = (srcRectW != dstRectW || srcRectH != dstRectH);
+
+        // 1) 整资源快速拷贝（要求默认子资源、全尺寸、无偏移、格式/尺寸/mip/层数完全一致）
+        if (isFullCopy && srcSubresource.isDefault() && dstSubresource.isDefault()
+            && srcOffset == Vector3::ZERO && dstOffset == Vector3::ZERO
+            && !sameResource && isDirectCopyCompatible(src, dst, false))
+        {
+            mD3DDeviceContext->CopyResource(dst.Resource, src.Resource);
+            return T3D_OK;
+        }
+
+        // 2) 同格式、非 MSAA、非缩放：逐层 CopySubresourceRegion（支持单面/整张 Cube、任意 mip 及同资源不同子资源）
+        if (!isScaled && isDirectCopyCompatible(src, dst, true))
+        {
+            const UINT front = static_cast<UINT>(srcOffset.z());
+            const UINT depthCount = isFullCopy
+                ? std::max<UINT>(1u, srcMipD - std::min<UINT>(front, srcMipD))
+                : std::max<UINT>(1u, static_cast<UINT>(size.z()));
+            const UINT dstZ = static_cast<UINT>(dstOffset.z());
+            if (front + depthCount > srcMipD || dstZ + depthCount > dstMipD)
+            {
+                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "doBlit : 3D depth box out of bounds !");
+                return T3D_ERR_OUT_OF_BOUND;
             }
 
-            if (src.SRView != nullptr && dst.RTView != nullptr)
+            D3D11_BOX box;
+            box.left = static_cast<UINT>(srcOffset.x());
+            box.top = static_cast<UINT>(srcOffset.y());
+            box.front = front;
+            box.right = static_cast<UINT>(srcOffset.x() + srcRectW);
+            box.bottom = static_cast<UINT>(srcOffset.y() + srcRectH);
+            box.back = front + depthCount;
+
+            for (uint32_t i = 0; i < sliceCount; ++i)
             {
-                return blitRegion(src.SRView, dst.RTView, dst.DSView, src.Width, src.Height, srcOffset, size, dstOffset, size);
+                const UINT srcSubIdx = D3D11CalcSubresource(resolvedSrc.mipLevel, resolvedSrc.firstSlice + i, src.MipLevels);
+                const UINT dstSubIdx = D3D11CalcSubresource(resolvedDst.mipLevel, resolvedDst.firstSlice + i, dst.MipLevels);
+                mD3DDeviceContext->CopySubresourceRegion(
+                    dst.Resource, dstSubIdx,
+                    static_cast<UINT>(dstOffset.x()), static_cast<UINT>(dstOffset.y()), dstZ,
+                    src.Resource, srcSubIdx, &box);
             }
+            return T3D_OK;
+        }
+
+        // 3) 同尺寸 MSAA Resolve（单层单 mip）
+        if (isFullCopy && !isScaled && !sameResource
+            && src.SampleCount > 1 && dst.SampleCount == 1
+            && sliceCount == 1 && srcOffset == Vector3::ZERO && dstOffset == Vector3::ZERO)
+        {
+            const UINT srcSubIdx = D3D11CalcSubresource(resolvedSrc.mipLevel, resolvedSrc.firstSlice, src.MipLevels);
+            const UINT dstSubIdx = D3D11CalcSubresource(resolvedDst.mipLevel, resolvedDst.firstSlice, dst.MipLevels);
+            mD3DDeviceContext->ResolveSubresource(dst.Resource, dstSubIdx, src.Resource, srcSubIdx, dst.Format);
+            return T3D_OK;
+        }
+
+        // 4) 跨格式或带缩放的全屏四边形绘制路径（支持 2D / 2DArray / Cubemap / CubemapArray）
+        if (sameResource)
+        {
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER,
+                "doBlit : scaled or cross-format blit cannot bind the same D3D11 texture as both SRV and RTV simultaneously !");
+            return T3D_ERR_D3D11_INCOMPATIBLE_COPY;
+        }
+
+        if (!src.IsDepth && src.SRView != nullptr && (dst.RTView != nullptr || dst.RenderTexBuf != nullptr))
+        {
+            BlitSourceKind srcKind = BlitSourceKind::kTexture2D;
+            if (src.IsCubemap)
+            {
+                srcKind = (src.ArraySize > PixelBufferCubemap::FACE_COUNT)
+                    ? BlitSourceKind::kTextureCubeArray
+                    : BlitSourceKind::kTextureCube;
+            }
+            else if (src.ArraySize > 1)
+            {
+                srcKind = BlitSourceKind::kTexture2DArray;
+            }
+
+            const Vector3 srcSizeVec(srcRectW, srcRectH, 1.0f);
+            const Vector3 dstSizeVec(dstRectW, dstRectH, 1.0f);
+
+            for (uint32_t i = 0; i < sliceCount; ++i)
+            {
+                const uint32_t srcSlice = resolvedSrc.firstSlice + i;
+                const uint32_t dstSlice = resolvedDst.firstSlice + i;
+
+                ID3D11RenderTargetView *targetRTV = nullptr;
+                if (dst.RenderTexBuf != nullptr)
+                {
+                    targetRTV = getD3DRTView(dst.RenderTexBuf,
+                        TextureSubresource::slice(dstSlice, resolvedDst.mipLevel), "blit");
+                }
+                else if (resolvedDst.mipLevel == 0 && dstSlice == 0)
+                {
+                    targetRTV = dst.RTView;
+                }
+
+                if (targetRTV == nullptr)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER,
+                        "doBlit : destination has no RTV for subresource [mip=%u, slice=%u] (scaled/cross-format blit requires RenderTexture or RenderWindow) !",
+                        resolvedDst.mipLevel, dstSlice);
+                    return T3D_ERR_D3D11_INCOMPATIBLE_COPY;
+                }
+
+                const uint32_t faceOrSlice = src.IsCubemap ? (srcSlice % PixelBufferCubemap::FACE_COUNT) : srcSlice;
+                const uint32_t cubeIndex = src.IsCubemap ? (srcSlice / PixelBufferCubemap::FACE_COUNT) : 0u;
+
+                TResult ret = blitRegion(src.SRView, targetRTV, nullptr,
+                    srcMipW, srcMipH, srcOffset, srcSizeVec, dstOffset, dstSizeVec,
+                    srcKind, faceOrSlice, cubeIndex, resolvedSrc.mipLevel);
+                if (T3D_FAILED(ret))
+                {
+                    return ret;
+                }
+            }
+
+            return T3D_OK;
         }
 
         T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER,
-            "doBlit : incompatible endpoints. src[%ux%ux%u fmt=%d samples=%u srv=%s] dst[%ux%ux%u fmt=%d samples=%u rtv=%s]",
-            src.Width, src.Height, src.Depth, src.Format, src.SampleCount, src.SRView != nullptr ? "yes" : "no",
-            dst.Width, dst.Height, dst.Depth, dst.Format, dst.SampleCount, dst.RTView != nullptr ? "yes" : "no");
+            "doBlit : incompatible endpoints. src[%ux%ux%u mips=%u slices=%u cube=%d fmt=%d samples=%u srv=%s] dst[%ux%ux%u mips=%u slices=%u cube=%d fmt=%d samples=%u rtv=%s]",
+            src.Width, src.Height, src.Depth, src.MipLevels, src.ArraySize, src.IsCubemap ? 1 : 0, src.Format, src.SampleCount, src.SRView != nullptr ? "yes" : "no",
+            dst.Width, dst.Height, dst.Depth, dst.MipLevels, dst.ArraySize, dst.IsCubemap ? 1 : 0, dst.Format, dst.SampleCount, dst.RTView != nullptr ? "yes" : "no");
 
         return T3D_ERR_D3D11_INCOMPATIBLE_COPY;
     }

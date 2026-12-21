@@ -1977,7 +1977,8 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult MetalContext::blit(RenderTarget *src, RenderTarget *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset)
+    TResult MetalContext::blit(RenderTarget *src, RenderTarget *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
         if (src == nullptr || dst == nullptr)
         {
@@ -1993,14 +1994,23 @@ namespace Tiny3D
         {
             return T3D_ERR_INVALID_PARAM;
         }
-        return blit(srcTex, dst, srcOffset, size, dstOffset);
+        TextureSubresource effSrcSub = srcSubresource.isDefault() ? src->getColorSubresource(0) : srcSubresource;
+        return blit(srcTex, dst, srcOffset, size, dstOffset, effSrcSub, dstSubresource);
     }
 
-    TResult MetalContext::blit(Texture *src, RenderTarget *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset)
+    TResult MetalContext::blit(Texture *src, RenderTarget *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
         if (src == nullptr || dst == nullptr || mImpl->cmd == nil)
         {
             return T3D_ERR_INVALID_POINTER;
+        }
+
+        TResult checkRet = RHICapabilities::checkBlitSubresources(LOG_TAG_METALRENDERER, "blit",
+            src, nullptr, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+        if (T3D_FAILED(checkRet))
+        {
+            return checkRet;
         }
 
         // blit 前必须结束当前 render encoder，否则源纹理仍被绑定为 color attachment
@@ -2016,6 +2026,7 @@ namespace Tiny3D
 
         id<MTLTexture> srcTex = GetBlitSourceTexture(src);
         id<MTLTexture> dstTex = nil;
+        TextureSubresource effDstSub = dstSubresource;
 
         if (dst->getType() == RenderTarget::Type::E_RT_WINDOW)
         {
@@ -2036,6 +2047,10 @@ namespace Tiny3D
         }
         else if (dst->getNumOfRenderTextures() > 0)
         {
+            if (effDstSub.isDefault())
+            {
+                effDstSub = dst->getColorSubresource(0);
+            }
             dstTex = GetBlitSourceTexture(dst->getRenderTexture());
         }
 
@@ -2045,37 +2060,38 @@ namespace Tiny3D
             return T3D_ERR_METAL_TEXTURE;
         }
 
-        NSUInteger srcX = 0;
-        NSUInteger srcY = 0;
-        NSUInteger dstX = 0;
-        NSUInteger dstY = 0;
-        NSUInteger w = 0;
-        NSUInteger h = 0;
-        if (size == Vector3::ZERO)
+        const uint32_t srcSlices = (srcTex.textureType == MTLTextureTypeCube || srcTex.textureType == MTLTextureTypeCubeArray)
+            ? static_cast<uint32_t>(srcTex.arrayLength * 6)
+            : static_cast<uint32_t>(srcTex.arrayLength);
+        const uint32_t dstSlices = (dstTex.textureType == MTLTextureTypeCube || dstTex.textureType == MTLTextureTypeCubeArray)
+            ? static_cast<uint32_t>(dstTex.arrayLength * 6)
+            : static_cast<uint32_t>(dstTex.arrayLength);
+
+        TextureSubresource resolvedSrc {}, resolvedDst {};
+        if (!srcSubresource.resolve(static_cast<uint32_t>(srcTex.mipmapLevelCount), srcSlices, resolvedSrc)
+            || !effDstSub.resolve(static_cast<uint32_t>(dstTex.mipmapLevelCount), dstSlices, resolvedDst))
         {
-            w = std::min(srcTex.width, dstTex.width);
-            h = std::min(srcTex.height, dstTex.height);
-        }
-        else
-        {
-            srcX = (NSUInteger)std::max(0.0f, srcOffset.x());
-            srcY = (NSUInteger)std::max(0.0f, srcOffset.y());
-            dstX = (NSUInteger)std::max(0.0f, dstOffset.x());
-            dstY = (NSUInteger)std::max(0.0f, dstOffset.y());
-            w = (NSUInteger)std::max(0.0f, size.x());
-            h = (NSUInteger)std::max(0.0f, size.y());
+            return T3D_ERR_OUT_OF_BOUND;
         }
 
-        if (srcX >= srcTex.width || srcY >= srcTex.height
-            || dstX >= dstTex.width || dstY >= dstTex.height)
+        const NSUInteger srcMipW = TextureSubresource::getMipSize(static_cast<uint32_t>(srcTex.width), resolvedSrc.mipLevel);
+        const NSUInteger srcMipH = TextureSubresource::getMipSize(static_cast<uint32_t>(srcTex.height), resolvedSrc.mipLevel);
+        const NSUInteger dstMipW = TextureSubresource::getMipSize(static_cast<uint32_t>(dstTex.width), resolvedDst.mipLevel);
+        const NSUInteger dstMipH = TextureSubresource::getMipSize(static_cast<uint32_t>(dstTex.height), resolvedDst.mipLevel);
+
+        if (srcTex.pixelFormat != dstTex.pixelFormat || (size == Vector3::ZERO && (srcMipW != dstMipW || srcMipH != dstMipH)))
         {
-            return T3D_OK;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "blit: scaled or cross-format blit is not implemented on Metal yet !");
+            return T3D_ERR_NOT_IMPLEMENT;
         }
 
-        w = std::min(w, srcTex.width - srcX);
-        h = std::min(h, srcTex.height - srcY);
-        w = std::min(w, dstTex.width - dstX);
-        h = std::min(h, dstTex.height - dstY);
+        NSUInteger srcX = (NSUInteger)std::max(0.0f, srcOffset.x());
+        NSUInteger srcY = (NSUInteger)std::max(0.0f, srcOffset.y());
+        NSUInteger dstX = (NSUInteger)std::max(0.0f, dstOffset.x());
+        NSUInteger dstY = (NSUInteger)std::max(0.0f, dstOffset.y());
+        NSUInteger w = (size == Vector3::ZERO) ? std::min(srcMipW - srcX, dstMipW - dstX) : (NSUInteger)std::max(0.0f, size.x());
+        NSUInteger h = (size == Vector3::ZERO) ? std::min(srcMipH - srcY, dstMipH - dstY) : (NSUInteger)std::max(0.0f, size.y());
+
         if (w == 0 || h == 0)
         {
             return T3D_OK;
@@ -2087,26 +2103,110 @@ namespace Tiny3D
             return T3D_ERR_METAL_DEVICE;
         }
 
-        [blitEnc copyFromTexture:srcTex
-            sourceSlice:0
-            sourceLevel:0
-            sourceOrigin:MTLOriginMake(srcX, srcY, 0)
-            sourceSize:MTLSizeMake(w, h, 1)
-            toTexture:dstTex
-            destinationSlice:0
-            destinationLevel:0
-            destinationOrigin:MTLOriginMake(dstX, dstY, 0)];
+        for (uint32_t i = 0; i < resolvedSrc.sliceCount; ++i)
+        {
+            [blitEnc copyFromTexture:srcTex
+                sourceSlice:(resolvedSrc.firstSlice + i)
+                sourceLevel:resolvedSrc.mipLevel
+                sourceOrigin:MTLOriginMake(srcX, srcY, 0)
+                sourceSize:MTLSizeMake(w, h, 1)
+                toTexture:dstTex
+                destinationSlice:(resolvedDst.firstSlice + i)
+                destinationLevel:resolvedDst.mipLevel
+                destinationOrigin:MTLOriginMake(dstX, dstY, 0)];
+        }
         [blitEnc endEncoding];
         return T3D_OK;
     }
 
-    TResult MetalContext::blit(RenderTarget *, Texture *, const Vector3 &, const Vector3 &, const Vector3)
+    TResult MetalContext::blit(RenderTarget *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
-        return T3D_OK;
+        if (src == nullptr || dst == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+        if (src->getNumOfRenderTextures() > 0)
+        {
+            TextureSubresource effSrcSub = srcSubresource.isDefault() ? src->getColorSubresource(0) : srcSubresource;
+            return blit(static_cast<Texture *>(src->getRenderTexture().get()), dst, srcOffset, size, dstOffset, effSrcSub, dstSubresource);
+        }
+        return T3D_ERR_INVALID_PARAM;
     }
 
-    TResult MetalContext::blit(Texture *, Texture *, const Vector3 &, const Vector3 &, const Vector3)
+    TResult MetalContext::blit(Texture *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
+        if (src == nullptr || dst == nullptr || mImpl->cmd == nil)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        TResult checkRet = RHICapabilities::checkBlitSubresources(LOG_TAG_METALRENDERER, "blit",
+            src, nullptr, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+        if (T3D_FAILED(checkRet))
+        {
+            return checkRet;
+        }
+
+        endEncoder();
+        id<MTLTexture> srcTex = GetBlitSourceTexture(src);
+        id<MTLTexture> dstTex = GetBlitSourceTexture(dst);
+        if (srcTex == nil || dstTex == nil)
+        {
+            return T3D_ERR_METAL_TEXTURE;
+        }
+
+        const uint32_t srcSlices = (srcTex.textureType == MTLTextureTypeCube || srcTex.textureType == MTLTextureTypeCubeArray)
+            ? static_cast<uint32_t>(srcTex.arrayLength * 6)
+            : static_cast<uint32_t>(srcTex.arrayLength);
+        const uint32_t dstSlices = (dstTex.textureType == MTLTextureTypeCube || dstTex.textureType == MTLTextureTypeCubeArray)
+            ? static_cast<uint32_t>(dstTex.arrayLength * 6)
+            : static_cast<uint32_t>(dstTex.arrayLength);
+
+        TextureSubresource resolvedSrc {}, resolvedDst {};
+        if (!srcSubresource.resolve(static_cast<uint32_t>(srcTex.mipmapLevelCount), srcSlices, resolvedSrc)
+            || !dstSubresource.resolve(static_cast<uint32_t>(dstTex.mipmapLevelCount), dstSlices, resolvedDst))
+        {
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        const NSUInteger srcMipW = TextureSubresource::getMipSize(static_cast<uint32_t>(srcTex.width), resolvedSrc.mipLevel);
+        const NSUInteger srcMipH = TextureSubresource::getMipSize(static_cast<uint32_t>(srcTex.height), resolvedSrc.mipLevel);
+        const NSUInteger dstMipW = TextureSubresource::getMipSize(static_cast<uint32_t>(dstTex.width), resolvedDst.mipLevel);
+        const NSUInteger dstMipH = TextureSubresource::getMipSize(static_cast<uint32_t>(dstTex.height), resolvedDst.mipLevel);
+
+        if (srcTex.pixelFormat != dstTex.pixelFormat || (size == Vector3::ZERO && (srcMipW != dstMipW || srcMipH != dstMipH)))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "blit: scaled or cross-format blit is not implemented on Metal yet !");
+            return T3D_ERR_NOT_IMPLEMENT;
+        }
+
+        NSUInteger srcX = (NSUInteger)std::max(0.0f, srcOffset.x());
+        NSUInteger srcY = (NSUInteger)std::max(0.0f, srcOffset.y());
+        NSUInteger dstX = (NSUInteger)std::max(0.0f, dstOffset.x());
+        NSUInteger dstY = (NSUInteger)std::max(0.0f, dstOffset.y());
+        NSUInteger w = (size == Vector3::ZERO) ? std::min(srcMipW - srcX, dstMipW - dstX) : (NSUInteger)std::max(0.0f, size.x());
+        NSUInteger h = (size == Vector3::ZERO) ? std::min(srcMipH - srcY, dstMipH - dstY) : (NSUInteger)std::max(0.0f, size.y());
+
+        id<MTLBlitCommandEncoder> blitEnc = [mImpl->cmd blitCommandEncoder];
+        if (blitEnc == nil)
+        {
+            return T3D_ERR_METAL_DEVICE;
+        }
+        for (uint32_t i = 0; i < resolvedSrc.sliceCount; ++i)
+        {
+            [blitEnc copyFromTexture:srcTex
+                sourceSlice:(resolvedSrc.firstSlice + i)
+                sourceLevel:resolvedSrc.mipLevel
+                sourceOrigin:MTLOriginMake(srcX, srcY, 0)
+                sourceSize:MTLSizeMake(w, h, 1)
+                toTexture:dstTex
+                destinationSlice:(resolvedDst.firstSlice + i)
+                destinationLevel:resolvedDst.mipLevel
+                destinationOrigin:MTLOriginMake(dstX, dstY, 0)];
+        }
+        [blitEnc endEncoding];
         return T3D_OK;
     }
 

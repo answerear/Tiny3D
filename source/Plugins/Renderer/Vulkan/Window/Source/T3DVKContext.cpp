@@ -4181,15 +4181,137 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult VKContext::blit(RenderTarget *src, RenderTarget *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset)
+    TResult VKContext::blit(RenderTarget *src, RenderTarget *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
-        // Delegate: get render texture from src and call blit(Texture*, RenderTarget*)
         if (src == nullptr || dst == nullptr)
-            return T3D_OK;
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
 
         if (src->getType() == RenderTarget::Type::E_RT_TEXTURE && src->getNumOfRenderTextures() > 0)
         {
-            return blit(static_cast<Texture *>(src->getRenderTexture().get()), dst, srcOffset, size, dstOffset);
+            TextureSubresource effSrcSub = srcSubresource.isDefault() ? src->getColorSubresource(0) : srcSubresource;
+            return blit(static_cast<Texture *>(src->getRenderTexture().get()), dst, srcOffset, size, dstOffset, effSrcSub, dstSubresource);
+        }
+
+        return T3D_ERR_INVALID_PARAM;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult VKContext::blit(Texture *src, RenderTarget *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
+    {
+        if (src == nullptr || dst == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        if (dst->getType() == RenderTarget::Type::E_RT_TEXTURE && dst->getNumOfRenderTextures() > 0)
+        {
+            TextureSubresource effDstSub = dstSubresource.isDefault() ? dst->getColorSubresource(0) : dstSubresource;
+            return blit(src, static_cast<Texture *>(dst->getRenderTexture().get()), srcOffset, size, dstOffset, srcSubresource, effDstSub);
+        }
+
+        TResult checkRet = RHICapabilities::checkBlitSubresources(LOG_TAG_VKRENDERER, "blit",
+            src, nullptr, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+        if (T3D_FAILED(checkRet))
+        {
+            return checkRet;
+        }
+
+        VkCommandBuffer cmdBuf = mVkCommandBuffers[mCurrentFrame];
+        if (dst->getType() != RenderTarget::Type::E_RT_WINDOW || dst->getRenderWindow() == nullptr)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        PixelBuffer *srcPB = src->getPixelBuffer();
+        VkImage srcImage = VK_NULL_HANDLE;
+        VkImageLayout srcLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        VkImageLayout *srcLayoutPtr = nullptr;
+        uint32_t srcW = 0, srcH = 0, srcMips = 1, srcLayers = 1;
+
+        if (srcPB->getType() == RenderResource::Type::kPixelBuffer2D)
+        {
+            VKPixelBuffer2D *vkSrcPB = static_cast<VKPixelBuffer2D *>(srcPB->getRHIResource().get());
+            const auto &desc = static_cast<PixelBuffer2D *>(srcPB)->getDescriptor();
+            srcImage = vkSrcPB->VkTex;
+            srcLayout = vkSrcPB->VkCurrentLayout;
+            srcLayoutPtr = &vkSrcPB->VkCurrentLayout;
+            srcW = desc.width;
+            srcH = desc.height;
+            srcMips = std::max<uint32_t>(1u, desc.mipmaps);
+            srcLayers = std::max<uint32_t>(1u, desc.arraySize);
+        }
+        else if (srcPB->getType() == RenderResource::Type::kPixelBufferCubemap)
+        {
+            VKPixelBufferCubemap *vkSrcPB = static_cast<VKPixelBufferCubemap *>(srcPB->getRHIResource().get());
+            const auto &desc = static_cast<PixelBufferCubemap *>(srcPB)->getDescriptor();
+            srcImage = vkSrcPB->VkTex;
+            srcW = desc.width;
+            srcH = desc.height;
+            srcMips = std::max<uint32_t>(1u, desc.mipmaps);
+            srcLayers = std::max<uint32_t>(PixelBufferCubemap::FACE_COUNT, desc.arraySize);
+        }
+        else
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        VKRenderWindow *vkWin = static_cast<VKRenderWindow *>(dst->getRenderWindow()->getRHIRenderWindow());
+        if (srcImage == VK_NULL_HANDLE || vkWin == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+        VkImage dstImage = vkWin->VkSwapChainImages[vkWin->VkCurrentImageIndex];
+        uint32_t dstW = vkWin->VkSwapChainExtent.width;
+        uint32_t dstH = vkWin->VkSwapChainExtent.height;
+
+        TextureSubresource resolvedSrc {};
+        if (!srcSubresource.resolve(srcMips, srcLayers, resolvedSrc))
+        {
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+        const uint32_t srcMipW = TextureSubresource::getMipSize(srcW, resolvedSrc.mipLevel);
+        const uint32_t srcMipH = TextureSubresource::getMipSize(srcH, resolvedSrc.mipLevel);
+
+        insertImageBarrier(cmdBuf, srcImage,
+            srcLayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+            VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+
+        VkImageBlit blitRegion {};
+        blitRegion.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        blitRegion.srcSubresource.mipLevel = resolvedSrc.mipLevel;
+        blitRegion.srcSubresource.baseArrayLayer = resolvedSrc.firstSlice;
+        blitRegion.srcSubresource.layerCount = 1;
+        blitRegion.srcOffsets[0] = {static_cast<int32_t>(srcOffset.x()), static_cast<int32_t>(srcOffset.y()), 0};
+        blitRegion.srcOffsets[1] = (size.x() > 0 && size.y() > 0)
+            ? VkOffset3D{static_cast<int32_t>(srcOffset.x() + size.x()), static_cast<int32_t>(srcOffset.y() + size.y()), 1}
+            : VkOffset3D{static_cast<int32_t>(srcMipW), static_cast<int32_t>(srcMipH), 1};
+
+        blitRegion.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        blitRegion.dstSubresource.mipLevel = 0;
+        blitRegion.dstSubresource.baseArrayLayer = 0;
+        blitRegion.dstSubresource.layerCount = 1;
+        blitRegion.dstOffsets[0] = {static_cast<int32_t>(dstOffset.x()), static_cast<int32_t>(dstOffset.y()), 0};
+        blitRegion.dstOffsets[1] = (size.x() > 0 && size.y() > 0)
+            ? VkOffset3D{static_cast<int32_t>(dstOffset.x() + size.x()), static_cast<int32_t>(dstOffset.y() + size.y()), 1}
+            : VkOffset3D{static_cast<int32_t>(dstW), static_cast<int32_t>(dstH), 1};
+
+        vkCmdBlitImage(cmdBuf, srcImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            dstImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            1, &blitRegion, VK_FILTER_LINEAR);
+
+        insertImageBarrier(cmdBuf, srcImage,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+        if (srcLayoutPtr != nullptr)
+        {
+            *srcLayoutPtr = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         }
 
         return T3D_OK;
@@ -4197,114 +4319,159 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult VKContext::blit(Texture *src, RenderTarget *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset)
+    TResult VKContext::blit(RenderTarget *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
         if (src == nullptr || dst == nullptr)
-            return T3D_OK;
-
-        TResult ret = T3D_OK;
-
-        do
         {
-            VkCommandBuffer cmdBuf = mVkCommandBuffers[mCurrentFrame];
+            return T3D_ERR_INVALID_POINTER;
+        }
 
-            RenderTexture *srcRT = static_cast<RenderTexture *>(src);
+        if (src->getType() == RenderTarget::Type::E_RT_TEXTURE && src->getNumOfRenderTextures() > 0)
+        {
+            TextureSubresource effSrcSub = srcSubresource.isDefault() ? src->getColorSubresource(0) : srcSubresource;
+            return blit(static_cast<Texture *>(src->getRenderTexture().get()), dst, srcOffset, size, dstOffset, effSrcSub, dstSubresource);
+        }
 
-            // Get source VkImage
-            VKPixelBuffer2D *vkSrcPB = static_cast<VKPixelBuffer2D *>(srcRT->getPixelBuffer()->getRHIResource().get());
-            VkImage srcImage = vkSrcPB->VkTex;
-
-            // Get destination VkImage
-            VkImage dstImage = VK_NULL_HANDLE;
-            uint32_t dstWidth = 0, dstHeight = 0;
-
-            if (dst->getType() == RenderTarget::Type::E_RT_WINDOW)
-            {
-                VKRenderWindow *vkWin = static_cast<VKRenderWindow *>(dst->getRenderWindow()->getRHIRenderWindow());
-                dstImage = vkWin->VkSwapChainImages[vkWin->VkCurrentImageIndex];
-                dstWidth = vkWin->VkSwapChainExtent.width;
-                dstHeight = vkWin->VkSwapChainExtent.height;
-            }
-            else if (dst->getType() == RenderTarget::Type::E_RT_TEXTURE && dst->getNumOfRenderTextures() > 0)
-            {
-                VKPixelBuffer2D *vkDstPB = static_cast<VKPixelBuffer2D *>(dst->getRenderTexture()->getPixelBuffer()->getRHIResource().get());
-                dstImage = vkDstPB->VkTex;
-                PixelBuffer2D *dstPB2D = static_cast<PixelBuffer2D *>(dst->getRenderTexture()->getPixelBuffer());
-                dstWidth = dstPB2D->getDescriptor().width;
-                dstHeight = dstPB2D->getDescriptor().height;
-            }
-
-            if (srcImage == VK_NULL_HANDLE || dstImage == VK_NULL_HANDLE)
-                break;
-
-            // Transition src to TRANSFER_SRC (using tracked layout)
-            insertImageBarrier(cmdBuf, srcImage,
-                vkSrcPB->VkCurrentLayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                VK_ACCESS_MEMORY_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT,
-                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
-
-            // dst is already in TRANSFER_DST (set by beginRender for back buffer)
-
-            // Compute blit regions
-            PixelBuffer2D *srcPB2D = static_cast<PixelBuffer2D *>(srcRT->getPixelBuffer());
-            uint32_t srcW = srcPB2D->getDescriptor().width;
-            uint32_t srcH = srcPB2D->getDescriptor().height;
-
-            VkImageBlit blitRegion {};
-            blitRegion.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-            blitRegion.srcSubresource.layerCount = 1;
-            blitRegion.srcOffsets[0] = {(int32_t)srcOffset.x(), (int32_t)srcOffset.y(), 0};
-
-            if (size.x() > 0 && size.y() > 0)
-            {
-                blitRegion.srcOffsets[1] = {(int32_t)(srcOffset.x() + size.x()), (int32_t)(srcOffset.y() + size.y()), 1};
-            }
-            else
-            {
-                blitRegion.srcOffsets[1] = {(int32_t)srcW, (int32_t)srcH, 1};
-            }
-
-            blitRegion.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-            blitRegion.dstSubresource.layerCount = 1;
-            blitRegion.dstOffsets[0] = {(int32_t)dstOffset.x(), (int32_t)dstOffset.y(), 0};
-
-            if (size.x() > 0 && size.y() > 0)
-            {
-                blitRegion.dstOffsets[1] = {(int32_t)(dstOffset.x() + size.x()), (int32_t)(dstOffset.y() + size.y()), 1};
-            }
-            else
-            {
-                blitRegion.dstOffsets[1] = {(int32_t)dstWidth, (int32_t)dstHeight, 1};
-            }
-
-            vkCmdBlitImage(cmdBuf, srcImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                dstImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                1, &blitRegion, VK_FILTER_LINEAR);
-
-            // Restore src to SHADER_READ_ONLY for subsequent sampling
-            insertImageBarrier(cmdBuf, srcImage,
-                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT,
-                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-            vkSrcPB->VkCurrentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        } while (false);
-
-        return ret;
+        return T3D_ERR_INVALID_PARAM;
     }
 
     //--------------------------------------------------------------------------
 
-    TResult VKContext::blit(RenderTarget *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset)
+    TResult VKContext::blit(Texture *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
-        // TODO: implement when needed
-        return T3D_OK;
-    }
+        TResult checkRet = RHICapabilities::checkBlitSubresources(LOG_TAG_VKRENDERER, "blit",
+            src, nullptr, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+        if (T3D_FAILED(checkRet))
+        {
+            return checkRet;
+        }
 
-    //--------------------------------------------------------------------------
+        if (mRenderPassActive)
+        {
+            T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "blit : vkCmdBlitImage cannot be called inside an active render pass !");
+            return T3D_ERR_INVALID_PARAM;
+        }
 
-    TResult VKContext::blit(Texture *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset)
-    {
-        // TODO: implement when needed
+        struct VKTexBlitInfo
+        {
+            VkImage image {VK_NULL_HANDLE};
+            VkImageLayout layout {VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            VkImageLayout *layoutPtr {nullptr};
+            uint32_t width {0};
+            uint32_t height {0};
+            uint32_t mipLevels {1};
+            uint32_t arraySize {1};
+        };
+
+        auto extractInfo = [](Texture *tex, VKTexBlitInfo &out) -> bool
+        {
+            PixelBuffer *pb = tex->getPixelBuffer();
+            if (pb == nullptr || pb->getRHIResource() == nullptr)
+            {
+                return false;
+            }
+            if (pb->getType() == RenderResource::Type::kPixelBuffer2D)
+            {
+                VKPixelBuffer2D *vkPB = static_cast<VKPixelBuffer2D *>(pb->getRHIResource().get());
+                const auto &desc = static_cast<PixelBuffer2D *>(pb)->getDescriptor();
+                out.image = vkPB->VkTex;
+                out.layout = vkPB->VkCurrentLayout;
+                out.layoutPtr = &vkPB->VkCurrentLayout;
+                out.width = desc.width;
+                out.height = desc.height;
+                out.mipLevels = std::max<uint32_t>(1u, desc.mipmaps);
+                out.arraySize = std::max<uint32_t>(1u, desc.arraySize);
+                return out.image != VK_NULL_HANDLE;
+            }
+            if (pb->getType() == RenderResource::Type::kPixelBufferCubemap)
+            {
+                VKPixelBufferCubemap *vkPB = static_cast<VKPixelBufferCubemap *>(pb->getRHIResource().get());
+                const auto &desc = static_cast<PixelBufferCubemap *>(pb)->getDescriptor();
+                out.image = vkPB->VkTex;
+                out.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                out.layoutPtr = nullptr;
+                out.width = desc.width;
+                out.height = desc.height;
+                out.mipLevels = std::max<uint32_t>(1u, desc.mipmaps);
+                out.arraySize = std::max<uint32_t>(PixelBufferCubemap::FACE_COUNT, desc.arraySize);
+                return out.image != VK_NULL_HANDLE;
+            }
+            return false;
+        };
+
+        VKTexBlitInfo srcInfo {}, dstInfo {};
+        if (!extractInfo(src, srcInfo) || !extractInfo(dst, dstInfo))
+        {
+            T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "blit : unsupported source or destination texture type !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        TextureSubresource resolvedSrc {}, resolvedDst {};
+        if (!srcSubresource.resolve(srcInfo.mipLevels, srcInfo.arraySize, resolvedSrc)
+            || !dstSubresource.resolve(dstInfo.mipLevels, dstInfo.arraySize, resolvedDst))
+        {
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        const uint32_t srcMipW = TextureSubresource::getMipSize(srcInfo.width, resolvedSrc.mipLevel);
+        const uint32_t srcMipH = TextureSubresource::getMipSize(srcInfo.height, resolvedSrc.mipLevel);
+        const uint32_t dstMipW = TextureSubresource::getMipSize(dstInfo.width, resolvedDst.mipLevel);
+        const uint32_t dstMipH = TextureSubresource::getMipSize(dstInfo.height, resolvedDst.mipLevel);
+        const bool isFullCopy = (size == Vector3::ZERO);
+
+        VkCommandBuffer cmdBuf = mVkCommandBuffers[mCurrentFrame];
+        insertImageBarrier(cmdBuf, srcInfo.image,
+            srcInfo.layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+            VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        insertImageBarrier(cmdBuf, dstInfo.image,
+            dstInfo.layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+
+        VkImageBlit blitRegion {};
+        blitRegion.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        blitRegion.srcSubresource.mipLevel = resolvedSrc.mipLevel;
+        blitRegion.srcSubresource.baseArrayLayer = resolvedSrc.firstSlice;
+        blitRegion.srcSubresource.layerCount = resolvedSrc.sliceCount;
+        blitRegion.srcOffsets[0] = {static_cast<int32_t>(srcOffset.x()), static_cast<int32_t>(srcOffset.y()), 0};
+        blitRegion.srcOffsets[1] = isFullCopy
+            ? VkOffset3D{static_cast<int32_t>(srcMipW), static_cast<int32_t>(srcMipH), 1}
+            : VkOffset3D{static_cast<int32_t>(srcOffset.x() + size.x()), static_cast<int32_t>(srcOffset.y() + size.y()), 1};
+
+        blitRegion.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        blitRegion.dstSubresource.mipLevel = resolvedDst.mipLevel;
+        blitRegion.dstSubresource.baseArrayLayer = resolvedDst.firstSlice;
+        blitRegion.dstSubresource.layerCount = resolvedDst.sliceCount;
+        blitRegion.dstOffsets[0] = {static_cast<int32_t>(dstOffset.x()), static_cast<int32_t>(dstOffset.y()), 0};
+        blitRegion.dstOffsets[1] = isFullCopy
+            ? VkOffset3D{static_cast<int32_t>(dstMipW), static_cast<int32_t>(dstMipH), 1}
+            : VkOffset3D{static_cast<int32_t>(dstOffset.x() + size.x()), static_cast<int32_t>(dstOffset.y() + size.y()), 1};
+
+        vkCmdBlitImage(cmdBuf, srcInfo.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            dstInfo.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            1, &blitRegion, VK_FILTER_LINEAR);
+
+        insertImageBarrier(cmdBuf, srcInfo.image,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+        insertImageBarrier(cmdBuf, dstInfo.image,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+
+        if (srcInfo.layoutPtr != nullptr)
+        {
+            *srcInfo.layoutPtr = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        }
+        if (dstInfo.layoutPtr != nullptr)
+        {
+            *dstInfo.layoutPtr = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        }
+
         return T3D_OK;
     }
 

@@ -5604,116 +5604,98 @@ namespace Tiny3D
     // Blit operations
     //--------------------------------------------------------------------------
 
-    TResult GL4Context::blit(RenderTarget *src, RenderTarget *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset)
+    TResult GL4Context::blit(RenderTarget *src, RenderTarget *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
         if (src == nullptr || dst == nullptr)
         {
             return T3D_ERR_INVALID_PARAM;
         }
 
-        BlitEndpoint srcEp {}, dstEp {};
-        TResult ret = resolveBlitEndpoint(src, true, srcEp);
+        TResult ret = RHICapabilities::checkBlitSubresources(LOG_TAG_GL4RENDERER, "blit",
+            nullptr, src, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
         if (T3D_FAILED(ret))
         {
             return ret;
         }
 
-        ret = resolveBlitEndpoint(dst, false, dstEp);
-        if (T3D_FAILED(ret))
-        {
-            return ret;
-        }
-
-        // 上面那次解析只做参数校验：GL 句柄由 RHI 线程创建资源时才写入，主线程读到的可能还是 0，
-        // 所以在 RHI 线程里重新解析一次再 blit
-        auto lambda = [this](const RenderTargetPtr &src, const RenderTargetPtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset)
+        auto lambda = [this](const RenderTargetPtr &src, const RenderTargetPtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset,
+            TextureSubresource srcSub, TextureSubresource dstSub)
         {
             BlitEndpoint srcEp {}, dstEp {};
-            TResult ret = resolveBlitEndpoint(src.get(), true, srcEp);
+            TResult ret = resolveBlitEndpoint(src.get(), true, srcEp, srcSub);
             if (T3D_SUCCEEDED(ret))
             {
-                ret = resolveBlitEndpoint(dst.get(), false, dstEp);
+                ret = resolveBlitEndpoint(dst.get(), false, dstEp, dstSub);
             }
             if (T3D_FAILED(ret))
             {
                 return ret;
             }
-            return doBlit(srcEp, dstEp, srcOffset, size, dstOffset);
+            return doBlit(srcEp, dstEp, srcOffset, size, dstOffset, srcSub, dstSub);
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
     }
 
     //--------------------------------------------------------------------------
 
-    TResult GL4Context::blit(Texture *src, RenderTarget *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset)
+    TResult GL4Context::blit(Texture *src, RenderTarget *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
         if (src == nullptr || dst == nullptr)
         {
             return T3D_ERR_INVALID_PARAM;
         }
 
-        BlitEndpoint srcEp {}, dstEp {};
-        TResult ret = resolveBlitEndpoint(src, true, srcEp);
+        TResult ret = RHICapabilities::checkBlitSubresources(LOG_TAG_GL4RENDERER, "blit",
+            src, nullptr, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
         if (T3D_FAILED(ret))
         {
             return ret;
         }
 
-        ret = resolveBlitEndpoint(dst, false, dstEp);
-        if (T3D_FAILED(ret))
-        {
-            return ret;
-        }
-
-        // 上面那次解析只做参数校验：GL 句柄由 RHI 线程创建资源时才写入，主线程读到的可能还是 0，
-        // 所以在 RHI 线程里重新解析一次再 blit
-        auto lambda = [this](const TexturePtr &src, const RenderTargetPtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset)
+        auto lambda = [this](const TexturePtr &src, const RenderTargetPtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset,
+            TextureSubresource srcSub, TextureSubresource dstSub)
         {
             BlitEndpoint srcEp {}, dstEp {};
             TResult ret = resolveBlitEndpoint(src.get(), true, srcEp);
             if (T3D_SUCCEEDED(ret))
             {
-                ret = resolveBlitEndpoint(dst.get(), false, dstEp);
+                ret = resolveBlitEndpoint(dst.get(), false, dstEp, dstSub);
             }
             if (T3D_FAILED(ret))
             {
                 return ret;
             }
-            return doBlit(srcEp, dstEp, srcOffset, size, dstOffset);
+            return doBlit(srcEp, dstEp, srcOffset, size, dstOffset, srcSub, dstSub);
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
     }
 
     //--------------------------------------------------------------------------
 
-    TResult GL4Context::blit(RenderTarget *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset)
+    TResult GL4Context::blit(RenderTarget *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
         if (src == nullptr || dst == nullptr)
         {
             return T3D_ERR_INVALID_PARAM;
         }
 
-        BlitEndpoint srcEp {}, dstEp {};
-        TResult ret = resolveBlitEndpoint(src, true, srcEp);
+        TResult ret = RHICapabilities::checkBlitSubresources(LOG_TAG_GL4RENDERER, "blit",
+            nullptr, src, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
         if (T3D_FAILED(ret))
         {
             return ret;
         }
 
-        ret = resolveBlitEndpoint(dst, false, dstEp);
-        if (T3D_FAILED(ret))
-        {
-            return ret;
-        }
-
-        // 上面那次解析只做参数校验：GL 句柄由 RHI 线程创建资源时才写入，主线程读到的可能还是 0，
-        // 所以在 RHI 线程里重新解析一次再 blit
-        auto lambda = [this](const RenderTargetPtr &src, const TexturePtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset)
+        auto lambda = [this](const RenderTargetPtr &src, const TexturePtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset,
+            TextureSubresource srcSub, TextureSubresource dstSub)
         {
             BlitEndpoint srcEp {}, dstEp {};
-            TResult ret = resolveBlitEndpoint(src.get(), true, srcEp);
+            TResult ret = resolveBlitEndpoint(src.get(), true, srcEp, srcSub);
             if (T3D_SUCCEEDED(ret))
             {
                 ret = resolveBlitEndpoint(dst.get(), false, dstEp);
@@ -5722,37 +5704,31 @@ namespace Tiny3D
             {
                 return ret;
             }
-            return doBlit(srcEp, dstEp, srcOffset, size, dstOffset);
+            return doBlit(srcEp, dstEp, srcOffset, size, dstOffset, srcSub, dstSub);
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), TexturePtr(dst), srcOffset, size, dstOffset);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), TexturePtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
     }
 
     //--------------------------------------------------------------------------
 
-    TResult GL4Context::blit(Texture *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset)
+    TResult GL4Context::blit(Texture *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
         if (src == nullptr || dst == nullptr)
         {
             return T3D_ERR_INVALID_PARAM;
         }
 
-        BlitEndpoint srcEp {}, dstEp {};
-        TResult ret = resolveBlitEndpoint(src, true, srcEp);
+        TResult ret = RHICapabilities::checkBlitSubresources(LOG_TAG_GL4RENDERER, "blit",
+            src, nullptr, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
         if (T3D_FAILED(ret))
         {
             return ret;
         }
 
-        ret = resolveBlitEndpoint(dst, false, dstEp);
-        if (T3D_FAILED(ret))
-        {
-            return ret;
-        }
-
-        // 上面那次解析只做参数校验：GL 句柄由 RHI 线程创建资源时才写入，主线程读到的可能还是 0，
-        // 所以在 RHI 线程里重新解析一次再 blit
-        auto lambda = [this](const TexturePtr &src, const TexturePtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset)
+        auto lambda = [this](const TexturePtr &src, const TexturePtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset,
+            TextureSubresource srcSub, TextureSubresource dstSub)
         {
             BlitEndpoint srcEp {}, dstEp {};
             TResult ret = resolveBlitEndpoint(src.get(), true, srcEp);
@@ -5764,10 +5740,10 @@ namespace Tiny3D
             {
                 return ret;
             }
-            return doBlit(srcEp, dstEp, srcOffset, size, dstOffset);
+            return doBlit(srcEp, dstEp, srcOffset, size, dstOffset, srcSub, dstSub);
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), TexturePtr(dst), srcOffset, size, dstOffset);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), TexturePtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
     }
 
     //--------------------------------------------------------------------------
@@ -8558,6 +8534,7 @@ namespace Tiny3D
                 out.width = desc.width;
                 out.height = 1;
                 out.depth = 1;
+                out.mipLevels = std::max<uint32_t>(1, desc.mipmaps);
                 out.arraySize = std::max<uint32_t>(1, desc.arraySize);
                 out.sampleCount = 1;
                 out.isWindow = false;
@@ -8582,6 +8559,7 @@ namespace Tiny3D
                 out.width = desc.width;
                 out.height = desc.height;
                 out.depth = 1;
+                out.mipLevels = std::max<uint32_t>(1, desc.mipmaps);
                 out.arraySize = std::max<uint32_t>(1, desc.arraySize);
                 out.sampleCount = glPB->GLMSAACount;
                 out.isWindow = false;
@@ -8601,6 +8579,7 @@ namespace Tiny3D
                 out.width = desc.width;
                 out.height = desc.height;
                 out.depth = std::max<uint32_t>(1, desc.depth);
+                out.mipLevels = std::max<uint32_t>(1, desc.mipmaps);
                 out.arraySize = 1;
                 out.sampleCount = 1;
                 out.isWindow = false;
@@ -8621,6 +8600,7 @@ namespace Tiny3D
                 out.width = desc.width;
                 out.height = desc.height;
                 out.depth = 1;
+                out.mipLevels = std::max<uint32_t>(1, desc.mipmaps);
                 out.arraySize = std::max<uint32_t>(PixelBufferCubemap::FACE_COUNT, desc.arraySize);
                 out.sampleCount = 1;
                 out.isWindow = false;
@@ -8639,7 +8619,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult GL4Context::resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out)
+    TResult GL4Context::resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out, TextureSubresource &subresource)
     {
         if (rt == nullptr)
         {
@@ -8655,6 +8635,7 @@ namespace Tiny3D
             out.width = rt->getRenderWindow()->getDescriptor().Width;
             out.height = rt->getRenderWindow()->getDescriptor().Height;
             out.depth = 1;
+            out.mipLevels = 1;
             out.arraySize = 1;
             out.sampleCount = 1;
             out.isWindow = true;
@@ -8667,11 +8648,19 @@ namespace Tiny3D
 
         if (rt->getNumOfRenderTextures() > 0)
         {
+            if (subresource.isDefault())
+            {
+                subresource = rt->getColorSubresource(0);
+            }
             return resolveBlitEndpoint(rt->getRenderTexture().get(), asSource, out);
         }
 
         if (rt->getDepthStencil() != nullptr)
         {
+            if (subresource.isDefault())
+            {
+                subresource = rt->getDepthStencilSubresource();
+            }
             return resolveBlitEndpoint(rt->getDepthStencil().get(), asSource, out);
         }
 
@@ -8710,7 +8699,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void GL4Context::attachScratchFBO(GLuint fbo, const BlitEndpoint &ep, GLint layer)
+    void GL4Context::attachScratchFBO(GLuint fbo, const BlitEndpoint &ep, GLint layer, GLint mipLevel)
     {
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
@@ -8723,22 +8712,22 @@ namespace Tiny3D
         switch (ep.target)
         {
         case GL_TEXTURE_1D:
-            glFramebufferTexture1D(GL_FRAMEBUFFER, attachment, GL_TEXTURE_1D, ep.texture, 0);
+            glFramebufferTexture1D(GL_FRAMEBUFFER, attachment, GL_TEXTURE_1D, ep.texture, mipLevel);
             break;
         case GL_TEXTURE_2D:
         case GL_TEXTURE_2D_MULTISAMPLE:
-            glFramebufferTexture2D(GL_FRAMEBUFFER, attachment, ep.target, ep.texture, 0);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, attachment, ep.target, ep.texture, mipLevel);
             break;
         case GL_TEXTURE_CUBE_MAP:
             glFramebufferTexture2D(GL_FRAMEBUFFER, attachment,
-                GL_TEXTURE_CUBE_MAP_POSITIVE_X + layer, ep.texture, 0);
+                GL_TEXTURE_CUBE_MAP_POSITIVE_X + layer, ep.texture, mipLevel);
             break;
         case GL_TEXTURE_1D_ARRAY:
         case GL_TEXTURE_2D_ARRAY:
         case GL_TEXTURE_2D_MULTISAMPLE_ARRAY:
         case GL_TEXTURE_3D:
         case GL_TEXTURE_CUBE_MAP_ARRAY:
-            glFramebufferTextureLayer(GL_FRAMEBUFFER, attachment, ep.texture, 0, layer);
+            glFramebufferTextureLayer(GL_FRAMEBUFFER, attachment, ep.texture, mipLevel, layer);
             break;
         default:
             break;
@@ -8759,7 +8748,8 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     TResult GL4Context::doBlit(const BlitEndpoint &srcIn, const BlitEndpoint &dstIn,
-        const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset)
+        const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
         TResult ret = T3D_OK;
 
@@ -8778,42 +8768,63 @@ namespace Tiny3D
             return T3D_ERR_GL4_INCOMPATIBLE_COPY;
         }
 
-        if (!src.isWindow && !dst.isWindow && src.texture == dst.texture && srcOffset == dstOffset)
+        TextureSubresource resolvedSrc {}, resolvedDst {};
+        if (!srcSubresource.resolve(src.mipLevels, src.arraySize, resolvedSrc))
         {
-            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "blit : source and destination are the same subresource !");
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "blit : source subresource [mip=%u x %u, slice=%u x %u] out of range [mips=%u, slices=%u] !",
+                srcSubresource.mipLevel, srcSubresource.mipCount, srcSubresource.firstSlice, srcSubresource.sliceCount,
+                src.mipLevels, src.arraySize);
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        if (!dstSubresource.resolve(dst.mipLevels, dst.arraySize, resolvedDst))
+        {
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "blit : destination subresource [mip=%u x %u, slice=%u x %u] out of range [mips=%u, slices=%u] !",
+                dstSubresource.mipLevel, dstSubresource.mipCount, dstSubresource.firstSlice, dstSubresource.sliceCount,
+                dst.mipLevels, dst.arraySize);
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        if (resolvedSrc.sliceCount != resolvedDst.sliceCount)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "blit : slice count mismatch (src slices=%u, dst slices=%u) !",
+                resolvedSrc.sliceCount, resolvedDst.sliceCount);
             return T3D_ERR_GL4_INCOMPATIBLE_COPY;
         }
+
+        const bool is3DSrc = (src.target == GL_TEXTURE_3D);
+        const bool is3DDst = (dst.target == GL_TEXTURE_3D);
+
+        const uint32_t srcMipW = TextureSubresource::getMipSize(src.width, resolvedSrc.mipLevel);
+        const uint32_t srcMipH = TextureSubresource::getMipSize(src.height, resolvedSrc.mipLevel);
+        const uint32_t srcMipD = is3DSrc ? TextureSubresource::getMipSize(src.depth, resolvedSrc.mipLevel) : 1u;
+        const uint32_t dstMipW = TextureSubresource::getMipSize(dst.width, resolvedDst.mipLevel);
+        const uint32_t dstMipH = TextureSubresource::getMipSize(dst.height, resolvedDst.mipLevel);
+        const uint32_t dstMipD = is3DDst ? TextureSubresource::getMipSize(dst.depth, resolvedDst.mipLevel) : 1u;
 
         const bool isFullCopy = (size == Vector3::ZERO);
         const uint32_t srcOffX = static_cast<uint32_t>(srcOffset.x());
         const uint32_t srcOffY = static_cast<uint32_t>(srcOffset.y());
-        const uint32_t srcOffZ = static_cast<uint32_t>(srcOffset.z());
+        const uint32_t srcOffZ = is3DSrc ? static_cast<uint32_t>(srcOffset.z()) : resolvedSrc.firstSlice;
         const uint32_t dstOffX = static_cast<uint32_t>(dstOffset.x());
         const uint32_t dstOffY = static_cast<uint32_t>(dstOffset.y());
-        const uint32_t dstOffZ = static_cast<uint32_t>(dstOffset.z());
-
-        const uint32_t srcSlices = (src.depth > 1) ? src.depth : src.arraySize;
-        const uint32_t dstSlices = (dst.depth > 1) ? dst.depth : dst.arraySize;
+        const uint32_t dstOffZ = is3DDst ? static_cast<uint32_t>(dstOffset.z()) : resolvedDst.firstSlice;
 
         const uint32_t copySrcW = isFullCopy
-            ? (src.width - std::min(srcOffX, src.width))
+            ? (srcMipW - std::min(srcOffX, srcMipW))
             : static_cast<uint32_t>(size.x());
         const uint32_t copySrcH = isFullCopy
-            ? (src.height - std::min(srcOffY, src.height))
-            : ((src.height == 1 && size.y() == 0) ? 1u : static_cast<uint32_t>(size.y()));
-        const uint32_t copySrcD = isFullCopy
-            ? (srcSlices - std::min(srcOffZ, srcSlices))
-            : std::max<uint32_t>(1, static_cast<uint32_t>(size.z()));
+            ? (srcMipH - std::min(srcOffY, srcMipH))
+            : ((srcMipH == 1 && size.y() == 0) ? 1u : static_cast<uint32_t>(size.y()));
+        const uint32_t copySrcD = is3DSrc
+            ? (isFullCopy ? (srcMipD - std::min(srcOffZ, srcMipD)) : std::max<uint32_t>(1, static_cast<uint32_t>(size.z())))
+            : resolvedSrc.sliceCount;
 
         const uint32_t copyDstW = isFullCopy
-            ? ((src.width == dst.width && src.height == dst.height)
-                ? copySrcW
-                : (dst.width - std::min(dstOffX, dst.width)))
+            ? (dstMipW - std::min(dstOffX, dstMipW))
             : copySrcW;
         const uint32_t copyDstH = isFullCopy
-            ? ((src.width == dst.width && src.height == dst.height)
-                ? copySrcH
-                : (dst.height - std::min(dstOffY, dst.height)))
+            ? (dstMipH - std::min(dstOffY, dstMipH))
             : copySrcH;
 
         if (copySrcW == 0 || copySrcH == 0 || copySrcD == 0 || copyDstW == 0 || copyDstH == 0)
@@ -8822,17 +8833,24 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
-        if (srcOffZ + copySrcD > srcSlices || dstOffZ + copySrcD > dstSlices)
+        if (!src.isWindow && !dst.isWindow && src.texture == dst.texture
+            && resolvedSrc.mipLevel == resolvedDst.mipLevel
+            && (srcOffZ < dstOffZ + copySrcD) && (dstOffZ < srcOffZ + copySrcD)
+            && srcOffX == dstOffX && srcOffY == dstOffY)
         {
-            // 当目标是非数组单层时，如果只传输 1 层（常见于 3D/Cubemap 某层 -> RT/Window），允许 dstOffZ == 0
-            if (!(copySrcD == 1 && dstOffZ == 0 && dstSlices >= 1))
-            {
-                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "blit : slice/depth out of range !");
-                return T3D_ERR_INVALID_PARAM;
-            }
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "blit : source and destination are the same subresource !");
+            return T3D_ERR_GL4_INCOMPATIBLE_COPY;
         }
 
-        // 同格式、非 MSAA、非窗口、无需缩放时，优先走 glCopyImageSubData（支持 1D/2D/3D/Cube/Array 及深度）
+        const uint32_t srcSlices = is3DSrc ? srcMipD : src.arraySize;
+        const uint32_t dstSlices = is3DDst ? dstMipD : dst.arraySize;
+        if (srcOffZ + copySrcD > srcSlices || dstOffZ + copySrcD > dstSlices)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "blit : slice/depth out of range !");
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        // 同格式、非 MSAA、非窗口、无需缩放时，优先走 glCopyImageSubData（支持 1D/2D/3D/Cube/Array、任意 mip 及深度）
         if (!src.isWindow && !dst.isWindow
             && src.texture != 0 && dst.texture != 0
             && src.sampleCount == 1 && dst.sampleCount == 1
@@ -8847,8 +8865,8 @@ namespace Tiny3D
             const GLsizei glSrcD = (src.target == GL_TEXTURE_1D_ARRAY) ? 1 : static_cast<GLsizei>(copySrcD);
 
             glCopyImageSubData(
-                src.texture, src.target, 0, static_cast<GLint>(srcOffX), glSrcY, glSrcZ,
-                dst.texture, dst.target, 0, static_cast<GLint>(dstOffX), glDstY, glDstZ,
+                src.texture, src.target, static_cast<GLint>(resolvedSrc.mipLevel), static_cast<GLint>(srcOffX), glSrcY, glSrcZ,
+                dst.texture, dst.target, static_cast<GLint>(resolvedDst.mipLevel), static_cast<GLint>(dstOffX), glDstY, glDstZ,
                 static_cast<GLsizei>(copySrcW), glSrcH, glSrcD);
             GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::doBlit(glCopyImageSubData)");
             return T3D_OK;
@@ -8866,10 +8884,32 @@ namespace Tiny3D
 
         do
         {
+            // 对任何 Cube / Array / 3D 或非 0 mip 端点，必须用 scratch FBO 逐面逐 mip 挂载
+            // （Cube RenderTexture 自带的 GLFBO 是分层 FBO，不能直接按单面 glBlitFramebuffer）
+            const bool srcIsLayeredOrSub = (src.target == GL_TEXTURE_CUBE_MAP
+                || src.target == GL_TEXTURE_CUBE_MAP_ARRAY
+                || src.target == GL_TEXTURE_2D_ARRAY
+                || src.target == GL_TEXTURE_1D_ARRAY
+                || src.target == GL_TEXTURE_3D
+                || resolvedSrc.mipLevel > 0
+                || srcOffZ > 0
+                || copySrcD > 1);
+            const bool dstIsLayeredOrSub = (dst.target == GL_TEXTURE_CUBE_MAP
+                || dst.target == GL_TEXTURE_CUBE_MAP_ARRAY
+                || dst.target == GL_TEXTURE_2D_ARRAY
+                || dst.target == GL_TEXTURE_1D_ARRAY
+                || dst.target == GL_TEXTURE_3D
+                || resolvedDst.mipLevel > 0
+                || dstOffZ > 0
+                || copySrcD > 1);
+
+            const bool useSrcScratch = !src.isWindow && (src.needsScratchFbo || srcIsLayeredOrSub);
+            const bool useDstScratch = !dst.isWindow && (dst.needsScratchFbo || dstIsLayeredOrSub);
+
             GLuint readFBO = src.fbo;
             GLuint drawFBO = dst.fbo;
 
-            if (src.needsScratchFbo)
+            if (useSrcScratch)
             {
                 if (mScratchReadFBO == 0)
                 {
@@ -8878,7 +8918,7 @@ namespace Tiny3D
                 readFBO = mScratchReadFBO;
             }
 
-            if (dst.needsScratchFbo)
+            if (useDstScratch)
             {
                 if (mScratchDrawFBO == 0)
                 {
@@ -8908,13 +8948,13 @@ namespace Tiny3D
                 srcY0 = srcY1;
                 srcY1 = tmp;
 
-                dstY0 = static_cast<GLint>(dst.height) - static_cast<GLint>(dstOffY + copyDstH);
-                dstY1 = static_cast<GLint>(dst.height) - static_cast<GLint>(dstOffY);
+                dstY0 = static_cast<GLint>(dstMipH) - static_cast<GLint>(dstOffY + copyDstH);
+                dstY1 = static_cast<GLint>(dstMipH) - static_cast<GLint>(dstOffY);
             }
             else if (src.isWindow && !dst.isWindow)
             {
-                srcY0 = static_cast<GLint>(src.height) - static_cast<GLint>(srcOffY);
-                srcY1 = static_cast<GLint>(src.height) - static_cast<GLint>(srcOffY + copySrcH);
+                srcY0 = static_cast<GLint>(srcMipH) - static_cast<GLint>(srcOffY);
+                srcY1 = static_cast<GLint>(srcMipH) - static_cast<GLint>(srcOffY + copySrcH);
             }
 
             GLbitfield mask = GL_COLOR_BUFFER_BIT;
@@ -8974,14 +9014,30 @@ namespace Tiny3D
 
             for (uint32_t z = 0; z < copySrcD; ++z)
             {
-                if (src.needsScratchFbo)
+                if (useSrcScratch)
                 {
-                    attachScratchFBO(mScratchReadFBO, src, static_cast<GLint>(srcOffZ + z));
+                    attachScratchFBO(mScratchReadFBO, src, static_cast<GLint>(srcOffZ + z), static_cast<GLint>(resolvedSrc.mipLevel));
+                    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+                    if (status != GL_FRAMEBUFFER_COMPLETE)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "blit : scratch read FBO incomplete (status=0x%04X, layer=%u, mip=%u) !",
+                            status, srcOffZ + z, resolvedSrc.mipLevel);
+                        ret = T3D_ERR_GL4_INCOMPATIBLE_COPY;
+                        break;
+                    }
                 }
 
-                if (dst.needsScratchFbo)
+                if (useDstScratch)
                 {
-                    attachScratchFBO(mScratchDrawFBO, dst, static_cast<GLint>(dstOffZ + z));
+                    attachScratchFBO(mScratchDrawFBO, dst, static_cast<GLint>(dstOffZ + z), static_cast<GLint>(resolvedDst.mipLevel));
+                    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+                    if (status != GL_FRAMEBUFFER_COMPLETE)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "blit : scratch draw FBO incomplete (status=0x%04X, layer=%u, mip=%u) !",
+                            status, dstOffZ + z, resolvedDst.mipLevel);
+                        ret = T3D_ERR_GL4_INCOMPATIBLE_COPY;
+                        break;
+                    }
                 }
 
                 bindRead(readFBO, src.isWindow, src.isDepth);

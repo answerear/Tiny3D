@@ -917,48 +917,52 @@ namespace Tiny3D
          * \param [in] src : 源渲染目标
          * \param [in] dst : 目标渲染目标
          * \param [in] srcOffset : 源区域偏移
-         * \param [in] size : 传输区域尺寸，为 Vector3::ZERO 时表示按整张源区域处理
+         * \param [in] size : 传输区域尺寸，为 Vector3::ZERO 时表示按整张所选 mip 区域处理（源与目标尺寸不同时自动线性缩放）
          * \param [in] dstOffset : 目标区域偏移
-         * \return 调用成功返回 T3D_OK；D3D11 在源或目标为空时返回 T3D_ERR_INVALID_POINTER；GL4 与 GLES3 返回 T3D_ERR_INVALID_PARAM
-         * \remarks Vulkan 后端当前仅处理纹理型源渲染目标（转发至 Texture→RenderTarget 重载），且在 src 或 dst 为 nullptr 时直接返回 T3D_OK
+         * \param [in] srcSubresource : 源子资源范围（mipLevel 与数组/Cube 面范围）；默认态且 src 为纹理型 RenderTarget 时沿用其 attachment 0 所选子资源
+         * \param [in] dstSubresource : 目标子资源范围（mipLevel 与数组/Cube 面范围）；默认态且 dst 为纹理型 RenderTarget 时沿用其 attachment 0 所选子资源
+         * \return 调用成功返回 T3D_OK；参数无效或资源不兼容时返回对应错误码
          */
-        virtual TResult blit(RenderTarget *src, RenderTarget *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO) = 0;
+        virtual TResult blit(RenderTarget *src, RenderTarget *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO, const TextureSubresource &srcSubresource = TextureSubresource(), const TextureSubresource &dstSubresource = TextureSubresource()) = 0;
 
         /**
          * \brief 图像块传输：Texture 到 RenderTarget
-         * \param [in] src : 源纹理
+         * \param [in] src : 源纹理（支持 2D / 2DArray / Cubemap / CubemapArray / RenderTexture）
          * \param [in] dst : 目标渲染目标
          * \param [in] srcOffset : 源区域偏移
-         * \param [in] size : 传输区域尺寸，为 Vector3::ZERO 时表示按整张源区域处理
+         * \param [in] size : 传输区域尺寸，为 Vector3::ZERO 时表示按整张所选 mip 区域处理（源与目标尺寸不同时自动线性缩放）
          * \param [in] dstOffset : 目标区域偏移
-         * \return 调用成功返回 T3D_OK；D3D11 在源或目标为空时返回 T3D_ERR_INVALID_POINTER；GL4 与 GLES3 返回 T3D_ERR_INVALID_PARAM
-         * \remarks Vulkan 后端当前仅支持将二维像素缓冲（PixelBuffer2D）传输到目标渲染目标
+         * \param [in] srcSubresource : 源子资源范围（mipLevel 与数组/Cube 面范围）
+         * \param [in] dstSubresource : 目标子资源范围（mipLevel 与数组/Cube 面范围）；默认态且 dst 为纹理型 RenderTarget 时沿用其 attachment 0 所选子资源
+         * \return 调用成功返回 T3D_OK；参数无效或资源不兼容时返回对应错误码
          */
-        virtual TResult blit(Texture *src, RenderTarget *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO) = 0;
+        virtual TResult blit(Texture *src, RenderTarget *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO, const TextureSubresource &srcSubresource = TextureSubresource(), const TextureSubresource &dstSubresource = TextureSubresource()) = 0;
 
         /**
          * \brief 图像块传输：RenderTarget 到 Texture
          * \param [in] src : 源渲染目标
-         * \param [in] dst : 目标纹理
+         * \param [in] dst : 目标纹理（带缩放或跨格式时须为 RenderTexture）
          * \param [in] srcOffset : 源区域偏移
-         * \param [in] size : 传输区域尺寸，为 Vector3::ZERO 时表示按整张源区域处理
+         * \param [in] size : 传输区域尺寸，为 Vector3::ZERO 时表示按整张所选 mip 区域处理（源与目标尺寸不同时自动线性缩放）
          * \param [in] dstOffset : 目标区域偏移
-         * \return 调用成功返回 T3D_OK；D3D11 在源或目标为空时返回 T3D_ERR_INVALID_POINTER；GL4 与 GLES3 返回 T3D_ERR_INVALID_PARAM
-         * \remarks Vulkan 后端当前未实现，直接返回 T3D_OK
+         * \param [in] srcSubresource : 源子资源范围（mipLevel 与数组/Cube 面范围）；默认态且 src 为纹理型 RenderTarget 时沿用其 attachment 0 所选子资源
+         * \param [in] dstSubresource : 目标子资源范围（mipLevel 与数组/Cube 面范围）
+         * \return 调用成功返回 T3D_OK；参数无效或资源不兼容时返回对应错误码
          */
-        virtual TResult blit(RenderTarget *src, Texture *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO) = 0;
+        virtual TResult blit(RenderTarget *src, Texture *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO, const TextureSubresource &srcSubresource = TextureSubresource(), const TextureSubresource &dstSubresource = TextureSubresource()) = 0;
 
         /**
          * \brief 图像块传输：Texture 到 Texture
-         * \param [in] src : 源纹理
-         * \param [in] dst : 目标纹理
+         * \param [in] src : 源纹理（支持 2D / 2DArray / Cubemap / CubemapArray / RenderTexture）
+         * \param [in] dst : 目标纹理（带缩放或跨格式时须为 RenderTexture）
          * \param [in] srcOffset : 源区域偏移
-         * \param [in] size : 传输区域尺寸，为 Vector3::ZERO 时表示按整张源区域处理
+         * \param [in] size : 传输区域尺寸，为 Vector3::ZERO 时表示按整张所选 mip 区域处理（源与目标尺寸不同时自动线性缩放）
          * \param [in] dstOffset : 目标区域偏移
-         * \return 调用成功返回 T3D_OK；D3D11 在源或目标为空时返回 T3D_ERR_INVALID_POINTER；GL4 与 GLES3 返回 T3D_ERR_INVALID_PARAM
-         * \remarks Vulkan 后端当前未实现，直接返回 T3D_OK
+         * \param [in] srcSubresource : 源子资源范围（mipLevel 与数组/Cube 面范围；Cube 整张拷贝为全部 6 面，或用 TextureSubresource::slice 选单面）
+         * \param [in] dstSubresource : 目标子资源范围（mipLevel 与数组/Cube 面范围）
+         * \return 调用成功返回 T3D_OK；参数无效或资源不兼容时返回对应错误码
          */
-        virtual TResult blit(Texture *src, Texture *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO) = 0;
+        virtual TResult blit(Texture *src, Texture *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO, const TextureSubresource &srcSubresource = TextureSubresource(), const TextureSubresource &dstSubresource = TextureSubresource()) = 0;
 
         /**
          * \brief 在 GPU 侧将源线性缓冲的数据拷贝到目标线性缓冲

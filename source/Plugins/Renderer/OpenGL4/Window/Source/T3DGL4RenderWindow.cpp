@@ -442,6 +442,7 @@ namespace Tiny3D
             glEnable(GL_CULL_FACE);
             glCullFace(GL_BACK);
             glFrontFace(GL_CCW);
+            glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
 
             // 启用多重采样抗锯齿
             if (mMSAACount > 1)

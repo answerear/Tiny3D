@@ -167,10 +167,10 @@ namespace Tiny3D
         TResult renderIndirect(RenderBuffer *argsBuffer, size_t argsOffset = 0) override;
         TResult reset() override;
 
-        TResult blit(RenderTarget *src, RenderTarget *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO) override;
-        TResult blit(Texture *src, RenderTarget *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO) override;
-        TResult blit(RenderTarget *src, Texture *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO) override;
-        TResult blit(Texture *src, Texture *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO) override;
+        TResult blit(RenderTarget *src, RenderTarget *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO, const TextureSubresource &srcSubresource = TextureSubresource(), const TextureSubresource &dstSubresource = TextureSubresource()) override;
+        TResult blit(Texture *src, RenderTarget *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO, const TextureSubresource &srcSubresource = TextureSubresource(), const TextureSubresource &dstSubresource = TextureSubresource()) override;
+        TResult blit(RenderTarget *src, Texture *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO, const TextureSubresource &srcSubresource = TextureSubresource(), const TextureSubresource &dstSubresource = TextureSubresource()) override;
+        TResult blit(Texture *src, Texture *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO, const TextureSubresource &srcSubresource = TextureSubresource(), const TextureSubresource &dstSubresource = TextureSubresource()) override;
 
         TResult copyBuffer(RenderBuffer *src, RenderBuffer *dst, size_t srcOffset = 0, size_t size = 0, size_t dstOffset = 0) override;
 
@@ -398,6 +398,7 @@ namespace Tiny3D
             uint32_t    width {0};
             uint32_t    height {0};
             uint32_t    depth {1};
+            uint32_t    mipLevels {1};
             uint32_t    arraySize {1};
             uint32_t    sampleCount {1};
             bool        isWindow {false};
@@ -408,11 +409,12 @@ namespace Tiny3D
             GL4RenderWindow *window {nullptr};
         };
 
-        void attachScratchFBO(GLuint fbo, const BlitEndpoint &ep, GLint layer);
+        void attachScratchFBO(GLuint fbo, const BlitEndpoint &ep, GLint layer, GLint mipLevel);
         TResult resolveBlitEndpoint(Texture *tex, bool asSource, BlitEndpoint &out);
-        TResult resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out);
+        TResult resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out, TextureSubresource &subresource);
         TResult doBlit(const BlitEndpoint &srcIn, const BlitEndpoint &dstIn,
-            const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset);
+            const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
+            const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource);
 
         /// blit 端点是当前画到中间 FBO 的窗口时，改指向中间 FBO（只在 RHI 线程调用）
         void redirectToWindowProxy(BlitEndpoint &ep) const;
