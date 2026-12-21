@@ -650,6 +650,58 @@ namespace Tiny3D
         uint32_t    threadGroupCountZ {0};
     };
 
+    /**
+     * \brief GPU 设备丢失 / 图形上下文失效的原因分类
+     */
+    enum class DeviceLostReason : uint32_t
+    {
+        kNone = 0,          ///< 未发生设备丢失（设备正常）
+        kUnknown,           ///< 未知原因的设备丢失
+        kDeviceHung,        ///< GPU 命令超时或驱动重置（TDR / DXGI_ERROR_DEVICE_HUNG）
+        kDeviceRemoved,     ///< 物理移除显卡、驱动升级或设备移除（DXGI_ERROR_DEVICE_REMOVED / VK_ERROR_DEVICE_LOST）
+        kDeviceReset,       ///< 设备被图形驱动重置（DXGI_ERROR_DEVICE_RESET / GL_*_CONTEXT_RESET）
+        kDriverInternal,    ///< 图形驱动内部错误（DXGI_ERROR_DRIVER_INTERNAL_ERROR）
+        kInvalidCall,       ///< 非法 API 调用导致设备失效（DXGI_ERROR_INVALID_CALL）
+        kOutOfMemory,       ///< 显存或系统内存耗尽导致设备失效（E_OUTOFMEMORY / OutOfMemory）
+        kContextLost,       ///< 图形上下文丢失（EGL_CONTEXT_LOST / GL_UNKNOWN_CONTEXT_RESET）
+    };
+
+    /**
+     * \brief 获取 DeviceLostReason 的可读名称字符串
+     */
+    inline const char *getDeviceLostReasonName(DeviceLostReason reason)
+    {
+        switch (reason)
+        {
+        case DeviceLostReason::kNone:           return "None";
+        case DeviceLostReason::kUnknown:        return "Unknown";
+        case DeviceLostReason::kDeviceHung:     return "DeviceHung";
+        case DeviceLostReason::kDeviceRemoved:  return "DeviceRemoved";
+        case DeviceLostReason::kDeviceReset:    return "DeviceReset";
+        case DeviceLostReason::kDriverInternal: return "DriverInternal";
+        case DeviceLostReason::kInvalidCall:    return "InvalidCall";
+        case DeviceLostReason::kOutOfMemory:    return "OutOfMemory";
+        case DeviceLostReason::kContextLost:    return "ContextLost";
+        default:                                return "Unknown";
+        }
+    }
+
+    /**
+     * \brief GPU 设备丢失诊断信息快照
+     * \remarks 由各渲染后端在检测到设备移除 / 上下文重置时填充，经由 RHIContext 缓存并由 Agent 在主线程分发给上层
+     */
+    struct T3D_ENGINE_API DeviceLostInfo
+    {
+        DeviceLostReason    reason {DeviceLostReason::kNone};   ///< 归一化原因分类
+        int64_t             nativeCode {0};                     ///< 原生错误码（HRESULT / VkResult / GLenum / EGLint / NSError code）
+        String              backend {};                         ///< 触发检测的后端名称（如 "Direct3D11"）
+        String              operation {};                       ///< 触发检测的 API / 操作名（如 "IDXGISwapChain::Present"）
+        String              message {};                         ///< 人类可读的详细诊断说明
+
+        /// 判断该快照是否代表设备已丢失
+        bool isLost() const { return reason != DeviceLostReason::kNone; }
+    };
+
     // 这三个结构直接以字节形式喂给各后端的 indirect API，布局被 D3D11 / Vulkan /
     // OpenGL 三套 API 同时约束，任何字段增删或对齐变化都会静默画错东西。
     static_assert(sizeof(DrawIndirectArgs) == 16, "DrawIndirectArgs layout must match native indirect args");

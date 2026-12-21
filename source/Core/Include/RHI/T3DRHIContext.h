@@ -35,6 +35,9 @@
 #include "RHI/T3DRHICapabilities.h"
 #include "RHI/T3DRHIQuery.h"
 
+#include <atomic>
+#include <mutex>
+
 
 namespace Tiny3D
 {
@@ -1141,9 +1144,44 @@ namespace Tiny3D
          */
         virtual TResult endPass() = 0;
 
+        /**
+         * \brief 查询当前图形上下文是否已检测到设备丢失或上下文失效（线程安全、无锁快路径）
+         * \return 已发生设备丢失返回 true，否则返回 false
+         */
+        bool isDeviceLost() const { return mDeviceLost.load(std::memory_order_acquire); }
+
+        /**
+         * \brief 获取首次触发设备丢失时的诊断信息快照（线程安全）
+         * \return 未发生设备丢失时返回默认快照（reason == DeviceLostReason::kNone）
+         */
+        DeviceLostInfo getDeviceLostInfo() const;
+
+        /**
+         * \brief 主动检测底层 GPU 设备状态
+         * \return 设备正常返回 T3D_OK；已发生或本次检测到设备丢失返回 T3D_ERR_RENDER_DEVICE_LOST
+         * \remarks D3D11 覆写并调用线程安全的 ID3D11Device::GetDeviceRemovedReason()；
+         *          GL4 在支持 robustness 且当前线程持有 GL 上下文时查询 glGetGraphicsResetStatus()；
+         *          基类与其他后端返回已缓存的设备丢失状态
+         */
+        virtual TResult checkDeviceLost();
+
+        /**
+         * \brief 消费尚未分发给上层的设备丢失通知（仅在首次丢失后返回一次 true，供 Agent 在主线程安全点调用）
+         * \param [out] outInfo : 返回 true 时写入设备丢失诊断快照；返回 false 时不修改
+         * \return 存在待分发的设备丢失事件时返回 true，否则返回 false
+         */
+        bool consumePendingDeviceLost(DeviceLostInfo &outInfo);
+
     protected:
         /// 受保护构造函数，由派生后端上下文调用
         RHIContext();
+
+        /**
+         * \brief 记录并上报一次 GPU 设备丢失（线程安全，幂等保留首次根因）
+         * \param [in] info : 后端填充的设备丢失诊断信息；若 info.reason 为 kNone 则自动归类为 kUnknown
+         * \remarks 仅首次调用生效并打印错误日志、置位待分发标志；后续级联失败的重复上报将被忽略以保留第一现场根因
+         */
+        void reportDeviceLost(const DeviceLostInfo &info);
 
     protected:
         /// 缓存的投影变换矩阵（D3D11 与 Vulkan 经 [0, 1] 深度转换，GL4 与 GLES3 在渲染到 FBO 时经 Y 轴翻转）
@@ -1156,6 +1194,14 @@ namespace Tiny3D
         bool mProjectionFlipped {false};
         /// 当前后端的能力集，默认初始化为全 false/0，由后端初始化阶段填充
         RHICapabilities mCapabilities {};
+        /// 原子设备丢失标志，供主线程与 RHI 线程无锁快速查询
+        std::atomic<bool> mDeviceLost {false};
+        /// 保护 mDeviceLostInfo 与 mDeviceLostPendingDispatch 的互斥锁
+        mutable std::mutex mDeviceLostMutex {};
+        /// 首次触发设备丢失的诊断信息快照
+        DeviceLostInfo mDeviceLostInfo {};
+        /// 是否存在尚未由主线程 Agent 消费分发的设备丢失通知
+        bool mDeviceLostPendingDispatch {false};
     };
 
     /**

@@ -183,6 +183,12 @@ namespace Tiny3D
         /// D3D11 要求 ID3D11DeviceContext1 且 D3D11_FEATURE_DATA_D3D11_OPTIONS::ClearView 为 TRUE；
         /// GL4 与 GLES3 通过临时开启 GL_SCISSOR_TEST + glClearBuffer* 实现，为 true；Vulkan 与 Metal 为 false
         bool        supportsClearColorRect {false};
+        /// 支持检测并上报 GPU 设备丢失 / 图形上下文失效（RHIContext::isDeviceLost / checkDeviceLost）。
+        /// D3D11（ID3D11Device::GetDeviceRemovedReason）、Vulkan（VK_ERROR_DEVICE_LOST）、
+        /// GLES3（EGL_CONTEXT_LOST）与 Metal（MTLCommandBufferStatusError）为 true；
+        /// GL4 在上下文提供 glGetGraphicsResetStatus（4.5 核心 / KHR / ARB robustness）时为 true；
+        /// Null 与离线 Console 后端为 false
+        bool        supportsDeviceLostDetection {false};
 
         /// 按偏移绑定常量缓冲时 ConstantBufferRange::offset 须满足的字节对齐要求。
         /// D3D11.1 与 Metal 为 256；GL4 / GLES3 取 GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT；Vulkan 取 minUniformBufferOffsetAlignment；不支持偏移绑定时为 0

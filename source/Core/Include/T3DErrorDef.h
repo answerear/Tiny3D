@@ -168,6 +168,13 @@ namespace Tiny3D
          * \remarks ForwardRenderPipeline::init 在 createRenderTexture 返回空时返回。
          */
         T3D_ERR_RENDER_CRATE_SHADOWMAP,
+        /**
+         * \brief GPU 设备丢失或图形上下文失效
+         * \remarks D3D11（DXGI_ERROR_DEVICE_REMOVED / DEVICE_RESET / DEVICE_HUNG）、
+         *          Vulkan（VK_ERROR_DEVICE_LOST）、GL4（glGetGraphicsResetStatus）、
+         *          GLES3（EGL_CONTEXT_LOST）或 Metal（MTLCommandBufferStatusError）检测到设备失效时返回。
+         */
+        T3D_ERR_RENDER_DEVICE_LOST,
 
         /// 值为 T3D_ERR_CORE + 0x0400 的 CoreErrorCode 项
         T3D_ERR_SERIALIZE_OBJECT        = T3D_ERR_CORE + 0x0400,

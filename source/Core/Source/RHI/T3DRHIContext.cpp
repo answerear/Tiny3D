@@ -24,6 +24,7 @@
 
 
 #include "RHI/T3DRHIContext.h"
+#include "T3DErrorDef.h"
 #include "Render/T3DRenderTarget.h"
 #include "Render/T3DConstantBuffer.h"
 #include "Render/T3DVertexBuffer.h"
@@ -251,6 +252,69 @@ namespace Tiny3D
         VertexStrides strides(1, stride);
         VertexOffsets offsets(1, offset);
         return setVertexBuffers(slot, vbs, strides, offsets);
+    }
+
+    //--------------------------------------------------------------------------
+
+    DeviceLostInfo RHIContext::getDeviceLostInfo() const
+    {
+        std::lock_guard<std::mutex> lock(mDeviceLostMutex);
+        return mDeviceLostInfo;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult RHIContext::checkDeviceLost()
+    {
+        return isDeviceLost() ? T3D_ERR_RENDER_DEVICE_LOST : T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool RHIContext::consumePendingDeviceLost(DeviceLostInfo &outInfo)
+    {
+        if (!mDeviceLost.load(std::memory_order_acquire))
+        {
+            return false;
+        }
+
+        std::lock_guard<std::mutex> lock(mDeviceLostMutex);
+        if (!mDeviceLostPendingDispatch)
+        {
+            return false;
+        }
+
+        outInfo = mDeviceLostInfo;
+        mDeviceLostPendingDispatch = false;
+        return true;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void RHIContext::reportDeviceLost(const DeviceLostInfo &info)
+    {
+        std::lock_guard<std::mutex> lock(mDeviceLostMutex);
+        // 保留首次检测到的第一现场根因，避免后续级联失败覆盖原始信息或重复刷屏
+        if (mDeviceLost.load(std::memory_order_relaxed))
+        {
+            return;
+        }
+
+        mDeviceLostInfo = info;
+        if (mDeviceLostInfo.reason == DeviceLostReason::kNone)
+        {
+            mDeviceLostInfo.reason = DeviceLostReason::kUnknown;
+        }
+        mDeviceLostPendingDispatch = true;
+        mDeviceLost.store(true, std::memory_order_release);
+
+        T3D_LOG_ERROR(LOG_TAG_RENDER,
+            "GPU device lost ! backend=[%s], op=[%s], reason=[%s], nativeCode=[0x%08llX] : %s",
+            mDeviceLostInfo.backend.c_str(),
+            mDeviceLostInfo.operation.c_str(),
+            getDeviceLostReasonName(mDeviceLostInfo.reason),
+            static_cast<unsigned long long>(static_cast<uint64_t>(mDeviceLostInfo.nativeCode)),
+            mDeviceLostInfo.message.c_str());
     }
 
     //--------------------------------------------------------------------------
