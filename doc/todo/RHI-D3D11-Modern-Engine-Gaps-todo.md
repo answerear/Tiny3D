@@ -18,12 +18,12 @@
 
 ## 0. 结论
 
-**G-01～G-13、G-15、G-16 在 D3D11 / GL4 上已落地**（各条「待做」与其它后端缺口见对应条目）。RHI 的执行层与资源描述层已足以支撑：前向渲染、方向光 / 点光阴影、HDR + Bloom + 色调映射、sRGB / BC 纹理、Compute 逐级 mip、软粒子、遮挡查询、GPU Profiler、调试标注、双源混合、PS UAV OIT、环形常量缓冲按偏移绑定、Flip 交换链、CPU 到 GPU 的纹理子区域 / 任意行距更新、按附件带 Alpha 及矩形区域清除颜色。
+**G-01～G-13、G-15、G-16、G-17 在 D3D11 / GL4 上已落地**（各条「待做」与其它后端缺口见对应条目）。RHI 的执行层与资源描述层已足以支撑：前向渲染、方向光 / 点光阴影、HDR + Bloom + 色调映射、sRGB / BC 纹理、Compute 逐级 mip、软粒子、遮挡查询、GPU Profiler、调试标注、双源混合、PS UAV OIT、环形常量缓冲按偏移绑定、Flip 交换链、CPU 到 GPU 的纹理子区域 / 任意行距更新、按附件带 Alpha 及矩形区域清除颜色、以及设备丢失检测与主线程安全点上报。
 
 当前卡点不在「格式 / 子资源 / 查询这些大块能力还没有」，而在三类工作：
 
 1. **已完成条目上的尾巴**：sRGB 后缓冲（G-02 / G-09）、SampleMask（G-10）、普通纹理的运行时 mip（G-04）、`.hdr` / `.exr` 导入与 BC6H（G-01 / G-02）、Cubemap 带缩放 blit（G-14）；
-2. **2026-12-16 复查新发现的缺口（G-17～G-20）**：设备丢失、Reversed-Z、子资源拷贝 / Min-Max 采样器、保守光栅化与多视口等；
+2. **2026-12-16 复查新发现的缺口（G-18～G-20）**：Reversed-Z、子资源拷贝 / Min-Max 采样器、保守光栅化与多视口等；
 3. **引擎层与验证层**：内置材质仍是 Blinn-Phong（`Tiny3D-Capability-Status-todo.md` GAP-05），只有 `ForwardRenderPipeline`；`CascadedShadowApp` / `ReflectionProbeApp` 尚未创建，若干 Sample 只带 HLSL / GLSL，不满足 §7.1 第 8 条「跨后端可降级」。
 
 D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / 引擎描述。条目默认是**跨后端改动**：先扩接口与能力位，再让各后端跟进。
@@ -46,7 +46,7 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 | 字体 / 图集 / 流式纹理 CPU 更新 | ✅ 可用（D3D11、GL4；Vulkan / GLES3 / Metal 已实现未运行） | G-15（各后端差异见对应条目） |
 | 大场景深度精度（Reversed-Z） | ❌ | G-18 |
 | 显存 / 带宽效率 | ⚠️ BC 已可用 | 移动端 ETC2 / ASTC 见 GAP-10；显存预算查询见 G-20 |
-| 设备丢失 / 驱动重置后的可恢复性 | ❌ | G-17 |
+| 设备丢失 / 驱动重置后的可恢复性 | ⚠️ 检测与上报已可用（G-17，D3D11 / GL4） | 完整设备与资源在线重建留待后续专题 |
 
 ---
 
@@ -265,7 +265,8 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 
 | 项目     | 内容                                                                                                                                             |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| **状态** | ❌ 缺失                                                                                                                                           |
+| **状态** | ✅ 已完成（D3D11、GL4 编译并运行验证；Vulkan / Console / Null 后端已编译；GLES3 / Metal 已实现但本机未编译）                                                                      |
+| **实现** | 1) **统一错误码、类型与能力位**：`T3DErrorDef.h` 新增 `T3D_ERR_RENDER_DEVICE_LOST`；`T3DRenderConstant.h` 新增 `DeviceLostReason`（`kNone` / `kUnknown` / `kDeviceHung` / `kDeviceRemoved` / `kDeviceReset` / `kDriverInternal` / `kInvalidCall` / `kOutOfMemory` / `kContextLost`）、`getDeviceLostReasonName()` 与 `DeviceLostInfo { reason, nativeCode, backend, operation, message }`；`T3DRHICapabilities.h` 新增 `bool supportsDeviceLostDetection`； 2) **RHI 线程安全上报与幂等消费**：`T3DRHIContext.h/.cpp` 新增原子状态 `mDeviceLost`、`mDeviceLostPending` 与互斥保护 `mDeviceLostInfo`，暴露 `isDeviceLost()`、`getDeviceLostInfo()`、`virtual TResult checkDeviceLost()`、`consumePendingDeviceLost()` 与受保护的 `reportDeviceLost()`（幂等保留首次第一现场根因，`kNone` 自动归一化为 `kUnknown`，统一输出含十六进制 `nativeCode` 与可读原因的 `T3D_LOG_ERROR`）； 3) **Core 引擎层主线程安全点分发**：`Agent`（`T3DAgent.h/.cpp`）新增 `isDeviceLost()`、`getDeviceLostInfo()`、`checkDeviceLost()`、`addDeviceLostCallback()`、`removeDeviceLostCallback()`（快照遍历，支持在回调内安全注销）、`setExitOnDeviceLost(bool)`（默认 `true`）与 `requestExit()`。在 `Agent::renderOneFrame()` 入口短路跳过后续渲染与 `swapBuffers()`，并在 `Agent::endFrame()` 的 `waitRHIBatch()` 完成后（RHI 线程空闲的主线程安全点）调用 `dispatchPendingDeviceLost()` 触发回调，若策略开启则干净置 `mIsRunning = false` 退出主循环； 4) **D3D11 后端**：`fillCapabilities()` 置 `supportsDeviceLostDetection = true`；覆写 `checkDeviceLost()` 主动轮询线程安全的 `ID3D11Device::GetDeviceRemovedReason()`；实现 `handleDeviceError(HRESULT, const char *)`，识别 `DXGI_ERROR_DEVICE_HUNG` / `DEVICE_REMOVED` / `DEVICE_RESET` / `DRIVER_INTERNAL_ERROR` / `INVALID_CALL` / `E_OUTOFMEMORY` 等映射为可读原因并上报。接入 `swapBackBuffer`（区分 `T3D_ERR_RENDER_DEVICE_LOST` 与普通 `T3D_ERR_D3D11_PRESENT`）、`resizeRenderWindow`、`createRenderWindow`、`buildRenderTextureResources`、各类 Buffer/Texture 创建、`Map`（`unmap` / `writeBuffer` / `updateTexture` / `blitRegion`）与 `pollQueries`（`GetData`），已丢失时短路避免刷屏； 5) **其它后端对齐**：GL4 探测 `glGetGraphicsResetStatus`（Core / KHR / ARB）填能力位，覆写 `checkDeviceLost()`（仅在当前线程持有 GL 上下文时调用避免跨线程 UB）并在 `swapBackBuffer` 监测 `GL_GUILTY/INNOCENT/UNKNOWN_CONTEXT_RESET`；Vulkan 置能力位并在 `vkWaitForFences` / `vkAcquireNextImageKHR` / `vkQueueSubmit` / `vkQueuePresentKHR` / `vkQueueWaitIdle` 监测 `VK_ERROR_DEVICE_LOST`；GLES3 置能力位并在 `eglSwapBuffers` 监测 `EGL_CONTEXT_LOST`；Metal 置能力位并在 `endRender` 通过析构安全 `CallbackGuard` 挂 `addCompletedHandler` 监测 `MTLCommandBufferStatusError` 致命错误；Null / Console 保持 `false`。 **验证**：`T3DCore`、`T3DCoreEditor`、`D3D11Renderer`、`D3D11RendererConsole`、`GL4Renderer`、`GL4RendererConsole`、`VKRenderer`、`VKRendererConsole`、`NullRenderer`、`ComputeApp`、`OITApp`、`TextureUpdateApp`、`TinyEditor` Debug 编译通过。`ComputeApp` 新增 **`K39 device lost detection RHI contract`** 覆盖能力位、活动设备健康态主动探测、枚举名映射、跨线程 `reportDeviceLost` 首次根因保留、`kNone -> kUnknown` 归一化、`consumePendingDeviceLost` 幂等性及 `Agent` 回调/退出策略契约：D3D11 与 GL4 均 `38 passed, 0 failed, 0 skipped`（确认 `E_INVALIDARG` 等普通 API 错误不误报设备丢失）；`TextureUpdateApp`（`PASS=18, FAIL=0, SKIP=0`）与 `OITApp` 无回归。 **待做**：真实 TDR / 设备重置触发后的设备与全部 GPU 资源在线重建留待后续单独专题；Vulkan 仅编译通过未实机运行；GLES3 与 Metal 本机未编译、未运行 |
 | **现状** | `Present` 失败时只返回 `T3D_ERR_D3D11_PRESENT`；代码中没有 `GetDeviceRemovedReason`，也没有处理 `DXGI_ERROR_DEVICE_REMOVED` / `DEVICE_RESET`                     |
 | **影响** | 驱动更新、TDR、拔外接显卡之后，引擎只会持续报错或黑屏，无法区分「普通 Present 失败」与「设备已失效」                                                                                       |
 | **要做** | 1) 在 `Present` / 关键 API 失败时调用 `GetDeviceRemovedReason`，把 HRESULT 与可读原因打到日志； 2) 通过引擎事件或回调通知上层（至少能干净退出或提示重启）； 3) 完整的设备与资源重建可后续单独做，本条先做到「可检测、可上报」 |
@@ -327,7 +328,7 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 | 4 | G-06、G-09 | 各自独立。**已完成**：G-06（D3D11、GL4）；G-09（D3D11，sRGB 后缓冲见待做） |
 | 5 | G-10～G-13 | **已完成**（D3D11、GL4 为主；SampleMask、其它后端见各条待做） |
 | 6 | G-15、G-16 | **已完成**（D3D11、GL4 编译并运行验证；其它后端见各条待做） |
-| 7 | G-17 | 设备丢失可检测。改动小、保护现有全部 D3D11 Sample |
+| 7 | G-17 | **已完成**（D3D11、GL4 编译并运行验证；Vulkan / GLES3 / Metal 已按各自语义对齐，完整设备与资源在线重建留待后续） |
 | 8 | G-14 + G-19 | 与 `ReflectionProbeApp` / Hi-Z 一起做；子资源拷贝与 Cube blit 共用设计 |
 | 9 | G-18 | Reversed-Z。影响投影与深度后处理，需单独回归阴影与软粒子 |
 | 10 | G-20 各子项 | 按需拆开；Conservative 至少先做到「不支持就拒绝」 |
@@ -567,6 +568,7 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 | G-13 | `OcclusionCullingApp` | 同一帧中，按偏移绑定路径和旧路径的 CPU 提交耗时对比。**已实现**：D3D11 `22.680 ms` vs `47.685 ms`（2.10x）；GL4 `20.277 ms` vs `46.676 ms`（2.30x） |
 | G-15 | `TextureUpdateApp` | 第 2 帧对 6 座展台（含 Booth 1 `kDynamic -> blitTo -> map`、多 Mip、BC3、2DArray、3D、Cubemap）及原 `TextureApp` 61×37 读回冒烟做逐字节 GPU 读回校验与引擎层负向校验。**已实现**：D3D11 18/18 PASS、GL4 17/17 PASS，全部 `mismatched=0`（纯 RHI `writeBuffer` 拒绝纹理契约归位 `ComputeApp` `K37`） |
 | G-16 | `OITApp` / `ComputeApp` | `OITApp` 零 `RHIContext` 直调，第 2 帧通过 Core 门面（`Camera` RGBA & `AttachmentClearColors`、`RenderTarget::clearColor*` / `clearColorRect`、`RenderTexture::map/unmap`）对 3 附件 MRT（`RGBA8`、`RGBA16F`、`R32_UINT`）+ `mipmaps=2` 渲染纹理 + depth-only RT 做引擎层读回与负向自检。**已实现**：D3D11 23/23 PASS、GL4 23/23 PASS，全部 `mismatched=0`（纯 RHI `IndependentBlend ColorMask=0` + scissor 穿透与负向契约归位 `ComputeApp` **`K38`**，D3D11 / GL4 均 `37/37` PASS） |
+| G-17 | `ComputeApp` | `ComputeApp` **`K39 device lost detection RHI contract`**：校验 `supportsDeviceLostDetection` 能力位、活动设备健康态主动探测（`GetDeviceRemovedReason` / `glGetGraphicsResetStatus`）、普通 API 错误不误报设备丢失、跨线程 `reportDeviceLost` 首次根因保留、`consumePendingDeviceLost` 幂等性与 `Agent` 回调/退出策略契约。**已实现**：D3D11 与 GL4 均 `38/38` PASS |
 
 ### 7.5 场景资源从哪来
 
