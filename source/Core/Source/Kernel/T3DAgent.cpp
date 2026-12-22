@@ -46,6 +46,7 @@
 #include "RHI/T3DRHIThread.h"
 #include "Render/T3DRenderResourceManager.h"
 #include "Render/T3DForwardRenderPipeline.h"
+#include "Render/T3DGraphics.h"
 #include "Resource/T3DAssetManager.h"
 #include "Resource/T3DMaterialManager.h"
 #include "Resource/T3DMeshManager.h"
@@ -141,6 +142,12 @@ namespace Tiny3D
         {
             T3D_LOG_INFO(LOG_TAG_ENGINE, "Destroying active RHI renderer.");
             mActiveRHIRenderer->destroy();
+        }
+
+        if (mGraphics != nullptr)
+        {
+            mGraphics->destroy();
+            mGraphics = nullptr;
         }
 
         if (mRenderPipeline != nullptr)
@@ -752,19 +759,28 @@ namespace Tiny3D
         // 开始一帧渲染（Vulkan: waitFence + acquire + beginCmdBuf）
         ctx->beginRender();
 
-        if (mRenderPipeline != nullptr)
         {
-            // 剔除
-            mRenderPipeline->cull(mSceneMgr->getCurrentScene());
-            
-            // 渲染
-            mRenderPipeline->render(ctx);
-        }
+            struct RenderFrameGuard
+            {
+                bool &flag;
+                explicit RenderFrameGuard(bool &f) : flag(f) { flag = true; }
+                ~RenderFrameGuard() { flag = false; }
+            } renderFrameGuard(mIsInRenderFrame);
 
-        // 提交之前最后的录制机会：blit / copyBuffer / GPU 读回的 Copy 都在这里发起
-        if (onRender != nullptr)
-        {
-            onRender();
+            if (mRenderPipeline != nullptr)
+            {
+                // 剔除
+                mRenderPipeline->cull(mSceneMgr->getCurrentScene());
+                
+                // 渲染
+                mRenderPipeline->render(ctx);
+            }
+
+            // 提交之前最后的录制机会：blit / copyBuffer / GPU 读回的 Copy 都在这里发起
+            if (onRender != nullptr)
+            {
+                onRender();
+            }
         }
 
         // 结束一帧渲染（Vulkan: endCmdBuf + submit）
@@ -1396,6 +1412,7 @@ namespace Tiny3D
         mImageMgr = ImageManager::create();
         mAssetMgr = AssetManager::create();
         mRenderPipeline = ForwardRenderPipeline::create();
+        mGraphics = Graphics::create();
 
         mInput = T3D_NEW Input();
         if (Application::getInstancePtr() != nullptr)
@@ -1568,6 +1585,11 @@ namespace Tiny3D
 
         if (mActiveRHIRenderer != renderer)
         {
+            if (mGraphics != nullptr)
+            {
+                mGraphics->destroy();
+            }
+
             if (mRenderPipeline != nullptr)
             {
                 mRenderPipeline->destroy();
@@ -1758,6 +1780,13 @@ namespace Tiny3D
     RenderPipeline *Agent::getRenderPipeline() const
     {
         return mRenderPipeline.get();
+    }
+
+    //--------------------------------------------------------------------------
+
+    Graphics *Agent::getGraphics() const
+    {
+        return mGraphics.get();
     }
 
     //--------------------------------------------------------------------------

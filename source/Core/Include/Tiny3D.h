@@ -175,6 +175,7 @@
 #include <Render/T3DRenderTexture.h>
 #include <Render/T3DRenderWindow.h>
 #include <Render/T3DViewport.h>
+#include <Render/T3DGraphics.h>
 #include <Render/T3DGPUProfiler.h>
 
 // Behaviour

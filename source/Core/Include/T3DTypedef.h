@@ -161,6 +161,7 @@ namespace Tiny3D
     T3D_DECLARE_SMART_PTR(RenderContext);
     T3D_DECLARE_SMART_PTR(RenderPipeline);
     T3D_DECLARE_SMART_PTR(ForwardRenderPipeline);
+    T3D_DECLARE_SMART_PTR(Graphics);
     T3D_DECLARE_SMART_PTR(GPUProfiler);
 
     T3D_DECLARE_SMART_PTR(RenderResource);

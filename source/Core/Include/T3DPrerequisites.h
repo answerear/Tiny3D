@@ -279,6 +279,7 @@ namespace Tiny3D
     class RenderContext;
     class RenderPipeline;
     class ForwardRenderPipeline;
+    class Graphics;
     class GPUProfiler;
 
     class RenderResource;

@@ -347,6 +347,12 @@ namespace Tiny3D
         /// 返回当前渲染管线（默认是 ForwardRenderPipeline，初始化前为 nullptr）
         RenderPipeline *getRenderPipeline() const;
 
+        /// 返回高层图形门面单例（初始化前为 nullptr）
+        Graphics *getGraphics() const;
+
+        /// 查询当前是否处于一帧渲染命令录制窗口内（beginRender 与 endRender 之间）
+        bool isInRenderFrame() const { return mIsInRenderFrame; }
+
         /// 设置应用是否在后台继续运行（转发 Application）
         void setRunInBackground(bool enable) { T3D_APPLICATION.setRunInBackground(enable); }
 
@@ -624,6 +630,7 @@ namespace Tiny3D
         ObjectTracer            *mObjTracer {nullptr};              ///< 对象内存跟踪
 
         RenderPipelinePtr       mRenderPipeline {nullptr};          ///< 渲染管线
+        GraphicsPtr             mGraphics {nullptr};                ///< 高层图形门面单例
         RenderWindowPtr         mDefaultWindow {nullptr};           ///< 默认渲染窗口
         RHIRendererPtr          mActiveRHIRenderer {nullptr};       ///< 当前活动 RHI
         UISystemPtr             mUISystem {nullptr};                ///< 当前运行时 UI 实现
@@ -681,6 +688,7 @@ namespace Tiny3D
         bool                    mExitOnDeviceLost {true};           ///< 设备丢失后是否默认干净退出主循环
 
         bool                    mIsRunning {false};                 ///< 主循环是否在运行
+        bool                    mIsInRenderFrame {false};           ///< 是否处于 beginRender 与 endRender 之间的帧录制窗口
     };
 
     #define T3D_AGENT   Agent::getInstance()
