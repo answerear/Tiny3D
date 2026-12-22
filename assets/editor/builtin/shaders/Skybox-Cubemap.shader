@@ -72,16 +72,19 @@ Shader "Tiny3DBuiltin/Skybox-Cubemap"
 			{
 				VertexOutput output;
 
-				// 输入是覆盖整个 NDC 的大三角形，z = w 让它正好落在远平面上，
-				// 配合 ZWrite Off / ZTest LEqual 被前面的不透明物体挡住。
-				// InvVP 已含 GLES/GL4 FBO 的投影 Y 翻转，clip.y 必须先乘 flipSign
+				// 输入是覆盖整个 NDC 的大三角形，farZ 让它正好落在远平面上：
+				//   Standard-Z (tiny3d_ProjectionParams.z <= 0.5): farZ = 1.0，配合 ZWrite Off / ZTest LEqual 被前景挡住；
+				//   Reversed-Z (tiny3d_ProjectionParams.z >  0.5): farZ = 0.0，配合管线自动反转后的 ZTest GEqual 被前景挡住。
+				// 反投影求方向时取 z = 0.5，兼容 Standard-Z、Reversed-Z 与无限远平面。
+				// InvVP 已含 GLES/GL4 FBO 的投影 Y 翻转，ndcXY.y 必须先乘 flipSign
 				// 再反投影，否则采样方向与光栅位置错位，blit 后天空上下颠倒。
-				float4 clip = float4(input.position.xy, 1.0f, 1.0f);
-				clip.y *= tiny3d_ProjectionParams.x;
+				float farZ = (tiny3d_ProjectionParams.z > 0.5f) ? 0.0f : 1.0f;
+				float2 ndcXY = input.position.xy;
+				ndcXY.y *= tiny3d_ProjectionParams.x;
 
-				float4 world = mul(tiny3d_MatrixInvVP, clip);
+				float4 world = mul(tiny3d_MatrixInvVP, float4(ndcXY, 0.5f, 1.0f));
 				output.direction = world.xyz / world.w - tiny3d_CameraWorldPos.xyz;
-				output.position = clip;
+				output.position = float4(ndcXY, farZ, 1.0f);
 
 				return output;
 			}

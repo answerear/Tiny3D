@@ -73,7 +73,7 @@ cbuffer tiny3d_ObjectParams
 
 cbuffer tiny3d_ProjectionParamsCB
 {
-	float4 tiny3d_ProjectionParams;	// x - +1.0 正常 / -1.0 投影Y翻转(OpenGL RTT), y - +1.0 shadow map未翻转 / -1.0 shadow map Y翻转, zw - 保留
+	float4 tiny3d_ProjectionParams;	// x - +1.0 正常 / -1.0 投影Y翻转(OpenGL RTT), y - +1.0 shadow map未翻转 / -1.0 shadow map Y翻转, z - +1.0 Reversed-Z / 0.0 Standard-Z, w - 远平面NDC Z (0.0/1.0)
 }
 
 #define T3D_SHADOWMAP_WIDTH		2048

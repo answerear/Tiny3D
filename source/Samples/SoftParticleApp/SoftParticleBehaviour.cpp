@@ -288,11 +288,21 @@ namespace Tiny3D
         raster.CullMode = CullingMode::kNone;
         mRasterizer = T3D_RENDER_STATE_MGR.loadRasterizerState(raster);
 
+        const bool reversedZ = (mCamera != nullptr && mCamera->isReversedZActive());
+
         DepthStencilDesc opaqueDepth;
+        if (reversedZ)
+        {
+            opaqueDepth.DepthFunc = reverseCompareFunction(opaqueDepth.DepthFunc);
+        }
         mOpaqueDepth = T3D_RENDER_STATE_MGR.loadDepthStencilState(opaqueDepth);
         // Particles still test against the camp so the tent hides the smoke behind it
         DepthStencilDesc particleDepth;
         particleDepth.DepthWriteEnable = false;
+        if (reversedZ)
+        {
+            particleDepth.DepthFunc = reverseCompareFunction(particleDepth.DepthFunc);
+        }
         mParticleDepth = T3D_RENDER_STATE_MGR.loadDepthStencilState(particleDepth);
 
         BlendDesc opaqueBlend;
@@ -751,7 +761,8 @@ namespace Tiny3D
     {
         ctx->setRenderTarget(mOpaqueTarget.get());
         ctx->setViewport(Viewport {0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f});
-        ctx->setViewProjectionTransform(mCamera->getViewMatrix(), mCamera->getProjectionMatrix());
+        ctx->setViewProjectionTransform(mCamera->getViewMatrix(), mCamera->getProjectionMatrix(),
+            mCamera->isProjectionDepthZeroToOne());
 
         Vector3 moonDir(-0.35f, 0.8f, -0.5f);
         moonDir.normalize();
@@ -772,7 +783,7 @@ namespace Tiny3D
         uploadCb(mSceneCB.get(), data, sizeof(data));
 
         ctx->clearColor(kSkyColor);
-        ctx->clearDepthStencil(1.0f, 0);
+        ctx->clearDepthStencil(mCamera->getEffectiveClearDepth(), 0);
         ctx->beginPass();
 
         ctx->setRasterizerState(mRasterizer.get());
@@ -822,13 +833,15 @@ namespace Tiny3D
         // which is what lets the depth texture be sampled while it is still depth tested against
         ctx->setRenderTarget(mParticleTarget.get());
         ctx->setViewport(Viewport {0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f});
-        ctx->setViewProjectionTransform(mCamera->getViewMatrix(), mCamera->getProjectionMatrix());
+        ctx->setViewProjectionTransform(mCamera->getViewMatrix(), mCamera->getProjectionMatrix(),
+            mCamera->isProjectionDepthZeroToOne());
 
         alignas(16) float data[20];
         packMatrix(data, ctx->getProjViewMatrix());
         data[16] = mCamera->getNearPlaneDistance();
         data[17] = mCamera->getFarPlaneDistance();
-        data[18] = mSoftParticles ? 1.0f : 0.0f;
+        // z: 0 = hard, +1 = soft Standard-Z, -1 = soft Reversed-Z
+        data[18] = mSoftParticles ? (mCamera->isReversedZActive() ? -1.0f : 1.0f) : 0.0f;
         data[19] = 0.4f;
         uploadCb(mParticleCB.get(), data, sizeof(data));
 

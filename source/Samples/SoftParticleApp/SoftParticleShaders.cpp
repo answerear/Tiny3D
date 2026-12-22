@@ -166,12 +166,14 @@ float4 main(VSOut input) : SV_TARGET
     float shape = 1.0f - r2;
     float alpha = input.color.a * shape * shape;
 
-    if (gDepthParams.z > 0.5f)
+    if (abs(gDepthParams.z) > 0.5f)
     {
         float raw = gSceneDepth.Load(int3(int2(input.position.xy), 0));
         float n = gDepthParams.x;
         float f = gDepthParams.y;
-        float sceneZ = n * f / (f - raw * (f - n));
+        float sceneZ = (gDepthParams.z < 0.0f)
+            ? (n * f / (n + raw * (f - n)))
+            : (n * f / (f - raw * (f - n)));
         alpha *= saturate((sceneZ - input.viewZ) / input.params.z);
     }
     alpha *= saturate((input.viewZ - gDepthParams.x) / gDepthParams.w);
@@ -259,12 +261,14 @@ void main()
     float shape = 1.0 - r2;
     float alpha = vColor.a * shape * shape;
 
-    if (gDepthParams.z > 0.5)
+    if (abs(gDepthParams.z) > 0.5)
     {
         float raw = texelFetch(T3D_Combined_t0s0l11gSceneDepthsamplergSceneDepth, ivec2(gl_FragCoord.xy), 0).r;
         float n = gDepthParams.x;
         float f = gDepthParams.y;
-        float sceneZ = n * f / (f - raw * (f - n));
+        float sceneZ = (gDepthParams.z < 0.0)
+            ? (n * f / (n + raw * (f - n)))
+            : (n * f / (f - raw * (f - n)));
         alpha *= clamp((sceneZ - vViewZ) / vParams.z, 0.0, 1.0);
     }
     alpha *= clamp((vViewZ - gDepthParams.x) / gDepthParams.w, 0.0, 1.0);
