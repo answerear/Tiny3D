@@ -27,9 +27,8 @@
 
 #include "../Common/SampleApp.h"
 #include "ReversedZBehaviour.h"
+#include <Tiny3D.h>
 
-#include <map>
-#include <vector>
 
 using namespace Tiny3D;
 
@@ -109,7 +108,6 @@ private:
     ShaderPtr                   mFlatVerifyBackShader;
     bool                        mShaderDegraded {false};
     bool                        mSupportsReversedZ {false};
-    bool                        mIsGLBackend {false};
 
     // 相机与控制器
     Camera                     *mMainCamera {nullptr};

@@ -23,9 +23,6 @@
  ******************************************************************************/
 
 #include "ReversedZBehaviour.h"
-#include "Kernel/T3DTime.h"
-
-#include <cmath>
 
 namespace Tiny3D
 {

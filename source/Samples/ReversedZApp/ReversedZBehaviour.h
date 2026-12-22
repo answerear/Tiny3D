@@ -25,14 +25,9 @@
 #ifndef __REVERSED_Z_BEHAVIOUR_H__
 #define __REVERSED_Z_BEHAVIOUR_H__
 
-#include "Behaviour/T3DCameraBehaviour.h"
-#include "Component/T3DBehaviour.h"
-#include "Component/T3DCamera.h"
-#include "Component/T3DTransform3D.h"
-#include "Resource/T3DMaterial.h"
 
-#include <functional>
-#include <vector>
+#include <Tiny3D.h>
+
 
 namespace Tiny3D
 {

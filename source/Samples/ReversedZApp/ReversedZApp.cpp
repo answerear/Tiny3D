@@ -25,9 +25,6 @@
 #include "ReversedZApp.h"
 #include "ReversedZShaders.h"
 
-#include <cmath>
-#include <cstring>
-
 using namespace Tiny3D;
 
 ReversedZApp theApp;
@@ -869,16 +866,16 @@ void ReversedZApp::runSelfChecks()
         T3D_LOG_WARNING(LOG_TAG_APP, "ReversedZApp : SKIP [%s] %s", id, detail.c_str());
     };
 
-    RHIContextPtr ctx = T3D_AGENT.getActiveRHIContext();
     const RHICapabilities &caps = T3D_AGENT.getRenderCapabilities();
 
-    // C01: 能力位与 [0, 1] 裁剪空间深度统一
+    // C01: 能力位与 Camera [0, 1] 裁剪空间深度契约
     {
-        const bool zeroToOne = (ctx != nullptr && ctx->usesZeroToOneDepth());
-        const bool ok = caps.supportsReversedZ && zeroToOne;
+        const bool zeroToOne = (mMainCamera != nullptr) && mMainCamera->isProjectionDepthZeroToOne();
+        const bool revActive = (mMainCamera != nullptr) && mMainCamera->isReversedZActive();
+        const bool ok = caps.supportsReversedZ && zeroToOne && revActive;
         char buf[192];
-        snprintf(buf, sizeof(buf), "supportsReversedZ=%d, usesZeroToOneDepth=%d",
-            caps.supportsReversedZ ? 1 : 0, zeroToOne ? 1 : 0);
+        snprintf(buf, sizeof(buf), "supportsReversedZ=%d, mainCamZeroToOne=%d, mainCamReversedZ=%d",
+            caps.supportsReversedZ ? 1 : 0, zeroToOne ? 1 : 0, revActive ? 1 : 0);
         record("C01_RHI_Capabilities", ok, buf);
     }
 
@@ -982,49 +979,18 @@ void ReversedZApp::runSelfChecks()
 
     // C06: FrustumBound 6 平面在 Reversed-Z 与 Standard-Z 下视锥裁剪一致性
     {
-        if (mVerifyRevCam != nullptr && mVerifyStdCam != nullptr)
+        FrustumBound *revBound = (mVerifyRevCam != nullptr && mVerifyRevCam->getGameObject() != nullptr)
+            ? mVerifyRevCam->getGameObject()->getComponent<FrustumBound>() : nullptr;
+        FrustumBound *stdBound = (mVerifyStdCam != nullptr && mVerifyStdCam->getGameObject() != nullptr)
+            ? mVerifyStdCam->getGameObject()->getComponent<FrustumBound>() : nullptr;
+
+        if (revBound != nullptr && stdBound != nullptr)
         {
-            auto makePlane = [](Real a, Real b, Real c, Real d) -> Plane
-            {
-                Plane p;
-                p[0] = a; p[1] = b; p[2] = c; p[3] = d;
-                p.normalize();
-                return p;
-            };
-            auto extractPlanes = [&makePlane](Camera *cam, Plane outPlanes[6])
-            {
-                const Matrix4 m = cam->getProjectionMatrix() * cam->getViewMatrix();
-                outPlanes[0] = makePlane(m[3][0] + m[0][0], m[3][1] + m[0][1], m[3][2] + m[0][2], m[3][3] + m[0][3]);
-                outPlanes[1] = makePlane(m[3][0] - m[0][0], m[3][1] - m[0][1], m[3][2] - m[0][2], m[3][3] - m[0][3]);
-                outPlanes[2] = makePlane(m[3][0] + m[1][0], m[3][1] + m[1][1], m[3][2] + m[1][2], m[3][3] + m[1][3]);
-                outPlanes[3] = makePlane(m[3][0] - m[1][0], m[3][1] - m[1][1], m[3][2] - m[1][2], m[3][3] - m[1][3]);
-                if (cam->isProjectionDepthZeroToOne() && cam->isReversedZActive())
-                {
-                    outPlanes[4] = makePlane(m[3][0] - m[2][0], m[3][1] - m[2][1], m[3][2] - m[2][2], m[3][3] - m[2][3]);
-                    outPlanes[5] = makePlane(m[2][0], m[2][1], m[2][2], m[2][3]);
-                }
-                else
-                {
-                    outPlanes[4] = makePlane(m[3][0] + m[2][0], m[3][1] + m[2][1], m[3][2] + m[2][2], m[3][3] + m[2][3]);
-                    outPlanes[5] = makePlane(m[3][0] - m[2][0], m[3][1] - m[2][1], m[3][2] - m[2][2], m[3][3] - m[2][3]);
-                }
-            };
+            revBound->syncFromCamera();
+            stdBound->syncFromCamera();
 
-            auto isInside = [](const Plane planes[6], const Vector3 &pt) -> bool
-            {
-                for (int i = 0; i < 6; ++i)
-                {
-                    if (planes[i].distanceToPoint(pt) < Real(0.0f))
-                    {
-                        return false;
-                    }
-                }
-                return true;
-            };
-
-            Plane revPlanes[6], stdPlanes[6];
-            extractPlanes(mVerifyRevCam, revPlanes);
-            extractPlanes(mVerifyStdCam, stdPlanes);
+            const Frustum &revFrustum = revBound->getFrustum();
+            const Frustum &stdFrustum = stdBound->getFrustum();
 
             const struct { Vector3 pt; bool expectInside; } samples[] =
             {
@@ -1037,22 +1003,27 @@ void ReversedZApp::runSelfChecks()
                 { Vector3(-500.0f, 0.0f, -100.0f), false },
             };
 
-            bool allMatch = true;
+            bool allMatch =
+                (revFrustum.getFace(E_FACE_NEAR).getNormal().dot(stdFrustum.getFace(E_FACE_NEAR).getNormal()) > Real(0.99f))
+                && (revFrustum.getFace(E_FACE_FAR).getNormal().dot(stdFrustum.getFace(E_FACE_FAR).getNormal()) > Real(0.99f));
             for (const auto &s : samples)
             {
-                const bool rIn = isInside(revPlanes, s.pt);
-                const bool sIn = isInside(stdPlanes, s.pt);
+                const Sphere probe(s.pt, Real(1e-3f));
+                IntrFrustumSphere revIntr(&revFrustum, &probe);
+                IntrFrustumSphere stdIntr(&stdFrustum, &probe);
+                const bool rIn = revIntr.test();
+                const bool sIn = stdIntr.test();
                 if (rIn != s.expectInside || sIn != s.expectInside)
                 {
                     allMatch = false;
                 }
             }
             record("C06_FrustumPlanes_Consistency", allMatch,
-                "7 frustum test points (near/far/ultra-far/outside) match between Reversed-Z and Standard-Z");
+                "7 frustum test points (near/far/ultra-far/outside) match via FrustumBound between Reversed-Z and Standard-Z");
         }
         else
         {
-            recordSkip("C06_FrustumPlanes_Consistency", "verify cameras unavailable");
+            recordSkip("C06_FrustumPlanes_Consistency", "verify camera FrustumBound unavailable");
         }
     }
 
@@ -1167,17 +1138,7 @@ void ReversedZApp::runSelfChecks()
 
 TResult ReversedZApp::applicationDidFinishLaunching(int32_t /*argc*/, char * /*argv*/[])
 {
-    RHIContextPtr ctx = T3D_AGENT.getActiveRHIContext();
-    RHIRendererPtr renderer = T3D_AGENT.getActiveRHIRenderer();
     mSupportsReversedZ = T3D_AGENT.getRenderCapabilities().supportsReversedZ;
-    mIsGLBackend = (renderer != nullptr
-        && (renderer->getName() == RHIRenderer::OPENGL4 || renderer->getName() == RHIRenderer::OPENGLES3));
-
-    T3D_LOG_INFO(LOG_TAG_APP,
-        "ReversedZApp : launched on renderer [%s], supportsReversedZ=%d, usesZeroToOneDepth=%d",
-        (renderer != nullptr) ? renderer->getName().c_str() : "<null>",
-        mSupportsReversedZ ? 1 : 0,
-        (ctx != nullptr && ctx->usesZeroToOneDepth()) ? 1 : 0);
 
     ScenePtr scene = T3D_SCENE_MGR.createScene("ReversedZStraitScene");
     scene->init();
@@ -1218,6 +1179,11 @@ TResult ReversedZApp::applicationDidFinishLaunching(int32_t /*argc*/, char * /*a
     buildStraitScene(root.get());
     buildVerifyLayerScene(root.get());
     buildCamerasAndLight(root.get());
+
+    T3D_LOG_INFO(LOG_TAG_APP,
+        "ReversedZApp : launched, supportsReversedZ=%d, mainCameraReversedZActive=%d",
+        mSupportsReversedZ ? 1 : 0,
+        (mMainCamera != nullptr && mMainCamera->isReversedZActive()) ? 1 : 0);
 
     return T3D_OK;
 }

@@ -23,17 +23,7 @@
  ******************************************************************************/
 
 #include "ReversedZShaders.h"
-#include "Kernel/T3DAgent.h"
-#include "Material/T3DPass.h"
-#include "Material/T3DShaderKeyword.h"
-#include "Material/T3DShaderVariant.h"
-#include "Material/T3DTechnique.h"
-#include "Render/T3DRenderState.h"
-#include "Resource/T3DShader.h"
-#include "Resource/T3DShaderManager.h"
-#include "RHI/T3DRHIRenderer.h"
 
-#include <cstring>
 
 #define LOG_TAG_APP     "APP"
 
