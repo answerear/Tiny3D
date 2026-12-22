@@ -177,6 +177,10 @@
 #include <Render/T3DViewport.h>
 #include <Render/T3DGPUProfiler.h>
 
+// Behaviour
+#include <Behaviour/T3DCameraBehaviour.h>
+#include <Behaviour/T3DCameraEffectBehaviour.h>
+
 /** \brief RHI：上下文、资源、缓冲、渲染目标、着色器、线程与命令 */
 // RHI
 #include <RHI/T3DRHIRenderer.h>
