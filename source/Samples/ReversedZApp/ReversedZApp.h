@@ -27,7 +27,6 @@
 
 #include "../Common/SampleApp.h"
 #include "ReversedZBehaviour.h"
-#include <Tiny3D.h>
 
 
 using namespace Tiny3D;
