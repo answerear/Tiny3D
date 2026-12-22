@@ -162,7 +162,7 @@ flowchart TB
 |------------|:-----------:|:-----------:|:--------------:|:------:|:-----:|:-----------:|
 | **基础图形管线 (VB/IB/CB/State/Draw)** | ✅ 完整 | ✅ 完整 | ✅ 完整 | ✅ 完整 | ⚡ 骨架有 P0 冲突 | ❌ 旧架构无法编译 |
 | **离屏 RT / MSAA Resolve / Blit** | ✅ 完整 | ✅ 完整 | ✅ 完整 | ✅ 完整 | ⚠️ 缺格式转换 Blit | ❌ 未实现 |
-| **MRT 多渲染目标** | ✅ 最多 8 个 | ✅ 最多 8 个 | ✅ 最多 4/8 个 | ⚠️ 未完整接线 | ❌ 仅 `color[0]` | ❌ 未实现 |
+| **MRT 多渲染目标** | ✅ 最多 8 个 | ✅ 最多 8 个 | ✅ 最多 4/8 个 | ⚠️ 未完整接线 | ⚠️ 基础 MRT 已接入（待修 PSO/验收） | ❌ 未实现 |
 | **Shader 运行时反射** | ✅ `D3DReflect` | ✅ `glslang` | ✅ `glslang`/离线 | ✅ `SPIRV-Reflect` | ❌ 空桩返回 OK | ❌ 未实现 |
 | **硬件实例化 (`renderInstanced`)** | ✅ 含 BaseInst | ✅ 4.2+ BaseInst | ✅ `startInst=0` | ✅ 完整 | ✅ 已实现 | ❌ 未实现 |
 | **结构化缓冲 (`StructuredBuffer`)** | ✅ 3 种形态齐全 | ✅ SSBO | ✅ SSBO (VS 按设备) | 🔇 Stub (待 E1) | 🔇 Stub (待 E3) | ❌ 未实现 |
@@ -178,7 +178,7 @@ flowchart TB
 |----------|--------------------------|--------------|-------------------|-----------------------|----------------|
 | **Windows (x64)** | ✅ 完整（14+ Adapter） | D3D11 / GL4 / Vulkan | ✅ 全套可用 | ✅ 完整可用 | 无（主力开发与回归平台） |
 | **Android (arm64)** | ✅ 完整（JNI + `ZipAssetManager`） | GLES3 / Vulkan | —（仅主机运行） | —（仅桌面） | 部分低端设备 GLES 3.1 不支持 VS 侧 SSBO（`ComputeApp` 已加 CPU 降级） |
-| **macOS** | ✅ 完整（Cocoa + `UnixSharedLibrary`） | Metal（待修）/ GL4 | ⚠️ 仅 x86_64 | ⚠️ 受限于渲染后端 | 1) `FreeImage`、`FBX SDK`、`DXC (libdxcompiler)`、`SDL2` 预编译库仅 `x86_64`，主工程被迫锁 Intel 架构（见 T2）；<br/>2) Metal 后端有 15 项 P0 缺陷待修 |
+| **macOS** | ✅ 完整（Cocoa + `UnixSharedLibrary`） | Metal（待修）/ GL4 | ⚠️ 仅 x86_64 | ⚠️ 受限于渲染后端 | 1) `FreeImage`、`FBX SDK`、`DXC (libdxcompiler)`、`SDL2` 预编译库仅 `x86_64`，主工程被迫锁 Intel 架构（见 T2）；<br/>2) Metal 后端存在 P0 阻塞缺陷（含 ARC 必崩 Bug）及大量现代能力缺口，详见 `doc/todo/Metal/Metal-Renderer-Backend-todo.md` |
 | **iOS** | ⚠️ 缺 `ZipAssetManager` / Thread 等 | Metal（CMake 已注释） | — | — | 缺 SDL2 iOS 预编译库、缺 `MetalWindow` UIKit 分支、缺 `assets/config/iOS` |
 | **Linux (x64/arm64)** | ❌ 无法编译 | GL4 / Vulkan（CMake 已注释） | ⚠️ 仅 `HLSLCross` 就绪 | ❌ 未打通 | `LinuxFactory` 缺 `createPlatform` / `Thread` / `SyncObject` / `Process` / `Locale` 等十余个纯虚实现 |
 
@@ -206,7 +206,7 @@ flowchart TB
 | **GAP-01** | **物理引擎（Physics 3D / 2D）** | **全仓空白**。目前仅有 `Math` 与 `Bound` 的几何求交（Ray/AABB/Sphere/OBB），没有任何刚体动力学（`RigidBody`）、碰撞体组件（`BoxCollider`/`SphereCollider`/`MeshCollider`）、触发器/碰撞事件回调（`onCollisionEnter`/`onTriggerEnter`）、角色控制器、关节约束或物理宽相加速。需引入 Jolt Physics / PhysX / Bullet 并接入 `Scene::fixedUpdate`。 | `source/Core/Include/Bound/T3DBound.h` |
 | **GAP-02** | **音频系统（Audio System）** | **全仓空白**。无 `AudioClip` 资源管理、无 `AudioSource` / `AudioListener` 组件、无 2D/3D 空间音效衰减与混音器后端（如 miniaudio / OpenAL / FMOD）。 | `source/Core/Include/Kernel/T3DAgent.h` |
 | **GAP-03** | **动态脚本运行时（TypeScript / V8 路线 B）** | C++ `Behaviour`（路线 A）虽已跑通，但改一行逻辑需重跑 CMake/MSVC 编译。`doc/todo/引擎接入TypeScript和V8.md` 规划的 V8 Isolate 生命周期、RTTR→V8 自动绑定、`.d.ts` 声明导出、`ScriptBehaviour` 组件与脚本秒级热重载（M4.1–M4.7）**尚无任何代码落地**。 | `doc/todo/引擎接入TypeScript和V8.md` |
-| **GAP-04** | **Metal 渲染后端修复与 iOS 打通** | `Plugins/Renderer/Metal` 虽有代码骨架，但存在 **15 项 P0 缺陷**：<br/>1) 顶点缓冲与 cbuffer 在 `buffer(0)` 槽位直接冲突；<br/>2) `bindCurrentPipeline` 要求 PS 非空，堵死 ShadowMap depth-only Pass；<br/>3) 深度附件硬编码 `MTLStoreActionDontCare` 导致阴影贴图内容丢失；<br/>4) 未 override `getDepthRemapMatrix()` 导致阴影 Z 比较错误；<br/>5) `reflectShaderAllBindings` 为空桩；<br/>6) `writeBuffer` 直接 `memcpy` 无多帧 RingBuffer 同步等。 | `doc/todo/Metal-Renderer-Backend-todo.md` |
+| **GAP-04** | **Metal 渲染后端修复与 iOS 打通** | `Plugins/Renderer/Metal` 虽有代码骨架（约 30%～35% 完成度），但距离对齐 D3D11 存在 **P0 阻塞缺陷与大量现代能力缺口**：<br/>1) `createMTLBuffer` / `compileMSLFunction` 在 ARC 下跨函数返回 `(__bridge void *)` 导致 Use-After-Free 必崩；<br/>2) 顶点缓冲与 cbuffer 在 `buffer(0)` 槽位直接冲突，且缺少 Pending 资源绑定表；<br/>3) `bindCurrentPipeline` 禁止 `ps == nil`、缺 `rasterSampleCount`、裸指针异或 key，深度附件硬编码 `DontCare` 导致阴影丢失；<br/>4) `reflectShaderAllBindings` 为空桩（且 HLSLCross 会重排 MSL 纹理/采样器绑定号）；<br/>5) `blit` 仅支持同格式直拷、`writeBuffer` 无多帧同步，且 Compute/UAV/Readback/Query/RHIThread 均未接入。 | `doc/todo/Metal/Metal-Renderer-Backend-todo.md` |
 
 ### 5.2 P1 级：决定「画面竞争力、动画表现力与编辑器效率」的重要缺口
 
@@ -320,7 +320,7 @@ flowchart LR
 | 优先级 | 模块 | 现状（半成品位置） | 要补齐的内容 | 实现计划文档 | 预估 |
 |:------:|------|-------------------|--------------|--------------|:----:|
 | **T4-1** | **T3DPlatform 的 Linux 工厂与平台类补齐（P1b）** | `source/Platform/Include/Adapter/Linux/T3DLinuxFactory.h`<br/>`LinuxFactory` 缺少 `createPlatform` / `Thread` / `SyncObject` / `Process` / `Locale` 实现，导致 `T3DPlatform` 在 Linux 上无法实例化 | 复用 `Adapter/Unix/` 下现成的 `PosixThread`、`PosixSyncObject`、`PosixProcess`、`PosixLocale`，新建 `LinuxPlatform` 转调 `UnixSharedLibrary::queryModulePath`，打通 Linux 编译 | `doc/todo/Platform-SharedLibrary-Abstraction-todo.md` (§11) | **2.0 d** |
-| **T4-2** | **Metal 渲染后端 Phase 0～Phase 3 补齐** | `source/Plugins/Renderer/Metal/`（约 2800 行已有骨架）<br/>已完成全部接口审计与改动清单 | 依次修复 P0-1（VB 高位槽 23 偏移）、P0-2（允许 `fragmentFunction = nil`）、P0-5（深度 `Store`）、P0-6（`getDepthRemapMatrix`）、P0-7（Pending 绑定表）、P0-8（`MetalMSLReflect`）等 | `doc/todo/Metal-Renderer-Backend-todo.md` (§31-§32) | **8～10 d** |
+| **T4-2** | **Metal 渲染后端对齐 D3D11（M1～M4）** | `source/Plugins/Renderer/Metal/`（23 文件约 5300 行，综合完成度 30%～35%）<br/>已于 2026-12-21 完成代码级审计与缺口重估 | **M1** 修 ARC 必崩 Bug（P0-0）、VB 高位槽 23 偏移、Pending 绑定表、depth-only/MSAA PSO、深度 `Store`、`MetalMSLReflect`、全屏 Blit 与 `writeBuffer` 多帧同步；**M2** 补纹理上传/子资源/只读深度/Resize/Editor；**M3** 补 Compute/UAV/Indirect/Readback/Query；**M4** 接 `RHIThread` 与 Console | `doc/todo/Metal/Metal-Renderer-Backend-todo.md` (§29、§31) | **M1: 6～8 d**<br/>(全量 24～34 d) |
 | **T4-3** | **Reference3D 软件渲染器重写** | `source/Plugins/Renderer/Reference3D/`<br/>26 个旧文件仍继承已废弃的 `HardwareBufferManager`，无法编译 | 归档旧代码至 `Legacy/`，基于 `RHIContext`（最新 96 接口契约）+ `spirv-reflect` + 4-lane SIMD SPIR-V 虚拟机重写 | `doc/todo/Reference3D-Software-Renderer-Design-todo.md` (§6, §9) | **10～15 d** |
 
 ---

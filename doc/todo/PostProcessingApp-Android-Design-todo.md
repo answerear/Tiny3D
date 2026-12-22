@@ -96,7 +96,7 @@
 2. **Metal 后端远未完成。** `T3DMetalContext.mm` 里有 75 处 TODO / stub / 空返回。
 3. **工程文件也没有。** 这个 sample 只有 `OSX/Info.plist`，连 `iOS/Info.plist` 都没建（对比 14 个其它 sample 都有）。
 
-iOS 的前置是 `doc/todo/Metal-Renderer-Backend-todo.md`。等 Metal 后端能跑通前向管线和 blit，再回来加 MSL shader 变体和 Xcode 工程。
+iOS 的前置是 `doc/todo/Metal/Metal-Renderer-Backend-todo.md`。等 Metal 后端能跑通前向管线和 blit，再回来加 MSL shader 变体和 Xcode 工程。
 
 ---
 

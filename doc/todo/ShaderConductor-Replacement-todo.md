@@ -258,7 +258,7 @@ flowchart LR
 | D8 | `ShaderCrossCompiler/CMakeLists.txt:27` | 路径写 `${TINY3D_DEP_DIR}/ShaderConductor`，磁盘上实际是 `dependencies/shaderconductor`（全小写）。Windows 与 macOS 默认 APFS 大小写不敏感所以一直没暴露，**Linux 上必然找不到** | 新依赖目录一律小写，CMake 里按磁盘真实大小写引用 |
 | D9 | `T3DShaderCompiler.cpp:718-736` vs `:284-287` | **`-t msl` 静默降级成 HLSL。** `getShadingLanguage()` 只认 `msl_macos` / `msl_ios`，裸 `msl` 落进 `else` 返回 `Hlsl`；而同文件的 `toShaderLanguage()` 却认 `msl` 并返回 `kMSL`。结果是 HLSL 文本被贴上 `kMSL` 标签写进 `.tshader`，切到 Metal 后端时才会炸，且报错现场离成因很远 | §7.1 比照 `dxil` 的做法给出显式错误 |
 
-> **D9 的影响面比看起来大。** `doc/todo/Shader-MultiBackend-Variant-Design-todo.md` 的后端对照表里，Metal 对应的 scc target 写的正是裸 `msl`；`doc/todo/Metal-Renderer-Backend-todo.md` §23.2 也把它记为 P0-14。也就是说按现有文档指引去烘焙 Metal 变体，拿到的会是一份伪装成 MSL 的 HLSL。本方案"保持 CLI 接口完全不变"的承诺指的是**合法输入的行为不变**，不包括把这种静默失败一起继承下来。
+> **D9 的影响面比看起来大。** `doc/todo/Shader-MultiBackend-Variant-Design-todo.md` 的后端对照表里，Metal 对应的 scc target 写的正是裸 `msl`；`doc/todo/Metal/Metal-Renderer-Backend-todo.md` §23.2 也把它记为 P0-14。也就是说按现有文档指引去烘焙 Metal 变体，拿到的会是一份伪装成 MSL 的 HLSL。本方案"保持 CLI 接口完全不变"的承诺指的是**合法输入的行为不变**，不包括把这种静默失败一起继承下来。
 
 > 编号 D2 / D4 原本记录的是 `ScriptCompiler` 的两个问题（成败判定反向、语义修复函数重复一份）。该工程已删除，问题随之消失，编号保留空位以免打乱后文引用。
 
@@ -1119,7 +1119,7 @@ void SpirvCrossDriver::setupMSL(spirv_cross::CompilerMSL& xc,
 
 MSL 原生支持分离的 texture / sampler，也不需要合并。
 
-MSL 版本号、argument buffer 策略、`enable_decoration_binding` 等细节等 Metal 后端定型后再调——见 `doc/todo/Metal-Renderer-Backend-todo.md`。第一版先跟 ShaderConductor 的默认行为对齐。
+MSL 版本号、argument buffer 策略、`enable_decoration_binding` 等细节等 Metal 后端定型后再调——见 `doc/todo/Metal/Metal-Renderer-Backend-todo.md`。第一版先跟 ShaderConductor 的默认行为对齐。
 
 > **但要让 Metal 那边知道：本方案解除了一条它记录在案的硬约束。** `Metal-Renderer-Backend-todo.md` §22.3 的原话是「Tiny3D 用的 ShaderConductor 封装**没有暴露任何 MSL 选项**（`ShaderConductor.hpp` 的 `TargetDesc` 只有 `language` 与 `version` 两个字段），因此只能在运行时侧偏移」——顶点 buffer 与 cbuffer 的 index 冲突被迫在运行时绕。
 >

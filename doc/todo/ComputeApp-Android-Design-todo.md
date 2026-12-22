@@ -123,7 +123,7 @@
 2. **Metal 后端的 compute 是 stub。** `RHI-Compute-UAV-Indirect-Draw-Design-todo.md` §10 的 E3 未开工，`setComputeShader` / `setCS*` 四个方法当前是带断言的 stub。
 3. **工程文件不存在。** `ComputeApp/CMakeLists.txt:152` 引用了 `iOS/Info.plist`，但该文件并未建立。
 
-iOS 的前置是 `doc/todo/Metal-Renderer-Backend-todo.md` 的 E3。
+iOS 的前置是 `doc/todo/Metal/Metal-Renderer-Backend-todo.md` 的 E3。
 
 ---
 
