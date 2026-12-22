@@ -19,21 +19,43 @@ set(TINY3D_DEP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../dependencies")
 
 if (TINY3D_OS_DESKTOP)
 	# libclang.dylib 与目标架构对不上时不编 rpp（例如只剩单一切片的旧包）。
-	# 当前预编译是 x86_64+arm64 universal，和 Intel / Apple Silicon 都能对上。
+	# macOS 上 rpp 优先链接当前 Xcode 的 libclang.dylib，找不到再回退仓库预编译版本。
 	set(_tiny3d_build_rpp TRUE)
 	if (TINY3D_OS_MACOSX AND CMAKE_OSX_ARCHITECTURES)
-		set(_tiny3d_libclang "${TINY3D_DEP_DIR}/llvm/prebuilt/OSX/libclang.dylib")
+		set(_tiny3d_libclang "")
+		execute_process(
+			COMMAND xcrun --find clang
+			OUTPUT_VARIABLE _tiny3d_xc_clang
+			OUTPUT_STRIP_TRAILING_WHITESPACE
+			ERROR_QUIET
+		)
+		if (_tiny3d_xc_clang)
+			get_filename_component(_tiny3d_xc_bin "${_tiny3d_xc_clang}" DIRECTORY)
+			get_filename_component(_tiny3d_xc_usr "${_tiny3d_xc_bin}" DIRECTORY)
+			if (EXISTS "${_tiny3d_xc_usr}/lib/libclang.dylib")
+				set(_tiny3d_libclang "${_tiny3d_xc_usr}/lib/libclang.dylib")
+			endif ()
+		endif ()
+		if (NOT _tiny3d_libclang)
+			set(_tiny3d_libclang "${TINY3D_DEP_DIR}/llvm/prebuilt/OSX/libclang.dylib")
+		endif ()
 		if (EXISTS "${_tiny3d_libclang}")
 			execute_process(
 				COMMAND lipo -archs "${_tiny3d_libclang}"
 				OUTPUT_VARIABLE _tiny3d_libclang_arch
 				OUTPUT_STRIP_TRAILING_WHITESPACE
 			)
-			if (NOT _tiny3d_libclang_arch MATCHES "${CMAKE_OSX_ARCHITECTURES}")
-				set(_tiny3d_build_rpp FALSE)
-				message(STATUS "Skipping ReflectionPreprocessor (libclang is ${_tiny3d_libclang_arch}, target is ${CMAKE_OSX_ARCHITECTURES})")
-			endif ()
+			foreach (_arch IN LISTS CMAKE_OSX_ARCHITECTURES)
+				if (NOT _tiny3d_libclang_arch MATCHES "(^| )${_arch}( |$)")
+					set(_tiny3d_build_rpp FALSE)
+					message(STATUS "Skipping ReflectionPreprocessor (libclang [${_tiny3d_libclang_arch}] missing ${_arch})")
+				endif ()
+			endforeach ()
+			unset(_arch)
 		endif ()
+		unset(_tiny3d_xc_clang)
+		unset(_tiny3d_xc_bin)
+		unset(_tiny3d_xc_usr)
 		unset(_tiny3d_libclang)
 		unset(_tiny3d_libclang_arch)
 	endif ()
