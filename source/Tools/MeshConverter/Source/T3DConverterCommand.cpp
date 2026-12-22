@@ -21,6 +21,11 @@
 #include "T3DConverterCommand.h"
 #include "T3DConverterOptions.h"
 
+#if !defined(T3D_OS_WINDOWS)
+#include <strings.h>
+#define _stricmp strcasecmp
+#endif
+
 
 namespace Tiny3D
 {
