@@ -18,12 +18,12 @@
 
 ## 0. 结论
 
-**G-01～G-17 与 G-19 在 D3D11 / GL4 上已全部落地**（各条「待做」与其它后端缺口见对应条目）。RHI 的执行层与资源描述层已足以支撑：前向渲染、方向光 / 点光阴影、实时反射探针与 Cubemap 带缩放/跨格式/子资源级 blit、子资源级纯 GPU 纹理拷贝与硬件 Min/Max 归约采样器（Hi-Z 金字塔单次采样）、HDR + Bloom + 色调映射、sRGB / BC 纹理、Compute 逐级 mip、软粒子、遮挡查询、GPU Profiler、调试标注、双源混合、PS UAV OIT、环形常量缓冲按偏移绑定、Flip 交换链、CPU 到 GPU 的纹理子区域 / 任意行距更新、按附件带 Alpha 及矩形区域清除颜色、以及设备丢失检测与主线程安全点上报。
+**G-01～G-19 在 D3D11 / GL4 上已全部落地**（各条「待做」与其它后端缺口见对应条目）。RHI 的执行层与资源描述层已足以支撑：前向渲染、方向光 / 点光阴影、大场景 Reversed-Z 浮点深度与跨后端统一 `[0, 1]` 裁剪深度空间、实时反射探针与 Cubemap 带缩放/跨格式/子资源级 blit、子资源级纯 GPU 纹理拷贝与硬件 Min/Max 归约采样器（Hi-Z 金字塔单次采样）、HDR + Bloom + 色调映射、sRGB / BC 纹理、Compute 逐级 mip、软粒子、遮挡查询、GPU Profiler、调试标注、双源混合、PS UAV OIT、环形常量缓冲按偏移绑定、Flip 交换链、CPU 到 GPU 的纹理子区域 / 任意行距更新、按附件带 Alpha 及矩形区域清除颜色、以及设备丢失检测与主线程安全点上报。
 
 当前卡点不在「格式 / 子资源 / 查询这些大块能力还没有」，而在三类工作：
 
 1. **已完成条目上的尾巴**：sRGB 后缓冲（G-02 / G-09）、SampleMask（G-10）、普通纹理的运行时 mip（G-04）、`.hdr` / `.exr` 导入与 BC6H（G-01 / G-02）；
-2. **2026-12-16 复查新发现的缺口（G-18、G-20）**：Reversed-Z、保守光栅化与多视口等；
+2. **2026-12-16 复查新发现的缺口（G-20）**：保守光栅化、多视口及其它零散能力；
 3. **引擎层与验证层**：内置材质仍是 Blinn-Phong（`Tiny3D-Capability-Status-todo.md` GAP-05），只有 `ForwardRenderPipeline`；`CascadedShadowApp` 尚未创建，若干旧 Sample 只带 HLSL / GLSL，不满足 §7.1 第 8 条「跨后端可降级」。
 
 D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / 引擎描述。条目默认是**跨后端改动**：先扩接口与能力位，再让各后端跟进。
@@ -44,7 +44,7 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 | 软粒子、贴花（边测深度边采样深度） | ✅ 可用（D3D11、GL4） | — |
 | GPU 性能分析、RenderDoc 分组、遮挡剔除原语 | ✅ 可用（D3D11、GL4） | G-08 缺 RenderDoc 截图；遮挡 Sample 宜改用上一帧结果 |
 | 字体 / 图集 / 流式纹理 CPU 更新 | ✅ 可用（D3D11、GL4；Vulkan / GLES3 / Metal 已实现未运行） | G-15（各后端差异见对应条目） |
-| 大场景深度精度（Reversed-Z） | ❌ | G-18 |
+| 大场景深度精度（Reversed-Z） | ✅ 可用（ReversedZApp，D3D11 / GL4；Vulkan / GLES3 / Metal 已实现） | — |
 | 显存 / 带宽效率 | ⚠️ BC 已可用 | 移动端 ETC2 / ASTC 见 GAP-10；显存预算查询见 G-20 |
 | 设备丢失 / 驱动重置后的可恢复性 | ⚠️ 检测与上报已可用（G-17，D3D11 / GL4） | 完整设备与资源在线重建留待后续专题 |
 
@@ -277,7 +277,8 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 
 | 项目     | 内容                                                                                                                                                                              |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **状态** | ❌ 缺失                                                                                                                                                                            |
+| **状态** | ✅ 已完成（D3D11、GL4 编译并实机可视化 + 读回验证通过，阴影 / 软粒子 / 天空盒 / ComputeApp 回归全过；Vulkan / Null 与各 Console 后端已编译；GLES3 / Metal 已实现但本机未编译）                                                                               |
+| **实现** | 1) **Math 层直接 `[0, 1]` 与 Reversed-Z 投影矩阵**：`T3DMatrix4.h/.inl` 在保留既有 `[-1, 1]` 投影函数不变的前提下，新增 `perspectiveZeroToOne_LH/RH`、`perspectiveReversedZ_LH/RH`（`near→1, far→0`，支持 `zFar >= +INF` 无限远平面）、`orthographicZeroToOne_LH/RH`、`orthographicReversedZ_LH/RH`，直接构造 `[0, 1]` 深度投影，彻底规避先算 `[-1, 1]` 再乘 remap 矩阵造成的远平面浮点精度相消；<br>2) **Core / RHI / Camera / Frustum / Pipeline / OcclusionCuller 统一约定**：`T3DRenderConstant.h` 新增 `reverseCompareFunction(CompareFunction)`（`kLess↔kGreater`、`kLessEqual↔kGreaterEqual`）；`RHICapabilities` 新增 `supportsReversedZ`；`RHIContext` 扩展 `setViewProjectionTransform(viewMat, projMat, bool projDepthZeroToOne = false)`（默认 `false` 向后兼容），并新增 `usesZeroToOneDepth()`、`isReversedZActive()`、`setReversedZActive(bool)`；`RenderSettings` 新增 `useReversedZ`（默认 `false`），`Camera` 新增反射属性 `UseReversedZ`、`isReversedZActive()`（后端不支持时首次打 warning 并安全退化为 Standard-Z）、`isProjectionDepthZeroToOne()`、`getEffectiveClearDepth()`（Standard-Z 返回 `mClearDepth`，Reversed-Z 返回 `1.0 - mClearDepth`），以及 `chooseDepthFormat()`（Reversed-Z 窗口相机中间 RT 优先选用浮点深度 `D32_FLOAT_S8X24_UINT` / `D32_FLOAT`，切换时自动重建中间 RT）；`FrustumBound::update()` 按 `isProjectionDepthZeroToOne()` / `isReversedZActive()` 正确提取 Near/Far 裁剪平面；`ForwardRenderPipeline` 在 `renderShadowMap` 强制 Standard-Z 保持方向光阴影零回归，在 `renderForward` 按相机 Reversed-Z 状态设置清屏深度、在 `setupRenderState`/`setupForwardAddRenderState` 自动反转深度比较函数与非零 DepthBias/SlopeScaledDepthBias/DepthBiasClamp、适配 PPLL OIT Build/Resolve（新增升序排序 `mOITResolveReversedZPS`）与 WireframeOverlay，并在 `tiny3d_ProjectionParams.zw` 写入 `(reversedZ ? 1 : 0, farNdcZ)`；`OcclusionCuller` 补齐 `kGreaterEqual`/`kGreater` 状态分支；`Skybox-Cubemap.shader`（与 `Tiny3DShaderVariables.cginc`）、`SoftParticleApp`（线性化深度公式 `n*f / (n + raw*(f-n))`）与 `ComputeApp`（`ndcZ` 按 `usesZeroToOneDepth()` 判定）同步适配；<br>3) **全后端统一 `[0, 1]` 深度与 `glClipControl`**：**D3D11** / **Vulkan** / **Metal** 原生 `[0, 1]`，置 `mClipDepthZeroToOne = true`、`supportsReversedZ = true`，并在 `setViewProjectionTransform` 中当 `projDepthZeroToOne == true` 时直传 `projMat` 不再乘深度重映射矩阵；**GL4**（`T3DGL4ContextBase` + `T3DGL4RenderWindow`）检测 GL 4.5 核心或 `GL_ARB_clip_control` 后调用 `glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE)`（保持 `GL_LOWER_LEFT` 完整兼容现有 FBO Y 翻转、CullFace、Viewport/Scissor、ShadowMap 与 UI），置 `mClipDepthZeroToOne = true`、`supportsReversedZ = true`，`getDepthRemapMatrix()` 返回 `IDENTITY`，`T3DGL4Context::setViewProjectionTransform` 完整覆盖 `mClipDepthZeroToOne × projDepthZeroToOne` 四种组合；**GLES3** 探测 `GL_EXT_clip_control` / `glClipControlEXT`，可用时调用 `glClipControlEXT(GL_LOWER_LEFT_EXT, GL_ZERO_TO_ONE_EXT)` 并置 `supportsReversedZ = true`；**Null** 与各 **Console** 后端同步签名；<br>4) **独立可视化验证 Sample & 回归**：新建 `source/Samples/ReversedZApp`（高空海峡大桥与远山航空观测站，全 Core 门面驱动，主相机 `near=0.05m / far=50000m` 1,000,000:1 超大近远比，观测站高架双联实时望远巨幕同帧对比左屏 Standard-Z D24 vs 右屏 Reversed-Z D32F 瞄准 3.5km 空港跑道与摩天大楼幕墙）。D3D11 与 GL4 实机运行截图验收画面一致，9 项数学/视锥/GPU 读回自检均 `PASS=9, FAIL=0, SKIP=0`（3500m 处相距 0.20m 双板读回：Reversed-Z `green=576/576, redBleed=0` vs Standard-Z D24 `green=0, redBleed=576`）。`ShadowApp`、`PointLightShadowApp`、`SoftParticleApp`、`SkyboxApp` 在 D3D11 与 GL4 上截图对比零回归；`ComputeApp` D3D11 / GL4 均 `38 passed, 0 failed, 0 skipped`。详见 §7.3 `ReversedZApp` 与 §7.4 |
 | **现状** | `ForwardRenderPipeline` 固定 `clearDepth(1.0f)`，材质默认 `DepthFunc` 为 `kLess` / `kLessEqual`。D3D11 / Vulkan 使用 [0, 1] 深度；GL4 / GLES3 保持 [-1, 1]，且未接 `glClipControl` 把裁剪空间改成 [0, 1]   |
 | **影响** | 大场景远平面深度精度不足；无法在各后端用同一套「清 0 + Greater」的 Reversed-Z 约定                                                                                                                           |
 | **要做** | 1) RHI / 相机约定「是否使用 Reversed-Z」； 2) GL4 / GLES3 在支持时调用 `glClipControl(GL_UPPER_LEFT 或 GL_LOWER_LEFT, GL_ZERO_TO_ONE)`（注意与现有 FBO Y 翻转的交互）； 3) 管线按开关选择 clear 值与默认深度比较函数；投影矩阵近远平面对调 |
@@ -333,11 +334,11 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 | 7 | G-17 | **已完成**（D3D11、GL4 编译并运行验证；Vulkan / GLES3 / Metal 已按各自语义对齐，完整设备与资源在线重建留待后续） |
 | 8 | G-14 | **已完成**（D3D11、GL4 编译并实机可视化 + 读回验证通过，已新建 `ReflectionProbeApp`；同步为 G-19 落地了 `blit` 子资源参数底座） |
 | 9 | G-19 | **已完成**（D3D11、GL4 编译并实机可视化 + 读回验证通过，已新建 `HiZOcclusionApp`；Vulkan / GLES3 / Metal / Null 与各 Console 后端已对齐实现） |
-| 10 | G-18 | Reversed-Z。影响投影与深度后处理，需单独回归阴影与软粒子 |
+| 10 | G-18 | **已完成**（D3D11、GL4 编译并实机可视化 + 读回验证通过，已新建 `ReversedZApp`；阴影 / 软粒子 / 天空盒 / ComputeApp 回归全过；Vulkan / GLES3 / Metal 已对齐实现） |
 | 11 | G-20 各子项 | 按需拆开；Conservative 至少先做到「不支持就拒绝」 |
 | 12 | 已完成条目的尾巴 | sRGB 后缓冲、SampleMask、普通纹理 `generateMips`、HDRI / BC6H、`CascadedShadowApp`、§7.1 第 8 条跨后端降级 |
 
-验证方案见 §7。**统一原则：凡是能通过画面直观呈现的能力，一律新建独立的可视化 Sample 验证，不再往 `ComputeApp` 追加用例，也不要把新条目挂进某个已有 Sample 里只做读回 / 打日志验证。** 目前 G-15 已有独立可视化 Sample `TextureUpdateApp`，G-14 已有独立可视化 Sample `ReflectionProbeApp`，G-19 已有独立可视化 Sample `HiZOcclusionApp`（见 §7.2 / §7.3）；G-16 在 `OITApp` 挂了读回自检（历史上已落地，后续不再沿用该做法）；G-18 与 G-20 中具备视觉表现的子项，推进实现时均应各自规划并新建独立可视化 Sample。
+验证方案见 §7。**统一原则：凡是能通过画面直观呈现的能力，一律新建独立的可视化 Sample 验证，不再往 `ComputeApp` 追加用例，也不要把新条目挂进某个已有 Sample 里只做读回 / 打日志验证。** 目前 G-15 已有独立可视化 Sample `TextureUpdateApp`，G-14 已有独立可视化 Sample `ReflectionProbeApp`，G-19 已有独立可视化 Sample `HiZOcclusionApp`，G-18 已有独立可视化 Sample `ReversedZApp`（见 §7.2 / §7.3）；G-16 在 `OITApp` 挂了读回自检（历史上已落地，后续不再沿用该做法）；G-20 中具备视觉表现的子项，推进实现时应各自规划并新建独立可视化 Sample。
 
 ---
 
@@ -372,6 +373,7 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 | `OITApp` | 酒吧吧台，玻璃杯、彩色酒瓶、玻璃展柜 | G-10、G-11、G-12、G-16 | ✅ 已有（含 G-16 读回与负向契约自检） |
 | `TextureUpdateApp` | 6 展台动态纹理数字展厅（2D 动态看板、多 Mip 局部画布、BC3 块更新、2DArray 切页、3D 体积切片、Cubemap 双反射球） | G-15（+ GPU 读回冒烟） | ✅ 已有（D3D11 / GL4 实机与读回自检通过） |
 | `HiZOcclusionApp` | 黄昏海港码头与集装箱货场（龙门吊、红白灯塔、穿梭巡检无人机、指挥中心高架双路实时监控巨幕） | G-19（`copyTexture` 子资源/子区域拷贝 + 硬件 Min/Max 归约采样器 Hi-Z 金字塔） | ✅ 已有（D3D11 / GL4 实机画面一致与读回自检 23/23 通过） |
+| `ReversedZApp` | 高空海峡大桥与远山航空观测站（0.05m～50km 百万级近远比、双塔斜拉大桥、3.5km 空港跑道与摩天大楼幕墙、11km 雪山、高架双联实时望远对比巨幕） | G-18（Reversed-Z 跨后端统一、`glClipControl(GL_ZERO_TO_ONE)`、浮点深度与大场景远距精度） | ✅ 已有（D3D11 / GL4 实机画面一致与读回自检 9/9 通过） |
 
 ### 7.3 各 Sample 的场景与检查点
 
@@ -586,6 +588,24 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 
 **当前进度（覆盖 G-19）**：`source/Samples/HiZOcclusionApp` 已实现并接入 `source/Samples/CMakeLists.txt`，D3D11 与 GL4 实机运行（~90 FPS）并人眼截图验收上述 4 项检查点全部成立且双后端画面像素级一致；第 3 帧触发、第 5 帧完成 23 项读回与负向契约自检，D3D11 与 GL4 均 `PASS=23, FAIL=0, SKIP=0`（全部 `mode=HW_MINMAX`，4×4→2×2 精确浮点值误差 `0.00000`，场景 Hi-Z `mip 2` `violations=0, edgeTexels=428, peakSpread=0.752`，全部子资源/多 mip/2DArray/同资源跨 slice/Cubemap 单面/BC3 块对齐拷贝 `mismatched=0`）。
 
+#### `ReversedZApp`：高空海峡大桥与远山航空观测站（G-18）
+
+**场景**：横跨 24 km 辽阔海峡的航空观测站、双塔斜拉跨海大桥（双向发光车流与紧贴桥面 0.08 m 的黄白车道标线）、海峡巡逻船、3.5 km 外对岸国际空港（贴面仅 0.25～0.35 m 的黑白红黄跑道斑马线、5 座摩天大楼正面金白垂直幕墙肋条与红色警示带、航空管制塔与旋转雷达、高空盘旋巡航飞行器）以及 6～11 km 远岸雪顶群山，配合兼容 Standard-Z / Reversed-Z 的渐变大气天穹天空盒与太阳方向光阴影。主相机以 `near = 0.05 m, far = 50000 m`（1,000,000:1 近远比）沿 6 路点闭环 Catmull-Rom 路径从观测台高架双联望远对比巨幕起手，掠过跨海大桥并高空远眺对岸空港后回转。全程由 Core 门面驱动（`Camera::setUseReversedZ` + `ForwardRenderPipeline` + `RenderTexture` + `RenderTarget` + `Skybox` + `DirectionalLight` + `FrustumBound`，零直调 `RHIContext`），无 HLSL/GLSL 或不支持 `supportsReversedZ` 时安全降级为 Standard-Z（满足 §7.1 第 8 条）。
+
+**功能怎么用上**：
+
+- 主相机（`order = 30`）开启 `setUseReversedZ(true)`，在 D3D11 / GL4（`glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE)`）上统一使用 `[1 near, 0 far]` 浮点深度（自动选用 `D32_FLOAT_S8X24_UINT`）与自动反转的深度比较函数、清屏值 `0.0` 和视锥 Near/Far 平面；
+- 观测台正前方高架双联望远对比巨幕由两台同视角、同 `near = 0.05 / far = 50000 / fov = 22°` 实时相机驱动，瞄准 3.5 km 外国际空港跑道标线与摩天大楼幕墙：左屏（红色告警顶条，`order = 10`）关闭 Reversed-Z 使用传统 Standard-Z `D24_UNORM_S8_UINT`；右屏（绿色稳定顶条，`order = 11`）开启 Reversed-Z 使用 `D32_FLOAT_S8X24_UINT`。
+
+| 检查点 | 正确的效果 | 出错时通常看到 |
+|---|---|---|
+| 双联望远巨幕同帧对比（G-18） | 左屏（红顶条 Standard-Z D24）中 3.5 km 处摩天大楼金白幕墙与跑道斑马线出现明显撕裂、吞没与 Z-fighting，远山雪帽出现锯齿断层；右屏（绿顶条 Reversed-Z D32F）中每一条金白幕墙、红警示带、跑道斑马线与雪山界线均锐利完整、零闪烁 | 两屏同样撕裂（Reversed-Z 未生效或仍用 D24 / 经 `[-1,1]` 重映射相消），或右屏全黑/前后遮挡反转（比较函数或清屏深度未反转） |
+| 主视角百万级近远比飞越（G-18） | 贴近观测台护栏（数米）到跨海大桥双黄线（1 km）、对岸空港跑道与摩天大楼（3.5 km）再到 11 km 远山雪帽，全程无 Z-fighting、无远平面误裁剪 | 远景建筑或雪帽消失（`FrustumBound` 裁剪平面未适配 Reversed-Z），或桥面标线与大楼幕墙闪烁 |
+| 大气天空盒与方向光阴影共存 | 天空盒正确绘于最远平面（`z = 0.0`）不遮挡任何近远景物体，桥塔/观测站受方向光照明与阴影正常 | 天空盒覆盖全部前景物体（未适配 `tiny3d_ProjectionParams.zw`），或阴影贴图被误切到 Reversed-Z 导致阴影全黑/翻转 |
+| D3D11 / GL4 跨后端一致性 | D3D11 与 GL4 主场景、双联巨幕画面朝向、颜色与精度对比表现完全一致，日志均打印 `supportsReversedZ=1, usesZeroToOneDepth=1` 且 0 error / 0 warning | GL4 巨幕上下倒置、画面裁切错误，或未启用 `glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE)` 导致深度被截断 |
+
+**当前进度（覆盖 G-18）**：`source/Samples/ReversedZApp` 已实现并接入 `source/Samples/CMakeLists.txt`，D3D11 与 GL4 实机运行并多视角人眼截图验收上述 4 项检查点全部成立且双后端画面一致；第 3 帧触发、第 6 帧完成 9 项契约与 GPU 读回自检，D3D11 与 GL4 均 `PASS=9, FAIL=0, SKIP=0`（`C07` 3500 m 处相距 0.20 m 双板读回：Reversed-Z `green=576/576, redBleed=0` vs Standard-Z D24 `green=0, redBleed=576`；`C08` 天空盒远平面遮挡 `centerOccluded=576/576, cornersSky=4/4`；`C09` 主相机自动选用 `E_PF_D32_FLOAT_S8X24_UINT`）。回归验证：`ShadowApp`、`PointLightShadowApp`、`SoftParticleApp`、`SkyboxApp` 在 D3D11 与 GL4 截图无回归，`ComputeApp` 均 `38 passed, 0 failed, 0 skipped`。
+
 ### 7.4 补充的数据校验
 
 > **约束（2026-12-21）**：本节仅作为对应可视化 Sample 画面检查之外的**补充数值校验**。后续凡能可视化验证的新条目，必须先按 §7.1 / §7.2 新建独立可视化 Sample，禁止把验证全量塞进 `ComputeApp` 或挂靠到既有 Sample 里仅做日志自检（下表 G-15～G-17 的 `ComputeApp` 条目为历史遗留，不再新增）。
@@ -601,6 +621,7 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 | G-16 | `OITApp` / `ComputeApp` | `OITApp` 零 `RHIContext` 直调，第 2 帧通过 Core 门面（`Camera` RGBA & `AttachmentClearColors`、`RenderTarget::clearColor*` / `clearColorRect`、`RenderTexture::map/unmap`）对 3 附件 MRT（`RGBA8`、`RGBA16F`、`R32_UINT`）+ `mipmaps=2` 渲染纹理 + depth-only RT 做引擎层读回与负向自检。**已实现**：D3D11 23/23 PASS、GL4 23/23 PASS，全部 `mismatched=0`（纯 RHI `IndependentBlend ColorMask=0` + scissor 穿透与负向契约归位 `ComputeApp` **`K38`**，D3D11 / GL4 均 `37/37` PASS） |
 | G-17 | `ComputeApp` | `ComputeApp` **`K39 device lost detection RHI contract`**：校验 `supportsDeviceLostDetection` 能力位、活动设备健康态主动探测（`GetDeviceRemovedReason` / `glGetGraphicsResetStatus`）、普通 API 错误不误报设备丢失、跨线程 `reportDeviceLost` 首次根因保留、`consumePendingDeviceLost` 幂等性与 `Agent` 回调/退出策略契约。**已实现**：D3D11 与 GL4 均 `38/38` PASS |
 | G-19 | `HiZOcclusionApp` | 第 3 帧提交、第 5 帧读回校验 23 项：6 项负向契约（`IsComparison + kMin/kMax` 互斥拒绝且不破坏原采样器、`copyTo` `kImmutable`/同资源重叠/跨格式/越界/BC3 非 4×4 对齐拒绝）；已知 4×4 `R32_FLOAT` 图案经硬件 `kMin`/`kMax` 采样器单次 `SampleLevel` 降采样至 2×2 的精确浮点值读回（期望 `[0.10, 0.20, 0.05, 0.25]` 与 `[0.90, 0.80, 0.95, 0.75]`）；真实港口场景 Hi-Z `mip 2`（64×64）全局 `minZ <= maxZ` 不变式与剪影深度跨度检验；`copyTexture` 2D 局部盒 + `dstX/dstY`、2D 3 级 mip 整链（64/32/16）、2D→2DArray 指定层 + 同资源 `slice0→slice1`、Cubemap `face4(+Z)→2D`、BC3 4×4 块对齐局部盒逐字节读回。**已实现**：D3D11 与 GL4 均 `23/23` PASS（`maxErr=0.00000`、`mismatched=0`、双后端场景 `edgeTexels=428, peakSpread=0.752` 一致） |
+| G-18 | `ReversedZApp` | 第 3 帧开启验证双相机、第 4 帧调度异步读回、第 6 帧完成 9 项校验：`C01` `supportsReversedZ` / `usesZeroToOneDepth` 能力位；`C02` `perspectiveReversedZ_RH/LH` 近远映射（1→0）及 4000 m vs 4000.1 m FP32 分辨力对比（Reversed-Z `3.129e-10` 可分 vs Standard-Z `0.000e+00` 塌陷）；`C03` `orthographicReversedZ_RH/LH`；`C04` `reverseCompareFunction` 全 8 枚举映射与对合性；`C05` `Camera` 开关与 `getEffectiveClearDepth()` 契约；`C06` `FrustumBound` 6 平面在 Reversed-Z / Standard-Z 下 7 组近/远/极远/外部点裁剪一致性；`C07` 隔离层 3500 m 处相距 0.20 m 绿前板/红后板 GPU 读回对比；`C08` 天空盒远平面 `z=0.0` 不遮挡前景读回；`C09` 主相机自动选用浮点深度格式（`E_PF_D32_FLOAT_S8X24_UINT`）并与方向光阴影共存。**已实现**：D3D11 与 GL4 均 `9/9` PASS（`C07` Reversed-Z `green=576/576, redBleed=0` vs Standard-Z D24 `green=0, redBleed=576`） |
 
 ### 7.5 场景资源从哪来
 
