@@ -16,8 +16,7 @@ prebuilt/Linux/x64/libdxcompiler.so
     注意：与 Windows 版本不同，Linux 产出的 SPIR-V 与 Windows 不保证逐字节一致。
 
 prebuilt/OSX/libdxcompiler.dylib
-    过渡用，取自原 dependencies/shaderconductor/prebuilt/OSX，与 ShaderConductor 时代同版本，
-    只有 x86_64 切片。改为 arm64 / universal 构建时需要换成 universal 二进制，
+    x86_64 + arm64 universal 二进制（minos 11.0）。
     FindDXC.cmake 会用 lipo 检查切片是否覆盖 CMAKE_OSX_ARCHITECTURES。
 
 只用到 IDxcLibrary / IDxcCompiler 这组老接口，两个版本都提供。
