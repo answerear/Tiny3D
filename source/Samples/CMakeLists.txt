@@ -53,6 +53,7 @@ if (TINY3D_OS_DESKTOP)
     add_subdirectory(TextureUpdateApp)
     add_subdirectory(ReflectionProbeApp)
     add_subdirectory(HiZOcclusionApp)
+    add_subdirectory(ReversedZApp)
 endif (TINY3D_OS_DESKTOP)
 
 if (TINY3D_OS_ANDROID AND TINY3D_BUILD_RMLUI)
