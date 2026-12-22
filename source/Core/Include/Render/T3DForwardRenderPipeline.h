@@ -610,6 +610,8 @@ namespace Tiny3D
 
         /// 绘制阴影贴图时 RHI 投影是否发生 Y 轴翻转
         bool mShadowMapFlipped {false};
+        /// 当前正在渲染的前向相机是否处于 Reversed-Z 模式（近 = 1，远 = 0）
+        bool mActiveCameraReversedZ {false};
 
         /// cull 时从场景根 GameObject 获取的 Skybox 组件（resolveSkyboxMaterial 时再检查 isEnabled）
         Skybox *mSceneSkybox {nullptr};
@@ -795,6 +797,7 @@ namespace Tiny3D
         ShaderVariantPtr                mOITFullscreenVS {nullptr};
         ShaderVariantPtr                mOITClearPS {nullptr};
         ShaderVariantPtr                mOITResolvePS {nullptr};
+        ShaderVariantPtr                mOITResolveReversedZPS {nullptr};
         TArray<ShaderPtr>               mOITDummyShaders {};
         VertexDeclarationPtr            mOITFullscreenVertexDecl {nullptr};
         RasterizerStatePtr              mOITFullscreenRasterizer {nullptr};

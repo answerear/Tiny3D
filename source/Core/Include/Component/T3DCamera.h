@@ -230,6 +230,35 @@ namespace Tiny3D
         /// 清除按附件清屏配置，恢复所有颜色附件统一使用 mClearColor
         void clearAttachmentClearColors() { mAttachmentClearColors.clear(); }
 
+        /// 返回是否请求启用 Reversed-Z 深度约定（近平面 = 1，远平面 = 0）
+        TPROPERTY(RTTRFuncName="UseReversedZ", RTTRFuncType="getter", "TOOLTIP"="Use reversed depth buffer ([1 near, 0 far]) with floating-point depth for superior large-scene depth precision.")
+        bool getUseReversedZ() const { return mUseReversedZ; }
+
+        /**
+         * \brief 设置是否启用 Reversed-Z 深度约定
+         * \param [in] enabled : 与 mUseReversedZ 相同时直接返回
+         * \remarks 值变化后置脏投影矩阵并递增 mProjMVersion；若本相机拥有源目标且最终目标为窗口，
+         *          同步重建中间渲染目标（开启时优先选用浮点深度格式 D32F_S8 / D32F）
+         */
+        TPROPERTY(RTTRFuncName="UseReversedZ", RTTRFuncType="setter")
+        void setUseReversedZ(bool enabled);
+
+        /**
+         * \brief 返回当前相机实际生效的 Reversed-Z 状态
+         * \return mUseReversedZ 为真且活动 RHI 后端支持 supportsReversedZ 时返回 true；
+         *         后端不支持时首次触发会输出一次警告并自动退化为 Standard-Z（返回 false）
+         */
+        bool isReversedZActive() const;
+
+        /// 返回 getProjectionMatrix() 输出矩阵是否直接处于 [0, 1] 裁剪深度范围（Reversed-Z 激活时为 true）
+        bool isProjectionDepthZeroToOne() const { return isReversedZActive(); }
+
+        /**
+         * \brief 返回实际传给 RHI clearDepth / clearDepthStencil 的深度清除值
+         * \return Standard-Z 返回 mClearDepth（默认 1.0）；Reversed-Z 返回 1.0 - mClearDepth（默认 0.0）
+         */
+        Real getEffectiveClearDepth() const;
+
         /// 返回 mClearDepth
         TPROPERTY(RTTRFuncName="ClearDepth", RTTRFuncType="getter", "RANGE_MIN"=0, "RANGE_MAX"=1)
         Real getClearDepth() const { return mClearDepth; }
@@ -404,6 +433,14 @@ namespace Tiny3D
         PixelFormat chooseColorFormat(RenderWindow *window) const;
 
         /**
+         * \brief 为中间深度模板纹理选择像素格式
+         * \param [in] window : 读取 MSAA 采样数
+         * \return Reversed-Z 激活时依次尝试 E_PF_D32_FLOAT_S8X24_UINT、E_PF_D32_FLOAT；
+         *         其余情况或浮点深度不可用时返回 E_PF_D24_UNORM_S8_UINT
+         */
+        PixelFormat chooseDepthFormat(RenderWindow *window) const;
+
+        /**
          * \brief 更新 mOrder；有当前 Scene 时先按旧顺序移除，再按新顺序登记
          * \param [in] newOrder : 与 mOrder 相同时直接返回。无当前 Scene 时只写 mOrder
          */
@@ -428,6 +465,12 @@ namespace Tiny3D
         bool    mAllowHDR {false};
         /// 是否启用 GPU 遮挡剔除
         bool    mOcclusionCullingEnabled {false};
+        /// 是否请求启用 Reversed-Z（近 = 1，远 = 0）
+        bool    mUseReversedZ {false};
+        /// 后端不支持 Reversed-Z 时的降级警告只打一次
+        mutable bool mReversedZFallbackLogged {false};
+        /// 上一次计算 mProjectMatrix 时是否处于 Reversed-Z 模式
+        mutable bool mCachedProjReversedZ {false};
         /// 透明队列渲染模式
         TransparentMode mTransparentMode {TransparentMode::kSortedAlpha};
         

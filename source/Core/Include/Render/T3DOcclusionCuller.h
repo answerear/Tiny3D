@@ -291,7 +291,9 @@ namespace Tiny3D
         ConstantBufferPtr     mProxyFallbackPerDrawCB {nullptr};
         RasterizerStatePtr    mProxyRasterizer {nullptr};
         DepthStencilStatePtr  mProxyDepthState {nullptr};
+        DepthStencilStatePtr  mProxyDepthStateReversedZ {nullptr};
         DepthStencilStatePtr  mCheckDepthState {nullptr};
+        DepthStencilStatePtr  mCheckDepthStateReversedZ {nullptr};
         BlendStatePtr         mProxyBlendState {nullptr};
         bool                  mProxyResourcesAttempted {false};
         bool                  mProxyResourcesReady {false};

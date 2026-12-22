@@ -83,6 +83,9 @@ namespace Tiny3D
 
         TPROPERTY()
         TransparentMode defaultTransparentMode = TransparentMode::kSortedAlpha; ///< 新建 Camera 继承的默认透明渲染模式
+
+        TPROPERTY()
+        bool    useReversedZ = false; ///< 新建 Camera 是否默认启用 Reversed-Z（需要后端支持 supportsReversedZ）
     };
 
     /**

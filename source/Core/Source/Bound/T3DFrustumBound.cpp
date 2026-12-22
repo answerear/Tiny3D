@@ -292,23 +292,55 @@ namespace Tiny3D
         plane[E_FACE_TOP][3] = m[3][3] - m[1][3];
         plane[E_FACE_TOP].normalize();
 
-        // Near
-        // plane[E_FACE_NEAR][0] = m[2][0];
-        // plane[E_FACE_NEAR][1] = m[2][1];
-        // plane[E_FACE_NEAR][2] = m[2][2];
-        // plane[E_FACE_NEAR][3] = m[2][3];
-        plane[E_FACE_NEAR][0] = m[3][0] + m[2][0];
-        plane[E_FACE_NEAR][1] = m[3][1] + m[2][1];
-        plane[E_FACE_NEAR][2] = m[3][2] + m[2][2];
-        plane[E_FACE_NEAR][3] = m[3][3] + m[2][3];
-        plane[E_FACE_NEAR].normalize();
+        // Near / Far 裁剪平面按投影矩阵深度约定分支
+        if (camera->isProjectionDepthZeroToOne())
+        {
+            if (camera->isReversedZActive())
+            {
+                // Reversed-Z [0, 1]（near -> z = w，far -> z = 0）
+                plane[E_FACE_NEAR][0] = m[3][0] - m[2][0];
+                plane[E_FACE_NEAR][1] = m[3][1] - m[2][1];
+                plane[E_FACE_NEAR][2] = m[3][2] - m[2][2];
+                plane[E_FACE_NEAR][3] = m[3][3] - m[2][3];
+                plane[E_FACE_NEAR].normalize();
 
-        // Far
-        plane[E_FACE_FAR][0] = m[3][0] - m[2][0];
-        plane[E_FACE_FAR][1] = m[3][1] - m[2][1];
-        plane[E_FACE_FAR][2] = m[3][2] - m[2][2];
-        plane[E_FACE_FAR][3] = m[3][3] - m[2][3];
-        plane[E_FACE_FAR].normalize();
+                plane[E_FACE_FAR][0] = m[2][0];
+                plane[E_FACE_FAR][1] = m[2][1];
+                plane[E_FACE_FAR][2] = m[2][2];
+                plane[E_FACE_FAR][3] = m[2][3];
+                plane[E_FACE_FAR].normalize();
+            }
+            else
+            {
+                // Standard [0, 1]（near -> z = 0，far -> z = w）
+                plane[E_FACE_NEAR][0] = m[2][0];
+                plane[E_FACE_NEAR][1] = m[2][1];
+                plane[E_FACE_NEAR][2] = m[2][2];
+                plane[E_FACE_NEAR][3] = m[2][3];
+                plane[E_FACE_NEAR].normalize();
+
+                plane[E_FACE_FAR][0] = m[3][0] - m[2][0];
+                plane[E_FACE_FAR][1] = m[3][1] - m[2][1];
+                plane[E_FACE_FAR][2] = m[3][2] - m[2][2];
+                plane[E_FACE_FAR][3] = m[3][3] - m[2][3];
+                plane[E_FACE_FAR].normalize();
+            }
+        }
+        else
+        {
+            // OpenGL [-1, 1]（near -> z = -w，far -> z = +w）
+            plane[E_FACE_NEAR][0] = m[3][0] + m[2][0];
+            plane[E_FACE_NEAR][1] = m[3][1] + m[2][1];
+            plane[E_FACE_NEAR][2] = m[3][2] + m[2][2];
+            plane[E_FACE_NEAR][3] = m[3][3] + m[2][3];
+            plane[E_FACE_NEAR].normalize();
+
+            plane[E_FACE_FAR][0] = m[3][0] - m[2][0];
+            plane[E_FACE_FAR][1] = m[3][1] - m[2][1];
+            plane[E_FACE_FAR][2] = m[3][2] - m[2][2];
+            plane[E_FACE_FAR][3] = m[3][3] - m[2][3];
+            plane[E_FACE_FAR].normalize();
+        }
 
         for (size_t i = 0; i < E_MAX_FACE; ++i)
         {

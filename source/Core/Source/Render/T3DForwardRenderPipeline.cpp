@@ -168,6 +168,69 @@ float4 main(float4 position : SV_POSITION) : SV_TARGET
 }
 )";
 
+        const char *kOITResolveReversedZPSHLSL = R"(
+struct OITNode
+{
+    uint color;
+    float depth;
+    uint next;
+    uint pad;
+};
+static const uint kOITEnd = 0xFFFFFFFFu;
+RWTexture2D<uint> gHeads : register(u1);
+RWStructuredBuffer<OITNode> gNodes : register(u2);
+float4 unpackColor(uint c)
+{
+    return float4(c & 0xFFu, (c >> 8) & 0xFFu, (c >> 16) & 0xFFu, c >> 24) / 255.0f;
+}
+float4 main(float4 position : SV_POSITION) : SV_TARGET
+{
+    uint index = gHeads[uint2(position.xy)];
+    if (index == kOITEnd)
+        discard;
+
+    uint colors[16];
+    float depths[16];
+    uint count = 0;
+    [loop] while (index != kOITEnd && count < 16)
+    {
+        OITNode node = gNodes[index];
+        colors[count] = node.color;
+        depths[count] = node.depth;
+        ++count;
+        index = node.next;
+    }
+
+    // Insertion sort, farthest first (Reversed-Z [0, 1] depth: smaller depth is farther)
+    [loop] for (uint i = 1; i < count; ++i)
+    {
+        uint c = colors[i];
+        float d = depths[i];
+        int j = int(i) - 1;
+        [loop] while (j >= 0)
+        {
+            if (depths[j] <= d)
+                break;
+            colors[j + 1] = colors[j];
+            depths[j + 1] = depths[j];
+            --j;
+        }
+        colors[j + 1] = c;
+        depths[j + 1] = d;
+    }
+
+    float3 color = float3(0.0f, 0.0f, 0.0f);
+    float transmit = 1.0f;
+    [loop] for (uint k = 0; k < count; ++k)
+    {
+        float4 c = unpackColor(colors[k]);
+        color = lerp(color, c.rgb, c.a);
+        transmit *= 1.0f - c.a;
+    }
+    return float4(color, transmit);
+}
+)";
+
         const char *kOITFullscreenVSGL = R"(#version 430
 layout(location = 0) in vec3 in_var_POSITION;
 void main()
@@ -226,6 +289,67 @@ void main()
         float d = depths[i];
         int j = i - 1;
         while (j >= 0 && depths[j] < d)
+        {
+            colors[j + 1] = colors[j];
+            depths[j + 1] = depths[j];
+            --j;
+        }
+        colors[j + 1] = c;
+        depths[j + 1] = d;
+    }
+
+    vec3 color = vec3(0.0);
+    float transmit = 1.0;
+    for (int k = 0; k < count; ++k)
+    {
+        vec4 c = unpackUnorm4x8(colors[k]);
+        color = mix(color, c.rgb, c.a);
+        transmit *= 1.0 - c.a;
+    }
+    out_var_SV_Target = vec4(color, transmit);
+}
+)";
+
+        const char *kOITResolveReversedZPSGL = R"(#version 430
+struct OITNode
+{
+    uint color;
+    float depth;
+    uint next;
+    uint pad;
+};
+const uint kOITEnd = 0xFFFFFFFFu;
+layout(r32ui, binding = 1) uniform readonly uimage2D gHeads;
+layout(std430, binding = 2) readonly buffer OITNodes
+{
+    OITNode gNodes[];
+};
+layout(location = 0) out vec4 out_var_SV_Target;
+void main()
+{
+    uint index = imageLoad(gHeads, ivec2(gl_FragCoord.xy)).r;
+    if (index == kOITEnd)
+    {
+        discard;
+    }
+
+    uint colors[16];
+    float depths[16];
+    int count = 0;
+    while (index != kOITEnd && count < 16)
+    {
+        colors[count] = gNodes[index].color;
+        depths[count] = gNodes[index].depth;
+        ++count;
+        index = gNodes[index].next;
+    }
+
+    for (int i = 1; i < count; ++i)
+    {
+        uint c = colors[i];
+        float d = depths[i];
+        int j = i - 1;
+        while (j >= 0 && depths[j] > d)
         {
             colors[j + 1] = colors[j];
             depths[j + 1] = depths[j];
@@ -755,6 +879,11 @@ void main()
 
     TResult ForwardRenderPipeline::renderShadowMap(RHIContext *ctx, Camera *camera)
     {
+        // 方向光阴影贴图采用正交投影线性深度，保持 Standard-Z（清 1.0 + LessEqual），
+        // 保证无论主相机是否启用 Reversed-Z，阴影比较采样器与 Tiny3DStandard 着色器行为均一致。
+        mActiveCameraReversedZ = false;
+        ctx->setReversedZActive(false);
+
         // 只对平行光计算阴影贴图
         ctx->setRenderTarget(mShadowMapRT);
 
@@ -910,8 +1039,11 @@ void main()
         // 设置 viewport
         ctx->setViewport(camera->getViewport());
 
-        // 设置 view matrix & projection matrix
-        ctx->setViewProjectionTransform(camera->getViewMatrix(), camera->getProjectionMatrix());
+        // 同步本相机的 Reversed-Z 激活状态并下发视图 / 投影矩阵
+        mActiveCameraReversedZ = camera->isReversedZActive();
+        ctx->setReversedZActive(mActiveCameraReversedZ);
+        ctx->setViewProjectionTransform(camera->getViewMatrix(), camera->getProjectionMatrix(),
+            camera->isProjectionDepthZeroToOne());
 
         Material *skyboxMaterial = resolveSkyboxMaterial(camera);
         Camera::ClearFlags clearFlags = camera->getClearFlags();
@@ -950,8 +1082,8 @@ void main()
 
         if (clearFlags != Camera::ClearFlags::kNothing)
         {
-            // 清除 depth buffer、stencil buffer
-            ctx->clearDepthStencil(camera->getClearDepth(), camera->getClearStencil());
+            // 清除 depth buffer、stencil buffer（Reversed-Z 下有效清屏深度自动从 1.0 映射为 0.0）
+            ctx->clearDepthStencil(camera->getEffectiveClearDepth(), camera->getClearStencil());
         }
 
         const bool isSkyboxClear = (clearFlags == Camera::ClearFlags::kSkybox);
@@ -1077,6 +1209,8 @@ void main()
         }
 
         // 重置所有状态后再还池，避免临时 RT 还绑着
+        mActiveCameraReversedZ = false;
+        ctx->setReversedZActive(false);
         ctx->reset();
 
         if (result != srcColor)
@@ -1759,7 +1893,8 @@ void main()
                                 }
                                 buildDepthDesc.DepthTestEnable = true;
                                 buildDepthDesc.DepthWriteEnable = false;
-                                buildDepthDesc.DepthFunc = CompareFunction::kLessEqual;
+                                buildDepthDesc.DepthFunc = mActiveCameraReversedZ
+                                    ? CompareFunction::kGreaterEqual : CompareFunction::kLessEqual;
                                 DepthStencilStatePtr buildDepth = T3D_RENDER_STATE_MGR.loadDepthStencilState(buildDepthDesc);
 
                                 setCachedBlendState(ctx, mOITNoColorBlendState.get());
@@ -1791,7 +1926,8 @@ void main()
                             setCachedDepthStencilState(ctx, mOITNoDepthState.get());
                             setCachedBlendState(ctx, mOITResolveBlendState.get());
                             ctx->setVertexShader(mOITFullscreenVS.get());
-                            ctx->setPixelShader(mOITResolvePS.get());
+                            ctx->setPixelShader((mActiveCameraReversedZ && mOITResolveReversedZPS != nullptr)
+                                ? mOITResolveReversedZPS.get() : mOITResolvePS.get());
                             setCachedPrimitiveType(ctx, PrimitiveType::kTriangleList);
                             setCachedVertexDeclaration(ctx, mOITFullscreenVertexDecl.get());
                             setCachedVertexBuffer(ctx, mSkyboxVB.get(), sizeof(Vector3), 0);
@@ -2225,7 +2361,9 @@ void main()
         skyboxMaterial->setVector("tiny3d_CameraWorldPos", cameraWorldPos);
 
         Real flipSign = ctx->isProjectionFlipped() ? -REAL_ONE : REAL_ONE;
-        skyboxMaterial->setVector("tiny3d_ProjectionParams", Vector4(flipSign, REAL_ONE, REAL_ZERO, REAL_ZERO));
+        Real reversedZFlag = mActiveCameraReversedZ ? REAL_ONE : REAL_ZERO;
+        Real farNdcZ = mActiveCameraReversedZ ? REAL_ZERO : REAL_ONE;
+        skyboxMaterial->setVector("tiny3d_ProjectionParams", Vector4(flipSign, REAL_ONE, reversedZFlag, farNdcZ));
 
         RenderState *renderState = pass->getPass()->getRenderState();
         if (renderState == nullptr)
@@ -2260,9 +2398,13 @@ void main()
         // tiny3d_ProjectionParams:
         //   x = +1.0 正常, -1.0 forward pass 投影 Y 翻转（OpenGL RTT）
         //   y = +1.0 shadow map 未翻转, -1.0 shadow map Y 翻转
+        //   z = +1.0 Reversed-Z 激活, 0.0 Standard-Z
+        //   w = 远平面 NDC Z（Standard-Z: 1.0, Reversed-Z: 0.0）
         Real flipSign = ctx->isProjectionFlipped() ? -REAL_ONE : REAL_ONE;
         Real shadowFlipSign = mShadowMapFlipped ? -REAL_ONE : REAL_ONE;
-        material->setVector("tiny3d_ProjectionParams", Vector4(flipSign, shadowFlipSign, REAL_ZERO, REAL_ZERO));
+        Real reversedZFlag = mActiveCameraReversedZ ? REAL_ONE : REAL_ZERO;
+        Real farNdcZ = mActiveCameraReversedZ ? REAL_ZERO : REAL_ONE;
+        material->setVector("tiny3d_ProjectionParams", Vector4(flipSign, shadowFlipSign, reversedZFlag, farNdcZ));
 
         return T3D_OK;
     }
@@ -2498,9 +2640,24 @@ void main()
                 rasterDesc.SlopeScaledDepthBias = 0.0f;
                 // D3D11 线框把 MaxDepthSlope 当成 1.0。SlopeScaledDepthBias 一旦到 -1，
                 // 深度会被减出 [0,1] 再被 DepthClip 裁掉，叠线整层消失。
-                rasterDesc.DepthBias = (rasterizerOverride == RasterizerOverride::kWireframeOverlay) ? -1.0f : 0.0f;
+                // Reversed-Z 下深度靠近相机方向为正（更大），因此叠加线框偏移取 +1.0f。
+                const Real overlayBias = mActiveCameraReversedZ ? REAL_ONE : -REAL_ONE;
+                rasterDesc.DepthBias = (rasterizerOverride == RasterizerOverride::kWireframeOverlay) ? overlayBias : 0.0f;
                 overrideRaster = T3D_RENDER_STATE_MGR.loadRasterizerState(rasterDesc);
                 rasterState = overrideRaster.get();
+            }
+            else if (mActiveCameraReversedZ)
+            {
+                const RasterizerDesc &srcRaster = renderState->getRasterizerDesc();
+                if (srcRaster.DepthBias != REAL_ZERO || srcRaster.SlopeScaledDepthBias != REAL_ZERO)
+                {
+                    RasterizerDesc reversedRaster = srcRaster;
+                    reversedRaster.DepthBias = -reversedRaster.DepthBias;
+                    reversedRaster.SlopeScaledDepthBias = -reversedRaster.SlopeScaledDepthBias;
+                    reversedRaster.DepthBiasClamp = -reversedRaster.DepthBiasClamp;
+                    overrideRaster = T3D_RENDER_STATE_MGR.loadRasterizerState(reversedRaster);
+                    rasterState = overrideRaster.get();
+                }
             }
 
             if (rasterizerOverride == RasterizerOverride::kWireframeOverlay)
@@ -2508,7 +2665,8 @@ void main()
                 // 材质默认 DepthFunc 是 Less。第一遍已经写过同等深度，线框片元会被丢掉。
                 DepthStencilDesc depthDesc = renderState->getDepthStencilDesc();
                 depthDesc.DepthWriteEnable = false;
-                depthDesc.DepthFunc = CompareFunction::kLessEqual;
+                depthDesc.DepthFunc = mActiveCameraReversedZ
+                    ? CompareFunction::kGreaterEqual : CompareFunction::kLessEqual;
                 overlayDepth = T3D_RENDER_STATE_MGR.loadDepthStencilState(depthDesc);
                 depthStencilState = overlayDepth.get();
 
@@ -2523,6 +2681,21 @@ void main()
                 rt.DstBlendAlpha = BlendFactor::kOne;
                 overlayBlend = T3D_RENDER_STATE_MGR.loadBlendState(blendDesc);
                 blendState = overlayBlend.get();
+            }
+            else if (mActiveCameraReversedZ)
+            {
+                const DepthStencilDesc &srcDepth = renderState->getDepthStencilDesc();
+                if (srcDepth.DepthTestEnable)
+                {
+                    const CompareFunction reversedFunc = reverseCompareFunction(srcDepth.DepthFunc);
+                    if (reversedFunc != srcDepth.DepthFunc)
+                    {
+                        DepthStencilDesc reversedDepth = srcDepth;
+                        reversedDepth.DepthFunc = reversedFunc;
+                        overlayDepth = T3D_RENDER_STATE_MGR.loadDepthStencilState(reversedDepth);
+                        depthStencilState = overlayDepth.get();
+                    }
+                }
             }
 
             if (blendState != nullptr)
@@ -2579,16 +2752,26 @@ void main()
             rt.BlendOpAlpha = BlendOperation::kAdd;
         }
 
-        // ForwardAdd 叠加在已有表面上：关闭深度写入，并将默认的 Less 提升为 LessEqual 以通过相同深度片元
+        // ForwardAdd 叠加在已有表面上：关闭深度写入，并将默认的 Less 提升为 LessEqual（Reversed-Z 下翻转为 GreaterEqual）以通过相同深度片元
         depthDesc.DepthWriteEnable = false;
         if (depthDesc.DepthFunc == CompareFunction::kLess)
         {
             depthDesc.DepthFunc = CompareFunction::kLessEqual;
         }
+        if (mActiveCameraReversedZ && depthDesc.DepthTestEnable)
+        {
+            depthDesc.DepthFunc = reverseCompareFunction(depthDesc.DepthFunc);
+        }
 
         if (rasterizerOverride != RasterizerOverride::kNone)
         {
             rasterDesc.FillMode = PolygonMode::kWireframe;
+        }
+        else if (mActiveCameraReversedZ && (rasterDesc.DepthBias != REAL_ZERO || rasterDesc.SlopeScaledDepthBias != REAL_ZERO))
+        {
+            rasterDesc.DepthBias = -rasterDesc.DepthBias;
+            rasterDesc.SlopeScaledDepthBias = -rasterDesc.SlopeScaledDepthBias;
+            rasterDesc.DepthBiasClamp = -rasterDesc.DepthBiasClamp;
         }
 
         BlendStatePtr addBlend = T3D_RENDER_STATE_MGR.loadBlendState(blendDesc);
@@ -4044,12 +4227,15 @@ void main()
         ShaderPtr dummyVS;
         ShaderPtr dummyClearPS;
         ShaderPtr dummyResolvePS;
+        ShaderPtr dummyResolveReversedZPS;
         mOITFullscreenVS = compileBuiltinOITShader("FullscreenVS", SHADER_STAGE::kVertex,
             kOITFullscreenVSHLSL, kOITFullscreenVSGL, dummyVS);
         mOITClearPS = compileBuiltinOITShader("ClearPS", SHADER_STAGE::kPixel,
             kOITClearPSHLSL, kOITClearPSGL, dummyClearPS);
         mOITResolvePS = compileBuiltinOITShader("ResolvePS", SHADER_STAGE::kPixel,
             kOITResolvePSHLSL, kOITResolvePSGL, dummyResolvePS);
+        mOITResolveReversedZPS = compileBuiltinOITShader("ResolveReversedZPS", SHADER_STAGE::kPixel,
+            kOITResolveReversedZPSHLSL, kOITResolveReversedZPSGL, dummyResolveReversedZPS);
 
         if (dummyVS != nullptr)
         {
@@ -4063,8 +4249,13 @@ void main()
         {
             mOITDummyShaders.push_back(dummyResolvePS);
         }
+        if (dummyResolveReversedZPS != nullptr)
+        {
+            mOITDummyShaders.push_back(dummyResolveReversedZPS);
+        }
 
-        if (mOITFullscreenVS == nullptr || mOITClearPS == nullptr || mOITResolvePS == nullptr)
+        if (mOITFullscreenVS == nullptr || mOITClearPS == nullptr
+            || mOITResolvePS == nullptr || mOITResolveReversedZPS == nullptr)
         {
             T3D_LOG_ERROR(LOG_TAG_RENDER, "ForwardRenderPipeline : failed to compile builtin PPLL OIT shaders !");
             return false;
@@ -4234,6 +4425,7 @@ void main()
         mOITFullscreenVS = nullptr;
         mOITClearPS = nullptr;
         mOITResolvePS = nullptr;
+        mOITResolveReversedZPS = nullptr;
         mOITDummyShaders.clear();
         mOITShadersAttempted = false;
         mOITShadersReady = false;

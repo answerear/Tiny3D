@@ -246,7 +246,9 @@ void main()
 
         mProxyBlendState = nullptr;
         mCheckDepthState = nullptr;
+        mCheckDepthStateReversedZ = nullptr;
         mProxyDepthState = nullptr;
+        mProxyDepthStateReversedZ = nullptr;
         mProxyRasterizer = nullptr;
         mProxyFallbackPerDrawCB = nullptr;
         mProxyPerFrameCB = nullptr;
@@ -649,11 +651,19 @@ void main()
         proxyDepthDesc.DepthFunc = CompareFunction::kLessEqual;
         mProxyDepthState = T3D_RENDER_STATE_MGR.loadDepthStencilState(proxyDepthDesc);
 
+        DepthStencilDesc proxyDepthReversedDesc = proxyDepthDesc;
+        proxyDepthReversedDesc.DepthFunc = CompareFunction::kGreaterEqual;
+        mProxyDepthStateReversedZ = T3D_RENDER_STATE_MGR.loadDepthStencilState(proxyDepthReversedDesc);
+
         DepthStencilDesc checkDepthDesc;
         checkDepthDesc.DepthTestEnable = true;
         checkDepthDesc.DepthWriteEnable = false;
         checkDepthDesc.DepthFunc = CompareFunction::kLess;
         mCheckDepthState = T3D_RENDER_STATE_MGR.loadDepthStencilState(checkDepthDesc);
+
+        DepthStencilDesc checkDepthReversedDesc = checkDepthDesc;
+        checkDepthReversedDesc.DepthFunc = CompareFunction::kGreater;
+        mCheckDepthStateReversedZ = T3D_RENDER_STATE_MGR.loadDepthStencilState(checkDepthReversedDesc);
 
         BlendDesc proxyBlendDesc;
         for (uint32_t i = 0; i < BlendDesc::kMaxRenderTarget; ++i)
@@ -664,8 +674,8 @@ void main()
 
         mProxyResourcesReady = (mProxyVertexDecl != nullptr && mProxyCubeVB != nullptr
             && mProxyPerFrameCB != nullptr && mProxyFallbackPerDrawCB != nullptr
-            && mProxyRasterizer != nullptr && mProxyDepthState != nullptr
-            && mCheckDepthState != nullptr && mProxyBlendState != nullptr);
+            && mProxyRasterizer != nullptr && mProxyDepthState != nullptr && mProxyDepthStateReversedZ != nullptr
+            && mCheckDepthState != nullptr && mCheckDepthStateReversedZ != nullptr && mProxyBlendState != nullptr);
 
         return mProxyResourcesReady;
     }
@@ -1104,7 +1114,8 @@ void main()
         ctx->setVertexShader(mProxyVS.get());
         ctx->setPixelShader(mProxyPS.get());
         ctx->setRasterizerState(mProxyRasterizer.get());
-        ctx->setDepthStencilState(mProxyDepthState.get());
+        ctx->setDepthStencilState(camera->isReversedZActive()
+            ? mProxyDepthStateReversedZ.get() : mProxyDepthState.get());
         ctx->setBlendState(mProxyBlendState.get());
         ctx->setPrimitiveType(PrimitiveType::kTriangleList);
         ctx->setVertexDeclaration(mProxyVertexDecl.get());
@@ -1210,7 +1221,8 @@ void main()
         }
 
         ctx->setPredication(nullptr);
-        ctx->setDepthStencilState(mCheckDepthState.get());
+        ctx->setDepthStencilState(ctx->isReversedZActive()
+            ? mCheckDepthStateReversedZ.get() : mCheckDepthState.get());
         ctx->setBlendState(mProxyBlendState.get());
         return true;
     }

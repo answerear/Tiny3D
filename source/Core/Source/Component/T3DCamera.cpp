@@ -54,7 +54,9 @@ namespace Tiny3D
     {
         if (Agent::getInstancePtr() != nullptr)
         {
-            mTransparentMode = T3D_AGENT.getSettings().renderSettings.defaultTransparentMode;
+            const RenderSettings &rs = T3D_AGENT.getSettings().renderSettings;
+            mTransparentMode = rs.defaultTransparentMode;
+            mUseReversedZ = rs.useReversedZ;
         }
     }
     
@@ -176,7 +178,8 @@ namespace Tiny3D
 
     const Matrix4 &Camera::getProjectionMatrix() const
     {
-        if (mIsProjDirty)
+        const bool reversedZ = isReversedZActive();
+        if (mIsProjDirty || (mCachedProjReversedZ != reversedZ))
         {
             // M_gl2dx = | 1 0   0   0 |
             //           | 0 1   0   0 |
@@ -192,117 +195,47 @@ namespace Tiny3D
             
             if (mProjectionType == Projection::kPerspective)
             {
-                // 透视投影
-
-                // P_dx_lh = | 1/(aspectRatio*tan(fov*0.5)) 0                0              0                      |
-                //           | 0                            1/tan(fov * 0.5) 0              0                      |
-                //           | 0                            0                far/(far-near) -(far*near)/(far-near) |
-                //           | 0                            0                1              0                      |
-                //
-                // P_dx_rh = | 1/(aspectRatio*tan(fov/0.5)) 0                0               0                      |
-                //           | 0                            1/tan(fov / 0.5) 0               0                      |
-                //           | 0                            0                -far/(far-near) -(far*near)/(far-near) |
-                //           | 0                            0                -1              0                      |
-                //
-                // P_gl_lh = | 1/(aspectRatio*tan(fov*0.5)) 0              0                     0                        |
-                //           | 0                            1/tan(fov*0.5) 0                     0                        |
-                //           | 0                            0              (far+near)/(far-near) -(2*far*near)/(far-near) |
-                //           | 0                            0              1                     0                        |
-                //
-                // P_gl_rh = | 1/(aspectRatio*tan(fov*0.5)) 0              0                      0                      |
-                //           | 0                            1/tan(fov*0.5) 0                      0                      |
-                //           | 0                            0              -(far+near)/(far-near) -2*far*near/(far-near) |
-                //           | 0                            0              -1                     0                      |
-
-                // P_dx_lh = M_gl2dx * P_gl_lh
-                // P_dx_rh = M_gl2dx * P_gl_rh
-                // P_gl_lh = M_dx2gl * P_dx_lh
-                // p_gl_rh = M_dx2gl * P_dx_rh
-                
-                // 这里使用 OpenGL RH 作为透视投影矩阵
-#if 0
-                const Radian radian = mFovY * REAL_HALF;
-                const Real m11 = REAL_ONE / Math::tan(radian);
-                const Real m00 = m11 / mAspectRatio;
+                if (reversedZ)
+                {
 #if (T3D_COORDINATION_RH)
-                const Real m22 = -(mFar + mNear) / (mFar - mNear);
-                const Real m32 = -REAL_ONE;
+                    mProjectMatrix.perspectiveReversedZ_RH(mFovY, mAspectRatio, mNear, mFar);
 #else
-                const Real m22 = (mFar + mNear) / (mFar - mNear);
-                const Real m32 = REAL_ONE;
+                    mProjectMatrix.perspectiveReversedZ_LH(mFovY, mAspectRatio, mNear, mFar);
 #endif
-                const Real m23 = - 2 * mFar * mNear / (mFar - mNear);
-
-                mProjectMatrix.make(
-                    m00, REAL_ZERO, REAL_ZERO, REAL_ZERO,
-                    REAL_ZERO, m11, REAL_ZERO, REAL_ZERO,
-                    REAL_ZERO, REAL_ZERO, m22, m23,
-                    REAL_ZERO, REAL_ZERO, m32, REAL_ZERO);
-#else
+                }
+                else
+                {
 #if (T3D_COORDINATION_RH)
-                mProjectMatrix.perspective_RH(mFovY, mAspectRatio, mNear, mFar);
+                    mProjectMatrix.perspective_RH(mFovY, mAspectRatio, mNear, mFar);
 #else
-                mProjectMatrix.perspective_LH(mFovY, mAspectRatio, mNear, mFar);
+                    mProjectMatrix.perspective_LH(mFovY, mAspectRatio, mNear, mFar);
 #endif
-#endif
+                }
             }
             else
             {
-                // 正交投影
-
-                // O_dx_lh = | 2/width 0        0            0                |
-                //           | 0       2/height 0            0                |
-                //           | 0       0        1/(far-near) -near/(far-near) |
-                //           | 0       0        0            1                |
-                //
-                // O_dx_rh = | 2/width 0        0             0                |
-                //           | 0       2/height 0             0                |
-                //           | 0       0        -1/(far-near) -near/(far-near) |
-                //           | 0       0        0             1                |
-                //
-                // O_gl_lh = | 2/width 0        0            0                      |
-                //           | 0       2/height 0            0                      |
-                //           | 0       0        2/(far-near) -(far+near)/(far-near) |
-                //           | 0       0        0            1                      |
-                //
-                // O_gl_rh = | 2/width 0        0             0                      |
-                //           | 0       2/height 0             0                      |
-                //           | 0       0        -2/(far-near) -(far+near)/(far-near) |
-                //           | 0       0        0             1                      |
-
-                // O_dx_lh = M_gl2dx * O_gl_lh
-                // O_dx_rh = M_gl2dx * O_gl_rh
-                // O_gl_lh = M_dx2gl * O_dx_lh
-                // O_gl_rh = M_dx2gl * O_dx_rh
-                
-                // 这里使用 OpenGL RH 作为正交投影矩阵
                 Real h = mOrthographicSize * 2.0f;
                 Real w = mAspectRatio * h;
-#if 0
-                const Real m00 = 2.0f / w;
-                const Real m11 = 2.0f / h;
+                if (reversedZ)
+                {
 #if (T3D_COORDINATION_RH)
-                const Real m22 = -2.0f / (mFar - mNear);
+                    mProjectMatrix.orthographicReversedZ_RH(w, h, mNear, mFar);
 #else
-                const Real m22 = 2.0f / (mFar - mNear);
+                    mProjectMatrix.orthographicReversedZ_LH(w, h, mNear, mFar);
 #endif
-                const Real m23 = -(mFar + mNear) / (mFar - mNear);
-        
-                mProjectMatrix.make(
-                    m00, REAL_ZERO, REAL_ZERO, REAL_ZERO,
-                    REAL_ZERO, m11, REAL_ZERO, REAL_ZERO,
-                    REAL_ZERO, REAL_ZERO, m22, m23,
-                    REAL_ZERO, REAL_ZERO, REAL_ZERO, REAL_ONE);
-#else
+                }
+                else
+                {
 #if (T3D_COORDINATION_RH)
-                mProjectMatrix.orthographic_RH(w, h, mNear, mFar);
+                    mProjectMatrix.orthographic_RH(w, h, mNear, mFar);
 #else
-                mProjectMatrix.orthographic_LH(w, h, mNear, mFar);
+                    mProjectMatrix.orthographic_LH(w, h, mNear, mFar);
 #endif
-#endif
+                }
             }
             
             mIsProjDirty = false;
+            mCachedProjReversedZ = reversedZ;
         }
         
         return mProjectMatrix;
@@ -371,9 +304,11 @@ namespace Tiny3D
             }
 
             const Camera * other = static_cast<const Camera * const>(src);
-            // 先拷 HDR 与透明模式开关，setRenderTarget 建中间纹理时才会用对格式与采样数
+            // 先拷 HDR、Reversed-Z 与透明模式开关，setRenderTarget 建中间纹理时才会用对格式与采样数
             mAllowHDR = other->mAllowHDR;
             mOcclusionCullingEnabled = other->mOcclusionCullingEnabled;
+            mUseReversedZ = other->mUseReversedZ;
+            mReversedZFallbackLogged = false;
             mTransparentMode = other->mTransparentMode;
             setRenderTarget(other->mRenderTarget);
 
@@ -460,6 +395,67 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    void Camera::setUseReversedZ(bool enabled)
+    {
+        if (enabled == mUseReversedZ)
+        {
+            return;
+        }
+
+        mUseReversedZ = enabled;
+        mReversedZFallbackLogged = false;
+        mIsProjDirty = true;
+        ++mProjMVersion;
+
+        // Reversed-Z 切换会改变中间深度纹理格式（优先 D32F_S8 / D32F），若拥有窗口中间 RT 则重建
+        if (mOwnsSrcRenderTarget && mRenderTarget != nullptr
+            && mRenderTarget->getType() == RenderTarget::Type::E_RT_WINDOW)
+        {
+            releaseSrcRenderTarget();
+            setupRenderTexture(mRenderTarget->getRenderWindow());
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool Camera::isReversedZActive() const
+    {
+        if (!mUseReversedZ)
+        {
+            return false;
+        }
+
+        if (Agent::getInstancePtr() == nullptr)
+        {
+            return false;
+        }
+
+        RHIContextPtr ctx = T3D_AGENT.getActiveRHIContext();
+        if (ctx != nullptr && ctx->getCapabilities().supportsReversedZ)
+        {
+            return true;
+        }
+
+        if (!mReversedZFallbackLogged)
+        {
+            mReversedZFallbackLogged = true;
+            const char *camName = (getGameObject() != nullptr) ? getGameObject()->getName().c_str() : "<unnamed>";
+            T3D_LOG_WARNING(LOG_TAG_COMPONENT,
+                "Camera [%s] : Reversed-Z requested but active RHI backend does not support [0, 1] clip depth (supportsReversedZ = false), falling back to standard depth.",
+                camName);
+        }
+        return false;
+    }
+
+    //--------------------------------------------------------------------------
+
+    Real Camera::getEffectiveClearDepth() const
+    {
+        return isReversedZActive() ? (REAL_ONE - mClearDepth) : mClearDepth;
+    }
+
+    //--------------------------------------------------------------------------
+
     bool Camera::shouldForceSingleSampleRT() const
     {
         if (mTransparentMode != TransparentMode::kOITLinkedList)
@@ -533,6 +529,48 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    PixelFormat Camera::chooseDepthFormat(RenderWindow *window) const
+    {
+        const RenderWindowDesc &desc = window->getDescriptor();
+        const uint32_t effectiveSampleCount = shouldForceSingleSampleRT() ? 1u : desc.MSAA.Count;
+
+        if (isReversedZActive())
+        {
+            RHIContextPtr ctx = (Agent::getInstancePtr() != nullptr) ? T3D_AGENT.getActiveRHIContext() : nullptr;
+            if (ctx != nullptr)
+            {
+                const RHICapabilities &caps = ctx->getCapabilities();
+                uint32_t required = kFormatSupportDepthStencil;
+                if (effectiveSampleCount > 1u)
+                {
+                    required |= kFormatSupportMultisample;
+                }
+
+                const PixelFormat candidates[] =
+                {
+                    PixelFormat::E_PF_D32_FLOAT_S8X24_UINT,
+                    PixelFormat::E_PF_D32_FLOAT,
+                };
+                for (PixelFormat candidate : candidates)
+                {
+                    if (caps.supportsFormat(candidate, required))
+                    {
+                        return candidate;
+                    }
+                }
+            }
+
+            const char *camName = (getGameObject() != nullptr) ? getGameObject()->getName().c_str() : "<unnamed>";
+            T3D_LOG_WARNING(LOG_TAG_COMPONENT,
+                "Camera [%s] : floating-point depth format unavailable for Reversed-Z, falling back to D24_UNORM_S8_UINT.",
+                camName);
+        }
+
+        return PixelFormat::E_PF_D24_UNORM_S8_UINT;
+    }
+
+    //--------------------------------------------------------------------------
+
     void Camera::setupRenderTexture(RenderWindow *window)
     {
         String name = getGameObject()->getName() + "##RT";
@@ -541,6 +579,7 @@ namespace Tiny3D
         const uint32_t sampleCount = forceSingleSample ? 1u : desc.MSAA.Count;
         const uint32_t sampleQuality = forceSingleSample ? 0u : desc.MSAA.Quality;
         const PixelFormat format = chooseColorFormat(window);
+        const PixelFormat depthFormat = chooseDepthFormat(window);
 
         // 顏色紋理。后处理要把它当 SRV 采样，必须 shaderReadable。
         RenderTexturePtr renderTexture = T3D_TEXTURE_MGR.createRenderTexture(
@@ -549,7 +588,7 @@ namespace Tiny3D
         // 深度模板紋理
         name = name + "_DS";
         RenderTexturePtr depthTexture = T3D_TEXTURE_MGR.createRenderTexture(
-            name, desc.Width, desc.Height, PixelFormat::E_PF_D24_UNORM_S8_UINT, 1, sampleCount, sampleQuality);
+            name, desc.Width, desc.Height, depthFormat, 1, sampleCount, sampleQuality);
 
         // 設置原始渲染目標
         mSrcRenderTarget = RenderTarget::create(renderTexture, depthTexture);

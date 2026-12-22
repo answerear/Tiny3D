@@ -181,6 +181,29 @@ namespace Tiny3D
     };
 
     /**
+     * \brief 反转深度比较方向，用于在 Reversed-Z 下将标准深度语义（Less / LessEqual）
+     *        映射为反转语义（Greater / GreaterEqual）
+     * \param [in] func : 原始比较函数
+     * \return kLess <-> kGreater、kLessEqual <-> kGreaterEqual；其余枚举值原样返回
+     */
+    inline CompareFunction reverseCompareFunction(CompareFunction func)
+    {
+        switch (func)
+        {
+        case CompareFunction::kLess:
+            return CompareFunction::kGreater;
+        case CompareFunction::kLessEqual:
+            return CompareFunction::kGreaterEqual;
+        case CompareFunction::kGreater:
+            return CompareFunction::kLess;
+        case CompareFunction::kGreaterEqual:
+            return CompareFunction::kLessEqual;
+        default:
+            return func;
+        }
+    }
+
+    /**
      * \brief 模板缓冲更新操作
      */
     TENUM()
