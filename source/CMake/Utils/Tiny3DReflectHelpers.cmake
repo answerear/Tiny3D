@@ -590,8 +590,30 @@ function(tiny3d_add_reflection_target TARGET)
             set(_rpp_args -W "${_white}")
         endif ()
 
+        # 把本目标预声明的 *.generated.cpp 注册为 BYPRODUCTS：
+        # Xcode New Build System / Ninja 需要明确知道这些构建期产物由该自定义命令产出，
+        # 否则首次 clean build 会报 "Build input file cannot be found"；
+        # 用 BYPRODUCTS 而不是 OUTPUT，这样增量构建仍以 .rpp.stamp 的时间戳为准。
+        set(_reflect_byproducts "")
+        get_target_property(_target_sources ${TARGET} SOURCES)
+        if (_target_sources)
+            foreach (_src IN LISTS _target_sources)
+                if (_src MATCHES "\\.generated\\.cpp$")
+                    get_filename_component(_src_abs "${_src}" ABSOLUTE)
+                    string(FIND "${_src_abs}" "${_generated_dir}/" _pos)
+                    if (_pos EQUAL 0)
+                        list(APPEND _reflect_byproducts "${_src_abs}")
+                    endif ()
+                endif ()
+            endforeach ()
+            if (_reflect_byproducts)
+                list(REMOVE_DUPLICATES _reflect_byproducts)
+            endif ()
+        endif ()
+
         add_custom_command(
             OUTPUT "${_reflect_stamp}"
+            BYPRODUCTS ${_reflect_byproducts}
             COMMAND ${_rpp_bld} "${_settings_dir}/$<CONFIG>" "${_source_dir}" -b -j 8 ${_rpp_args}
             COMMAND "${CMAKE_COMMAND}" -E touch "${_reflect_stamp}"
             DEPENDS ${_reflect_inputs} ${_settings_files}

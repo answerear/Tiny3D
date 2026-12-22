@@ -105,11 +105,19 @@ endmacro(TINY3D_DECLARE_GENERATED_SOURCES)
 
 # macOS Sample：把 cfg / 引擎 dylib / 插件 / SDL / 资源拷到可执行文件目录。
 function(tiny3d_setup_macos_sample target_name)
+    # 部分 Sample 的 CMakeLists 复制了 MACOSX_BUNDLE_INFO_PLIST，但未附带 OSX/Info.plist；
+    # 模板不存在时清空属性，回退到 CMake 默认 Info.plist 模板。
+    get_target_property(_info_plist ${target_name} MACOSX_BUNDLE_INFO_PLIST)
+    if (_info_plist AND NOT EXISTS "${_info_plist}")
+        set_target_properties(${target_name} PROPERTIES MACOSX_BUNDLE_INFO_PLIST "")
+    endif ()
+
     set_target_properties(${target_name} PROPERTIES
         BUILD_WITH_INSTALL_RPATH 1
         MACOSX_RPATH 1
         BUILD_RPATH "@executable_path"
         INSTALL_RPATH "@executable_path"
+        XCODE_ATTRIBUTE_OTHER_CODE_SIGN_FLAGS "--deep"
     )
 
     set(_macos_dir "$<TARGET_FILE_DIR:${target_name}>")
