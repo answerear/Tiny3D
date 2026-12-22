@@ -18,12 +18,12 @@
 
 ## 0. 结论
 
-**G-01～G-17 在 D3D11 / GL4 上已全部落地**（各条「待做」与其它后端缺口见对应条目）。RHI 的执行层与资源描述层已足以支撑：前向渲染、方向光 / 点光阴影、实时反射探针与 Cubemap 带缩放/跨格式/子资源级 blit、HDR + Bloom + 色调映射、sRGB / BC 纹理、Compute 逐级 mip、软粒子、遮挡查询、GPU Profiler、调试标注、双源混合、PS UAV OIT、环形常量缓冲按偏移绑定、Flip 交换链、CPU 到 GPU 的纹理子区域 / 任意行距更新、按附件带 Alpha 及矩形区域清除颜色、以及设备丢失检测与主线程安全点上报。
+**G-01～G-17 与 G-19 在 D3D11 / GL4 上已全部落地**（各条「待做」与其它后端缺口见对应条目）。RHI 的执行层与资源描述层已足以支撑：前向渲染、方向光 / 点光阴影、实时反射探针与 Cubemap 带缩放/跨格式/子资源级 blit、子资源级纯 GPU 纹理拷贝与硬件 Min/Max 归约采样器（Hi-Z 金字塔单次采样）、HDR + Bloom + 色调映射、sRGB / BC 纹理、Compute 逐级 mip、软粒子、遮挡查询、GPU Profiler、调试标注、双源混合、PS UAV OIT、环形常量缓冲按偏移绑定、Flip 交换链、CPU 到 GPU 的纹理子区域 / 任意行距更新、按附件带 Alpha 及矩形区域清除颜色、以及设备丢失检测与主线程安全点上报。
 
 当前卡点不在「格式 / 子资源 / 查询这些大块能力还没有」，而在三类工作：
 
 1. **已完成条目上的尾巴**：sRGB 后缓冲（G-02 / G-09）、SampleMask（G-10）、普通纹理的运行时 mip（G-04）、`.hdr` / `.exr` 导入与 BC6H（G-01 / G-02）；
-2. **2026-12-16 复查新发现的缺口（G-18～G-20）**：Reversed-Z、Min-Max 归约采样器（G-19 的子资源拷贝部分已随 G-14 提前落地）、保守光栅化与多视口等；
+2. **2026-12-16 复查新发现的缺口（G-18、G-20）**：Reversed-Z、保守光栅化与多视口等；
 3. **引擎层与验证层**：内置材质仍是 Blinn-Phong（`Tiny3D-Capability-Status-todo.md` GAP-05），只有 `ForwardRenderPipeline`；`CascadedShadowApp` 尚未创建，若干旧 Sample 只带 HLSL / GLSL，不满足 §7.1 第 8 条「跨后端可降级」。
 
 D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / 引擎描述。条目默认是**跨后端改动**：先扩接口与能力位，再让各后端跟进。
@@ -39,7 +39,7 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 | sRGB / BC 纹理 | ✅ RHI 可用（SRGBApp、imgconv） | sRGB 后缓冲（G-09）；BC6H / `.hdr`·`.exr`；HDRApp 场景贴图尚未切到 sRGB + BC |
 | 点光源阴影 + 渲染纹理 mip | ✅ RHI 可用（PointLightShadowApp） | 监控屏幕场景未做完；Vulkan 等后端缺降级路径 |
 | CSM / 反射探针 / IBL | ✅ 反射探针与 Cube 缩放 blit 可用（ReflectionProbeApp，D3D11 / GL4）；⚠️ CSM 待建 Sample | `CascadedShadowApp` 未建；分层渲染 Sample 未做 |
-| SSAO / SSR / TAA / 运动模糊 | ⚠️ RHI 格式与子资源已够 | 缺效果实现；Hi-Z 还需要 G-19 的 Min/Max 采样器或子资源拷贝更顺手 |
+| SSAO / SSR / TAA / 运动模糊 / Hi-Z | ✅ Hi-Z 硬件 Min/Max 归约与子资源拷贝可用（HiZOcclusionApp，D3D11 / GL4）；⚠️ SSAO / SSR / TAA 待实现 | 缺效果管线实现 |
 | 延迟渲染 G-Buffer | ⚠️ RHI 格式、MRT 与按附件清颜色（G-16）已够 | 缺延迟管线 |
 | 软粒子、贴花（边测深度边采样深度） | ✅ 可用（D3D11、GL4） | — |
 | GPU 性能分析、RenderDoc 分组、遮挡剔除原语 | ✅ 可用（D3D11、GL4） | G-08 缺 RenderDoc 截图；遮挡 Sample 宜改用上一帧结果 |
@@ -287,7 +287,8 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 
 | 项目     | 内容                                                                                                                                                                                                  |
 | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **状态** | ❌ 缺失                                                                                                                                                                                                |
+| **状态** | ✅ 已完成（D3D11、GL4 编译并实机可视化 + 读回验证通过；Vulkan / GLES3 / Metal / Null 与各 Console 后端已完整实现并对齐编译）                                                                                             |
+| **实现** | 1) **Core & RHI 契约**：`T3DRenderConstant.h` 新增 `TENUM() enum class SamplerReductionMode : uint32_t { kStandard = 0, kMin, kMax }`；`SamplerDesc` 在 `MaxLOD` 与 `IsComparison` 之间新增反射属性 `ReductionMode`（规避结构体 padding 污染 CRC32），`SamplerState::inferDescFromName` 支持 `minreduction`/`maxreduction` 等命名推导，`SamplerState::onLoad()` 修正为按 `mRHIResource != nullptr` 返回状态，`ShaderVariantInstance` 在创建失败时保留默认采样器；`RHICapabilities` 新增 `supportsSamplerMinMax`、`checkSamplerDesc(...)`（拦截不支持硬件 Min/Max 以及 `IsComparison + kMin/kMax` 互斥）与 `struct TextureCopyInfo` + `static TResult checkCopyTexture(...)`（统一校验空指针、`Usage::kImmutable`、格式/维度/采样数一致、子资源范围、同资源同子资源重叠、`TextureBox` 与 `dstX/Y/Z` 边界、BC 4×4 块对齐、MSAA/深度整子资源约束）；`RHIContext` 新增纯虚 `copyTexture(src, dst, srcSubresource, dstSubresource, srcBox, dstX, dstY, dstZ)`；Core 门面新增 `Texture::applySamplerDesc(const SamplerDesc &)`（失败保留原采样器）、`Texture::copyTo(...)` 与 `PixelBuffer::copyTo(...)`；<br>2) **全后端实现**：**D3D11**（Window/Editor/Console）通过 `FL >= 11.1` + `D3D11_FEATURE_D3D11_OPTIONS1::MinMaxFiltering` 探测 `supportsSamplerMinMax`，映射 `D3D11_FILTER_MINIMUM_*` / `D3D11_FILTER_MAXIMUM_*`，并在 `setSamplers` 补空指针保护，`copyTexture` 走 `CopyResource` / `CopySubresourceRegion`（含压缩块对齐）；**GL4**（Window/Editor/Console）通过 `GLAD_GL_ARB_texture_filter_minmax || GLAD_GL_EXT_texture_filter_minmax` 设置 `supportsSamplerMinMax`，设置 `GL_TEXTURE_REDUCTION_MODE_ARB`（`GL_MIN`/`GL_MAX`），`copyTexture` 走 `glCopyImageSubData`；**Vulkan**（Window/Editor/Console）按需启用 `VK_EXT_SAMPLER_FILTER_MINMAX_EXTENSION_NAME` 并挂 `VkSamplerReductionModeCreateInfoEXT`，`copyTexture` 走 `vkCmdCopyImage` + 布局转换屏障；**GLES3** 探测 `GL_EXT_texture_filter_minmax` 并支持 `GL_TEXTURE_REDUCTION_MODE_EXT (0x9366)`，`copyTexture` 支持非压缩单采样 2D/Cube（scratch FBO `glBlitFramebuffer(..., GL_NEAREST)`），其余明确返回 `T3D_ERR_GLES3_UNSUPPORTED_OPERATION`；**Metal** 置 `supportsSamplerMinMax = false` 并在 `createSamplerState` 统一拒絶，`copyTexture` 走 `MTLBlitCommandEncoder::copyFromTexture`；**Null** 补 `copyTexture`；<br>3) **独立可视化验证 Sample**：新建 `source/Samples/HiZOcclusionApp`（黄昏海港与集装箱货场，全 Core 门面驱动、含不支持硬件 Min/Max 时 4-tap SW 降级路径），D3D11 与 GL4 实机运行截图验收画面像素级一致，第 3 帧触发/第 5 帧读回 23 项正向与负向契约自检均 `PASS=23, FAIL=0, SKIP=0`（硬件 `kMin`/`kMax` 4×4→2×2 精确浮点值误差 `0.00000`，场景 Hi-Z `mip 2` 不变式 `minZ <= maxZ` 零违例且双后端 `edgeTexels=428, peakSpread=0.752` 一致，2D 局部盒 / 3 级 mip 链 / 2D↔2DArray 同资源跨 slice / Cubemap 单面→2D / BC3 4×4 块对齐局部盒全部 `mismatched=0`，6 项负向拒绝全命中）。详见 §7.3 `HiZOcclusionApp` 与 §7.4 |
 | **现状** | 1) `blit` 只有 `Vector3` 偏移，选不了 mip / 层；D3D11 的 `CopySubresourceRegion` 路径固定子资源 0； 2) `SamplerDesc` 只有普通过滤与 comparison，没有 Min / Max 归约模式                                                              |
 | **缺少** | 1) 指定源 / 目标 `TextureSubresource`（及可选 box）的 GPU 拷贝； 2) `FilterOptions` 或独立字段表达 Min / Max reduction（D3D11：`D3D11_FILTER_MINIMUM_`* / `MAXIMUM_*`，需 FL 11.1+ 且驱动支持）                                    |
 | **影响** | IBL / Cube 单面或单级 mip 装配、纹理数组装配不方便；Hi-Z 金字塔单次采样取最小深度做不了（只能用 Compute 读 UAV 凑）                                                                                                                         |
@@ -331,12 +332,12 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 | 6 | G-15、G-16 | **已完成**（D3D11、GL4 编译并运行验证；其它后端见各条待做） |
 | 7 | G-17 | **已完成**（D3D11、GL4 编译并运行验证；Vulkan / GLES3 / Metal 已按各自语义对齐，完整设备与资源在线重建留待后续） |
 | 8 | G-14 | **已完成**（D3D11、GL4 编译并实机可视化 + 读回验证通过，已新建 `ReflectionProbeApp`；同步为 G-19 落地了 `blit` 子资源参数底座） |
-| 9 | G-19 | Min / Max 归约采样器（子资源级 `blit` 已随 G-14 落地，余下 `copyTexture` 补齐与 Hi-Z Min/Max 采样器） |
+| 9 | G-19 | **已完成**（D3D11、GL4 编译并实机可视化 + 读回验证通过，已新建 `HiZOcclusionApp`；Vulkan / GLES3 / Metal / Null 与各 Console 后端已对齐实现） |
 | 10 | G-18 | Reversed-Z。影响投影与深度后处理，需单独回归阴影与软粒子 |
 | 11 | G-20 各子项 | 按需拆开；Conservative 至少先做到「不支持就拒绝」 |
 | 12 | 已完成条目的尾巴 | sRGB 后缓冲、SampleMask、普通纹理 `generateMips`、HDRI / BC6H、`CascadedShadowApp`、§7.1 第 8 条跨后端降级 |
 
-验证方案见 §7。**统一原则：凡是能通过画面直观呈现的能力，一律新建独立的可视化 Sample 验证，不再往 `ComputeApp` 追加用例，也不要把新条目挂进某个已有 Sample 里只做读回 / 打日志验证。** 目前 G-15 已有独立可视化 Sample `TextureUpdateApp`，G-14 已有独立可视化 Sample `ReflectionProbeApp`（见 §7.2 / §7.3）；G-16 在 `OITApp` 挂了读回自检（历史上已落地，后续不再沿用该做法）；G-18、G-19（Min/Max 采样器）与 G-20 中具备视觉表现的子项，推进实现时均应各自规划并新建独立可视化 Sample。
+验证方案见 §7。**统一原则：凡是能通过画面直观呈现的能力，一律新建独立的可视化 Sample 验证，不再往 `ComputeApp` 追加用例，也不要把新条目挂进某个已有 Sample 里只做读回 / 打日志验证。** 目前 G-15 已有独立可视化 Sample `TextureUpdateApp`，G-14 已有独立可视化 Sample `ReflectionProbeApp`，G-19 已有独立可视化 Sample `HiZOcclusionApp`（见 §7.2 / §7.3）；G-16 在 `OITApp` 挂了读回自检（历史上已落地，后续不再沿用该做法）；G-18 与 G-20 中具备视觉表现的子项，推进实现时均应各自规划并新建独立可视化 Sample。
 
 ---
 
@@ -370,6 +371,7 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 | `OcclusionCullingApp` | 高楼林立的城市街区，相机沿街行驶 | G-07、G-08、G-09、G-13 | ✅ 已有；RmlUi 面板与 RenderDoc 截图未做 |
 | `OITApp` | 酒吧吧台，玻璃杯、彩色酒瓶、玻璃展柜 | G-10、G-11、G-12、G-16 | ✅ 已有（含 G-16 读回与负向契约自检） |
 | `TextureUpdateApp` | 6 展台动态纹理数字展厅（2D 动态看板、多 Mip 局部画布、BC3 块更新、2DArray 切页、3D 体积切片、Cubemap 双反射球） | G-15（+ GPU 读回冒烟） | ✅ 已有（D3D11 / GL4 实机与读回自检通过） |
+| `HiZOcclusionApp` | 黄昏海港码头与集装箱货场（龙门吊、红白灯塔、穿梭巡检无人机、指挥中心高架双路实时监控巨幕） | G-19（`copyTexture` 子资源/子区域拷贝 + 硬件 Min/Max 归约采样器 Hi-Z 金字塔） | ✅ 已有（D3D11 / GL4 实机画面一致与读回自检 23/23 通过） |
 
 ### 7.3 各 Sample 的场景与检查点
 
@@ -565,6 +567,25 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 
 **当前进度（覆盖 G-15）**：`source/Samples/TextureUpdateApp` 已落地，D3D11 与 GL4 实机运行并截图验收上述 6 项检查点一致；第 2 帧在 `onRender`/`onPostRender` 中完成一次引擎层读回与负向自检（D3D11 `PASS=18, FAIL=0, SKIP=0`；GL4 `PASS=17, FAIL=0, SKIP=0`），staging 池正常回收无泄漏。
 
+#### `HiZOcclusionApp`：黄昏海港码头与集装箱货场（G-19）
+
+**场景**：黄昏夜色下的海港集装箱码头，包含动态波纹海面、混凝土栈桥、多组色彩分明的工业集装箱叠堆、高耸跨港的黄色龙门吊、东侧红白灯塔与旋转光束、两座旋转雷达、4 架沿不同三维轨迹往复穿梭遮挡的高亮巡检无人机，以及北侧指挥中心屋顶高架的双路实时安防监控巨幕。主相机沿 6 路点闭环高空全景路线平滑巡航。全程由 Core 门面驱动（`Camera` + `RenderTarget` + `Texture::applySamplerDesc` + `Texture::copyTo` + `ForwardRenderPipeline`，零直调 `RHIContext`），在不支持 `supportsSamplerMinMax` 的后端自动降级为 4-tap 软件归约并打一次 warning，无 HLSL/GLSL 时安全降级为基础光照场景（满足 §7.1 第 8 条）。
+
+**功能怎么用上**：
+
+- 前置线性深度相机（`order=20`）每帧输出 256×256 `R32_FLOAT` 线性深度，随后 5 级 Hi-Z 金字塔降采样 Pass（`256→128→64→32→16→8`）通过 `Texture::copyTo` 在相邻 mip 间同步只读源纹理，并分别绑定 `SamplerReductionMode::kMax` 与 `SamplerReductionMode::kMin` 采样器实现**单次 `SampleLevel` 硬件归约**；
+- 主场景着色器利用硬件归约得到的 `HiZMax - HiZMin` 深度跨度在龙门吊、灯塔、集装箱前景剪影边缘叠加夕阳轮廓散射光（若归约退化为平均则 `maxZ == minZ`、轮廓光消失）；
+- 西、东两台港口安防相机（`order=10, 11`）各自渲染到 256×256 RT，主相机 `onPreRender` 通过 `Texture::copyTo(..., TextureBox{16,16,0,224,224,1}, dstX, dstY)` 将两路实时画面的核心子区域纯 GPU 拼装进 512×256 指挥中心监控巨幕的左右半幅，巨幕底栏同步显示实时 `Min-Z` / `Max-Z` / `Max-Min` 三联深度态势条。
+
+| 检查点 | 正确的效果 | 出错时通常看到 |
+|---|---|---|
+| 硬件 Min/Max 归约轮廓光（G-19） | 龙门吊横梁/立柱、集装箱叠堆与红白灯塔的前景剪影外缘有清晰稳定的夕阳轮廓光，巨幕底栏三联条中黄色 `Max-Min` 精确勾勒出全港剪影，青色 `Min-Z` 紧贴前景、橙色 `Max-Z` 覆盖背景 | 轮廓光消失或 `Max-Min` 态势条全黑（归约未生效或退化为普通平均），或 `Min-Z` 与 `Max-Z` 画面完全相同 |
+| 子区域 GPU 拷贝拼装巨幕（G-19） | 指挥中心屋顶监控巨幕左右半幅分别正立显示西/东两路实时港口画面，无人机穿行与灯塔光束旋转同步更新，两路画面间分界利落无错位串色 | 大屏半边黑屏、左右互相覆盖、画面上下颠倒，或画面停在第一帧不动 |
+| 穿梭无人机遮挡与动态连续性 | 4 架发光无人机在集装箱与龙门吊间连续穿梭，被挡住时正确消失、擦过边缘时 Hi-Z 轮廓响应同步变化 | 无人机静止、穿透遮挡，或深度同步滞后产生错位重影 |
+| 跨后端一致性与降级路径 | D3D11 与 GL4 主画面、轮廓光、双路巨幕及底栏三联态势条方向与观感完全一致；不支持硬件 Min/Max 时自动回退 4-tap SW 归约且不黑屏 | GL4 大屏画面倒置、矩阵炸裂，或无能力后端黑屏崩溃 |
+
+**当前进度（覆盖 G-19）**：`source/Samples/HiZOcclusionApp` 已实现并接入 `source/Samples/CMakeLists.txt`，D3D11 与 GL4 实机运行（~90 FPS）并人眼截图验收上述 4 项检查点全部成立且双后端画面像素级一致；第 3 帧触发、第 5 帧完成 23 项读回与负向契约自检，D3D11 与 GL4 均 `PASS=23, FAIL=0, SKIP=0`（全部 `mode=HW_MINMAX`，4×4→2×2 精确浮点值误差 `0.00000`，场景 Hi-Z `mip 2` `violations=0, edgeTexels=428, peakSpread=0.752`，全部子资源/多 mip/2DArray/同资源跨 slice/Cubemap 单面/BC3 块对齐拷贝 `mismatched=0`）。
+
 ### 7.4 补充的数据校验
 
 > **约束（2026-12-21）**：本节仅作为对应可视化 Sample 画面检查之外的**补充数值校验**。后续凡能可视化验证的新条目，必须先按 §7.1 / §7.2 新建独立可视化 Sample，禁止把验证全量塞进 `ComputeApp` 或挂靠到既有 Sample 里仅做日志自检（下表 G-15～G-17 的 `ComputeApp` 条目为历史遗留，不再新增）。
@@ -579,6 +600,7 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 | G-15 | `TextureUpdateApp` | 第 2 帧对 6 座展台（含 Booth 1 `kDynamic -> blitTo -> map`、多 Mip、BC3、2DArray、3D、Cubemap）及原 `TextureApp` 61×37 读回冒烟做逐字节 GPU 读回校验与引擎层负向校验。**已实现**：D3D11 18/18 PASS、GL4 17/17 PASS，全部 `mismatched=0`（纯 RHI `writeBuffer` 拒绝纹理契约归位 `ComputeApp` `K37`） |
 | G-16 | `OITApp` / `ComputeApp` | `OITApp` 零 `RHIContext` 直调，第 2 帧通过 Core 门面（`Camera` RGBA & `AttachmentClearColors`、`RenderTarget::clearColor*` / `clearColorRect`、`RenderTexture::map/unmap`）对 3 附件 MRT（`RGBA8`、`RGBA16F`、`R32_UINT`）+ `mipmaps=2` 渲染纹理 + depth-only RT 做引擎层读回与负向自检。**已实现**：D3D11 23/23 PASS、GL4 23/23 PASS，全部 `mismatched=0`（纯 RHI `IndependentBlend ColorMask=0` + scissor 穿透与负向契约归位 `ComputeApp` **`K38`**，D3D11 / GL4 均 `37/37` PASS） |
 | G-17 | `ComputeApp` | `ComputeApp` **`K39 device lost detection RHI contract`**：校验 `supportsDeviceLostDetection` 能力位、活动设备健康态主动探测（`GetDeviceRemovedReason` / `glGetGraphicsResetStatus`）、普通 API 错误不误报设备丢失、跨线程 `reportDeviceLost` 首次根因保留、`consumePendingDeviceLost` 幂等性与 `Agent` 回调/退出策略契约。**已实现**：D3D11 与 GL4 均 `38/38` PASS |
+| G-19 | `HiZOcclusionApp` | 第 3 帧提交、第 5 帧读回校验 23 项：6 项负向契约（`IsComparison + kMin/kMax` 互斥拒绝且不破坏原采样器、`copyTo` `kImmutable`/同资源重叠/跨格式/越界/BC3 非 4×4 对齐拒绝）；已知 4×4 `R32_FLOAT` 图案经硬件 `kMin`/`kMax` 采样器单次 `SampleLevel` 降采样至 2×2 的精确浮点值读回（期望 `[0.10, 0.20, 0.05, 0.25]` 与 `[0.90, 0.80, 0.95, 0.75]`）；真实港口场景 Hi-Z `mip 2`（64×64）全局 `minZ <= maxZ` 不变式与剪影深度跨度检验；`copyTexture` 2D 局部盒 + `dstX/dstY`、2D 3 级 mip 整链（64/32/16）、2D→2DArray 指定层 + 同资源 `slice0→slice1`、Cubemap `face4(+Z)→2D`、BC3 4×4 块对齐局部盒逐字节读回。**已实现**：D3D11 与 GL4 均 `23/23` PASS（`maxErr=0.00000`、`mismatched=0`、双后端场景 `edgeTexels=428, peakSpread=0.752` 一致） |
 
 ### 7.5 场景资源从哪来
 
