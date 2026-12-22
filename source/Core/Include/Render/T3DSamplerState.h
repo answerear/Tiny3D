@@ -90,6 +90,10 @@ namespace Tiny3D
         TPROPERTY()
         Real                MaxLOD {FLT_MAX};
 
+        /// 过滤归约模式。kMin / kMax 需要 RHICapabilities::supportsSamplerMinMax，且不能与 IsComparison 同时启用
+        TPROPERTY()
+        SamplerReductionMode ReductionMode {SamplerReductionMode::kStandard};
+
         /// 比较采样开关。为 true 时 GLES3/GL4 使用 GL_COMPARE_REF_TO_TEXTURE，为 false 时两者都写成 GL_NONE。D3D11 据此选择比较型 Filter。Vulkan 写入 compareEnable
         TPROPERTY()
         bool                IsComparison {false};
@@ -147,7 +151,7 @@ namespace Tiny3D
         
         /**
          * \brief 调用活动 RHI 上下文的 createSamplerState，把返回值写入 mRHIResource
-         * \return 不检查返回指针，始终返回 true。因此创建得到 nullptr 时 postLoad 仍返回 true
+         * \return 底层创建成功（mRHIResource 非空）返回 true；失败或被能力校验拒绝返回 false
          */
         bool onLoad() override;
 

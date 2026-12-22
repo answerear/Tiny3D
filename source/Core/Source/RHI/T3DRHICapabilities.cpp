@@ -30,6 +30,7 @@
 #include "Render/T3DRenderTarget.h"
 #include "Render/T3DRenderTexture.h"
 #include "Render/T3DRenderWindow.h"
+#include "Render/T3DSamplerState.h"
 #include "Render/T3DStructuredBuffer.h"
 #include <algorithm>
 
@@ -303,6 +304,38 @@ namespace Tiny3D
                     func, i);
                 return false;
             }
+        }
+
+        return true;
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool RHICapabilities::checkSamplerDesc(const char *tag, const char *func, const SamplerDesc &desc) const
+    {
+        if (desc.ReductionMode == SamplerReductionMode::kStandard)
+        {
+            return true;
+        }
+
+        if (desc.ReductionMode != SamplerReductionMode::kMin
+            && desc.ReductionMode != SamplerReductionMode::kMax)
+        {
+            T3D_LOG_ERROR(tag, "%s : unknown sampler reduction mode [%u] !",
+                func, static_cast<uint32_t>(desc.ReductionMode));
+            return false;
+        }
+
+        if (!supportsSamplerMinMax)
+        {
+            T3D_LOG_ERROR(tag, "%s : Min/Max reduction sampler is not supported by this RHI backend !", func);
+            return false;
+        }
+
+        if (desc.IsComparison)
+        {
+            T3D_LOG_ERROR(tag, "%s : Min/Max reduction sampler cannot be combined with IsComparison = true !", func);
+            return false;
         }
 
         return true;
@@ -1279,6 +1312,353 @@ namespace Tiny3D
             T3D_LOG_ERROR(tag, "%s : scaled or cross-format blit cannot use the same texture as both source and destination !", func);
             return T3D_ERR_INVALID_PARAM;
         }
+
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult RHICapabilities::checkCopyTexture(const char *tag, const char *func,
+        const PixelBuffer *src, const PixelBuffer *dst,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource,
+        const TextureBox &srcBox, uint32_t dstX, uint32_t dstY, uint32_t dstZ,
+        TextureCopyInfo &out)
+    {
+        out = TextureCopyInfo();
+
+        if (src == nullptr || src->getRHIResource() == nullptr
+            || dst == nullptr || dst->getRHIResource() == nullptr)
+        {
+            T3D_LOG_ERROR(tag, "%s : source or destination pixel buffer is null or has no RHI resource !", func);
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        if (dst->getUsage() == Usage::kImmutable)
+        {
+            T3D_LOG_ERROR(tag, "%s : destination pixel buffer is Usage::kImmutable and cannot be written !", func);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        struct BufferMeta
+        {
+            PixelFormat format {PixelFormat::E_PF_UNKNOWN};
+            uint32_t    dimension {2};
+            uint32_t    width {1};
+            uint32_t    height {1};
+            uint32_t    depth {1};
+            uint32_t    mipLevels {1};
+            uint32_t    arraySize {1};
+            uint32_t    sampleCount {1};
+        };
+
+        auto describe = [&](const PixelBuffer *pb, const char *role, BufferMeta &meta) -> TResult
+        {
+            switch (pb->getType())
+            {
+            case RenderResource::Type::kPixelBuffer1D:
+                {
+                    const auto &d = static_cast<const PixelBuffer1D *>(pb)->getDescriptor();
+                    meta.format = d.format;
+                    meta.dimension = 1;
+                    meta.width = d.width;
+                    meta.height = 1;
+                    meta.depth = 1;
+                    meta.mipLevels = std::max<uint32_t>(1u, d.mipmaps);
+                    meta.arraySize = std::max<uint32_t>(1u, d.arraySize);
+                    meta.sampleCount = 1;
+                }
+                break;
+            case RenderResource::Type::kPixelBuffer2D:
+                {
+                    const auto &d = static_cast<const PixelBuffer2D *>(pb)->getDescriptor();
+                    meta.format = d.format;
+                    meta.dimension = 2;
+                    meta.width = d.width;
+                    meta.height = d.height;
+                    meta.depth = 1;
+                    meta.mipLevels = std::max<uint32_t>(1u, d.mipmaps);
+                    meta.arraySize = std::max<uint32_t>(1u, d.arraySize);
+                    meta.sampleCount = std::max<uint32_t>(1u, d.sampleDesc.Count);
+                }
+                break;
+            case RenderResource::Type::kPixelBuffer3D:
+                {
+                    const auto &d = static_cast<const PixelBuffer3D *>(pb)->getDescriptor();
+                    meta.format = d.format;
+                    meta.dimension = 3;
+                    meta.width = d.width;
+                    meta.height = d.height;
+                    meta.depth = d.depth;
+                    meta.mipLevels = std::max<uint32_t>(1u, d.mipmaps);
+                    meta.arraySize = 1;
+                    meta.sampleCount = 1;
+                }
+                break;
+            case RenderResource::Type::kPixelBufferCubemap:
+                {
+                    const auto &d = static_cast<const PixelBufferCubemap *>(pb)->getDescriptor();
+                    meta.format = d.format;
+                    meta.dimension = 2;
+                    meta.width = d.width;
+                    meta.height = d.height;
+                    meta.depth = 1;
+                    meta.mipLevels = std::max<uint32_t>(1u, d.mipmaps);
+                    meta.arraySize = std::max<uint32_t>(PixelBufferCubemap::FACE_COUNT, d.arraySize);
+                    meta.sampleCount = std::max<uint32_t>(1u, d.sampleDesc.Count);
+                }
+                break;
+            default:
+                T3D_LOG_ERROR(tag, "%s : unsupported %s pixel buffer type [%u] !",
+                    func, role, static_cast<uint32_t>(pb->getType()));
+                return T3D_ERR_INVALID_PARAM;
+            }
+            return T3D_OK;
+        };
+
+        BufferMeta srcMeta {}, dstMeta {};
+        TResult ret = describe(src, "source", srcMeta);
+        if (T3D_FAILED(ret))
+        {
+            return ret;
+        }
+        ret = describe(dst, "destination", dstMeta);
+        if (T3D_FAILED(ret))
+        {
+            return ret;
+        }
+
+        if (srcMeta.format == PixelFormat::E_PF_UNKNOWN || srcMeta.format != dstMeta.format)
+        {
+            T3D_LOG_ERROR(tag, "%s : format mismatch (src=%s, dst=%s) !",
+                func, PixelFormatUtil::getName(srcMeta.format), PixelFormatUtil::getName(dstMeta.format));
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (srcMeta.dimension != dstMeta.dimension)
+        {
+            T3D_LOG_ERROR(tag, "%s : texture dimension mismatch (src=%uD, dst=%uD) !",
+                func, srcMeta.dimension, dstMeta.dimension);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (srcMeta.sampleCount != dstMeta.sampleCount)
+        {
+            T3D_LOG_ERROR(tag, "%s : sample count mismatch (src=%ux, dst=%ux) !",
+                func, srcMeta.sampleCount, dstMeta.sampleCount);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        TextureSubresource resolvedSrc {}, resolvedDst {};
+        if (!srcSubresource.resolve(srcMeta.mipLevels, srcMeta.arraySize, resolvedSrc))
+        {
+            T3D_LOG_ERROR(tag, "%s : source subresource [mip=%u x %u, slice=%u x %u] out of range [mips=%u, slices=%u] !",
+                func, srcSubresource.mipLevel, srcSubresource.mipCount, srcSubresource.firstSlice, srcSubresource.sliceCount,
+                srcMeta.mipLevels, srcMeta.arraySize);
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+        if (!dstSubresource.resolve(dstMeta.mipLevels, dstMeta.arraySize, resolvedDst))
+        {
+            T3D_LOG_ERROR(tag, "%s : destination subresource [mip=%u x %u, slice=%u x %u] out of range [mips=%u, slices=%u] !",
+                func, dstSubresource.mipLevel, dstSubresource.mipCount, dstSubresource.firstSlice, dstSubresource.sliceCount,
+                dstMeta.mipLevels, dstMeta.arraySize);
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        if (resolvedSrc.mipCount != resolvedDst.mipCount)
+        {
+            T3D_LOG_ERROR(tag, "%s : mip count mismatch (src=%u, dst=%u) !",
+                func, resolvedSrc.mipCount, resolvedDst.mipCount);
+            return T3D_ERR_INVALID_PARAM;
+        }
+        if (resolvedSrc.sliceCount != resolvedDst.sliceCount)
+        {
+            T3D_LOG_ERROR(tag, "%s : slice count mismatch (src=%u, dst=%u) !",
+                func, resolvedSrc.sliceCount, resolvedDst.sliceCount);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        // 同资源禁止子资源范围重叠（D3D11 CopySubresourceRegion 禁止同一子资源自拷）
+        if (src == dst)
+        {
+            const bool mipOverlap = (resolvedSrc.mipLevel < resolvedDst.mipLevel + resolvedDst.mipCount)
+                && (resolvedDst.mipLevel < resolvedSrc.mipLevel + resolvedSrc.mipCount);
+            const bool sliceOverlap = (resolvedSrc.firstSlice < resolvedDst.firstSlice + resolvedDst.sliceCount)
+                && (resolvedDst.firstSlice < resolvedSrc.firstSlice + resolvedSrc.sliceCount);
+            if (mipOverlap && sliceOverlap)
+            {
+                T3D_LOG_ERROR(tag, "%s : source and destination overlap on the same subresource !", func);
+                return T3D_ERR_INVALID_PARAM;
+            }
+        }
+
+        const bool isCompressed = PixelFormatUtil::isCompressed(srcMeta.format);
+        const bool isDepth = PixelFormatUtil::isDepthFormat(srcMeta.format);
+        const bool boxIsFull = srcBox.isFullSubresource();
+        const bool dstOffsetIsZero = (dstX == 0 && dstY == 0 && dstZ == 0);
+
+        if ((srcMeta.dimension == 1 && (dstY != 0 || dstZ != 0))
+            || (srcMeta.dimension == 2 && dstZ != 0))
+        {
+            T3D_LOG_ERROR(tag, "%s : destination offset (%u, %u, %u) is invalid for %uD texture !",
+                func, dstX, dstY, dstZ, srcMeta.dimension);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        uint32_t sx = 0, sy = 0, sz = 0;
+        uint32_t cw = 0, ch = 0, cd = 0;
+        bool allMipSizesMatch = true;
+
+        if (resolvedSrc.mipCount > 1)
+        {
+            if (!boxIsFull || !dstOffsetIsZero)
+            {
+                T3D_LOG_ERROR(tag, "%s : partial srcBox or non-zero dst offset requires mipCount == 1 (got %u) !",
+                    func, resolvedSrc.mipCount);
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            for (uint32_t m = 0; m < resolvedSrc.mipCount; ++m)
+            {
+                const uint32_t sw = TextureSubresource::getMipSize(srcMeta.width, resolvedSrc.mipLevel + m);
+                const uint32_t sh = TextureSubresource::getMipSize(srcMeta.height, resolvedSrc.mipLevel + m);
+                const uint32_t sd = TextureSubresource::getMipSize(srcMeta.depth, resolvedSrc.mipLevel + m);
+                const uint32_t dw = TextureSubresource::getMipSize(dstMeta.width, resolvedDst.mipLevel + m);
+                const uint32_t dh = TextureSubresource::getMipSize(dstMeta.height, resolvedDst.mipLevel + m);
+                const uint32_t dd = TextureSubresource::getMipSize(dstMeta.depth, resolvedDst.mipLevel + m);
+                if (sw != dw || sh != dh || sd != dd)
+                {
+                    T3D_LOG_ERROR(tag, "%s : multi-mip copy requires matching mip dimensions at offset %u "
+                        "(src=%ux%ux%u, dst=%ux%ux%u) !", func, m, sw, sh, sd, dw, dh, dd);
+                    return T3D_ERR_INVALID_PARAM;
+                }
+            }
+
+            cw = TextureSubresource::getMipSize(srcMeta.width, resolvedSrc.mipLevel);
+            ch = TextureSubresource::getMipSize(srcMeta.height, resolvedSrc.mipLevel);
+            cd = TextureSubresource::getMipSize(srcMeta.depth, resolvedSrc.mipLevel);
+        }
+        else
+        {
+            const uint32_t srcMipW = TextureSubresource::getMipSize(srcMeta.width, resolvedSrc.mipLevel);
+            const uint32_t srcMipH = TextureSubresource::getMipSize(srcMeta.height, resolvedSrc.mipLevel);
+            const uint32_t srcMipD = TextureSubresource::getMipSize(srcMeta.depth, resolvedSrc.mipLevel);
+            const uint32_t dstMipW = TextureSubresource::getMipSize(dstMeta.width, resolvedDst.mipLevel);
+            const uint32_t dstMipH = TextureSubresource::getMipSize(dstMeta.height, resolvedDst.mipLevel);
+            const uint32_t dstMipD = TextureSubresource::getMipSize(dstMeta.depth, resolvedDst.mipLevel);
+
+            if (boxIsFull)
+            {
+                sx = 0; sy = 0; sz = 0;
+                cw = srcMipW;
+                ch = srcMipH;
+                cd = srcMipD;
+            }
+            else
+            {
+                if (srcMeta.dimension == 1 && (srcBox.y != 0 || srcBox.z != 0
+                    || (srcBox.height != 0 && srcBox.height != 1) || (srcBox.depth != 0 && srcBox.depth != 1)))
+                {
+                    T3D_LOG_ERROR(tag, "%s : invalid 1D srcBox (y=%u, z=%u, h=%u, d=%u) !",
+                        func, srcBox.y, srcBox.z, srcBox.height, srcBox.depth);
+                    return T3D_ERR_INVALID_PARAM;
+                }
+                if (srcMeta.dimension == 2 && (srcBox.z != 0 || (srcBox.depth != 0 && srcBox.depth != 1)))
+                {
+                    T3D_LOG_ERROR(tag, "%s : invalid 2D srcBox (z=%u, d=%u) !", func, srcBox.z, srcBox.depth);
+                    return T3D_ERR_INVALID_PARAM;
+                }
+
+                sx = srcBox.x;
+                sy = srcBox.y;
+                sz = srcBox.z;
+                cw = srcBox.width;
+                ch = (srcMeta.dimension == 1 && srcBox.height == 0) ? 1u : srcBox.height;
+                cd = (srcMeta.dimension < 3 && srcBox.depth == 0) ? 1u : srcBox.depth;
+
+                if (cw == 0 || ch == 0 || cd == 0)
+                {
+                    T3D_LOG_ERROR(tag, "%s : partial srcBox dimensions must be non-zero (%u x %u x %u) !",
+                        func, cw, ch, cd);
+                    return T3D_ERR_INVALID_PARAM;
+                }
+            }
+
+            if (static_cast<uint64_t>(sx) + cw > srcMipW
+                || static_cast<uint64_t>(sy) + ch > srcMipH
+                || static_cast<uint64_t>(sz) + cd > srcMipD)
+            {
+                T3D_LOG_ERROR(tag, "%s : source box [%u+%u, %u+%u, %u+%u] exceeds source mip [%u x %u x %u] !",
+                    func, sx, cw, sy, ch, sz, cd, srcMipW, srcMipH, srcMipD);
+                return T3D_ERR_OUT_OF_BOUND;
+            }
+
+            if (static_cast<uint64_t>(dstX) + cw > dstMipW
+                || static_cast<uint64_t>(dstY) + ch > dstMipH
+                || static_cast<uint64_t>(dstZ) + cd > dstMipD)
+            {
+                T3D_LOG_ERROR(tag, "%s : destination box [%u+%u, %u+%u, %u+%u] exceeds destination mip [%u x %u x %u] !",
+                    func, dstX, cw, dstY, ch, dstZ, cd, dstMipW, dstMipH, dstMipD);
+                return T3D_ERR_OUT_OF_BOUND;
+            }
+
+            allMipSizesMatch = (sx == 0 && sy == 0 && sz == 0 && dstOffsetIsZero
+                && cw == srcMipW && ch == srcMipH && cd == srcMipD
+                && srcMipW == dstMipW && srcMipH == dstMipH && srcMipD == dstMipD);
+
+            if ((srcMeta.sampleCount > 1 || isDepth) && !allMipSizesMatch)
+            {
+                T3D_LOG_ERROR(tag, "%s : MSAA and depth/stencil textures only support full subresource copy !", func);
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            if (isCompressed && !allMipSizesMatch)
+            {
+                const uint32_t blockSize = PixelFormatUtil::getBlockSize(srcMeta.format);
+                const bool srcEndAlignedW = (cw % blockSize == 0) || (sx + cw == srcMipW);
+                const bool srcEndAlignedH = (ch % blockSize == 0) || (sy + ch == srcMipH);
+                const bool dstEndAlignedW = (cw % blockSize == 0) || (dstX + cw == dstMipW);
+                const bool dstEndAlignedH = (ch % blockSize == 0) || (dstY + ch == dstMipH);
+                if (sx % blockSize != 0 || sy % blockSize != 0
+                    || dstX % blockSize != 0 || dstY % blockSize != 0
+                    || !srcEndAlignedW || !srcEndAlignedH || !dstEndAlignedW || !dstEndAlignedH)
+                {
+                    T3D_LOG_ERROR(tag, "%s : compressed format [%s] copy box src(%u,%u) dst(%u,%u) size(%ux%u) "
+                        "must be aligned to %u x %u blocks !",
+                        func, PixelFormatUtil::getName(srcMeta.format), sx, sy, dstX, dstY, cw, ch, blockSize, blockSize);
+                    return T3D_ERR_INVALID_PARAM;
+                }
+            }
+        }
+
+        out.format = srcMeta.format;
+        out.dimension = srcMeta.dimension;
+        out.srcMipLevels = srcMeta.mipLevels;
+        out.dstMipLevels = dstMeta.mipLevels;
+        out.srcArraySize = srcMeta.arraySize;
+        out.dstArraySize = dstMeta.arraySize;
+        out.sampleCount = srcMeta.sampleCount;
+        out.isCompressed = isCompressed;
+        out.isDepth = isDepth;
+        out.resolvedSrc = resolvedSrc;
+        out.resolvedDst = resolvedDst;
+        out.srcX = sx;
+        out.srcY = sy;
+        out.srcZ = sz;
+        out.dstX = dstX;
+        out.dstY = dstY;
+        out.dstZ = dstZ;
+        out.copyWidth = cw;
+        out.copyHeight = ch;
+        out.copyDepth = cd;
+        out.isFullSubresource = allMipSizesMatch;
+        out.isWholeResource = (src != dst)
+            && allMipSizesMatch
+            && (srcMeta.width == dstMeta.width && srcMeta.height == dstMeta.height && srcMeta.depth == dstMeta.depth)
+            && (srcMeta.mipLevels == dstMeta.mipLevels && srcMeta.arraySize == dstMeta.arraySize)
+            && (resolvedSrc.mipLevel == 0 && resolvedSrc.mipCount == srcMeta.mipLevels
+                && resolvedSrc.firstSlice == 0 && resolvedSrc.sliceCount == srcMeta.arraySize)
+            && (resolvedDst.mipLevel == 0 && resolvedDst.mipCount == dstMeta.mipLevels
+                && resolvedDst.firstSlice == 0 && resolvedDst.sliceCount == dstMeta.arraySize);
 
         return T3D_OK;
     }

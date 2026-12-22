@@ -80,6 +80,37 @@ namespace Tiny3D
     };
 
     /**
+     * \brief copyTexture 校验通过后交给后端的解析参数
+     * \remarks 所有偏移与尺寸均以纹素为单位。当 resolvedSrc.mipCount > 1 时仅支持整层拷贝
+     *          （srcX/Y/Z == 0、dstX/Y/Z == 0，且每一级 mip 的源与目标尺寸完全一致）。
+     */
+    struct TextureCopyInfo
+    {
+        PixelFormat         format {PixelFormat::E_PF_UNKNOWN};
+        uint32_t            dimension {2};          ///< 1, 2 或 3（2D / 2DArray / Cube / CubeArray 均为 2）
+        uint32_t            srcMipLevels {1};
+        uint32_t            dstMipLevels {1};
+        uint32_t            srcArraySize {1};       ///< Cube 为总面数（6 * cubeCount），3D 为 1
+        uint32_t            dstArraySize {1};
+        uint32_t            sampleCount {1};
+        bool                isCompressed {false};
+        bool                isDepth {false};
+        TextureSubresource  resolvedSrc {};
+        TextureSubresource  resolvedDst {};
+        uint32_t            srcX {0};
+        uint32_t            srcY {0};
+        uint32_t            srcZ {0};
+        uint32_t            dstX {0};
+        uint32_t            dstY {0};
+        uint32_t            dstZ {0};
+        uint32_t            copyWidth {0};          ///< resolvedSrc.mipCount == 1 时为精确拷贝宽度
+        uint32_t            copyHeight {0};
+        uint32_t            copyDepth {0};
+        bool                isFullSubresource {false};  ///< srcBox 全 0、dst 偏移全 0 且每级 mip 源/目标尺寸相等
+        bool                isWholeResource {false};    ///< 可直接走整资源拷贝（CopyResource）
+    };
+
+    /**
      * \brief 像素格式用途位，按位或后写入 RHICapabilities::formatSupport
      * \remarks 各位独立。logFormatSupport 按 T、F、R、B、M、D、U、Y 的顺序打印这 8 位，未置位的打印 '-'。
      *          GL 在没有 ARB_internalformat_query2 的回退路径上，整数颜色格式有渲染目标位，没有线性过滤和混合位。
@@ -189,6 +220,11 @@ namespace Tiny3D
         /// GL4 在上下文提供 glGetGraphicsResetStatus（4.5 核心 / KHR / ARB robustness）时为 true；
         /// Null 与离线 Console 后端为 false
         bool        supportsDeviceLostDetection {false};
+        /// 支持 Min / Max 归约纹理采样器（SamplerDesc::ReductionMode 为 kMin 或 kMax）。
+        /// D3D11 要求 FL 11.1+ 且 D3D11_FEATURE_DATA_D3D11_OPTIONS1::MinMaxFiltering 为 TRUE；
+        /// GL4 要求 GL_ARB_texture_filter_minmax 或 GL_EXT_texture_filter_minmax；
+        /// Vulkan 要求启用 VK_EXT_sampler_filter_minmax；GLES3 要求 GL_EXT_texture_filter_minmax；Metal / Null / Console 为 false
+        bool        supportsSamplerMinMax {false};
 
         /// 按偏移绑定常量缓冲时 ConstantBufferRange::offset 须满足的字节对齐要求。
         /// D3D11.1 与 Metal 为 256；GL4 / GLES3 取 GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT；Vulkan 取 minUniformBufferOffsetAlignment；不支持偏移绑定时为 0
@@ -339,6 +375,17 @@ namespace Tiny3D
          *         未启用混合的目标不读因子。其余情况返回 true
          */
         bool checkBlendDesc(const char *tag, const char *func, const BlendDesc &desc) const;
+
+        /**
+         * \brief 检查采样器描述中的归约模式（Min / Max）与比较采样冲突
+         * \param [in] tag : 错误日志标签
+         * \param [in] func : 写入日志的调用方函数名
+         * \param [in] desc : 采样器描述
+         * \return ReductionMode 为 kStandard 时返回 true。
+         *         ReductionMode 非法、或为 kMin/kMax 但 supportsSamplerMinMax 为 false、
+         *         或同时启用了 IsComparison 时打错误日志并返回 false
+         */
+        bool checkSamplerDesc(const char *tag, const char *func, const SamplerDesc &desc) const;
 
         /**
          * \brief 渲染目标占用的颜色输出槽数。D3D11 的 PS UAV 与颜色输出共用 u# 编号，UAV 槽号不能小于它
@@ -507,6 +554,28 @@ namespace Tiny3D
             const Texture *dstTex, const RenderTarget *dstRT,
             const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
             const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource);
+
+        /**
+         * \brief 校验 copyTexture 的源/目标像素缓冲、子资源范围、三维子区域盒、压缩块对齐与同资源重叠
+         * \param [in] tag : 错误日志标签
+         * \param [in] func : 写入日志的函数名
+         * \param [in] src : 源像素缓冲
+         * \param [in] dst : 目标像素缓冲
+         * \param [in] srcSubresource : 源子资源范围
+         * \param [in] dstSubresource : 目标子资源范围
+         * \param [in] srcBox : 源子区域三维盒（全 0 表示整层）
+         * \param [in] dstX : 目标 X 偏移
+         * \param [in] dstY : 目标 Y 偏移
+         * \param [in] dstZ : 目标 Z 偏移
+         * \param [out] out : 校验通过时写入解析后的拷贝信息
+         * \return 合法返回 T3D_OK；空指针返回 T3D_ERR_INVALID_POINTER；越界返回 T3D_ERR_OUT_OF_BOUND；
+         *         格式/采样数/维度/对齐/重叠/不可变等非法参数返回 T3D_ERR_INVALID_PARAM
+         */
+        static TResult checkCopyTexture(const char *tag, const char *func,
+            const PixelBuffer *src, const PixelBuffer *dst,
+            const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource,
+            const TextureBox &srcBox, uint32_t dstX, uint32_t dstY, uint32_t dstZ,
+            TextureCopyInfo &out);
 
         /**
          * \brief 把 formatSupport 按格式打到日志

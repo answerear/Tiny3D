@@ -234,6 +234,18 @@ namespace Tiny3D
     };
 
     /**
+     * \brief 纹理采样过滤归约模式（用于 Hi-Z / 深度金字塔等硬件 Min/Max 单次归约采样）
+     * \remarks kMin 与 kMax 需要后端能力位 RHICapabilities::supportsSamplerMinMax，且不能与 SamplerDesc::IsComparison 同时启用
+     */
+    TENUM()
+    enum class SamplerReductionMode : uint32_t
+    {
+        kStandard = 0,  ///< 标准加权平均过滤（默认）
+        kMin,           ///< 取采样足迹内各纹素的分量最小值（D3D11 MINIMUM / GL MIN / VK MIN）
+        kMax,           ///< 取采样足迹内各纹素的分量最大值（D3D11 MAXIMUM / GL MAX / VK MAX）
+    };
+
+    /**
      * \brief 纹理坐标越界寻址模式
      */
     TENUM()
