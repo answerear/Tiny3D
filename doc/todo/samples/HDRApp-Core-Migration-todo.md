@@ -2,7 +2,7 @@
 
 > **登记日期**：2026-12-22
 >
-> **状态**：📋 待整改
+> **状态**：📋 待整改（2026-12-22 进展：`HDRBloomTonemapBehaviour` 的全屏 Pass 与 `onRenderImage` 签名已随 [`../Graphics-Blit-And-CameraEffect-Facade-Design-todo.md`](../Graphics-Blit-And-CameraEffect-Facade-Design-todo.md) 迁移至 `T3D_GRAPHICS.blit` 并解耦 `ForwardRenderPipeline`；阶段一能力查询清理与阶段二 Compute 链迁移待完成）
 >
 > **整改优先级**：
 > - **阶段一（清理能力查询直调）**：P0，可立即实施（零 Core 改动）；

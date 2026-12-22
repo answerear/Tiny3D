@@ -2,7 +2,7 @@
 
 > **登记日期**：2026-12-22
 >
-> **状态**：📋 待整改
+> **状态**：✅ 已完成（2026-12-22，零 Core 改动清理 RHI 直调 + 后续按 [`../Graphics-Blit-And-CameraEffect-Facade-Design-todo.md`](../Graphics-Blit-And-CameraEffect-Facade-Design-todo.md) 迁移至 `T3D_GRAPHICS.blit` 并彻底解耦 `ForwardRenderPipeline` 与 `RHIContext *`；静态检查 0 命中，D3D11 8/8 PASS + GL4 7 PASS / 1 SKIP / 0 FAIL）
 >
 > **整改优先级**：P0（引擎能力已 100% 完备，仅替换 3 处能力查询并移除 RHI 头文件）
 >

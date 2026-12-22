@@ -4,7 +4,7 @@
 >
 > 结论先行：**帧末的纯 CPU 逻辑用已有的 `onLateUpdate`；消费 GPU 读回结果用下一帧 `onUpdate`；发额外 GPU 命令用订阅式回调或 `Application::onRender`；图像后处理做成挂在相机 GameObject 上的组件，插进管线现有那一行 blit。** 不要在 `Behaviour` 上加遍历式 `onRender`。
 >
-> **第一期（B1–B5）已落地。** `CameraBehaviour` / `CameraEffectBehaviour` / 临时 RT 池 / MSAA resolve 已进 Core。`CopyEffectBehaviour` / `GrayscaleEffectBehaviour` 以及反相、染色目前在 `PostProcessingApp`（不是 Core 内置组件）。订阅式 `RenderCallback`（B6）仍后做。下文保留设计 Rational；接口以代码为准。D3D11 / GL4 / GLES3 的 blit 契约已对齐，见 §12；Metal 仍待做。
+> **第一期（B1–B5）已落地；2026-12-22 门面升级**：新增与 `RenderPipeline` 平行同级的 `Graphics` 单例门面（`T3D_GRAPHICS.blit` / `copyTexture`，直接基于 `RHIContext` 实现，详见 [`Graphics-Blit-And-CameraEffect-Facade-Design-todo.md`](Graphics-Blit-And-CameraEffect-Facade-Design-todo.md)），`CameraEffectBehaviour::onRenderImage` 已移除 `RHIContext *ctx` 参数并去掉 `blitCopy`，Sample 侧彻底不再依赖或强转 `ForwardRenderPipeline`。`CopyEffectBehaviour` / `GrayscaleEffectBehaviour` 以及反相、染色目前在 `PostProcessingApp`（不是 Core 内置组件）。订阅式 `RenderCallback`（B6）仍后做。下文保留设计 Rational；接口以代码为准。D3D11 / GL4 / GLES3 的 blit 契约已对齐，见 §12；Metal 仍待做。
 >
 > 相关文档：
 >
