@@ -24,9 +24,6 @@
 
 
 #include "Behaviour/T3DCameraEffectBehaviour.h"
-#include "Render/T3DRenderTarget.h"
-#include "Render/T3DRenderTexture.h"
-#include "RHI/T3DRHIContext.h"
 
 
 namespace Tiny3D
@@ -42,25 +39,6 @@ namespace Tiny3D
 
     CameraEffectBehaviour::~CameraEffectBehaviour()
     {
-    }
-
-    //--------------------------------------------------------------------------
-
-    void CameraEffectBehaviour::blitCopy(RHIContext *ctx, RenderTexture *src, RenderTexture *dst)
-    {
-        if (ctx == nullptr || src == nullptr || dst == nullptr)
-        {
-            return;
-        }
-
-        RenderTargetPtr rt = RenderTarget::create(dst);
-        if (rt == nullptr)
-        {
-            return;
-        }
-
-        ctx->blit(src, rt.get());
-        ctx->reset();
     }
 
     //--------------------------------------------------------------------------

@@ -31,7 +31,7 @@
 #include "Material/T3DShaderKeyword.h"
 #include "Material/T3DShaderVariant.h"
 #include "Material/T3DTechnique.h"
-#include "Render/T3DForwardRenderPipeline.h"
+#include "Render/T3DGraphics.h"
 #include "Render/T3DRenderConstant.h"
 #include "Render/T3DRenderState.h"
 #include "Resource/T3DMaterial.h"
@@ -174,8 +174,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void GrayscaleEffectBehaviour::onRenderImage(RHIContext *ctx,
-                                                RenderTexture *src,
+    void GrayscaleEffectBehaviour::onRenderImage(RenderTexture *src,
                                                 RenderTexture *dst,
                                                 RenderTexture * /*depth*/)
     {
@@ -185,12 +184,11 @@ namespace Tiny3D
         {
             T3D_LOG_WARNING(LOG_TAG_RENDER,
                 "GrayscaleEffectBehaviour: no material, blit copy this=%p", this);
-            blitCopy(ctx, src, dst);
+            T3D_GRAPHICS.blit(src, dst);
             return;
         }
 
-        static_cast<ForwardRenderPipeline &>(T3D_RENDER_PIPELINE).drawFullscreen(
-            ctx, mMaterial.get(), src, dst);
+        T3D_GRAPHICS.blit(src, dst, mMaterial.get());
     }
 
     //--------------------------------------------------------------------------

@@ -113,17 +113,6 @@ namespace Tiny3D
         void destroy() override;
 
         /**
-         * \brief 使用全屏三角形与材质的 ForwardBase Pass 将 src 纹理绘制到 dst
-         * \param [in] ctx : RHI 上下文；为 nullptr 时返回 T3D_ERR_INVALID_PARAM
-         * \param [in] material : 绘制材质；为 nullptr、无当前 Technique、无 ForwardBase Pass 或无顶点着色器时返回 T3D_ERR_INVALID_PARAM
-         * \param [in] src : 源纹理；为 nullptr 时返回 T3D_ERR_INVALID_PARAM。会将采样设为点过滤、无 mipmap、Clamp 寻址并绑定至 _MainTex
-         * \param [in] dst : 输出颜色纹理；为 nullptr 时返回 T3D_ERR_INVALID_PARAM。创建 RenderTarget 失败时返回 T3D_ERR_INVALID_POINTER
-         * \return 调用成功返回 T3D_OK；全屏顶点缓冲或顶点声明创建失败时返回 T3D_ERR_RES_LOAD_FAILED
-         * \remarks 绑定 dst 后使用默认 Viewport 将颜色清为黑色，绘制 3 个顶点后执行 endPass 与 reset（不计入 FrameStats DrawCall）
-         */
-        TResult drawFullscreen(RHIContext *ctx, Material *material, RenderTexture *src, RenderTexture *dst);
-
-        /**
          * \brief 设置 GPU 分段计时开关；开启且尚未创建分析器时惰性创建 GPUProfiler
          * \param [in] enabled : 为 true 时开启 GPU 分段计时，为 false 时关闭
          */
@@ -615,17 +604,12 @@ namespace Tiny3D
 
         /// cull 时从场景根 GameObject 获取的 Skybox 组件（resolveSkyboxMaterial 时再检查 isEnabled）
         Skybox *mSceneSkybox {nullptr};
-        /// ensureFullscreenVB 创建的全屏三角形顶点缓冲，供天空盒与 drawFullscreen 共用
+        /// ensureFullscreenVB 创建的全屏三角形顶点缓冲，供天空盒与 OIT 解析 Pass 共用
         VertexBufferPtr mSkyboxVB {nullptr};
         /// 天空盒绘制使用的顶点声明，与顶点着色器变体绑定并在变体变化时重建
         VertexDeclarationPtr mSkyboxVertexDecl {nullptr};
         /// 创建当前 mSkyboxVertexDecl 时对应的顶点着色器变体
         ShaderVariant *mSkyboxVertexDeclShader {nullptr};
-
-        /// drawFullscreen 使用的顶点声明，与顶点着色器变体绑定并在变体变化时重建
-        VertexDeclarationPtr mPostProcessVertexDecl {nullptr};
-        /// 创建当前 mPostProcessVertexDecl 时对应的顶点着色器变体
-        ShaderVariant *mPostProcessVertexDeclShader {nullptr};
 
         /**
          * \brief 临时 RT 复用池的分桶查找键（宽、高与像素格式）

@@ -497,8 +497,6 @@ void main()
         mSkyboxVB = nullptr;
         mSkyboxVertexDecl = nullptr;
         mSkyboxVertexDeclShader = nullptr;
-        mPostProcessVertexDecl = nullptr;
-        mPostProcessVertexDeclShader = nullptr;
         mPreparedGroups.clear();
         mBatchVBPool.clear();
         mBatchVBPool.shrink_to_fit();
@@ -3782,7 +3780,7 @@ void main()
                 depth = camera->getSrcRenderTarget()->getDepthStencil().get();
             }
 
-            effect->onRenderImage(ctx, cur, dst, depth);
+            effect->onRenderImage(cur, dst, depth);
 
             if (cur != src)
             {
@@ -3790,6 +3788,9 @@ void main()
             }
             cur = dst;
         }
+
+        // 用户回调可能通过 Graphics::blit 等外部路径修改底层 RHIContext 状态，使管线状态缓存失效
+        invalidateRHIStateCache();
 
         return cur;
     }
@@ -3938,107 +3939,6 @@ void main()
             return T3D_ERR_RES_LOAD_FAILED;
         }
         mSkyboxVB->setDebugName("Fullscreen Triangle VB");
-
-        return T3D_OK;
-    }
-
-    //--------------------------------------------------------------------------
-
-    TResult ForwardRenderPipeline::drawFullscreen(RHIContext *ctx, Material *material, RenderTexture *src, RenderTexture *dst)
-    {
-        if (ctx == nullptr || material == nullptr || src == nullptr || dst == nullptr)
-        {
-            return T3D_ERR_INVALID_PARAM;
-        }
-
-        TResult vbRet = ensureFullscreenVB();
-        if (T3D_FAILED(vbRet))
-        {
-            return vbRet;
-        }
-
-        TechniqueInstancePtr tech = material->getCurrentTechnique();
-        if (tech == nullptr)
-        {
-            T3D_LOG_ERROR(LOG_TAG_RENDER, "drawFullscreen: material has no current technique");
-            return T3D_ERR_INVALID_PARAM;
-        }
-
-        const auto itrPass = tech->getPassInstances().find(ShaderLab::kBuiltinLightModeForwardBase);
-        if (itrPass == tech->getPassInstances().end() || itrPass->second == nullptr)
-        {
-            T3D_LOG_ERROR(LOG_TAG_RENDER, "drawFullscreen: material has no ForwardBase pass");
-            return T3D_ERR_INVALID_PARAM;
-        }
-
-        PassInstance *pass = itrPass->second;
-        ShaderVariantInstance *vsInstance = pass->getCurrentVertexShader();
-        if (vsInstance == nullptr || vsInstance->getShaderVariant() == nullptr)
-        {
-            T3D_LOG_ERROR(LOG_TAG_RENDER, "drawFullscreen: material has no vertex shader");
-            return T3D_ERR_INVALID_PARAM;
-        }
-
-        if (mPostProcessVertexDecl == nullptr
-            || mPostProcessVertexDeclShader != vsInstance->getShaderVariant())
-        {
-            VertexAttributes attrs;
-            attrs.push_back(VertexAttribute(
-                0, 0,
-                VertexAttribute::Type::E_VAT_FLOAT3,
-                VertexAttribute::Semantic::E_VAS_POSITION, 0));
-
-            mPostProcessVertexDecl = T3D_RENDER_BUFFER_MGR.addVertexDeclaration(attrs, vsInstance->getShaderVariant());
-            mPostProcessVertexDeclShader = vsInstance->getShaderVariant();
-            if (mPostProcessVertexDecl == nullptr)
-            {
-                T3D_LOG_ERROR(LOG_TAG_RENDER, "Failed to create post-process vertex declaration !");
-                return T3D_ERR_RES_LOAD_FAILED;
-            }
-        }
-
-        // 后处理源是单 mip RT。默认 SamplerDesc.MipFilter=kLinear 在 GL 上会
-        // 绑成 GL_LINEAR_MIPMAP_LINEAR，缺 mip 链时 texture() 恒返回黑
-        //（灰度/染色=黑屏，反相=白屏）。全屏 pass 是 1:1 逐像素，用 Point。
-        SamplerDesc samplerDesc;
-        samplerDesc.MinFilter = FilterOptions::kPoint;
-        samplerDesc.MagFilter = FilterOptions::kPoint;
-        samplerDesc.MipFilter = FilterOptions::kNone;
-        samplerDesc.AddressU = TextureAddressMode::kClamp;
-        samplerDesc.AddressV = TextureAddressMode::kClamp;
-        samplerDesc.AddressW = TextureAddressMode::kClamp;
-        src->setSamplerDesc(samplerDesc);
-        material->setTexture("_MainTex", src->getUUID());
-
-        RenderTargetPtr rt = RenderTarget::create(dst);
-        if (rt == nullptr)
-        {
-            return T3D_ERR_INVALID_POINTER;
-        }
-
-        ctx->setRenderTarget(rt);
-        Viewport vp;
-        ctx->setViewport(vp);
-        ctx->clearColor(ColorRGB::BLACK);
-
-        RenderState *renderState = pass->getPass()->getRenderState();
-        if (renderState == nullptr)
-        {
-            renderState = tech->getTechnique()->getRenderState();
-        }
-
-        setupRenderState(ctx, renderState);
-        setupShaders(ctx, material, pass);
-
-        ctx->beginPass();
-        invalidateRHIStateCache();
-        setCachedPrimitiveType(ctx, PrimitiveType::kTriangleList);
-        setCachedVertexDeclaration(ctx, mPostProcessVertexDecl);
-        ctx->setVertexBuffer(0, mSkyboxVB.get(), sizeof(Vector3), 0);
-        ctx->render(3, 0);
-        ctx->endPass();
-        ctx->reset();
-        invalidateRHIStateCache();
 
         return T3D_OK;
     }

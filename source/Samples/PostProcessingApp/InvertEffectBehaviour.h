@@ -43,8 +43,7 @@ namespace Tiny3D
     public:
         ~InvertEffectBehaviour() override = default;
 
-        void onRenderImage(RHIContext *ctx,
-                           RenderTexture *src,
+        void onRenderImage(RenderTexture *src,
                            RenderTexture *dst,
                            RenderTexture *depth) override;
 

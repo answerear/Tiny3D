@@ -26,7 +26,7 @@
 #define __SRGB_TEST_BEHAVIOUR_H__
 
 
-#include "Behaviour/T3DCameraEffectBehaviour.h"
+#include <Tiny3D.h>
 #include "SRGBShaderSources.h"
 
 
@@ -51,8 +51,7 @@ namespace Tiny3D
     public:
         ~SRGBTestBehaviour() override;
 
-        void onRenderImage(RHIContext *ctx,
-                           RenderTexture *src,
+        void onRenderImage(RenderTexture *src,
                            RenderTexture *dst,
                            RenderTexture *depth) override;
 

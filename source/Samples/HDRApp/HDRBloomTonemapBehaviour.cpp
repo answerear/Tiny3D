@@ -30,7 +30,7 @@
 #include "Material/T3DPass.h"
 #include "Material/T3DShaderVariant.h"
 #include "Material/T3DTechnique.h"
-#include "Render/T3DForwardRenderPipeline.h"
+#include "Render/T3DGraphics.h"
 #include "Render/T3DRenderConstant.h"
 #include "Render/T3DRenderState.h"
 #include "Render/T3DRenderTexture.h"
@@ -185,8 +185,7 @@ namespace Tiny3D
             return false;
         }
 
-        // Linear filtering only matters where a level is read as _BloomTex;
-        // drawFullscreen switches every _MainTex source back to point sampling itself.
+        // Linear filtering with MipFilter=kNone is preserved by Graphics::blit for both _MainTex and _BloomTex.
         SamplerDesc samplerDesc;
         samplerDesc.MipFilter = FilterOptions::kNone;
         samplerDesc.AddressU = TextureAddressMode::kClamp;
@@ -330,8 +329,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void HDRBloomTonemapBehaviour::onRenderImage(RHIContext *ctx,
-                                                 RenderTexture *src,
+    void HDRBloomTonemapBehaviour::onRenderImage(RenderTexture *src,
                                                  RenderTexture *dst,
                                                  RenderTexture * /*depth*/)
     {
@@ -342,36 +340,34 @@ namespace Tiny3D
                 T3D_LOG_WARNING(LOG_TAG_APP, "HDRBloomTonemap : falling back to a plain copy, no bloom or tone mapping.");
                 mWarnedFallback = true;
             }
-            blitCopy(ctx, src, dst);
+            T3D_GRAPHICS.blit(src, dst);
             return;
         }
-
-        ForwardRenderPipeline &pipeline = static_cast<ForwardRenderPipeline &>(T3D_RENDER_PIPELINE);
 
         if (mUseCompute)
         {
             // Bright pass writes mip 0 (the default render target subresource), compute fills the rest
             setPassParams(mPrefilterMaterial, mDownChain, Vector4(mThreshold, 0.5f, REAL_ZERO, REAL_ZERO));
-            pipeline.drawFullscreen(ctx, mPrefilterMaterial, src, mDownChain);
+            T3D_GRAPHICS.blit(src, mDownChain, mPrefilterMaterial);
 
-            runComputeChain(ctx);
+            runComputeChain();
 
             // The tone map samples mUpChain with MipFilter none, i.e. only mip 0
             setPassParams(mTonemapMaterial, dst, Vector4(mExposure, mBloomIntensity, REAL_ZERO, REAL_ZERO));
             bindBloom(mTonemapMaterial, mUpChain);
-            pipeline.drawFullscreen(ctx, mTonemapMaterial, src, dst);
+            T3D_GRAPHICS.blit(src, dst, mTonemapMaterial);
             return;
         }
 
         // Bright pass : scene -> level 0
         setPassParams(mPrefilterMaterial, mLevels[0], Vector4(mThreshold, 0.5f, REAL_ZERO, REAL_ZERO));
-        pipeline.drawFullscreen(ctx, mPrefilterMaterial, src, mLevels[0]);
+        T3D_GRAPHICS.blit(src, mLevels[0], mPrefilterMaterial);
 
         // Downsample : level i - 1 -> level i
         for (uint32_t i = 1; i < mLevelCount; ++i)
         {
             setPassParams(mDownsampleMaterials[i], mLevels[i], Vector4::ZERO);
-            pipeline.drawFullscreen(ctx, mDownsampleMaterials[i], mLevels[i - 1], mLevels[i]);
+            T3D_GRAPHICS.blit(mLevels[i - 1], mLevels[i], mDownsampleMaterials[i]);
         }
 
         // Upsample : level i + blurred coarser result -> upsampled i
@@ -381,14 +377,14 @@ namespace Tiny3D
             Material *material = mUpsampleMaterials[i];
             setPassParams(material, mUpsampled[i], Vector4::ZERO);
             bindBloom(material, coarser);
-            pipeline.drawFullscreen(ctx, material, mLevels[i], mUpsampled[i]);
+            T3D_GRAPHICS.blit(mLevels[i], mUpsampled[i], material);
             coarser = mUpsampled[i];
         }
 
         // Composite and tone map
         setPassParams(mTonemapMaterial, dst, Vector4(mExposure, mBloomIntensity, REAL_ZERO, REAL_ZERO));
         bindBloom(mTonemapMaterial, coarser);
-        pipeline.drawFullscreen(ctx, mTonemapMaterial, src, dst);
+        T3D_GRAPHICS.blit(src, dst, mTonemapMaterial);
     }
 
     //--------------------------------------------------------------------------
@@ -432,8 +428,15 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void HDRBloomTonemapBehaviour::runComputeChain(RHIContext *ctx)
+    void HDRBloomTonemapBehaviour::runComputeChain()
     {
+        // TODO(HDRApp-Core-Migration-todo 阶段二): 待 T3-3 Compute Stage 与 Graphics::dispatchCompute 落地后移除 RHIContext 依赖
+        RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
+        if (ctx == nullptr)
+        {
+            return;
+        }
+
         PixelBuffer *down = mDownChain->getPixelBuffer();
         PixelBuffer *up = mUpChain->getPixelBuffer();
 

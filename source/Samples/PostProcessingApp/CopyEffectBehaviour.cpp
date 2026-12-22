@@ -24,6 +24,8 @@
 
 
 #include "CopyEffectBehaviour.h"
+#include "Render/T3DGraphics.h"
+#include "Render/T3DRenderTexture.h"
 
 
 namespace Tiny3D
@@ -37,12 +39,11 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void CopyEffectBehaviour::onRenderImage(RHIContext *ctx,
-                                            RenderTexture *src,
+    void CopyEffectBehaviour::onRenderImage(RenderTexture *src,
                                             RenderTexture *dst,
                                             RenderTexture * /*depth*/)
     {
-        blitCopy(ctx, src, dst);
+        T3D_GRAPHICS.blit(src, dst);
     }
 
     //--------------------------------------------------------------------------

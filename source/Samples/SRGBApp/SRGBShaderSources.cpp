@@ -24,12 +24,6 @@
 
 
 #include "SRGBShaderSources.h"
-#include "Kernel/T3DAgent.h"
-#include "Material/T3DShaderKeyword.h"
-#include "Material/T3DShaderVariant.h"
-#include "RHI/T3DRHIRenderer.h"
-
-#include <cstring>
 
 
 #if defined(T3D_OS_WINDOWS)

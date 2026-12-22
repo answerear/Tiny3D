@@ -71,8 +71,7 @@ namespace Tiny3D
         TPROPERTY(RTTRFuncName="BloomIntensity", RTTRFuncType="setter")
         void setBloomIntensity(Real intensity) { mBloomIntensity = intensity; }
 
-        void onRenderImage(RHIContext *ctx,
-                           RenderTexture *src,
+        void onRenderImage(RenderTexture *src,
                            RenderTexture *dst,
                            RenderTexture *depth) override;
 
@@ -93,7 +92,7 @@ namespace Tiny3D
         void releaseLevels();
         void setPassParams(Material *material, RenderTexture *dst, const Vector4 &params);
         void bindBloom(Material *material, RenderTexture *bloom);
-        void runComputeChain(RHIContext *ctx);
+        void runComputeChain();
         TResult dispatchKernel(RHIContext *ctx, ShaderVariant *kernel, const PixelBuffers &srvs,
             const TextureSubresources &srvSubs, RenderTexture *uav, uint32_t uavMip);
 

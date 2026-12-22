@@ -24,26 +24,6 @@
 
 
 #include "SRGBTestBehaviour.h"
-#include "Kernel/T3DAgent.h"
-#include "Kernel/T3DPixelFormat.h"
-#include "Material/T3DPass.h"
-#include "Material/T3DShaderVariant.h"
-#include "Material/T3DTechnique.h"
-#include "Render/T3DForwardRenderPipeline.h"
-#include "Render/T3DRenderConstant.h"
-#include "Render/T3DRenderState.h"
-#include "Render/T3DRenderTexture.h"
-#include "Resource/T3DMaterial.h"
-#include "Resource/T3DMaterialManager.h"
-#include "Resource/T3DShader.h"
-#include "Resource/T3DShaderManager.h"
-#include "Resource/T3DTextureManager.h"
-#include "RHI/T3DRHIContext.h"
-#include "RHI/T3DRHICapabilities.h"
-#include "T3DErrorDef.h"
-
-#include <cmath>
-#include <cstdlib>
 
 #define LOG_TAG_APP     "APP"
 
@@ -237,7 +217,7 @@ namespace Tiny3D
     Texture2DPtr SRGBTestBehaviour::buildTexture(const String &name, PixelFormat format, uint32_t width, uint32_t height,
                                                  const TArray<uint8_t> &rgba, bool linearFilter, uint32_t cpuAccess)
     {
-        const RHICapabilities &caps = T3D_AGENT.getActiveRHIContext()->getCapabilities();
+        const RHICapabilities &caps = T3D_AGENT.getRenderCapabilities();
         const uint32_t required = kFormatSupportTexture | (linearFilter ? kFormatSupportLinearFilter : 0);
         if (!caps.supportsFormat(format, required))
         {
@@ -284,7 +264,7 @@ namespace Tiny3D
     RenderTexturePtr SRGBTestBehaviour::buildTarget(const String &name, PixelFormat format, uint32_t width, uint32_t height,
                                                     uint32_t gpuAccess, String &skipReason)
     {
-        const RHICapabilities &caps = T3D_AGENT.getActiveRHIContext()->getCapabilities();
+        const RHICapabilities &caps = T3D_AGENT.getRenderCapabilities();
         uint32_t required = kFormatSupportTexture | kFormatSupportRenderTarget;
         if ((gpuAccess & kGPUUnorderedAccess) != 0)
         {
@@ -541,33 +521,30 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void SRGBTestBehaviour::onRenderImage(RHIContext *ctx,
-                                          RenderTexture *src,
+    void SRGBTestBehaviour::onRenderImage(RenderTexture *src,
                                           RenderTexture *dst,
                                           RenderTexture * /*depth*/)
     {
         if (!mReady)
         {
-            blitCopy(ctx, src, dst);
+            T3D_GRAPHICS.blit(src, dst);
             return;
         }
 
-        ForwardRenderPipeline &pipeline = static_cast<ForwardRenderPipeline &>(T3D_RENDER_PIPELINE);
-
         for (uint32_t i = 0; i < 2; ++i)
         {
-            pipeline.drawFullscreen(ctx, mStoreMaterials[i], src, mStoreTargets[i]);
+            T3D_GRAPHICS.blit(nullptr, mStoreTargets[i], mStoreMaterials[i]);
         }
 
         for (Check &check : mChecks)
         {
             if (check.material != nullptr)
             {
-                pipeline.drawFullscreen(ctx, check.material, src, static_cast<RenderTexture *>(check.target.get()));
+                T3D_GRAPHICS.blit(nullptr, static_cast<RenderTexture *>(check.target.get()), check.material);
             }
         }
 
-        pipeline.drawFullscreen(ctx, mCompositeMaterial, src, dst);
+        T3D_GRAPHICS.blit(nullptr, dst, mCompositeMaterial);
         ++mFramesRendered;
     }
 
@@ -580,8 +557,7 @@ namespace Tiny3D
             return;
         }
 
-        RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
-        if (ctx == nullptr || !ctx->getCapabilities().supportsReadback)
+        if (!T3D_AGENT.getRenderCapabilities().supportsReadback)
         {
             T3D_LOG_WARNING(LOG_TAG_APP, "SRGBApp : readback is not supported by this renderer, only the chart can be checked.");
             mVerified = true;

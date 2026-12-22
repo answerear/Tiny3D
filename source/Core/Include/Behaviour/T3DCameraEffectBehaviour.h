@@ -71,20 +71,18 @@ namespace Tiny3D
 
         /**
          * \brief 效果链中的一环：读取 src，把本环节结果写入 dst
-         * \param [in] ctx : 前向管线传入的 RHI 上下文；调用前不会 reset
          * \param [in] src : 上一环节的颜色纹理。链首是场景绘制结果；MSAA 或不可作为着色器资源采样时，
          *                   管线会先 blit 到同尺寸同格式的临时 RT，申请失败则仍传入原纹理
          * \param [in] dst : 本环节输出。管线按 src 的宽、高、像素格式从临时 RT 池取出，调用前不清屏；
          *                   申请失败时不会调用本函数
          * \param [in] depth : 相机源 RenderTarget 的深度/模板纹理。没有源 RenderTarget，
          *                     或该目标没有深度附件时为 nullptr
-         * \remarks 返回后管线把 dst 整张交给下一环节；链结束且结果与最终颜色纹理不同时，按相机 viewport
-         *          把结果 blit 到最终 RenderTarget。不检查 dst 是否写满，未覆盖的像素会留在 dst 中进入后续环节。
-         *          进入前若存在 UISystem，会先调用其 kBeforePostProcess；该接口约定自行 setRenderTarget 再绘制。
-         *          管线在调用前不 reset，不能假定当前 RT、viewport 或 shader 仍是场景 pass 的状态。
+         * \remarks 派生类应通过 T3D_GRAPHICS.blit(src, dst, material) 或 T3D_GRAPHICS.blit(src, dst)
+         *          执行全屏绘制或原样拷贝，不应依赖具体 RenderPipeline 子类或 RHIContext。
+         *          返回后管线把 dst 整张交给下一环节；链结束且结果与最终颜色纹理不同时，按相机 viewport
+         *          把结果 blit 到最终 RenderTarget。
          */
-        virtual void onRenderImage(RHIContext *ctx,
-                                   RenderTexture *src,
+        virtual void onRenderImage(RenderTexture *src,
                                    RenderTexture *dst,
                                    RenderTexture *depth) = 0;
 
@@ -97,17 +95,6 @@ namespace Tiny3D
          * \param [in] uuid : 组件唯一标识
          */
         explicit CameraEffectBehaviour(const UUID &uuid);
-
-        /**
-         * \brief 把 src 整张 blit 到 dst，然后 reset 上下文
-         * \param [in] ctx : RHI 上下文；为 nullptr 时直接返回
-         * \param [in] src : 源纹理；为 nullptr 时直接返回
-         * \param [in] dst : 目标纹理；为 nullptr，或无法据此创建 RenderTarget 时直接返回
-         * \remarks 用 dst 创建仅含颜色附件的 RenderTarget，再以默认参数调用 ctx->blit。
-         *          D3D11、OpenGL4、OpenGLES3 与 Vulkan 窗口后端把 size 为零当作整张传输。
-         *          不检查 blit 的返回值；只要 RenderTarget 创建成功就会接着 ctx->reset()。
-         */
-        void blitCopy(RHIContext *ctx, RenderTexture *src, RenderTexture *dst);
 
         /// 效果链排序键，缺省 0；getEffectOrder 的默认实现返回它
         int32_t mEffectOrder {0};
