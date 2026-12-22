@@ -1008,10 +1008,12 @@ namespace Tiny3D
 
 #if defined (T3D_OS_WINDOWS)
             String appPath = Dir::getAppPath() + Dir::getNativeSeparator() + "scc.exe";
-            String cmdLine =  inputPath + " -t " + targetLang + " -o " + outputPath + " -u " + metaShaderLab->getShaderUUID().toString();
 #elif defined (T3D_OS_LINUX)
-#elif defined (T3D_OS_MAC)
+            String appPath = Dir::getAppPath() + Dir::getNativeSeparator() + "scc";
+#elif defined (T3D_OS_OSX)
+            String appPath = Dir::getAppPath() + Dir::getNativeSeparator() + "scc.app/Contents/MacOS/scc";
 #endif
+            String cmdLine = inputPath + " -t " + targetLang + " -o " + outputPath + " -u " + metaShaderLab->getShaderUUID().toString();
 
             Process process;
             ret = process.start(appPath, cmdLine);

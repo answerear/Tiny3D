@@ -25,7 +25,9 @@
 #include "LauncherApp.h"
 #include "ImGuiImpl.h"
 #include "MainWindow.h"
+#if defined(T3D_OS_WINDOWS)
 #include "T3DEditorInfoDX11.h"
+#endif
 #include "ProjectManager.h"
 #include "AppSettings.h"
 #include "NetworkManager.h"

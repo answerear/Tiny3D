@@ -25,7 +25,9 @@
 #include "EditorApp.h"
 #include "ImGuiImpl.h"
 #include "UIMainWindow.h"
+#if defined(T3D_OS_WINDOWS)
 #include "T3DEditorInfoDX11.h"
+#endif
 #include "ProjectManager.h"
 #include "NetworkManager.h"
 #include "CppBuildSystem.h"

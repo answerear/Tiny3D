@@ -117,6 +117,44 @@ if (TINY3D_OS_WINDOWS)
         ARCHIVE DESTINATION lib/debug CONFIGURATIONS Debug
         )
 elseif (TINY3D_OS_MACOSX)
+    if (TINY3D_COPY_RESOURCE)
+        find_package(Python3 COMPONENTS Interpreter)
+        if (Python3_EXECUTABLE)
+            set(_lang_gen "${CMAKE_CURRENT_SOURCE_DIR}/../../Tools/LanguageGenerator/excel_to_hpp.py")
+            set(_lang_src_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../Tools/LanguageGenerator/Launcher")
+            execute_process(COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG}/Launcher/Language")
+            execute_process(COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE}/Launcher/Language")
+            execute_process(
+                COMMAND "${Python3_EXECUTABLE}" "${_lang_gen}"
+                    "${_lang_src_dir}/lang-en-us.xlsx"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/Language/Language.h"
+                    "${CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG}/Launcher/Language/lang-en-us.txt"
+                RESULT_VARIABLE _lang_en_res)
+            execute_process(
+                COMMAND "${Python3_EXECUTABLE}" "${_lang_gen}"
+                    "${_lang_src_dir}/lang-zh-hans.xlsx"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/Language/Language.h"
+                    "${CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG}/Launcher/Language/lang-zh-hans.txt"
+                RESULT_VARIABLE _lang_zh_res)
+            if (_lang_en_res EQUAL 0 AND _lang_zh_res EQUAL 0)
+                execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG}/Launcher/Language/lang-en-us.txt"
+                    "${CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE}/Launcher/Language/lang-en-us.txt")
+                execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG}/Launcher/Language/lang-zh-hans.txt"
+                    "${CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE}/Launcher/Language/lang-zh-hans.txt")
+            else ()
+                message(WARNING "TinyLauncher: failed to generate Language.h (en=${_lang_en_res}, zh=${_lang_zh_res})")
+            endif ()
+            unset(_lang_gen)
+            unset(_lang_src_dir)
+            unset(_lang_en_res)
+            unset(_lang_zh_res)
+        else ()
+            message(WARNING "TinyLauncher: Python3 not found; skipping Language.h generation")
+        endif ()
+    endif (TINY3D_COPY_RESOURCE)
+
     # Setup executable project for iOS or Mac OS X.
     add_executable(
         ${BIN_NAME} MACOSX_BUNDLE
@@ -135,6 +173,7 @@ elseif (TINY3D_OS_MACOSX)
 		LINK_PRIVATE T3DFramework
 		LINK_PRIVATE T3DCoreEditor
 		LINK_PRIVATE rttr_core
+        LINK_PRIVATE imgui_osx
         LINK_PRIVATE ${SDL2_LIBRARY}
         LINK_PRIVATE ${PROTOBUF_LIBRARY}
         LINK_PRIVATE TinyImGui
