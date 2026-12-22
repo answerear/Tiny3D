@@ -33,7 +33,7 @@ namespace Tiny3D
         // RHIContext overrides
         //-------------------------------------------------------------------
 
-        TResult setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat) override;
+        TResult setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat, bool projDepthZeroToOne = false) override;
 
         const Matrix4& getDepthRemapMatrix() const override;
 
@@ -404,6 +404,10 @@ namespace Tiny3D
         /// EXT_clear_texture。核心名和 EXT 后缀都试，取到才能清纹理 UAV。ES 没有 glClearBufferData
         using ClearTexImageProc = void (GL_APIENTRY *)(GLuint texture, GLint level, GLenum format, GLenum type, const void *data);
         ClearTexImageProc       mGLClearTexImage {nullptr};
+
+        /// EXT_clip_control（GL_LOWER_LEFT_EXT = 0x8CA1, GL_ZERO_TO_ONE_EXT = 0x935F）
+        using ClipControlProc = void (GL_APIENTRY *)(GLenum origin, GLenum depth);
+        ClipControlProc         mGLClipControl {nullptr};
 
         /// RHI 线程：每个查询只保留最近一次发起
         TMap<GLES3Query*, PendingQuery> mPendingQueries;

@@ -348,27 +348,51 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult GL4Context::setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat)
+    TResult GL4Context::setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat, bool projDepthZeroToOne)
     {
-        // GL4 now uses native OpenGL NDC with Z in [-1, 1] (no glClipControl).
-        // When rendering to FBO, flip Y to match D3D orientation.
-        static Matrix4 flipYMat(
+        // 当支持 glClipControl 时，GL4 裁剪空间深度为 [0, 1]（origin 保持 GL_LOWER_LEFT）：
+        //   - projDepthZeroToOne == true  : projMat 已直接是 [0, 1]（如 Reversed-Z），不乘 gl2dxMat 避免远平面精度损失；
+        //   - projDepthZeroToOne == false : projMat 按历史约定是 [-1, 1]，左乘 gl2dxMat 映射到 [0, 1]。
+        // 无 glClipControl 时保持原生 [-1, 1]；渲染到 FBO 时仍左乘 flipYMat 与 D3D 纹理朝向对齐。
+        static const Matrix4 flipYMat(
             1.0f,  0.0f, 0.0f, 0.0f,
             0.0f, -1.0f, 0.0f, 0.0f,
             0.0f,  0.0f, 1.0f, 0.0f,
             0.0f,  0.0f, 0.0f, 1.0f
             );
+        static const Matrix4 gl2dxMat(
+            1.0f, 0.0f, 0.0f, 0.0f,
+            0.0f, 1.0f, 0.0f, 0.0f,
+            0.0f, 0.0f, 0.5f, 0.5f,
+            0.0f, 0.0f, 0.0f, 1.0f
+            );
+        static const Matrix4 dx2glMat(
+            1.0f, 0.0f, 0.0f,  0.0f,
+            0.0f, 1.0f, 0.0f,  0.0f,
+            0.0f, 0.0f, 2.0f, -1.0f,
+            0.0f, 0.0f, 0.0f,  1.0f
+            );
 
         mViewMatrix = viewMat;
 
+        Matrix4 depthAdjustedProj;
+        if (mClipDepthZeroToOne)
+        {
+            depthAdjustedProj = projDepthZeroToOne ? projMat : (gl2dxMat * projMat);
+        }
+        else
+        {
+            depthAdjustedProj = projDepthZeroToOne ? (dx2glMat * projMat) : projMat;
+        }
+
         if (mRenderingToFBO)
         {
-            mProjMatrix = flipYMat * projMat;
+            mProjMatrix = flipYMat * depthAdjustedProj;
             mProjectionFlipped = true;
         }
         else
         {
-            mProjMatrix = projMat;
+            mProjMatrix = depthAdjustedProj;
             mProjectionFlipped = false;
         }
 

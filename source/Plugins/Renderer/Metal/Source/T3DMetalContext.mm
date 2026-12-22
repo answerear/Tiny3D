@@ -397,6 +397,9 @@ namespace Tiny3D
         mCapabilities.supportsDeviceLostDetection = true;
         // Metal MTLSamplerDescriptor 不支持硬件 Min / Max 归约采样模式
         mCapabilities.supportsSamplerMinMax = false;
+        // Metal 原生使用 [0, 1] 裁剪空间深度，直接支持 Reversed-Z
+        mClipDepthZeroToOne = true;
+        mCapabilities.supportsReversedZ = true;
     }
 
     //--------------------------------------------------------------------------
@@ -420,7 +423,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult MetalContext::setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat)
+    TResult MetalContext::setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat, bool projDepthZeroToOne)
     {
         static Matrix4 conversionMat(
             1.0f, 0.0f, 0.0f, 0.0f,
@@ -429,7 +432,7 @@ namespace Tiny3D
             0.0f, 0.0f, 0.0f, 1.0f);
 
         mViewMatrix = viewMat;
-        mProjMatrix = conversionMat * projMat;
+        mProjMatrix = projDepthZeroToOne ? projMat : (conversionMat * projMat);
         mProjViewMatrix = mProjMatrix * mViewMatrix;
         return T3D_OK;
     }

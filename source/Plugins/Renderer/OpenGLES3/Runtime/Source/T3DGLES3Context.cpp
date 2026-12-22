@@ -346,27 +346,49 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult GLES3Context::setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat)
+    TResult GLES3Context::setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat, bool projDepthZeroToOne)
     {
-        // GLES3 has no glClipControl — depth range stays [-1,1].
-        // No Z remapping needed. When rendering to FBO, flip Y to match D3D orientation.
-        static Matrix4 flipYMat(
+        // 支持 GL_EXT_clip_control 时裁剪空间深度已统一为 [0, 1]（origin 保持 GL_LOWER_LEFT_EXT）；
+        // 否则保持原生 [-1, 1]。渲染到 FBO 时仍翻转 Y 轴以对齐 D3D 纹理朝向。
+        static const Matrix4 flipYMat(
             1.0f,  0.0f, 0.0f, 0.0f,
             0.0f, -1.0f, 0.0f, 0.0f,
             0.0f,  0.0f, 1.0f, 0.0f,
             0.0f,  0.0f, 0.0f, 1.0f
             );
+        static const Matrix4 gl2dxMat(
+            1.0f, 0.0f, 0.0f, 0.0f,
+            0.0f, 1.0f, 0.0f, 0.0f,
+            0.0f, 0.0f, 0.5f, 0.5f,
+            0.0f, 0.0f, 0.0f, 1.0f
+            );
+        static const Matrix4 dx2glMat(
+            1.0f, 0.0f, 0.0f,  0.0f,
+            0.0f, 1.0f, 0.0f,  0.0f,
+            0.0f, 0.0f, 2.0f, -1.0f,
+            0.0f, 0.0f, 0.0f,  1.0f
+            );
 
         mViewMatrix = viewMat;
 
+        Matrix4 depthAdjustedProj;
+        if (mClipDepthZeroToOne)
+        {
+            depthAdjustedProj = projDepthZeroToOne ? projMat : (gl2dxMat * projMat);
+        }
+        else
+        {
+            depthAdjustedProj = projDepthZeroToOne ? (dx2glMat * projMat) : projMat;
+        }
+
         if (mRenderingToFBO)
         {
-            mProjMatrix = flipYMat * projMat;
+            mProjMatrix = flipYMat * depthAdjustedProj;
             mProjectionFlipped = true;
         }
         else
         {
-            mProjMatrix = projMat;
+            mProjMatrix = depthAdjustedProj;
             mProjectionFlipped = false;
         }
 
@@ -378,6 +400,11 @@ namespace Tiny3D
 
     const Matrix4& GLES3Context::getDepthRemapMatrix() const
     {
+        if (mClipDepthZeroToOne)
+        {
+            return Matrix4::IDENTITY;
+        }
+
         static Matrix4 zRemapMat(
             1.0f, 0.0f, 0.0f, 0.0f,
             0.0f, 1.0f, 0.0f, 0.0f,
@@ -6090,12 +6117,34 @@ namespace Tiny3D
         // ES 核心没有双源混合，着色器里还要 #extension GL_EXT_blend_func_extended 并声明 index = 1 的输出
         mCapabilities.supportsDualSourceBlend = hasGLExtension("GL_EXT_blend_func_extended");
 
+        // GL_EXT_clip_control 将裁剪空间深度统一到 [0, 1] 以支持 Reversed-Z（origin 保持 GL_LOWER_LEFT_EXT = 0x8CA1）
+        mGLClipControl = nullptr;
+        if (hasGLExtension("GL_EXT_clip_control"))
+        {
+            mGLClipControl = reinterpret_cast<ClipControlProc>(eglGetProcAddress("glClipControlEXT"));
+        }
+        if (mGLClipControl != nullptr)
+        {
+            constexpr GLenum kGLLowerLeftExt = 0x8CA1u;
+            constexpr GLenum kGLZeroToOneExt = 0x935Fu;
+            mGLClipControl(kGLLowerLeftExt, kGLZeroToOneExt);
+            mClipDepthZeroToOne = true;
+            mCapabilities.supportsReversedZ = true;
+        }
+        else
+        {
+            mClipDepthZeroToOne = false;
+            mCapabilities.supportsReversedZ = false;
+        }
+
         T3D_LOG_INFO(LOG_TAG_GLES3RENDERER, "GPU timestamp query (EXT_disjoint_timer_query): %s, debug annotation (KHR_debug): %s, "
-            "dual source blend (EXT_blend_func_extended): %s, UAV texture clear (EXT_clear_texture): %s",
+            "dual source blend (EXT_blend_func_extended): %s, UAV texture clear (EXT_clear_texture): %s, "
+            "clip control / Reversed-Z (EXT_clip_control): %s",
             mCapabilities.supportsTimestampQuery ? "supported" : "not supported",
             mHasDebugAnnotation ? "supported" : "not supported",
             mCapabilities.supportsDualSourceBlend ? "supported" : "not supported",
-            mCapabilities.supportsUnorderedAccessClear ? "supported" : "not supported");
+            mCapabilities.supportsUnorderedAccessClear ? "supported" : "not supported",
+            mCapabilities.supportsReversedZ ? "supported" : "not supported");
     }
 
     //--------------------------------------------------------------------------

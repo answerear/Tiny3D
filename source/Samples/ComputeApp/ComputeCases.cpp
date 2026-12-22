@@ -1347,9 +1347,14 @@ namespace
 
     const Viewport kFullViewport {0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
 
-    /// 深度值 [0, 1] 换成 FullscreenVS 直出的 NDC z。GL 的 NDC 深度是 [-1, 1]，经 glDepthRange(0, 1) 映射到窗口深度；D3D 直接取 z
+    /// 深度值 [0, 1] 换成 FullscreenVS 直出的 NDC z。后端裁剪空间已统一到 [0, 1] 时直接取 depth，否则（传统 GL [-1, 1]）映射为 2*depth - 1
     float ndcZ(float depth)
     {
+        RHIContextPtr ctx = T3D_AGENT.getActiveRHIContext();
+        if (ctx != nullptr && ctx->usesZeroToOneDepth())
+        {
+            return depth;
+        }
         return isGLFamily() ? depth * 2.0f - 1.0f : depth;
     }
 
@@ -5813,7 +5818,7 @@ namespace
             reportDeviceLost(info);
         }
 
-        TResult setViewProjectionTransform(const Matrix4 &, const Matrix4 &) override { return T3D_OK; }
+        TResult setViewProjectionTransform(const Matrix4 &, const Matrix4 &, bool = false) override { return T3D_OK; }
         RHIRenderTargetPtr createRenderWindow(RenderWindow *) override { return nullptr; }
         RHIPixelBuffer2DPtr createRenderTexture(PixelBuffer2D *) override { return nullptr; }
         TResult setRenderTarget(RenderTarget *) override { return T3D_OK; }

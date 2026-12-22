@@ -33,7 +33,7 @@ namespace Tiny3D
         RHIShaderPtr createComputeShader(ShaderVariant *shader) override;
 
         // Empty implementations for Console
-        TResult setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat) override;
+        TResult setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat, bool projDepthZeroToOne = false) override;
         RHIRenderTargetPtr createRenderWindow(RenderWindow *renderWindow) override;
         RHIPixelBuffer2DPtr createRenderTexture(PixelBuffer2D *buffer) override;
         TResult setRenderTarget(RenderTarget *renderTarget) override;

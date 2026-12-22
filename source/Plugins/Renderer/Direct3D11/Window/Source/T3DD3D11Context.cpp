@@ -356,6 +356,9 @@ namespace Tiny3D
         mCapabilities.constantBufferOffsetAlignment = mCapabilities.supportsConstantBufferOffset ? 256u : 0u;
         // D3D11 恒支持通过 ID3D11Device::GetDeviceRemovedReason 探测设备丢失
         mCapabilities.supportsDeviceLostDetection = true;
+        // D3D11 原生使用 [0, 1] 裁剪空间深度，直接支持 Reversed-Z
+        mClipDepthZeroToOne = true;
+        mCapabilities.supportsReversedZ = true;
 
         // D3D11.1+ Min / Max 归约采样器需同时满足 FL 11.1 与驱动报告 MinMaxFiltering
         D3D11_FEATURE_DATA_D3D11_OPTIONS1 d3d11Options1 {};

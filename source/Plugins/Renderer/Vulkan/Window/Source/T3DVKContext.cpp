@@ -606,6 +606,9 @@ namespace Tiny3D
         mCapabilities.constantBufferOffsetAlignment = static_cast<uint32_t>(props.limits.minUniformBufferOffsetAlignment);
         mCapabilities.supportsDeviceLostDetection = true;
         mCapabilities.supportsSamplerMinMax = mSamplerFilterMinmaxEnabled;
+        // Vulkan 原生使用 [0, 1] 裁剪空间深度，直接支持 Reversed-Z
+        mClipDepthZeroToOne = true;
+        mCapabilities.supportsReversedZ = true;
 
         {
             uint32_t queueFamilyCount = 0;

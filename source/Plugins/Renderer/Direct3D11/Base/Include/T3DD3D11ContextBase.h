@@ -38,7 +38,7 @@ namespace Tiny3D
         virtual ~D3D11ContextBase();
 
         // D3D11 shared: depth range conversion [0,1]
-        TResult setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat) override;
+        TResult setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat, bool projDepthZeroToOne = false) override;
 
         // Shader compilation and reflection (shared by Console and Runtime)
         TResult compileShader(ShaderVariant *shader) override;

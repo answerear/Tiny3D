@@ -222,6 +222,11 @@ namespace Tiny3D
 
     const Matrix4& GL4ContextBase::getDepthRemapMatrix() const
     {
+        if (mClipDepthZeroToOne)
+        {
+            return Matrix4::IDENTITY;
+        }
+
         static Matrix4 zRemapMat(
             1.0f, 0.0f, 0.0f, 0.0f,
             0.0f, 1.0f, 0.0f, 0.0f,
@@ -290,6 +295,25 @@ namespace Tiny3D
         // GL_ARB_texture_filter_minmax / GL_EXT_texture_filter_minmax 支持 Min / Max 归约采样器
         mCapabilities.supportsSamplerMinMax = (GLAD_GL_ARB_texture_filter_minmax != 0)
             || (GLAD_GL_EXT_texture_filter_minmax != 0);
+
+        // GL 4.5 核心或 GL_ARB_clip_control 提供 glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE)，
+        // 将裁剪空间深度统一到 [0, 1]（保持 GL_LOWER_LEFT 以完全兼容现有 FBO Y 翻转逻辑）
+        const bool has45 = (major > 4) || (major == 4 && minor >= 5);
+        if (glad_glClipControl == nullptr && has45)
+        {
+#if defined(T3D_OS_WINDOWS)
+            glad_glClipControl = reinterpret_cast<PFNGLCLIPCONTROLPROC>(wglGetProcAddress("glClipControl"));
+#elif defined(T3D_OS_LINUX)
+            glad_glClipControl = reinterpret_cast<PFNGLCLIPCONTROLPROC>(glXGetProcAddress(reinterpret_cast<const GLubyte *>("glClipControl")));
+#endif
+        }
+        const bool hasClipControl = (glad_glClipControl != nullptr) && (has45 || (GLAD_GL_ARB_clip_control != 0));
+        mClipDepthZeroToOne = hasClipControl;
+        mCapabilities.supportsReversedZ = hasClipControl;
+        if (hasClipControl)
+        {
+            glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
+        }
 
         if (has43)
         {

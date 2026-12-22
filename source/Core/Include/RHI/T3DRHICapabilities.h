@@ -225,6 +225,12 @@ namespace Tiny3D
         /// GL4 要求 GL_ARB_texture_filter_minmax 或 GL_EXT_texture_filter_minmax；
         /// Vulkan 要求启用 VK_EXT_sampler_filter_minmax；GLES3 要求 GL_EXT_texture_filter_minmax；Metal / Null / Console 为 false
         bool        supportsSamplerMinMax {false};
+        /// 支持统一的 [0, 1] 裁剪空间深度与 Reversed-Z（近平面 = 1、远平面 = 0、清 0 + Greater/GreaterEqual）。
+        /// D3D11 / Vulkan / Metal 原生使用 [0, 1] 深度，恒为 true；
+        /// GL4 要求 GL 4.5 核心或 GL_ARB_clip_control 并调用 glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE)；
+        /// GLES3 要求 GL_EXT_clip_control 并调用 glClipControlEXT(GL_LOWER_LEFT_EXT, GL_ZERO_TO_ONE_EXT)；
+        /// Null 与离线 Console 后端为 false
+        bool        supportsReversedZ {false};
 
         /// 按偏移绑定常量缓冲时 ConstantBufferRange::offset 须满足的字节对齐要求。
         /// D3D11.1 与 Metal 为 256；GL4 / GLES3 取 GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT；Vulkan 取 minUniformBufferOffsetAlignment；不支持偏移绑定时为 0

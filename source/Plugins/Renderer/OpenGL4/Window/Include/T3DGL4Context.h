@@ -48,7 +48,7 @@ namespace Tiny3D
         // RHIContext overrides
         //-------------------------------------------------------------------
 
-        TResult setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat) override;
+        TResult setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat, bool projDepthZeroToOne = false) override;
 
         RHIRenderTargetPtr createRenderWindow(RenderWindow *renderWindow) override;
 

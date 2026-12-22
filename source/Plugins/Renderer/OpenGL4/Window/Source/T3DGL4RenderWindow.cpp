@@ -444,6 +444,14 @@ namespace Tiny3D
             glFrontFace(GL_CCW);
             glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
 
+            // 若当前驱动支持 glClipControl，则将窗口上下文裁剪深度统一为 [0, 1]，
+            // 同时保持 GL_LOWER_LEFT 与现有 FBO Y 翻转逻辑完全正交
+            if (GL4_CONTEXT->usesZeroToOneDepth() && glad_glClipControl != nullptr)
+            {
+                glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
+                T3D_LOG_INFO(LOG_TAG_GL4RENDERER, "GL4 clip control enabled: origin=GL_LOWER_LEFT, depth=GL_ZERO_TO_ONE (Reversed-Z ready)");
+            }
+
             // 启用多重采样抗锯齿
             if (mMSAACount > 1)
             {

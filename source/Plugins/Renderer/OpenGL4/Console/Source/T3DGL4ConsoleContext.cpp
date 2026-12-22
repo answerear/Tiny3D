@@ -261,7 +261,7 @@ namespace Tiny3D
     // Empty implementations for Console
     //--------------------------------------------------------------------------
 
-    TResult GL4ConsoleContext::setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat) { return T3D_OK; }
+    TResult GL4ConsoleContext::setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat, bool projDepthZeroToOne) { (void)viewMat; (void)projMat; (void)projDepthZeroToOne; return T3D_OK; }
     RHIRenderTargetPtr GL4ConsoleContext::createRenderWindow(RenderWindow *renderWindow) { return GL4ConsoleWindow::create(); }
     RHIPixelBuffer2DPtr GL4ConsoleContext::createRenderTexture(PixelBuffer2D *buffer) { return GL4ConsolePixelBuffer2D::create(); }
     TResult GL4ConsoleContext::setRenderTarget(RenderTarget *renderTarget) { return T3D_OK; }

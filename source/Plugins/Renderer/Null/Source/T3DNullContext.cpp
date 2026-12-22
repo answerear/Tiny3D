@@ -55,8 +55,11 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult NullContext::setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat)
+    TResult NullContext::setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat, bool projDepthZeroToOne)
     {
+        (void)viewMat;
+        (void)projMat;
+        (void)projDepthZeroToOne;
         return T3D_OK;
     }
 

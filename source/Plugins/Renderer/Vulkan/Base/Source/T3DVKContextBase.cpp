@@ -122,7 +122,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult VKContextBase::setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat)
+    TResult VKContextBase::setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat, bool projDepthZeroToOne)
     {
         // Vulkan uses [0,1] depth range (same as D3D11)
         static Matrix4 conversionMat(
@@ -132,7 +132,7 @@ namespace Tiny3D
             0.0f, 0.0f, 0.0f, 1.0f
             );
         mViewMatrix = viewMat;
-        mProjMatrix = conversionMat * projMat;
+        mProjMatrix = projDepthZeroToOne ? projMat : (conversionMat * projMat);
         mProjViewMatrix = mProjMatrix * mViewMatrix;
 
         return T3D_OK;

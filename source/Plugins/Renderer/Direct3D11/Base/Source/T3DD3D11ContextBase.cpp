@@ -46,7 +46,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult D3D11ContextBase::setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat)
+    TResult D3D11ContextBase::setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat, bool projDepthZeroToOne)
     {
         static Matrix4 conversionMat(
             1.0f, 0.0f, 0.0f, 0.0f,
@@ -55,7 +55,7 @@ namespace Tiny3D
             0.0f, 0.0f, 0.0f, 1.0f
             );
         mViewMatrix = viewMat;
-        mProjMatrix = conversionMat * projMat;
+        mProjMatrix = projDepthZeroToOne ? projMat : (conversionMat * projMat);
         mProjViewMatrix = mProjMatrix * mViewMatrix;
 
         return T3D_OK;

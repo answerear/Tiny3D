@@ -49,7 +49,7 @@ namespace Tiny3D
          * \param [in] projMat : 投影变换矩阵
          * \return 调用成功返回 T3D_OK
          */
-        TResult setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat) override;
+        TResult setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat, bool projDepthZeroToOne = false) override;
         
         /**
          * \brief 创建 RHI 渲染窗口

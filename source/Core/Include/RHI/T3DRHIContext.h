@@ -71,10 +71,13 @@ namespace Tiny3D
          * \brief 设置视图矩阵与投影矩阵，并更新投影×视图联合矩阵缓存
          * \param [in] viewMat : 视图变换矩阵
          * \param [in] projMat : 投影变换矩阵
+         * \param [in] projDepthZeroToOne : projMat 是否已直接按 [0, 1] 深度范围构造（例如 Reversed-Z 投影）。
+         *                                  为 false 时按引擎历史约定视作 OpenGL [-1, 1] 深度范围，[0, 1] 裁剪空间后端会自动重映射；
+         *                                  为 true 时 [0, 1] 裁剪空间后端直接使用 projMat，避免 [-1, 1] -> [0, 1] 矩阵乘法导致远平面浮点精度相消
          * \return 调用成功返回 T3D_OK
-         * \remarks D3D11 与 Vulkan 后端会将 projMat 转换到 [0, 1] 深度范围；GL4 与 GLES3 后端保持 [-1, 1] 深度范围，并在渲染到 FBO 时翻转 Y 轴且更新 mProjectionFlipped
+         * \remarks GL4 / GLES3 在渲染到 FBO 时仍翻转 Y 轴并更新 mProjectionFlipped
          */
-        virtual TResult setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat) = 0;
+        virtual TResult setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat, bool projDepthZeroToOne = false) = 0;
 
         /// 获取缓存的视图变换矩阵 mViewMatrix
         const Matrix4 &getViewMatrix() const { return mViewMatrix; }
@@ -87,6 +90,15 @@ namespace Tiny3D
 
         /// 获取当前投影矩阵是否已执行 Y 轴翻转
         bool isProjectionFlipped() const { return mProjectionFlipped; }
+
+        /// 当前 RHI 后端裁剪空间是否工作在 [0, 1] 深度区间（D3D11 / Vulkan / Metal 原生为 true；GL4 / GLES3 启用 glClipControl ZERO_TO_ONE 时为 true）
+        bool usesZeroToOneDepth() const { return mClipDepthZeroToOne; }
+
+        /// 当前正在渲染的 Pass / 相机是否启用了 Reversed-Z（近 = 1、远 = 0）
+        bool isReversedZActive() const { return mReversedZActive; }
+
+        /// 设置当前 Pass 的 Reversed-Z 激活状态；若后端不支持 Reversed-Z（!supportsReversedZ），自动保持 false
+        void setReversedZActive(bool active) { mReversedZActive = active && mCapabilities.supportsReversedZ; }
 
         /**
          * \brief 获取当前后端的能力集描述
@@ -1217,6 +1229,10 @@ namespace Tiny3D
         Matrix4 mProjViewMatrix {false};
         /// 当前缓存的投影矩阵是否已执行 Y 轴翻转（GL4 与 GLES3 渲染到 FBO 时为 true）
         bool mProjectionFlipped {false};
+        /// 当前后端裁剪空间是否已统一到 [0, 1] 深度范围（D3D11 / Vulkan / Metal 原生为 true；GL4 / GLES3 开启 glClipControl ZERO_TO_ONE 时为 true）
+        bool mClipDepthZeroToOne {false};
+        /// 当前 Pass 是否处于 Reversed-Z 模式（近平面 = 1、远平面 = 0）
+        bool mReversedZActive {false};
         /// 当前后端的能力集，默认初始化为全 false/0，由后端初始化阶段填充
         RHICapabilities mCapabilities {};
         /// 原子设备丢失标志，供主线程与 RHI 线程无锁快速查询
