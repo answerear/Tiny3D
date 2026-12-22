@@ -537,6 +537,74 @@ namespace Tiny3D
         void orthographic_RH(T width, T height, T zNear, T zFar);
 
         /**
+         * \brief 构造左手坐标系下的 [0, 1] 深度区间透视投影矩阵（zNear -> 0, zFar -> 1）
+         * \param [in] fovY : 垂直视场角（弧度）
+         * \param [in] aspect : 视口宽高比（width / height）
+         * \param [in] zNear : 近裁剪面距离
+         * \param [in] zFar : 远裁剪面距离
+         * \remarks 直接按 [0, 1] 裁剪空间深度构造，避免先算 [-1, 1] 再线性重映射造成的精度损失
+         */
+        TFUNCTION()
+        void perspectiveZeroToOne_LH(const TRadian<T> &fovY, T aspect, T zNear, T zFar);
+
+        /**
+         * \brief 构造右手坐标系下的 [0, 1] 深度区间透视投影矩阵（zNear -> 0, zFar -> 1）
+         * \param [in] fovY : 垂直视场角（弧度）
+         * \param [in] aspect : 视口宽高比（width / height）
+         * \param [in] zNear : 近裁剪面距离
+         * \param [in] zFar : 远裁剪面距离
+         * \remarks 直接按 [0, 1] 裁剪空间深度构造，避免先算 [-1, 1] 再线性重映射造成的精度损失
+         */
+        TFUNCTION()
+        void perspectiveZeroToOne_RH(const TRadian<T> &fovY, T aspect, T zNear, T zFar);
+
+        /**
+         * \brief 构造左手坐标系下的 Reversed-Z 透视投影矩阵（zNear -> 1, zFar -> 0，NDC 深度区间 [0, 1]）
+         * \param [in] fovY : 垂直视场角（弧度）
+         * \param [in] aspect : 视口宽高比（width / height）
+         * \param [in] zNear : 近裁剪面距离
+         * \param [in] zFar : 远裁剪面距离（支持正无穷大以构造无限远平面）
+         * \remarks 直接按 Reversed-Z [0, 1] 公式构造，充分利用浮点深度在 0 附近的指数分布精度
+         */
+        TFUNCTION()
+        void perspectiveReversedZ_LH(const TRadian<T> &fovY, T aspect, T zNear, T zFar);
+
+        /**
+         * \brief 构造右手坐标系下的 Reversed-Z 透视投影矩阵（zNear -> 1, zFar -> 0，NDC 深度区间 [0, 1]）
+         * \param [in] fovY : 垂直视场角（弧度）
+         * \param [in] aspect : 视口宽高比（width / height）
+         * \param [in] zNear : 近裁剪面距离
+         * \param [in] zFar : 远裁剪面距离（支持正无穷大以构造无限远平面）
+         * \remarks 直接按 Reversed-Z [0, 1] 公式构造，充分利用浮点深度在 0 附近的指数分布精度
+         */
+        TFUNCTION()
+        void perspectiveReversedZ_RH(const TRadian<T> &fovY, T aspect, T zNear, T zFar);
+
+        /**
+         * \brief 构造左手坐标系下的 [0, 1] 深度区间正交投影矩阵（zNear -> 0, zFar -> 1）
+         */
+        TFUNCTION()
+        void orthographicZeroToOne_LH(T width, T height, T zNear, T zFar);
+
+        /**
+         * \brief 构造右手坐标系下的 [0, 1] 深度区间正交投影矩阵（zNear -> 0, zFar -> 1）
+         */
+        TFUNCTION()
+        void orthographicZeroToOne_RH(T width, T height, T zNear, T zFar);
+
+        /**
+         * \brief 构造左手坐标系下的 Reversed-Z 正交投影矩阵（zNear -> 1, zFar -> 0，NDC 深度区间 [0, 1]）
+         */
+        TFUNCTION()
+        void orthographicReversedZ_LH(T width, T height, T zNear, T zFar);
+
+        /**
+         * \brief 构造右手坐标系下的 Reversed-Z 正交投影矩阵（zNear -> 1, zFar -> 0，NDC 深度区间 [0, 1]）
+         */
+        TFUNCTION()
+        void orthographicReversedZ_RH(T width, T height, T zNear, T zFar);
+
+        /**
          * \brief 构造左手坐标系观察变换矩阵（覆盖全部元素）
          * \param [in] eye : 相机世界坐标位置
          * \param [in] at : 相机注视目标点，前向 +Z 轴 N = normalize(at - eye)

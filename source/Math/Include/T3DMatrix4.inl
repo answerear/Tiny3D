@@ -1158,6 +1158,156 @@ namespace Tiny3D
     }
 
     //--------------------------------------------------------------------------
+
+    template <typename T>
+    void TMatrix4<T>::perspectiveZeroToOne_LH(const TRadian<T> &fovY, T aspect, T zNear, T zFar)
+    {
+        const T half(0.5f);
+        const T one(1.0f);
+        const TRadian<T> radian = fovY * half;
+        const T m11 = one / TMath<T>::tan(radian);
+        const T m00 = m11 / aspect;
+        const T m22 = zFar / (zFar - zNear);
+        const T m23 = -(zFar * zNear) / (zFar - zNear);
+
+        m4x4[0][0] = m00; m4x4[0][1] = 0; m4x4[0][2] = 0; m4x4[0][3] = 0;
+        m4x4[1][0] = 0; m4x4[1][1] = m11; m4x4[1][2] = 0; m4x4[1][3] = 0;
+        m4x4[2][0] = 0; m4x4[2][1] = 0; m4x4[2][2] = m22; m4x4[2][3] = m23;
+        m4x4[3][0] = 0; m4x4[3][1] = 0; m4x4[3][2] = one; m4x4[3][3] = 0;
+    }
+
+    //--------------------------------------------------------------------------
+
+    template <typename T>
+    void TMatrix4<T>::perspectiveZeroToOne_RH(const TRadian<T> &fovY, T aspect, T zNear, T zFar)
+    {
+        const T half(0.5f);
+        const T one(1.0f);
+        const TRadian<T> radian = fovY * half;
+        const T m11 = one / TMath<T>::tan(radian);
+        const T m00 = m11 / aspect;
+        const T m22 = -zFar / (zFar - zNear);
+        const T m23 = -(zFar * zNear) / (zFar - zNear);
+
+        m4x4[0][0] = m00; m4x4[0][1] = 0; m4x4[0][2] = 0; m4x4[0][3] = 0;
+        m4x4[1][0] = 0; m4x4[1][1] = m11; m4x4[1][2] = 0; m4x4[1][3] = 0;
+        m4x4[2][0] = 0; m4x4[2][1] = 0; m4x4[2][2] = m22; m4x4[2][3] = m23;
+        m4x4[3][0] = 0; m4x4[3][1] = 0; m4x4[3][2] = -one; m4x4[3][3] = 0;
+    }
+
+    //--------------------------------------------------------------------------
+
+    template <typename T>
+    void TMatrix4<T>::perspectiveReversedZ_LH(const TRadian<T> &fovY, T aspect, T zNear, T zFar)
+    {
+        const T half(0.5f);
+        const T one(1.0f);
+        const TRadian<T> radian = fovY * half;
+        const T m11 = one / TMath<T>::tan(radian);
+        const T m00 = m11 / aspect;
+        const bool infiniteFar = (zFar >= TMath<T>::POS_INFINITY);
+        const T m22 = infiniteFar ? T(0.0f) : (-zNear / (zFar - zNear));
+        const T m23 = infiniteFar ? zNear : ((zFar * zNear) / (zFar - zNear));
+
+        m4x4[0][0] = m00; m4x4[0][1] = 0; m4x4[0][2] = 0; m4x4[0][3] = 0;
+        m4x4[1][0] = 0; m4x4[1][1] = m11; m4x4[1][2] = 0; m4x4[1][3] = 0;
+        m4x4[2][0] = 0; m4x4[2][1] = 0; m4x4[2][2] = m22; m4x4[2][3] = m23;
+        m4x4[3][0] = 0; m4x4[3][1] = 0; m4x4[3][2] = one; m4x4[3][3] = 0;
+    }
+
+    //--------------------------------------------------------------------------
+
+    template <typename T>
+    void TMatrix4<T>::perspectiveReversedZ_RH(const TRadian<T> &fovY, T aspect, T zNear, T zFar)
+    {
+        const T half(0.5f);
+        const T one(1.0f);
+        const TRadian<T> radian = fovY * half;
+        const T m11 = one / TMath<T>::tan(radian);
+        const T m00 = m11 / aspect;
+        const bool infiniteFar = (zFar >= TMath<T>::POS_INFINITY);
+        const T m22 = infiniteFar ? T(0.0f) : (zNear / (zFar - zNear));
+        const T m23 = infiniteFar ? zNear : ((zFar * zNear) / (zFar - zNear));
+
+        m4x4[0][0] = m00; m4x4[0][1] = 0; m4x4[0][2] = 0; m4x4[0][3] = 0;
+        m4x4[1][0] = 0; m4x4[1][1] = m11; m4x4[1][2] = 0; m4x4[1][3] = 0;
+        m4x4[2][0] = 0; m4x4[2][1] = 0; m4x4[2][2] = m22; m4x4[2][3] = m23;
+        m4x4[3][0] = 0; m4x4[3][1] = 0; m4x4[3][2] = -one; m4x4[3][3] = 0;
+    }
+
+    //--------------------------------------------------------------------------
+
+    template <typename T>
+    void TMatrix4<T>::orthographicZeroToOne_LH(T width, T height, T zNear, T zFar)
+    {
+        const T one(1.0f);
+        const T two(2.0f);
+        const T m00 = two / width;
+        const T m11 = two / height;
+        const T m22 = one / (zFar - zNear);
+        const T m23 = -zNear / (zFar - zNear);
+
+        m4x4[0][0] = m00; m4x4[0][1] = 0; m4x4[0][2] = 0; m4x4[0][3] = 0;
+        m4x4[1][0] = 0; m4x4[1][1] = m11; m4x4[1][2] = 0; m4x4[1][3] = 0;
+        m4x4[2][0] = 0; m4x4[2][1] = 0; m4x4[2][2] = m22; m4x4[2][3] = m23;
+        m4x4[3][0] = 0; m4x4[3][1] = 0; m4x4[3][2] = 0; m4x4[3][3] = one;
+    }
+
+    //--------------------------------------------------------------------------
+
+    template <typename T>
+    void TMatrix4<T>::orthographicZeroToOne_RH(T width, T height, T zNear, T zFar)
+    {
+        const T one(1.0f);
+        const T two(2.0f);
+        const T m00 = two / width;
+        const T m11 = two / height;
+        const T m22 = -one / (zFar - zNear);
+        const T m23 = -zNear / (zFar - zNear);
+
+        m4x4[0][0] = m00; m4x4[0][1] = 0; m4x4[0][2] = 0; m4x4[0][3] = 0;
+        m4x4[1][0] = 0; m4x4[1][1] = m11; m4x4[1][2] = 0; m4x4[1][3] = 0;
+        m4x4[2][0] = 0; m4x4[2][1] = 0; m4x4[2][2] = m22; m4x4[2][3] = m23;
+        m4x4[3][0] = 0; m4x4[3][1] = 0; m4x4[3][2] = 0; m4x4[3][3] = one;
+    }
+
+    //--------------------------------------------------------------------------
+
+    template <typename T>
+    void TMatrix4<T>::orthographicReversedZ_LH(T width, T height, T zNear, T zFar)
+    {
+        const T one(1.0f);
+        const T two(2.0f);
+        const T m00 = two / width;
+        const T m11 = two / height;
+        const T m22 = -one / (zFar - zNear);
+        const T m23 = zFar / (zFar - zNear);
+
+        m4x4[0][0] = m00; m4x4[0][1] = 0; m4x4[0][2] = 0; m4x4[0][3] = 0;
+        m4x4[1][0] = 0; m4x4[1][1] = m11; m4x4[1][2] = 0; m4x4[1][3] = 0;
+        m4x4[2][0] = 0; m4x4[2][1] = 0; m4x4[2][2] = m22; m4x4[2][3] = m23;
+        m4x4[3][0] = 0; m4x4[3][1] = 0; m4x4[3][2] = 0; m4x4[3][3] = one;
+    }
+
+    //--------------------------------------------------------------------------
+
+    template <typename T>
+    void TMatrix4<T>::orthographicReversedZ_RH(T width, T height, T zNear, T zFar)
+    {
+        const T one(1.0f);
+        const T two(2.0f);
+        const T m00 = two / width;
+        const T m11 = two / height;
+        const T m22 = one / (zFar - zNear);
+        const T m23 = zFar / (zFar - zNear);
+
+        m4x4[0][0] = m00; m4x4[0][1] = 0; m4x4[0][2] = 0; m4x4[0][3] = 0;
+        m4x4[1][0] = 0; m4x4[1][1] = m11; m4x4[1][2] = 0; m4x4[1][3] = 0;
+        m4x4[2][0] = 0; m4x4[2][1] = 0; m4x4[2][2] = m22; m4x4[2][3] = m23;
+        m4x4[3][0] = 0; m4x4[3][1] = 0; m4x4[3][2] = 0; m4x4[3][3] = one;
+    }
+
+    //--------------------------------------------------------------------------
     
     template<typename T>
     void TMatrix4<T>::lookAt_LH(const TVector3<T> &eye, const TVector3<T> &at, const TVector3<T> &up)
