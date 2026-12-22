@@ -296,7 +296,12 @@ namespace Tiny3D
         {
             NSString *ret = nil;
             io_service_t platformExpert ;
-            platformExpert = IOServiceGetMatchingService(kIOMasterPortDefault, IOServiceMatching("IOPlatformExpertDevice")) ;
+#if defined(__MAC_OS_X_VERSION_MAX_ALLOWED) && __MAC_OS_X_VERSION_MAX_ALLOWED >= 120000
+            mach_port_t mainPort = kIOMainPortDefault;
+#else
+            mach_port_t mainPort = kIOMasterPortDefault;
+#endif
+            platformExpert = IOServiceGetMatchingService(mainPort, IOServiceMatching("IOPlatformExpertDevice")) ;
             
             if (platformExpert)
             {

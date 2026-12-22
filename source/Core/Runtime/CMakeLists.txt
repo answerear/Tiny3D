@@ -46,10 +46,10 @@ include_directories(
     "${RTTR_INCLUDE_DIR}"
     "${RAPIDJSON_INCLUDE_DIR}"
     #"${PROTOBUF_INCLUDE_DIR}"
-    "${TINY3D_DEP_DIR}/zlib/include"    # only for windows
     )
 
 if (TINY3D_OS_WINDOWS)
+    include_directories("${TINY3D_DEP_DIR}/zlib/include")
     set(TINY3D_ZLIB_LIBRARY "${TINY3D_DEP_DIR}/zlib/prebuilt/win32/${MSVC_CXX_ARCHITECTURE_ID}/zlibstatic.lib")
 endif (TINY3D_OS_WINDOWS)
 
