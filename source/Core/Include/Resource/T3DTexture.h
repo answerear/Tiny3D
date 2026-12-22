@@ -783,7 +783,7 @@ namespace Tiny3D
 
     public:
         /// 面数，值为 6
-        static const uint32_t FACE_COUNT = 6;
+        static constexpr uint32_t FACE_COUNT = 6;
 
         /**
          * \brief 构造 Cubemap，不在这里创建 PixelBuffer

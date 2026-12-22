@@ -277,7 +277,7 @@ namespace Tiny3D
     {
     public:
         /// 立方体贴图面数，值为 6
-        static const uint32_t FACE_COUNT = 6;
+        static constexpr uint32_t FACE_COUNT = 6;
 
         /**
          * \brief 把参数转交给 PixelBufferT
