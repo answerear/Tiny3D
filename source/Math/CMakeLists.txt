@@ -66,10 +66,14 @@ if (TINY3D_OS_WINDOWS)
 			target_compile_options(${LIB_NAME} PRIVATE /arch:SSE2)
 		endif ()
 	endif ()
-elseif (TINY3D_OS_LINUX OR TINY3D_OS_MACOSX)
+elseif (TINY3D_OS_LINUX)
 	if (CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|i[3-6]86|AMD64")
 		target_compile_options(${LIB_NAME} PRIVATE -msse4.1)
 	endif ()
+elseif (TINY3D_OS_MACOSX)
+	# macOS 上 x86_64 默认已启用 SSE4.1、arm64 默认启用 NEON（T3DSIMDConfig.h 自动切换）。
+	# 必须用 -Xarch_x86_64 限制作用切片，避免在 Intel Mac 编 arm64 或 Universal 时报错。
+	target_compile_options(${LIB_NAME} PRIVATE "SHELL:-Xarch_x86_64 -msse4.1")
 endif ()
 
 
