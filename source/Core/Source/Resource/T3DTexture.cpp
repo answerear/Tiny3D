@@ -63,19 +63,32 @@ namespace Tiny3D
 
     void Texture::setSamplerDesc(const SamplerDesc &desc)
     {
+        applySamplerDesc(desc);
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool Texture::applySamplerDesc(const SamplerDesc &desc)
+    {
         uint32_t hashSrc = 0;
-        if (mSamplerState != nullptr)
+        if (mSamplerState != nullptr && mSamplerState->getRHIState() != nullptr)
         {
-            CRC::crc32((uint8_t*)&mSamplerState->getStateDesc(), sizeof(SamplerDesc));
+            hashSrc = CRC::crc32((uint8_t*)&mSamplerState->getStateDesc(), sizeof(SamplerDesc));
         }
-        
+
         uint32_t hashDst = CRC::crc32((uint8_t*)&desc, sizeof(SamplerDesc));
 
         if (hashSrc != hashDst)
         {
-            // 新生成一个 sampler state 对象
-            mSamplerState = T3D_RENDER_STATE_MGR.loadSamplerState(desc, hashDst);
+            // 新生成一个 sampler state 对象；若底层创建失败（如不支持 Min/Max），保留旧采样器避免后续解引用空指针
+            SamplerStatePtr newState = T3D_RENDER_STATE_MGR.loadSamplerState(desc, hashDst);
+            if (newState == nullptr || newState->getRHIState() == nullptr)
+            {
+                return false;
+            }
+            mSamplerState = newState;
         }
+        return true;
     }
 
     //--------------------------------------------------------------------------
@@ -185,6 +198,31 @@ namespace Tiny3D
         }
 
         return ctx->blit(const_cast<Texture *>(this), dst, srcOffset, srcSize, dstOffset, srcSubresource, dstSubresource);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Texture::copyTo(Texture *dst,
+        const TextureSubresource &srcSubresource /* = TextureSubresource() */,
+        const TextureSubresource &dstSubresource /* = TextureSubresource() */,
+        const TextureBox &srcBox /* = TextureBox() */,
+        uint32_t dstX /* = 0 */, uint32_t dstY /* = 0 */, uint32_t dstZ /* = 0 */) const
+    {
+        if (getPixelBuffer() == nullptr || dst == nullptr || dst->getPixelBuffer() == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_ENGINE, "Texture::copyTo : invalid source [%s] or destination texture !", getName().c_str());
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
+        if (ctx == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_ENGINE, "Texture::copyTo : no active RHI context !");
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        return ctx->copyTexture(getPixelBuffer(), dst->getPixelBuffer(),
+            srcSubresource, dstSubresource, srcBox, dstX, dstY, dstZ);
     }
 
     //--------------------------------------------------------------------------

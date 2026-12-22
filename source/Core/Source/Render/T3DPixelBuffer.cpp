@@ -54,6 +54,23 @@ namespace Tiny3D
         }
         return ctx->updateTexture(this, mipLevel, arraySlice, box, data, rowPitch, depthPitch);
     }
+
+    //--------------------------------------------------------------------------
+
+    TResult PixelBuffer::copyTo(PixelBuffer *dst,
+        const TextureSubresource &srcSubresource /* = TextureSubresource() */,
+        const TextureSubresource &dstSubresource /* = TextureSubresource() */,
+        const TextureBox &srcBox /* = TextureBox() */,
+        uint32_t dstX /* = 0 */, uint32_t dstY /* = 0 */, uint32_t dstZ /* = 0 */)
+    {
+        RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
+        if (ctx == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_ENGINE, "PixelBuffer::copyTo : no active RHI context !");
+            return T3D_ERR_INVALID_POINTER;
+        }
+        return ctx->copyTexture(this, dst, srcSubresource, dstSubresource, srcBox, dstX, dstY, dstZ);
+    }
     
     //--------------------------------------------------------------------------
 

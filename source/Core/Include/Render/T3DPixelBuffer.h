@@ -64,6 +64,16 @@ namespace Tiny3D
         TResult update(uint32_t mipLevel, uint32_t arraySlice, const TextureBox &box,
             const void *data, uint32_t rowPitch = 0, uint32_t depthPitch = 0);
 
+        /**
+         * \brief 在 GPU 侧按子资源与可选三维盒将本像素缓冲拷贝到目标像素缓冲
+         * \return 没有活动 RHI 上下文时返回 T3D_ERR_INVALID_POINTER；否则转发 RHIContext::copyTexture 的结果
+         */
+        TResult copyTo(PixelBuffer *dst,
+            const TextureSubresource &srcSubresource = TextureSubresource(),
+            const TextureSubresource &dstSubresource = TextureSubresource(),
+            const TextureBox &srcBox = TextureBox(),
+            uint32_t dstX = 0, uint32_t dstY = 0, uint32_t dstZ = 0);
+
     protected:
         /// 默认析构，基类会释放 CPU 镜像
         ~PixelBuffer() override = default;

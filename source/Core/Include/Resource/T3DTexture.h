@@ -72,11 +72,14 @@ namespace Tiny3D
 
         /**
          * \brief 返回当前采样器的描述
-         * \return mSamplerState->getStateDesc()
-         * \remarks mSamplerState 为 nullptr 时会解引用空指针
+         * \return mSamplerState 非空时返回 mSamplerState->getStateDesc()；为空时返回默认 SamplerDesc
          */
         TPROPERTY(RTTRFuncName="SamplerDesc", RTTRFuncType="getter")
-        const SamplerDesc &getSamplerDesc() const { return mSamplerState->getStateDesc(); }
+        const SamplerDesc &getSamplerDesc() const
+        {
+            static const SamplerDesc kDefaultDesc;
+            return (mSamplerState != nullptr) ? mSamplerState->getStateDesc() : kDefaultDesc;
+        }
 
         /**
          * \brief 用 desc 的 CRC 作为键加载采样器并写入 mSamplerState
@@ -85,6 +88,13 @@ namespace Tiny3D
          */
         TPROPERTY(RTTRFuncName="SamplerDesc", RTTRFuncType="setter")
         void setSamplerDesc(const SamplerDesc &desc);
+
+        /**
+         * \brief 尝试应用采样器描述并返回底层 RHI 采样器是否创建成功
+         * \param [in] desc : 目标采样器描述
+         * \return 成功返回 true 并更新 mSamplerState；失败（如不支持的 Min/Max 归约模式或非法组合）返回 false 且保留原采样器
+         */
+        bool applySamplerDesc(const SamplerDesc &desc);
 
         /**
          * \brief mSamplerState 为空时写入一份线性、Clamp 的采样器
@@ -133,6 +143,23 @@ namespace Tiny3D
             const Vector3 &dstOffset = Vector3::ZERO,
             const TextureSubresource &srcSubresource = TextureSubresource(),
             const TextureSubresource &dstSubresource = TextureSubresource()) const;
+
+        /**
+         * \brief 在 GPU 侧按子资源与可选三维盒将本纹理精确拷贝到目标纹理（不缩放、不跨格式、不经渲染管线）
+         * \param [in] dst : 目标纹理（不可为 nullptr 且不能为 Usage::kImmutable，格式与采样数须与本纹理一致）
+         * \param [in] srcSubresource : 源子资源范围（mipLevel/mipCount、firstSlice/sliceCount），默认整张纹理
+         * \param [in] dstSubresource : 目标子资源范围，默认整张纹理
+         * \param [in] srcBox : 源子区域三维盒（全 0 表示整层；指定局部盒时要求 mipCount == 1，压缩格式须块对齐）
+         * \param [in] dstX : 目标 X 纹素偏移
+         * \param [in] dstY : 目标 Y 纹素偏移
+         * \param [in] dstZ : 目标 Z 纹素偏移（仅 3D 纹理有效）
+         * \return 成功返回 T3D_OK；资源或活动 RHI 上下文为空返回 T3D_ERR_INVALID_POINTER；其余同 RHIContext::copyTexture
+         */
+        TResult copyTo(Texture *dst,
+            const TextureSubresource &srcSubresource = TextureSubresource(),
+            const TextureSubresource &dstSubresource = TextureSubresource(),
+            const TextureBox &srcBox = TextureBox(),
+            uint32_t dstX = 0, uint32_t dstY = 0, uint32_t dstZ = 0) const;
 
         /**
          * \brief 让活动 RHI 上下文读回本纹理的一块区域
