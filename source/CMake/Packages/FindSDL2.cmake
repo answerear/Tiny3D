@@ -72,33 +72,67 @@
 
 
 
-FIND_PATH(SDL2_INCLUDE_DIR SDL.h
-  HINTS
-  #$ENV{SDL2DIR}
-  ${SDL2DIR}
-  PATH_SUFFIXES include/SDL2 include
-#  PATHS
-#  ~/Library/Frameworks
-#  /Library/Frameworks
-#  /usr/local/include/SDL2
-#  /usr/include/SDL2
-#  /sw # Fink
-#  /opt/local # DarwinPorts
-#  /opt/csw # Blastwave
-#  /opt
-)
+IF(APPLE AND NOT IOS)
+  FIND_PATH(SDL2_INCLUDE_DIR SDL.h
+    HINTS ${SDL2DIR}
+    PATH_SUFFIXES include/SDL2 include
+    NO_DEFAULT_PATH
+  )
 
+  FIND_LIBRARY(SDL2_LIBRARY_TEMP
+    NAMES SDL2-2.0 SDL2
+    HINTS ${SDL2DIR}
+    PATH_SUFFIXES lib64 lib ${SDL2LIB_SUFFIXES} ${SDL2LIB_SUFFIXES}/lib
+    NO_DEFAULT_PATH
+  )
+ELSE()
+  FIND_PATH(SDL2_INCLUDE_DIR SDL.h
+    HINTS
+    #$ENV{SDL2DIR}
+    ${SDL2DIR}
+    PATH_SUFFIXES include/SDL2 include
+  #  PATHS
+  #  ~/Library/Frameworks
+  #  /Library/Frameworks
+  #  /usr/local/include/SDL2
+  #  /usr/include/SDL2
+  #  /sw # Fink
+  #  /opt/local # DarwinPorts
+  #  /opt/csw # Blastwave
+  #  /opt
+  )
 
-FIND_LIBRARY(SDL2_LIBRARY_TEMP
-  NAMES SDL2-2.0 SDL2
-  HINTS ${SDL2DIR}
-  PATH_SUFFIXES lib64 lib ${SDL2LIB_SUFFIXES} ${SDL2LIB_SUFFIXES}/lib
-#  PATHS
-#  /sw
-#  /opt/local
-#  /opt/csw
-#  /opt
-)
+  FIND_LIBRARY(SDL2_LIBRARY_TEMP
+    NAMES SDL2-2.0 SDL2
+    HINTS ${SDL2DIR}
+    PATH_SUFFIXES lib64 lib ${SDL2LIB_SUFFIXES} ${SDL2LIB_SUFFIXES}/lib
+  #  PATHS
+  #  /sw
+  #  /opt/local
+  #  /opt/csw
+  #  /opt
+  )
+ENDIF()
+
+# macOS：确认预编译 SDL2 动态库切片完整覆盖 CMAKE_OSX_ARCHITECTURES
+IF(APPLE AND NOT IOS AND SDL2_LIBRARY_TEMP AND CMAKE_OSX_ARCHITECTURES AND EXISTS "${SDL2_LIBRARY_TEMP}")
+  EXECUTE_PROCESS(
+    COMMAND lipo -archs "${SDL2_LIBRARY_TEMP}"
+    OUTPUT_VARIABLE _sdl2_archs
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+  )
+  IF(_sdl2_archs)
+    FOREACH(_arch IN LISTS CMAKE_OSX_ARCHITECTURES)
+      IF(NOT _sdl2_archs MATCHES "(^| )${_arch}( |$)")
+        MESSAGE(FATAL_ERROR
+          "SDL2 library (${SDL2_LIBRARY_TEMP}) is [${_sdl2_archs}] but target requires ${_arch}.")
+      ENDIF()
+    ENDFOREACH()
+    UNSET(_arch)
+  ENDIF()
+  UNSET(_sdl2_archs)
+ENDIF()
 
 FIND_FILE(SDL2_BINARY
   NAMES "SDL2.dll" "libSDL2.so"
@@ -107,7 +141,7 @@ FIND_FILE(SDL2_BINARY
 )
 
 
-IF(NOT SDL2_BUILDING_LIBRARY)
+IF(NOT SDL2_BUILDING_LIBRARY AND NOT (APPLE AND NOT IOS))
   IF(NOT ${SDL2_INCLUDE_DIR} MATCHES ".framework")
     # Non-OS X framework versions expect you to also dynamically link to
     # SDL2main. This is mainly for Windows and OS X. Other (Unix) platforms
@@ -126,7 +160,7 @@ IF(NOT SDL2_BUILDING_LIBRARY)
       /opt
     )
   ENDIF(NOT ${SDL2_INCLUDE_DIR} MATCHES ".framework")
-ENDIF(NOT SDL2_BUILDING_LIBRARY)
+ENDIF(NOT SDL2_BUILDING_LIBRARY AND NOT (APPLE AND NOT IOS))
 
 # SDL2 may require threads on your system.
 # The Apple build may not need an explicit flag because one of the
@@ -145,12 +179,17 @@ ENDIF(MINGW)
 
 SET(SDL2_FOUND "NO")
 IF(SDL2_LIBRARY_TEMP)
+  SET(_SDL2_IS_STATIC FALSE)
+  IF(SDL2_LIBRARY_TEMP MATCHES "\\.a$")
+    SET(_SDL2_IS_STATIC TRUE)
+  ENDIF()
+
   # For SDL2main
-  IF(NOT SDL2_BUILDING_LIBRARY)
+  IF(NOT SDL2_BUILDING_LIBRARY AND NOT (APPLE AND NOT IOS))
     IF(SDL2MAIN_LIBRARY)
       SET(SDL2_LIBRARY_TEMP ${SDL2MAIN_LIBRARY} ${SDL2_LIBRARY_TEMP})
     ENDIF(SDL2MAIN_LIBRARY)
-  ENDIF(NOT SDL2_BUILDING_LIBRARY)
+  ENDIF(NOT SDL2_BUILDING_LIBRARY AND NOT (APPLE AND NOT IOS))
 
   # For OS X, SDL2 uses Cocoa as a backend so it must link to Cocoa.
   # CMake doesn't display the -framework Cocoa string in the UI even
@@ -183,10 +222,11 @@ IF(SDL2_LIBRARY_TEMP)
   # Set the temp variable to INTERNAL so it is not seen in the CMake GUI
   SET(SDL2_LIBRARY_TEMP "${SDL2_LIBRARY_TEMP}" CACHE INTERNAL "")
 
-  # For iOS and macOS, SDL2 is statically linked, add SDL_STATIC definition
-  IF(APPLE)
+  # Only define SDL_STATIC when linking against a static SDL2 archive on Apple
+  IF(APPLE AND _SDL2_IS_STATIC)
     ADD_DEFINITIONS(-DSDL_STATIC)
-  ENDIF(APPLE)
+  ENDIF(APPLE AND _SDL2_IS_STATIC)
+  UNSET(_SDL2_IS_STATIC)
 
   SET(SDL2_FOUND "YES")
 ENDIF(SDL2_LIBRARY_TEMP)

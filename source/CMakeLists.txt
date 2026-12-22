@@ -10,13 +10,20 @@ cmake_minimum_required(VERSION 2.8)
 
 set(CMAKE_INSTALL_PREFIX "${CMAKE_SOURCE_DIR}/../" CACHE PATH "Tiny3D install prefix")
 
-# macOS 预编译第三方库（FreeImage / FBX）目前只有 x86_64。
-# 必须在 project() 之前设置，Xcode 生成器才会把 ARCHS 写成 Intel。
+# macOS 预编译第三方库（FreeImage / FBX / DXC / LLVM / SDL2）均已提供 x86_64 + arm64 universal。
+# 必须在 project() 之前设置 CMAKE_OSX_ARCHITECTURES，Xcode 生成器才会写出正确的 ARCHS。
 # iOS toolchain 会自己设 CMAKE_OSX_ARCHITECTURES，这里不要覆盖。
 if (NOT IOS AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
     if (NOT CMAKE_OSX_ARCHITECTURES)
-        set(CMAKE_OSX_ARCHITECTURES "x86_64" CACHE STRING "macOS build architecture")
+        set(CMAKE_OSX_ARCHITECTURES "${CMAKE_HOST_SYSTEM_PROCESSOR}"
+            CACHE STRING "macOS build architectures (x86_64, arm64, or x86_64;arm64)")
     endif ()
+    list(LENGTH CMAKE_OSX_ARCHITECTURES _t3d_osx_arch_count)
+    if (_t3d_osx_arch_count GREATER 1)
+        # Universal 构建必须关闭 ONLY_ACTIVE_ARCH，否则 Xcode Debug 默认只编宿主机单架构
+        set(CMAKE_XCODE_ATTRIBUTE_ONLY_ACTIVE_ARCH "NO")
+    endif ()
+    unset(_t3d_osx_arch_count)
 endif ()
 
 project(Tiny3D)
@@ -112,20 +119,19 @@ elseif (APPLE AND NOT IOS)
     set(TINY3D_OS "OSX" CACHE STRING "OS")
 
     set(CMAKE_MACOSX_RPATH true)
-    set(SDL2LIB_SUFFIXES "prebuilt/OSX")
+    set(SDL2LIB_SUFFIXES "prebuilt/osx")
     set(PROTOBUF_SUFFIXES "prebuilt/OSX")
 
-    set(CMAKE_CXX_FLAGS "-std=c++11 -Wno-undefined-var-template")
+    set(CMAKE_CXX_FLAGS "-Wno-undefined-var-template")
 
     message(STATUS "macOS architecture : ${CMAKE_OSX_ARCHITECTURES}")
-    if (CMAKE_OSX_ARCHITECTURES MATCHES "x86_64")
-        # Apple Silicon 上的 Homebrew 是 arm64，Intel 目标不能链 /opt/homebrew。
-        list(APPEND CMAKE_IGNORE_PREFIX_PATH "/opt/homebrew")
-        if (SDL2MAIN_LIBRARY MATCHES "/opt/homebrew/")
-            unset(SDL2MAIN_LIBRARY CACHE)
-            unset(SDL2_LIBRARY CACHE)
-            unset(SDL2_LIBRARY_TEMP CACHE)
-        endif ()
+    # 仓库自带 universal 预编译库，禁止任何架构串链 Homebrew（arm64 的 /opt/homebrew 或 Intel 的 /usr/local）
+    list(APPEND CMAKE_IGNORE_PREFIX_PATH "/opt/homebrew" "/usr/local")
+    if (SDL2MAIN_LIBRARY MATCHES "^(/opt/homebrew/|/usr/local/)" OR
+        SDL2_LIBRARY MATCHES "^(/opt/homebrew/|/usr/local/)")
+        unset(SDL2MAIN_LIBRARY CACHE)
+        unset(SDL2_LIBRARY CACHE)
+        unset(SDL2_LIBRARY_TEMP CACHE)
     endif ()
 elseif (UNIX AND NOT APPLE)
     # Linux

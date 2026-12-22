@@ -14,9 +14,14 @@ NMAKE_DIR="${SOURCE_DIR}/nmake"
 CMAKE_C_COMPILER="$(xcrun -find cc)"
 CMAKE_CXX_COMPILER="$(xcrun -find c++)"
 
-# 引擎 / Sample / 插件跟仓库里的 OSX 预编译库走 Intel（FreeImage、FBX）。
+# 支持单架构（arm64 / x86_64）与 Universal（"x86_64;arm64"），默认跟随本机架构。
+# 用法示例：
+#   ./generate-xcode-osx.sh                              # 本机原生架构
+#   ENGINE_ARCH=x86_64 ./generate-xcode-osx.sh           # Intel 单架构
+#   ENGINE_ARCH=arm64 ./generate-xcode-osx.sh            # Apple Silicon 单架构
+#   ENGINE_ARCH="x86_64;arm64" ./generate-xcode-osx.sh   # Universal Binary
 # rpp 在 macOS 上链接当前 Xcode 的 libclang（LLVM 15 解析不了新 SDK 的 libc++）。
-ENGINE_ARCH="${ENGINE_ARCH:-x86_64}"
+ENGINE_ARCH="${ENGINE_ARCH:-$(uname -m)}"
 echo "    engine/tool arch: ${ENGINE_ARCH}"
 
 XCODE_CMAKE_ARGS=(
@@ -54,5 +59,7 @@ mkdir -p "${XCODE_DIR}"
 cd "${XCODE_DIR}"
 cmake "${XCODE_CMAKE_ARGS[@]}" ../
 
-echo "==> Opening Xcode"
-open Tiny3D.xcodeproj
+if [[ "${OPEN_XCODE:-1}" == "1" ]]; then
+    echo "==> Opening Xcode"
+    open Tiny3D.xcodeproj
+fi
