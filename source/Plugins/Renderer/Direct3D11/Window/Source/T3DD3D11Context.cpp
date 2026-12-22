@@ -357,6 +357,18 @@ namespace Tiny3D
         // D3D11 恒支持通过 ID3D11Device::GetDeviceRemovedReason 探测设备丢失
         mCapabilities.supportsDeviceLostDetection = true;
 
+        // D3D11.1+ Min / Max 归约采样器需同时满足 FL 11.1 与驱动报告 MinMaxFiltering
+        D3D11_FEATURE_DATA_D3D11_OPTIONS1 d3d11Options1 {};
+        if (mFeatureLevel >= D3D_FEATURE_LEVEL_11_1
+            && SUCCEEDED(mD3DDevice->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS1, &d3d11Options1, sizeof(d3d11Options1))))
+        {
+            mCapabilities.supportsSamplerMinMax = (d3d11Options1.MinMaxFiltering != FALSE);
+        }
+        else
+        {
+            mCapabilities.supportsSamplerMinMax = false;
+        }
+
         if (hasFullCompute)
         {
             // 派发组数与单组线程数是两套上限，THREAD_GROUP_MAX_* 只约束后者
@@ -2880,12 +2892,24 @@ namespace Tiny3D
     
     RHISamplerStatePtr D3D11Context::createSamplerState(SamplerState *state)
     {
-        D3D11SamplerStatePtr d3dState = D3D11SamplerState::create();
+        if (state == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "createSamplerState : sampler state is null !");
+            return nullptr;
+        }
 
         const SamplerDesc &desc = state->getStateDesc();
+        if (!mCapabilities.checkSamplerDesc(LOG_TAG_D3D11RENDERER, "createSamplerState", desc))
+        {
+            return nullptr;
+        }
+
+        D3D11SamplerStatePtr d3dState = D3D11SamplerState::create();
+
         D3D11_SAMPLER_DESC d3dDesc;
         memset(&d3dDesc, 0, sizeof(d3dDesc));
-        d3dDesc.Filter = D3D11Mapping::get(desc.MinFilter,desc.MagFilter, desc.MipFilter, desc.IsComparison);
+        d3dDesc.Filter = D3D11Mapping::get(desc.MinFilter, desc.MagFilter, desc.MipFilter,
+            desc.IsComparison, desc.ReductionMode);
         d3dDesc.AddressU = D3D11Mapping::get(desc.AddressU); // 设置U方向寻址模式为环绕
         d3dDesc.AddressV = D3D11Mapping::get(desc.AddressV); // 设置V方向寻址模式为环绕
         d3dDesc.AddressW = D3D11Mapping::get(desc.AddressW); // 设置W方向寻址模式为环绕
@@ -5836,6 +5860,80 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    TResult D3D11Context::copyTexture(PixelBuffer *src, PixelBuffer *dst,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource,
+        const TextureBox &srcBox, uint32_t dstX, uint32_t dstY, uint32_t dstZ)
+    {
+        TextureCopyInfo info {};
+        TResult checkRet = RHICapabilities::checkCopyTexture(LOG_TAG_D3D11RENDERER, "copyTexture",
+            src, dst, srcSubresource, dstSubresource, srcBox, dstX, dstY, dstZ, info);
+        if (T3D_FAILED(checkRet))
+        {
+            return checkRet;
+        }
+
+        auto lambda = [this](const PixelBufferPtr &pSrc, const PixelBufferPtr &pDst, const TextureCopyInfo &info) -> TResult
+        {
+            ID3D11Resource *pSrcRes = getD3DResource(pSrc.get());
+            ID3D11Resource *pDstRes = getD3DResource(pDst.get());
+            if (pSrcRes == nullptr || pDstRes == nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "copyTexture : source or destination D3D11 resource is null !");
+                return T3D_ERR_INVALID_POINTER;
+            }
+
+            if (info.isWholeResource)
+            {
+                mD3DDeviceContext->CopyResource(pDstRes, pSrcRes);
+                return T3D_OK;
+            }
+
+            D3D11_BOX box {};
+            const D3D11_BOX *pBox = nullptr;
+            if (!info.isFullSubresource)
+            {
+                UINT right = info.srcX + info.copyWidth;
+                UINT bottom = info.srcY + info.copyHeight;
+                if (info.isCompressed)
+                {
+                    const UINT blockSize = PixelFormatUtil::getBlockSize(info.format);
+                    right = ((right + blockSize - 1u) / blockSize) * blockSize;
+                    bottom = ((bottom + blockSize - 1u) / blockSize) * blockSize;
+                }
+                box.left = info.srcX;
+                box.top = info.srcY;
+                box.front = info.srcZ;
+                box.right = right;
+                box.bottom = bottom;
+                box.back = info.srcZ + info.copyDepth;
+                pBox = &box;
+            }
+
+            for (uint32_t m = 0; m < info.resolvedSrc.mipCount; ++m)
+            {
+                for (uint32_t s = 0; s < info.resolvedSrc.sliceCount; ++s)
+                {
+                    const UINT srcSub = D3D11CalcSubresource(
+                        info.resolvedSrc.mipLevel + m, info.resolvedSrc.firstSlice + s, info.srcMipLevels);
+                    const UINT dstSub = D3D11CalcSubresource(
+                        info.resolvedDst.mipLevel + m, info.resolvedDst.firstSlice + s, info.dstMipLevels);
+                    mD3DDeviceContext->CopySubresourceRegion(
+                        pDstRes, dstSub,
+                        info.isFullSubresource ? 0u : info.dstX,
+                        info.isFullSubresource ? 0u : info.dstY,
+                        info.isFullSubresource ? 0u : info.dstZ,
+                        pSrcRes, srcSub, pBox);
+                }
+            }
+
+            return T3D_OK;
+        };
+
+        return ENQUEUE_UNIQUE_COMMAND(lambda, PixelBufferPtr(src), PixelBufferPtr(dst), info);
+    }
+
+    //--------------------------------------------------------------------------
+
     TResult D3D11Context::copyBuffer(RenderBuffer *src, RenderBuffer *dst, size_t srcOffset, size_t size, size_t dstOffset)
     {
         if (src == nullptr || dst == nullptr)
@@ -8254,7 +8352,7 @@ namespace Tiny3D
             D3D11Samplers d3dSamplers(samplers.size(), nullptr);
             for (uint32_t i = 0; i< samplers.size(); ++i)
             {
-                if (samplers[i] != nullptr)
+                if (samplers[i] != nullptr && samplers[i]->getRHIState() != nullptr)
                 {
                     d3dSamplers[i] = ((D3D11SamplerState*)samplers[i]->getRHIState().get())->D3DSamplerState;
                 }

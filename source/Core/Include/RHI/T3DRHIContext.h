@@ -965,6 +965,27 @@ namespace Tiny3D
         virtual TResult blit(Texture *src, Texture *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO, const TextureSubresource &srcSubresource = TextureSubresource(), const TextureSubresource &dstSubresource = TextureSubresource()) = 0;
 
         /**
+         * \brief 在 GPU 侧按子资源与可选三维盒执行精确纹理拷贝（不缩放、不跨格式、不经渲染管线）
+         * \param [in] src : 源像素缓冲（支持 1D / 2D / 2DArray / 3D / Cubemap / CubemapArray / RenderTexture / 深度 / 压缩纹理）
+         * \param [in] dst : 目标像素缓冲（不能为 Usage::kImmutable，格式与采样数须与 src 一致）
+         * \param [in] srcSubresource : 源子资源范围（mipLevel/mipCount 与 firstSlice/sliceCount；全 0 表示整张纹理）
+         * \param [in] dstSubresource : 目标子资源范围（展开后的 mipCount 与 sliceCount 须分别与源一致）
+         * \param [in] srcBox : 源子区域三维盒（全 0 表示所选子资源的完整尺寸；非全 0 时要求 mipCount == 1，压缩格式须块对齐）
+         * \param [in] dstX : 目标 X 纹素偏移
+         * \param [in] dstY : 目标 Y 纹素偏移
+         * \param [in] dstZ : 目标 Z 纹素偏移（仅 3D 纹理有效）
+         * \return 成功返回 T3D_OK；空指针返回 T3D_ERR_INVALID_POINTER；越界返回 T3D_ERR_OUT_OF_BOUND；非法或不兼容参数返回 T3D_ERR_INVALID_PARAM
+         * \remarks D3D11 使用 CopyResource / CopySubresourceRegion；GL4 使用 glCopyImageSubData；
+         *          Vulkan 使用 vkCmdCopyImage（禁止在活跃 render pass 内调用）；Metal 使用 MTLBlitCommandEncoder；
+         *          GLES3 针对单采样非压缩 2D/Cube 使用 FBO glBlitFramebuffer（不支持 1D/3D/压缩）
+         */
+        virtual TResult copyTexture(PixelBuffer *src, PixelBuffer *dst,
+            const TextureSubresource &srcSubresource = TextureSubresource(),
+            const TextureSubresource &dstSubresource = TextureSubresource(),
+            const TextureBox &srcBox = TextureBox(),
+            uint32_t dstX = 0, uint32_t dstY = 0, uint32_t dstZ = 0) = 0;
+
+        /**
          * \brief 在 GPU 侧将源线性缓冲的数据拷贝到目标线性缓冲
          * \param [in] src : 源线性缓冲（支持 VB/IB/CB/StructuredBuffer）
          * \param [in] dst : 目标线性缓冲（在 D3D11/GL4/GLES3 中不能为 Usage::kImmutable）

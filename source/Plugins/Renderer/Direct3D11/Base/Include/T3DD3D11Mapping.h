@@ -123,7 +123,8 @@ namespace Tiny3D
 
         static D3D11_TEXTURE_ADDRESS_MODE get(TextureAddressMode mode);
 
-        static D3D11_FILTER get(FilterOptions minFilter, FilterOptions magFilter, FilterOptions mipFilter, bool comparison = false);
+        static D3D11_FILTER get(FilterOptions minFilter, FilterOptions magFilter, FilterOptions mipFilter,
+            bool comparison = false, SamplerReductionMode reduction = SamplerReductionMode::kStandard);
 
         static const char *get(VertexAttribute::Semantic semantic);
 

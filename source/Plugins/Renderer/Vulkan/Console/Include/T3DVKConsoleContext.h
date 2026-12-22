@@ -121,6 +121,11 @@ namespace Tiny3D
         TResult blit(Texture *src, RenderTarget *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO, const TextureSubresource &srcSubresource = TextureSubresource(), const TextureSubresource &dstSubresource = TextureSubresource()) override;
         TResult blit(RenderTarget *src, Texture *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO, const TextureSubresource &srcSubresource = TextureSubresource(), const TextureSubresource &dstSubresource = TextureSubresource()) override;
         TResult blit(Texture *src, Texture *dst, const Vector3 &srcOffset = Vector3::ZERO, const Vector3 &size = Vector3::ZERO, const Vector3 dstOffset = Vector3::ZERO, const TextureSubresource &srcSubresource = TextureSubresource(), const TextureSubresource &dstSubresource = TextureSubresource()) override;
+        TResult copyTexture(PixelBuffer *src, PixelBuffer *dst,
+            const TextureSubresource &srcSubresource = TextureSubresource(),
+            const TextureSubresource &dstSubresource = TextureSubresource(),
+            const TextureBox &srcBox = TextureBox(),
+            uint32_t dstX = 0, uint32_t dstY = 0, uint32_t dstZ = 0) override;
         TResult copyBuffer(RenderBuffer *src, RenderBuffer *dst, size_t srcOffset = 0, size_t size = 0, size_t dstOffset = 0) override;
 
         TResult generateMips(PixelBuffer *buffer) override;

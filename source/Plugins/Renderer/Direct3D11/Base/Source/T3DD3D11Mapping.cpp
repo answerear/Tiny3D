@@ -870,56 +870,92 @@ namespace Tiny3D
     
     //--------------------------------------------------------------------------
 
-    D3D11_FILTER D3D11Mapping::get(FilterOptions min, FilterOptions mag, FilterOptions mip, bool comparison)
+    D3D11_FILTER D3D11Mapping::get(FilterOptions min, FilterOptions mag, FilterOptions mip,
+        bool comparison, SamplerReductionMode reduction)
     {
         if (min == FilterOptions::kAnisotropic
             || mag == FilterOptions::kAnisotropic
             || mip == FilterOptions::kAnisotropic)
-            return comparison ? D3D11_FILTER_COMPARISON_ANISOTROPIC : D3D11_FILTER_ANISOTROPIC;
-
-        // FilterOptions::FilterOptions::NONE is not supported
-#define MERGE_FOR_SWITCH(_comparison_, _min_ , _mag_, _mip_ ) \
-    ((_comparison_ ? 8 : 0) | (_min_ == FilterOptions::kLinear ? 4 : 0) | (_mag_ == FilterOptions::kLinear ? 2 : 0) | (_mip_ == FilterOptions::kLinear ? 1 : 0))
-
-        switch ((MERGE_FOR_SWITCH(comparison, min, mag, mip)))
         {
-        case MERGE_FOR_SWITCH(true, FilterOptions::kPoint, FilterOptions::kPoint, FilterOptions::kPoint):
-            return D3D11_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
-        case MERGE_FOR_SWITCH(true, FilterOptions::kPoint, FilterOptions::kPoint, FilterOptions::kLinear):
-            return D3D11_FILTER_COMPARISON_MIN_MAG_POINT_MIP_LINEAR;
-        case MERGE_FOR_SWITCH(true, FilterOptions::kPoint, FilterOptions::kLinear, FilterOptions::kPoint):
-            return D3D11_FILTER_COMPARISON_MIN_POINT_MAG_LINEAR_MIP_POINT;
-        case MERGE_FOR_SWITCH(true, FilterOptions::kPoint, FilterOptions::kLinear, FilterOptions::kLinear):
-            return D3D11_FILTER_COMPARISON_MIN_POINT_MAG_MIP_LINEAR;
-        case MERGE_FOR_SWITCH(true, FilterOptions::kLinear, FilterOptions::kPoint, FilterOptions::kPoint):
-            return D3D11_FILTER_COMPARISON_MIN_LINEAR_MAG_MIP_POINT;
-        case MERGE_FOR_SWITCH(true, FilterOptions::kLinear, FilterOptions::kPoint, FilterOptions::kLinear):
-            return D3D11_FILTER_COMPARISON_MIN_LINEAR_MAG_POINT_MIP_LINEAR;
-        case MERGE_FOR_SWITCH(true, FilterOptions::kLinear, FilterOptions::kLinear, FilterOptions::kPoint):
-            return D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
-        case MERGE_FOR_SWITCH(true, FilterOptions::kLinear, FilterOptions::kLinear, FilterOptions::kLinear):
-            return D3D11_FILTER_COMPARISON_MIN_MAG_MIP_LINEAR;
-        case MERGE_FOR_SWITCH(false, FilterOptions::kPoint, FilterOptions::kPoint, FilterOptions::kPoint):
-            return D3D11_FILTER_MIN_MAG_MIP_POINT;
-        case MERGE_FOR_SWITCH(false, FilterOptions::kPoint, FilterOptions::kPoint, FilterOptions::kLinear):
-            return D3D11_FILTER_MIN_MAG_POINT_MIP_LINEAR;
-        case MERGE_FOR_SWITCH(false, FilterOptions::kPoint, FilterOptions::kLinear, FilterOptions::kPoint):
-            return D3D11_FILTER_MIN_POINT_MAG_LINEAR_MIP_POINT;
-        case MERGE_FOR_SWITCH(false, FilterOptions::kPoint, FilterOptions::kLinear, FilterOptions::kLinear):
-            return D3D11_FILTER_MIN_POINT_MAG_MIP_LINEAR;
-        case MERGE_FOR_SWITCH(false, FilterOptions::kLinear, FilterOptions::kPoint, FilterOptions::kPoint):
-            return D3D11_FILTER_MIN_LINEAR_MAG_MIP_POINT;
-        case MERGE_FOR_SWITCH(false, FilterOptions::kLinear, FilterOptions::kPoint, FilterOptions::kLinear):
-            return D3D11_FILTER_MIN_LINEAR_MAG_POINT_MIP_LINEAR;
-        case MERGE_FOR_SWITCH(false, FilterOptions::kLinear, FilterOptions::kLinear, FilterOptions::kPoint):
-            return D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
-        case MERGE_FOR_SWITCH(false, FilterOptions::kLinear, FilterOptions::kLinear, FilterOptions::kLinear):
-            return D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+            if (comparison)
+            {
+                return D3D11_FILTER_COMPARISON_ANISOTROPIC;
+            }
+            if (reduction == SamplerReductionMode::kMin)
+            {
+                return D3D11_FILTER_MINIMUM_ANISOTROPIC;
+            }
+            if (reduction == SamplerReductionMode::kMax)
+            {
+                return D3D11_FILTER_MAXIMUM_ANISOTROPIC;
+            }
+            return D3D11_FILTER_ANISOTROPIC;
         }
 
-#undef MERGE_FOR_SWITCH
+        const uint32_t filterBits = ((min == FilterOptions::kLinear) ? 4u : 0u)
+            | ((mag == FilterOptions::kLinear) ? 2u : 0u)
+            | ((mip == FilterOptions::kLinear) ? 1u : 0u);
 
-        return D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        if (comparison)
+        {
+            static const D3D11_FILTER kComparisonTable[8] =
+            {
+                D3D11_FILTER_COMPARISON_MIN_MAG_MIP_POINT,
+                D3D11_FILTER_COMPARISON_MIN_MAG_POINT_MIP_LINEAR,
+                D3D11_FILTER_COMPARISON_MIN_POINT_MAG_LINEAR_MIP_POINT,
+                D3D11_FILTER_COMPARISON_MIN_POINT_MAG_MIP_LINEAR,
+                D3D11_FILTER_COMPARISON_MIN_LINEAR_MAG_MIP_POINT,
+                D3D11_FILTER_COMPARISON_MIN_LINEAR_MAG_POINT_MIP_LINEAR,
+                D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
+                D3D11_FILTER_COMPARISON_MIN_MAG_MIP_LINEAR,
+            };
+            return kComparisonTable[filterBits];
+        }
+
+        if (reduction == SamplerReductionMode::kMin)
+        {
+            static const D3D11_FILTER kMinimumTable[8] =
+            {
+                D3D11_FILTER_MINIMUM_MIN_MAG_MIP_POINT,
+                D3D11_FILTER_MINIMUM_MIN_MAG_POINT_MIP_LINEAR,
+                D3D11_FILTER_MINIMUM_MIN_POINT_MAG_LINEAR_MIP_POINT,
+                D3D11_FILTER_MINIMUM_MIN_POINT_MAG_MIP_LINEAR,
+                D3D11_FILTER_MINIMUM_MIN_LINEAR_MAG_MIP_POINT,
+                D3D11_FILTER_MINIMUM_MIN_LINEAR_MAG_POINT_MIP_LINEAR,
+                D3D11_FILTER_MINIMUM_MIN_MAG_LINEAR_MIP_POINT,
+                D3D11_FILTER_MINIMUM_MIN_MAG_MIP_LINEAR,
+            };
+            return kMinimumTable[filterBits];
+        }
+
+        if (reduction == SamplerReductionMode::kMax)
+        {
+            static const D3D11_FILTER kMaximumTable[8] =
+            {
+                D3D11_FILTER_MAXIMUM_MIN_MAG_MIP_POINT,
+                D3D11_FILTER_MAXIMUM_MIN_MAG_POINT_MIP_LINEAR,
+                D3D11_FILTER_MAXIMUM_MIN_POINT_MAG_LINEAR_MIP_POINT,
+                D3D11_FILTER_MAXIMUM_MIN_POINT_MAG_MIP_LINEAR,
+                D3D11_FILTER_MAXIMUM_MIN_LINEAR_MAG_MIP_POINT,
+                D3D11_FILTER_MAXIMUM_MIN_LINEAR_MAG_POINT_MIP_LINEAR,
+                D3D11_FILTER_MAXIMUM_MIN_MAG_LINEAR_MIP_POINT,
+                D3D11_FILTER_MAXIMUM_MIN_MAG_MIP_LINEAR,
+            };
+            return kMaximumTable[filterBits];
+        }
+
+        static const D3D11_FILTER kStandardTable[8] =
+        {
+            D3D11_FILTER_MIN_MAG_MIP_POINT,
+            D3D11_FILTER_MIN_MAG_POINT_MIP_LINEAR,
+            D3D11_FILTER_MIN_POINT_MAG_LINEAR_MIP_POINT,
+            D3D11_FILTER_MIN_POINT_MAG_MIP_LINEAR,
+            D3D11_FILTER_MIN_LINEAR_MAG_MIP_POINT,
+            D3D11_FILTER_MIN_LINEAR_MAG_POINT_MIP_LINEAR,
+            D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT,
+            D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+        };
+        return kStandardTable[filterBits];
     }
     
     //--------------------------------------------------------------------------

@@ -5898,6 +5898,7 @@ namespace
         TResult blit(Texture *, RenderTarget *, const Vector3 &, const Vector3 &, const Vector3, const TextureSubresource &, const TextureSubresource &) override { return T3D_OK; }
         TResult blit(RenderTarget *, Texture *, const Vector3 &, const Vector3 &, const Vector3, const TextureSubresource &, const TextureSubresource &) override { return T3D_OK; }
         TResult blit(Texture *, Texture *, const Vector3 &, const Vector3 &, const Vector3, const TextureSubresource &, const TextureSubresource &) override { return T3D_OK; }
+        TResult copyTexture(PixelBuffer *, PixelBuffer *, const TextureSubresource &, const TextureSubresource &, const TextureBox &, uint32_t, uint32_t, uint32_t) override { return T3D_OK; }
         TResult copyBuffer(RenderBuffer *, RenderBuffer *, size_t, size_t, size_t) override { return T3D_OK; }
         TResult generateMips(PixelBuffer *) override { return T3D_OK; }
         TResult writeBuffer(RenderBuffer *, const Buffer &, bool, size_t) override { return T3D_OK; }

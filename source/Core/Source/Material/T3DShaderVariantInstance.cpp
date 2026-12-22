@@ -150,7 +150,11 @@ namespace Tiny3D
                     SamplerDesc desc;
                     if (SamplerState::inferDescFromName(param->getName(), desc))
                     {
-                        sampler = T3D_RENDER_STATE_MGR.loadSamplerState(desc);
+                        SamplerStatePtr inferred = T3D_RENDER_STATE_MGR.loadSamplerState(desc);
+                        if (inferred != nullptr)
+                        {
+                            sampler = inferred;
+                        }
                     }
                     else
                     {

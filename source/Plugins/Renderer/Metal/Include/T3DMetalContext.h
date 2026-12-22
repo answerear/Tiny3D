@@ -610,6 +610,12 @@ namespace Tiny3D
          * \param [in] dstOffset : 目标缓冲区起始偏移
          * \return 调用成功返回 T3D_OK
          */
+        TResult copyTexture(PixelBuffer *src, PixelBuffer *dst,
+            const TextureSubresource &srcSubresource = TextureSubresource(),
+            const TextureSubresource &dstSubresource = TextureSubresource(),
+            const TextureBox &srcBox = TextureBox(),
+            uint32_t dstX = 0, uint32_t dstY = 0, uint32_t dstZ = 0) override;
+
         TResult copyBuffer(RenderBuffer *src, RenderBuffer *dst, size_t srcOffset = 0, size_t size = 0, size_t dstOffset = 0) override;
 
         TResult generateMips(PixelBuffer *buffer) override;

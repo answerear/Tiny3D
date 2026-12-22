@@ -2207,9 +2207,19 @@ namespace Tiny3D
 
     RHISamplerStatePtr GL4Context::createSamplerState(SamplerState *state)
     {
-        GL4SamplerStatePtr glState = GL4SamplerState::create();
+        if (state == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "createSamplerState : sampler state is null !");
+            return nullptr;
+        }
 
         const SamplerDesc &desc = state->getStateDesc();
+        if (!mCapabilities.checkSamplerDesc(LOG_TAG_GL4RENDERER, "createSamplerState", desc))
+        {
+            return nullptr;
+        }
+
+        GL4SamplerStatePtr glState = GL4SamplerState::create();
 
         GLenum wrapS = GL4Mapping::get(desc.AddressU);
         GLenum wrapT = GL4Mapping::get(desc.AddressV);
@@ -2226,12 +2236,13 @@ namespace Tiny3D
         };
         bool isComparison = desc.IsComparison;
         GLenum compareFunc = GL4Mapping::get(desc.CompareFunc);
+        SamplerReductionMode reductionMode = desc.ReductionMode;
 
         auto lambda = [this](const GL4SamplerStatePtr &glState,
             GLenum wrapS, GLenum wrapT, GLenum wrapR,
             GLenum minFilter, GLenum magFilter, GLfloat maxAniso,
             GLfloat lodBias, GLfloat minLOD, GLfloat maxLOD,
-            bool isComparison, GLenum compareFunc)
+            bool isComparison, GLenum compareFunc, SamplerReductionMode reductionMode)
         {
             TResult ret = T3D_OK;
 
@@ -2259,6 +2270,15 @@ namespace Tiny3D
                     glSamplerParameteri(glState->GLSampler, GL_TEXTURE_COMPARE_MODE, GL_NONE);
                 }
 
+                if (reductionMode == SamplerReductionMode::kMin)
+                {
+                    glSamplerParameteri(glState->GLSampler, GL_TEXTURE_REDUCTION_MODE_ARB, GL_MIN);
+                }
+                else if (reductionMode == SamplerReductionMode::kMax)
+                {
+                    glSamplerParameteri(glState->GLSampler, GL_TEXTURE_REDUCTION_MODE_ARB, GL_MAX);
+                }
+
                 GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::createSamplerState");
             } while (false);
 
@@ -2269,7 +2289,7 @@ namespace Tiny3D
         // 由于它已经在主线程计算好了，这里直接通过 lambda 捕获的 glState 在渲染线程设置
         TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, glState,
             wrapS, wrapT, wrapR, minFilter, magFilter, maxAniso,
-            lodBias, minLOD, maxLOD, isComparison, compareFunc);
+            lodBias, minLOD, maxLOD, isComparison, compareFunc, reductionMode);
 
         // borderColor 单独入队设置
         auto lambdaBorder = [this](const GL4SamplerStatePtr &glState,
@@ -5770,6 +5790,158 @@ namespace Tiny3D
         };
 
         return ENQUEUE_UNIQUE_COMMAND(lambda, PixelBufferPtr(buffer));
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GL4Context::copyTexture(PixelBuffer *src, PixelBuffer *dst,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource,
+        const TextureBox &srcBox, uint32_t dstX, uint32_t dstY, uint32_t dstZ)
+    {
+        TextureCopyInfo info {};
+        TResult checkRet = RHICapabilities::checkCopyTexture(LOG_TAG_GL4RENDERER, "copyTexture",
+            src, dst, srcSubresource, dstSubresource, srcBox, dstX, dstY, dstZ, info);
+        if (T3D_FAILED(checkRet))
+        {
+            return checkRet;
+        }
+
+        uint32_t srcBaseW = 1, srcBaseH = 1, srcBaseD = 1;
+        switch (src->getType())
+        {
+        case RenderResource::Type::kPixelBuffer1D:
+            srcBaseW = static_cast<const PixelBuffer1D *>(src)->getDescriptor().width;
+            break;
+        case RenderResource::Type::kPixelBuffer2D:
+            srcBaseW = static_cast<const PixelBuffer2D *>(src)->getDescriptor().width;
+            srcBaseH = static_cast<const PixelBuffer2D *>(src)->getDescriptor().height;
+            break;
+        case RenderResource::Type::kPixelBuffer3D:
+            srcBaseW = static_cast<const PixelBuffer3D *>(src)->getDescriptor().width;
+            srcBaseH = static_cast<const PixelBuffer3D *>(src)->getDescriptor().height;
+            srcBaseD = static_cast<const PixelBuffer3D *>(src)->getDescriptor().depth;
+            break;
+        case RenderResource::Type::kPixelBufferCubemap:
+            srcBaseW = static_cast<const PixelBufferCubemap *>(src)->getDescriptor().width;
+            srcBaseH = static_cast<const PixelBufferCubemap *>(src)->getDescriptor().height;
+            break;
+        default:
+            break;
+        }
+
+        auto lambda = [this, srcBaseW, srcBaseH, srcBaseD](const PixelBufferPtr &pSrc, const PixelBufferPtr &pDst, const TextureCopyInfo &info) -> TResult
+        {
+            auto resolveGLTex = [](PixelBuffer *pb, GLuint &outTex, GLenum &outTarget) -> bool
+            {
+                RHIResource *res = pb->getRHIResource().get();
+                if (res == nullptr)
+                {
+                    return false;
+                }
+                switch (res->getResourceType())
+                {
+                case RHIResource::ResourceType::kPixelBuffer1D:
+                    {
+                        auto *t = static_cast<GL4PixelBuffer1D *>(res);
+                        outTex = t->GLTexture;
+                        outTarget = t->GLTarget;
+                        return outTex != 0;
+                    }
+                case RHIResource::ResourceType::kPixelBuffer2D:
+                    {
+                        auto *t = static_cast<GL4PixelBuffer2D *>(res);
+                        outTex = t->GLTexture;
+                        outTarget = t->GLTarget;
+                        return outTex != 0;
+                    }
+                case RHIResource::ResourceType::kPixelBuffer3D:
+                    {
+                        auto *t = static_cast<GL4PixelBuffer3D *>(res);
+                        outTex = t->GLTexture;
+                        outTarget = GL_TEXTURE_3D;
+                        return outTex != 0;
+                    }
+                case RHIResource::ResourceType::kPixelBufferCubemap:
+                    {
+                        auto *t = static_cast<GL4PixelBufferCubemap *>(res);
+                        outTex = t->GLTexture;
+                        outTarget = t->GLTarget;
+                        return outTex != 0;
+                    }
+                default:
+                    return false;
+                }
+            };
+
+            GLuint srcTex = 0, dstTex = 0;
+            GLenum srcTarget = 0, dstTarget = 0;
+            if (!resolveGLTex(pSrc.get(), srcTex, srcTarget) || !resolveGLTex(pDst.get(), dstTex, dstTarget))
+            {
+                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "copyTexture : underlying GL texture is not ready !");
+                return T3D_ERR_INVALID_POINTER;
+            }
+
+            const bool singleMip = (info.resolvedSrc.mipCount == 1);
+            for (uint32_t m = 0; m < info.resolvedSrc.mipCount; ++m)
+            {
+                const uint32_t srcMip = info.resolvedSrc.mipLevel + m;
+                const uint32_t dstMip = info.resolvedDst.mipLevel + m;
+                const uint32_t w = singleMip ? info.copyWidth : TextureSubresource::getMipSize(srcBaseW, srcMip);
+                const uint32_t h = singleMip ? info.copyHeight : TextureSubresource::getMipSize(srcBaseH, srcMip);
+                const uint32_t d = singleMip ? info.copyDepth : TextureSubresource::getMipSize(srcBaseD, srcMip);
+
+                const GLint sx = singleMip ? static_cast<GLint>(info.srcX) : 0;
+                const GLint dx = singleMip ? static_cast<GLint>(info.dstX) : 0;
+
+                GLint sy = 0, sz = 0, dy = 0, dz = 0;
+                GLsizei glH = static_cast<GLsizei>(h);
+                GLsizei glD = 1;
+
+                if (srcTarget == GL_TEXTURE_1D_ARRAY || dstTarget == GL_TEXTURE_1D_ARRAY)
+                {
+                    sy = (srcTarget == GL_TEXTURE_1D_ARRAY) ? static_cast<GLint>(info.resolvedSrc.firstSlice) : 0;
+                    dy = (dstTarget == GL_TEXTURE_1D_ARRAY) ? static_cast<GLint>(info.resolvedDst.firstSlice) : 0;
+                    sz = 0;
+                    dz = 0;
+                    glH = static_cast<GLsizei>(info.resolvedSrc.sliceCount);
+                    glD = 1;
+                }
+                else if (info.dimension == 3)
+                {
+                    sy = singleMip ? static_cast<GLint>(info.srcY) : 0;
+                    dy = singleMip ? static_cast<GLint>(info.dstY) : 0;
+                    sz = singleMip ? static_cast<GLint>(info.srcZ) : 0;
+                    dz = singleMip ? static_cast<GLint>(info.dstZ) : 0;
+                    glH = static_cast<GLsizei>(h);
+                    glD = static_cast<GLsizei>(d);
+                }
+                else if (info.dimension == 1)
+                {
+                    sy = 0; dy = 0; sz = 0; dz = 0;
+                    glH = 1;
+                    glD = 1;
+                }
+                else
+                {
+                    sy = singleMip ? static_cast<GLint>(info.srcY) : 0;
+                    dy = singleMip ? static_cast<GLint>(info.dstY) : 0;
+                    sz = static_cast<GLint>(info.resolvedSrc.firstSlice);
+                    dz = static_cast<GLint>(info.resolvedDst.firstSlice);
+                    glH = static_cast<GLsizei>(h);
+                    glD = static_cast<GLsizei>(info.resolvedSrc.sliceCount);
+                }
+
+                glCopyImageSubData(
+                    srcTex, srcTarget, static_cast<GLint>(srcMip), sx, sy, sz,
+                    dstTex, dstTarget, static_cast<GLint>(dstMip), dx, dy, dz,
+                    static_cast<GLsizei>(w), glH, glD);
+            }
+
+            GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::copyTexture");
+            return T3D_OK;
+        };
+
+        return ENQUEUE_UNIQUE_COMMAND(lambda, PixelBufferPtr(src), PixelBufferPtr(dst), info);
     }
 
     //--------------------------------------------------------------------------

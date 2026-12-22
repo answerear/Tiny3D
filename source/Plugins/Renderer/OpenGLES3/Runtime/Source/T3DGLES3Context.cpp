@@ -127,6 +127,15 @@ namespace Tiny3D
         mCapabilities.supportsConstantBufferNoOverwrite = true;
         mCapabilities.supportsClearColorRect = true;
         mCapabilities.supportsDeviceLostDetection = true;
+        mCapabilities.supportsSamplerMinMax = false;
+        if (eglGetCurrentContext() != EGL_NO_CONTEXT)
+        {
+            const char *exts = reinterpret_cast<const char *>(glGetString(GL_EXTENSIONS));
+            if (exts != nullptr && std::strstr(exts, "GL_EXT_texture_filter_minmax") != nullptr)
+            {
+                mCapabilities.supportsSamplerMinMax = true;
+            }
+        }
         if (eglGetCurrentContext() != EGL_NO_CONTEXT)
         {
             GLint uboAlign = 256;
@@ -1558,9 +1567,19 @@ namespace Tiny3D
 
     RHISamplerStatePtr GLES3Context::createSamplerState(SamplerState *state)
     {
-        GLES3SamplerStatePtr glState = GLES3SamplerState::create();
+        if (state == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "createSamplerState : sampler state is null !");
+            return nullptr;
+        }
 
         const SamplerDesc &desc = state->getStateDesc();
+        if (!mCapabilities.checkSamplerDesc(LOG_TAG_GLES3RENDERER, "createSamplerState", desc))
+        {
+            return nullptr;
+        }
+
+        GLES3SamplerStatePtr glState = GLES3SamplerState::create();
 
         GLenum wrapS = GLES3Mapping::get(desc.AddressU);
         GLenum wrapT = GLES3Mapping::get(desc.AddressV);
@@ -1572,6 +1591,7 @@ namespace Tiny3D
         GLfloat maxLOD = desc.MaxLOD;
         bool isComparison = desc.IsComparison;
         GLenum compareFunc = GLES3Mapping::get(desc.CompareFunc);
+        SamplerReductionMode reductionMode = desc.ReductionMode;
         const bool applyAniso = (maxAniso > 1.0f && GLES3Mapping::isAnisotropicSupported());
         const GLfloat anisoLimit = GLES3Mapping::getMaxAnisotropy();
         const bool applyBorder = GLES3Mapping::isBorderClampSupported()
@@ -1587,7 +1607,7 @@ namespace Tiny3D
             GLenum wrapS, GLenum wrapT, GLenum wrapR,
             GLenum minFilter, GLenum magFilter, GLfloat maxAniso,
             GLfloat minLOD, GLfloat maxLOD,
-            bool isComparison, GLenum compareFunc,
+            bool isComparison, GLenum compareFunc, SamplerReductionMode reductionMode,
             bool applyAniso, GLfloat anisoLimit)
         {
             TResult ret = T3D_OK;
@@ -1621,6 +1641,15 @@ namespace Tiny3D
                     glSamplerParameteri(glState->GLSampler, GL_TEXTURE_COMPARE_MODE, GL_NONE);
                 }
 
+                if (reductionMode == SamplerReductionMode::kMin)
+                {
+                    glSamplerParameteri(glState->GLSampler, 0x9366 /* GL_TEXTURE_REDUCTION_MODE_EXT */, GL_MIN);
+                }
+                else if (reductionMode == SamplerReductionMode::kMax)
+                {
+                    glSamplerParameteri(glState->GLSampler, 0x9366 /* GL_TEXTURE_REDUCTION_MODE_EXT */, GL_MAX);
+                }
+
                 GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::createSamplerState");
             } while (false);
 
@@ -1629,7 +1658,7 @@ namespace Tiny3D
 
         TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, glState,
             wrapS, wrapT, wrapR, minFilter, magFilter, maxAniso,
-            minLOD, maxLOD, isComparison, compareFunc, applyAniso, anisoLimit);
+            minLOD, maxLOD, isComparison, compareFunc, reductionMode, applyAniso, anisoLimit);
 
         if (applyBorder)
         {
@@ -4157,6 +4186,144 @@ namespace Tiny3D
         // 渲染纹理目前只有单级 mip，createRenderTexture 已拒绝 mipmaps > 1
         T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "generateMips : multi-mip render textures are not supported on GLES3 yet !");
         return T3D_ERR_GLES3_UNSUPPORTED_OPERATION;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GLES3Context::copyTexture(PixelBuffer *src, PixelBuffer *dst,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource,
+        const TextureBox &srcBox, uint32_t dstX, uint32_t dstY, uint32_t dstZ)
+    {
+        TextureCopyInfo info {};
+        TResult checkRet = RHICapabilities::checkCopyTexture(LOG_TAG_GLES3RENDERER, "copyTexture",
+            src, dst, srcSubresource, dstSubresource, srcBox, dstX, dstY, dstZ, info);
+        if (T3D_FAILED(checkRet))
+        {
+            return checkRet;
+        }
+
+        if (info.dimension != 2 || info.isCompressed || info.sampleCount > 1)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "copyTexture : GLES3 only supports non-compressed single-sample 2D / Cube textures !");
+            return T3D_ERR_GLES3_UNSUPPORTED_OPERATION;
+        }
+
+        uint32_t srcBaseW = 1, srcBaseH = 1;
+        if (src->getType() == RenderResource::Type::kPixelBuffer2D)
+        {
+            const auto &d = static_cast<const PixelBuffer2D *>(src)->getDescriptor();
+            srcBaseW = d.width;
+            srcBaseH = d.height;
+        }
+        else if (src->getType() == RenderResource::Type::kPixelBufferCubemap)
+        {
+            const auto &d = static_cast<const PixelBufferCubemap *>(src)->getDescriptor();
+            srcBaseW = d.width;
+            srcBaseH = d.height;
+        }
+
+        auto lambda = [this, srcBaseW, srcBaseH](const PixelBufferPtr &pSrc, const PixelBufferPtr &pDst, const TextureCopyInfo &info) -> TResult
+        {
+            auto resolveTex = [](PixelBuffer *pb, GLuint &tex, GLenum &target) -> bool
+            {
+                RHIResource *res = pb->getRHIResource().get();
+                if (res == nullptr) { return false; }
+                if (res->getResourceType() == RHIResource::ResourceType::kPixelBuffer2D)
+                {
+                    auto *t = static_cast<GLES3PixelBuffer2D *>(res);
+                    tex = t->GLTexture;
+                    target = t->GLTarget;
+                    return tex != 0;
+                }
+                if (res->getResourceType() == RHIResource::ResourceType::kPixelBufferCubemap)
+                {
+                    auto *t = static_cast<GLES3PixelBufferCubemap *>(res);
+                    tex = t->GLTexture;
+                    target = GL_TEXTURE_CUBE_MAP;
+                    return tex != 0;
+                }
+                return false;
+            };
+
+            GLuint srcTex = 0, dstTex = 0;
+            GLenum srcTarget = 0, dstTarget = 0;
+            if (!resolveTex(pSrc.get(), srcTex, srcTarget) || !resolveTex(pDst.get(), dstTex, dstTarget))
+            {
+                return T3D_ERR_INVALID_POINTER;
+            }
+
+            unbindTextureUnits();
+            if (mScratchReadFBO == 0) { glGenFramebuffers(1, &mScratchReadFBO); }
+            if (mScratchDrawFBO == 0) { glGenFramebuffers(1, &mScratchDrawFBO); }
+
+            GLint prevRead = 0, prevDraw = 0;
+            glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prevRead);
+            glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prevDraw);
+
+            const GLenum attach = info.isDepth
+                ? (PixelFormatUtil::hasStencil(info.format) ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT)
+                : GL_COLOR_ATTACHMENT0;
+            const GLbitfield mask = info.isDepth
+                ? (PixelFormatUtil::hasStencil(info.format) ? (GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT) : GL_DEPTH_BUFFER_BIT)
+                : GL_COLOR_BUFFER_BIT;
+
+            const bool singleMip = (info.resolvedSrc.mipCount == 1);
+            for (uint32_t m = 0; m < info.resolvedSrc.mipCount; ++m)
+            {
+                const GLint srcMip = static_cast<GLint>(info.resolvedSrc.mipLevel + m);
+                const GLint dstMip = static_cast<GLint>(info.resolvedDst.mipLevel + m);
+                const GLint w = static_cast<GLint>(singleMip ? info.copyWidth : TextureSubresource::getMipSize(srcBaseW, srcMip));
+                const GLint h = static_cast<GLint>(singleMip ? info.copyHeight : TextureSubresource::getMipSize(srcBaseH, srcMip));
+                const GLint sx = singleMip ? static_cast<GLint>(info.srcX) : 0;
+                const GLint sy = singleMip ? static_cast<GLint>(info.srcY) : 0;
+                const GLint dx = singleMip ? static_cast<GLint>(info.dstX) : 0;
+                const GLint dy = singleMip ? static_cast<GLint>(info.dstY) : 0;
+
+                for (uint32_t s = 0; s < info.resolvedSrc.sliceCount; ++s)
+                {
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER, mScratchReadFBO);
+                    if (srcTarget == GL_TEXTURE_CUBE_MAP)
+                    {
+                        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, attach,
+                            GL_TEXTURE_CUBE_MAP_POSITIVE_X + info.resolvedSrc.firstSlice + s, srcTex, srcMip);
+                    }
+                    else if (srcTarget == GL_TEXTURE_2D_ARRAY)
+                    {
+                        glFramebufferTextureLayer(GL_READ_FRAMEBUFFER, attach, srcTex, srcMip,
+                            static_cast<GLint>(info.resolvedSrc.firstSlice + s));
+                    }
+                    else
+                    {
+                        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, attach, GL_TEXTURE_2D, srcTex, srcMip);
+                    }
+
+                    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, mScratchDrawFBO);
+                    if (dstTarget == GL_TEXTURE_CUBE_MAP)
+                    {
+                        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, attach,
+                            GL_TEXTURE_CUBE_MAP_POSITIVE_X + info.resolvedDst.firstSlice + s, dstTex, dstMip);
+                    }
+                    else if (dstTarget == GL_TEXTURE_2D_ARRAY)
+                    {
+                        glFramebufferTextureLayer(GL_DRAW_FRAMEBUFFER, attach, dstTex, dstMip,
+                            static_cast<GLint>(info.resolvedDst.firstSlice + s));
+                    }
+                    else
+                    {
+                        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, attach, GL_TEXTURE_2D, dstTex, dstMip);
+                    }
+
+                    glBlitFramebuffer(sx, sy, sx + w, sy + h, dx, dy, dx + w, dy + h, mask, GL_NEAREST);
+                }
+            }
+
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(prevRead));
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(prevDraw));
+            GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::copyTexture");
+            return T3D_OK;
+        };
+
+        return ENQUEUE_UNIQUE_COMMAND(lambda, PixelBufferPtr(src), PixelBufferPtr(dst), info);
     }
 
     //--------------------------------------------------------------------------

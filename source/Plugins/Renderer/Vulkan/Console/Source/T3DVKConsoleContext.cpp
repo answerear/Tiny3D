@@ -559,6 +559,15 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    TResult VKConsoleContext::copyTexture(PixelBuffer *src, PixelBuffer *dst,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource,
+        const TextureBox &srcBox, uint32_t dstX, uint32_t dstY, uint32_t dstZ)
+    {
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
     TResult VKConsoleContext::copyBuffer(RenderBuffer *src, RenderBuffer *dst,
         size_t srcOffset, size_t size, size_t dstOffset)
     {

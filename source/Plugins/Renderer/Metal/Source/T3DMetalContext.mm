@@ -395,6 +395,8 @@ namespace Tiny3D
         mCapabilities.supportsConstantBufferNoOverwrite = true;
         mCapabilities.constantBufferOffsetAlignment = 256u;
         mCapabilities.supportsDeviceLostDetection = true;
+        // Metal MTLSamplerDescriptor 不支持硬件 Min / Max 归约采样模式
+        mCapabilities.supportsSamplerMinMax = false;
     }
 
     //--------------------------------------------------------------------------
@@ -1282,13 +1284,24 @@ namespace Tiny3D
 
     RHISamplerStatePtr MetalContext::createSamplerState(SamplerState *state)
     {
+        if (state == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "createSamplerState : sampler state is null !");
+            return nullptr;
+        }
+
+        const SamplerDesc &desc = state->getStateDesc();
+        if (!mCapabilities.checkSamplerDesc(LOG_TAG_METALRENDERER, "createSamplerState", desc))
+        {
+            return nullptr;
+        }
+
         MetalSamplerStatePtr metalState = MetalSamplerState::create();
-        if (state == nullptr || mImpl->device == nil)
+        if (mImpl->device == nil)
         {
             return metalState;
         }
 
-        const SamplerDesc &desc = state->getStateDesc();
         MTLSamplerDescriptor *sd = [[MTLSamplerDescriptor alloc] init];
         sd.minFilter = MetalMapFilter(desc.MinFilter);
         sd.magFilter = MetalMapFilter(desc.MagFilter);
@@ -2215,6 +2228,66 @@ namespace Tiny3D
         // 渲染纹理目前只有单级 mip，createRenderTexture 已拒绝 mipmaps > 1
         T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "generateMips : multi-mip render textures are not supported on Metal yet !");
         return T3D_ERR_INVALID_PARAM;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult MetalContext::copyTexture(PixelBuffer *src, PixelBuffer *dst,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource,
+        const TextureBox &srcBox, uint32_t dstX, uint32_t dstY, uint32_t dstZ)
+    {
+        TextureCopyInfo info {};
+        TResult checkRet = RHICapabilities::checkCopyTexture(LOG_TAG_METALRENDERER, "copyTexture",
+            src, dst, srcSubresource, dstSubresource, srcBox, dstX, dstY, dstZ, info);
+        if (T3D_FAILED(checkRet))
+        {
+            return checkRet;
+        }
+
+        if (mImpl->cmd == nil)
+        {
+            return T3D_ERR_METAL_DEVICE;
+        }
+
+        id<MTLTexture> srcTex = (__bridge id<MTLTexture>)src->getRHIResource()->getNativeObject();
+        id<MTLTexture> dstTex = (__bridge id<MTLTexture>)dst->getRHIResource()->getNativeObject();
+        if (srcTex == nil || dstTex == nil)
+        {
+            return T3D_ERR_METAL_TEXTURE;
+        }
+
+        id<MTLBlitCommandEncoder> blitEnc = [mImpl->cmd blitCommandEncoder];
+        if (blitEnc == nil)
+        {
+            return T3D_ERR_METAL_DEVICE;
+        }
+
+        const bool singleMip = (info.resolvedSrc.mipCount == 1);
+        for (uint32_t m = 0; m < info.resolvedSrc.mipCount; ++m)
+        {
+            const NSUInteger srcMip = info.resolvedSrc.mipLevel + m;
+            const NSUInteger dstMip = info.resolvedDst.mipLevel + m;
+            const NSUInteger w = singleMip ? info.copyWidth : TextureSubresource::getMipSize(static_cast<uint32_t>(srcTex.width), static_cast<uint32_t>(srcMip));
+            const NSUInteger h = singleMip ? info.copyHeight : TextureSubresource::getMipSize(static_cast<uint32_t>(srcTex.height), static_cast<uint32_t>(srcMip));
+            const NSUInteger d = singleMip ? info.copyDepth : TextureSubresource::getMipSize(static_cast<uint32_t>(srcTex.depth), static_cast<uint32_t>(srcMip));
+            const MTLOrigin srcOrigin = singleMip ? MTLOriginMake(info.srcX, info.srcY, info.srcZ) : MTLOriginMake(0, 0, 0);
+            const MTLOrigin dstOrigin = singleMip ? MTLOriginMake(info.dstX, info.dstY, info.dstZ) : MTLOriginMake(0, 0, 0);
+
+            for (uint32_t s = 0; s < info.resolvedSrc.sliceCount; ++s)
+            {
+                [blitEnc copyFromTexture:srcTex
+                    sourceSlice:(info.resolvedSrc.firstSlice + s)
+                    sourceLevel:srcMip
+                    sourceOrigin:srcOrigin
+                    sourceSize:MTLSizeMake(w, h, d)
+                    toTexture:dstTex
+                    destinationSlice:(info.resolvedDst.firstSlice + s)
+                    destinationLevel:dstMip
+                    destinationOrigin:dstOrigin];
+            }
+        }
+        [blitEnc endEncoding];
+        return T3D_OK;
     }
 
     //--------------------------------------------------------------------------

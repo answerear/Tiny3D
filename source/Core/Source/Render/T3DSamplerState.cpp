@@ -126,6 +126,35 @@ namespace  Tiny3D
                 recognized = true;
                 continue;
             }
+            if (w == "minreduction" || w == "reductionmin")
+            {
+                desc.ReductionMode = SamplerReductionMode::kMin;
+                recognized = true;
+                continue;
+            }
+            if (w == "maxreduction" || w == "reductionmax")
+            {
+                desc.ReductionMode = SamplerReductionMode::kMax;
+                recognized = true;
+                continue;
+            }
+            if ((w == "reduce" || w == "reduction") && i + 1 < words.size())
+            {
+                if (words[i + 1] == "min")
+                {
+                    desc.ReductionMode = SamplerReductionMode::kMin;
+                    recognized = true;
+                    ++i;
+                    continue;
+                }
+                if (words[i + 1] == "max")
+                {
+                    desc.ReductionMode = SamplerReductionMode::kMax;
+                    recognized = true;
+                    ++i;
+                    continue;
+                }
+            }
 
             TextureAddressMode mode = TextureAddressMode::kNone;
             if (w == "repeat" || w == "wrap")
@@ -194,8 +223,14 @@ namespace  Tiny3D
 
     bool SamplerState::onLoad()
     {
-        mRHIResource = T3D_AGENT.getActiveRHIContext()->createSamplerState(this);
-        return true;
+        RHIContext *rhi = T3D_AGENT.getActiveRHIContext();
+        if (rhi == nullptr)
+        {
+            mRHIResource = nullptr;
+            return false;
+        }
+        mRHIResource = rhi->createSamplerState(this);
+        return mRHIResource != nullptr;
     }
 
     //--------------------------------------------------------------------------

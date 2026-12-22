@@ -420,15 +420,36 @@ namespace Tiny3D
             mDualSrcBlendEnabled = (supportedFeatures.dualSrcBlend == VK_TRUE);
             mOcclusionPreciseEnabled = (supportedFeatures.occlusionQueryPrecise == VK_TRUE);
 
-            const char *deviceExtensions[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+            std::vector<const char *> deviceExtensions;
+            deviceExtensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+
+            mSamplerFilterMinmaxEnabled = false;
+            {
+                uint32_t extCount = 0;
+                vkEnumerateDeviceExtensionProperties(mVkPhysicalDevice, nullptr, &extCount, nullptr);
+                if (extCount > 0)
+                {
+                    std::vector<VkExtensionProperties> availableExts(extCount);
+                    vkEnumerateDeviceExtensionProperties(mVkPhysicalDevice, nullptr, &extCount, availableExts.data());
+                    for (const auto &ext : availableExts)
+                    {
+                        if (std::strcmp(ext.extensionName, VK_EXT_SAMPLER_FILTER_MINMAX_EXTENSION_NAME) == 0)
+                        {
+                            deviceExtensions.push_back(VK_EXT_SAMPLER_FILTER_MINMAX_EXTENSION_NAME);
+                            mSamplerFilterMinmaxEnabled = true;
+                            break;
+                        }
+                    }
+                }
+            }
 
             VkDeviceCreateInfo deviceCreateInfo {};
             deviceCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
             deviceCreateInfo.queueCreateInfoCount = static_cast<uint32_t>(queueCreateInfos.size());
             deviceCreateInfo.pQueueCreateInfos = queueCreateInfos.data();
             deviceCreateInfo.pEnabledFeatures = &deviceFeatures;
-            deviceCreateInfo.enabledExtensionCount = 1;
-            deviceCreateInfo.ppEnabledExtensionNames = deviceExtensions;
+            deviceCreateInfo.enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size());
+            deviceCreateInfo.ppEnabledExtensionNames = deviceExtensions.data();
             deviceCreateInfo.enabledLayerCount = static_cast<uint32_t>(validationLayers.size());
             deviceCreateInfo.ppEnabledLayerNames = validationLayers.data();
 
@@ -584,6 +605,7 @@ namespace Tiny3D
         mCapabilities.supportsConstantBufferNoOverwrite = true;
         mCapabilities.constantBufferOffsetAlignment = static_cast<uint32_t>(props.limits.minUniformBufferOffsetAlignment);
         mCapabilities.supportsDeviceLostDetection = true;
+        mCapabilities.supportsSamplerMinMax = mSamplerFilterMinmaxEnabled;
 
         {
             uint32_t queueFamilyCount = 0;
@@ -2236,12 +2258,30 @@ namespace Tiny3D
 
     RHISamplerStatePtr VKContext::createSamplerState(SamplerState *state)
     {
-        VKSamplerStatePtr vkState = VKSamplerState::create();
+        if (state == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "createSamplerState : sampler state is null !");
+            return nullptr;
+        }
 
         const SamplerDesc &desc = state->getStateDesc();
+        if (!mCapabilities.checkSamplerDesc(LOG_TAG_VKRENDERER, "createSamplerState", desc))
+        {
+            return nullptr;
+        }
 
+        VKSamplerStatePtr vkState = VKSamplerState::create();
+
+        VkSamplerReductionModeCreateInfoEXT reductionInfo {};
         VkSamplerCreateInfo samplerInfo {};
         samplerInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+        if (desc.ReductionMode != SamplerReductionMode::kStandard)
+        {
+            reductionInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_REDUCTION_MODE_CREATE_INFO_EXT;
+            reductionInfo.reductionMode = (desc.ReductionMode == SamplerReductionMode::kMin)
+                ? VK_SAMPLER_REDUCTION_MODE_MIN_EXT : VK_SAMPLER_REDUCTION_MODE_MAX_EXT;
+            samplerInfo.pNext = &reductionInfo;
+        }
         samplerInfo.magFilter = VKMapping::get(desc.MagFilter);
         samplerInfo.minFilter = VKMapping::get(desc.MinFilter);
         samplerInfo.mipmapMode = VKMapping::getMipmapMode(desc.MipFilter);
@@ -4557,6 +4597,142 @@ namespace Tiny3D
             endSingleTimeCommands(cmdBuf);
         }
 
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult VKContext::copyTexture(PixelBuffer *src, PixelBuffer *dst,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource,
+        const TextureBox &srcBox, uint32_t dstX, uint32_t dstY, uint32_t dstZ)
+    {
+        TextureCopyInfo info {};
+        TResult checkRet = RHICapabilities::checkCopyTexture(LOG_TAG_VKRENDERER, "copyTexture",
+            src, dst, srcSubresource, dstSubresource, srcBox, dstX, dstY, dstZ, info);
+        if (T3D_FAILED(checkRet))
+        {
+            return checkRet;
+        }
+
+        if (mRenderPassActive)
+        {
+            T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "copyTexture : cannot be called inside an active render pass !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        struct VKImgInfo
+        {
+            VkImage         image {VK_NULL_HANDLE};
+            VkImageLayout   layout {VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            VkImageLayout  *layoutPtr {nullptr};
+            uint32_t        width {1};
+            uint32_t        height {1};
+        };
+
+        auto extractImg = [](PixelBuffer *pb, VKImgInfo &out) -> bool
+        {
+            if (pb->getType() == RenderResource::Type::kPixelBuffer2D)
+            {
+                auto *vkPB = static_cast<VKPixelBuffer2D *>(pb->getRHIResource().get());
+                const auto &d = static_cast<PixelBuffer2D *>(pb)->getDescriptor();
+                out.image = vkPB->VkTex;
+                out.layout = vkPB->VkCurrentLayout;
+                out.layoutPtr = &vkPB->VkCurrentLayout;
+                out.width = d.width;
+                out.height = d.height;
+                return out.image != VK_NULL_HANDLE;
+            }
+            if (pb->getType() == RenderResource::Type::kPixelBufferCubemap)
+            {
+                auto *vkPB = static_cast<VKPixelBufferCubemap *>(pb->getRHIResource().get());
+                const auto &d = static_cast<PixelBufferCubemap *>(pb)->getDescriptor();
+                out.image = vkPB->VkTex;
+                out.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                out.layoutPtr = nullptr;
+                out.width = d.width;
+                out.height = d.height;
+                return out.image != VK_NULL_HANDLE;
+            }
+            return false;
+        };
+
+        VKImgInfo srcImg {}, dstImg {};
+        if (!extractImg(src, srcImg) || !extractImg(dst, dstImg))
+        {
+            T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "copyTexture : Vulkan backend currently supports 2D / 2DArray / Cubemap textures only !");
+            return T3D_ERR_NOT_IMPLEMENT;
+        }
+
+        const VkFormat vkFmt = VKMapping::get(info.format);
+        VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+        if (info.isDepth)
+        {
+            aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+            if (hasStencilComponent(vkFmt))
+            {
+                aspect |= VK_IMAGE_ASPECT_STENCIL_BIT;
+            }
+        }
+
+        VkCommandBuffer cmdBuf = mVkCommandBuffers[mCurrentFrame];
+        insertImageBarrier(cmdBuf, srcImg.image,
+            srcImg.layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+            VK_ACCESS_TRANSFER_READ_BIT,
+            VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, aspect);
+        insertImageBarrier(cmdBuf, dstImg.image,
+            dstImg.layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+            VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, aspect);
+
+        std::vector<VkImageCopy> regions;
+        regions.reserve(info.resolvedSrc.mipCount);
+        const bool singleMip = (info.resolvedSrc.mipCount == 1);
+        for (uint32_t m = 0; m < info.resolvedSrc.mipCount; ++m)
+        {
+            const uint32_t srcMip = info.resolvedSrc.mipLevel + m;
+            const uint32_t dstMip = info.resolvedDst.mipLevel + m;
+            VkImageCopy region {};
+            region.srcSubresource.aspectMask = aspect;
+            region.srcSubresource.mipLevel = srcMip;
+            region.srcSubresource.baseArrayLayer = info.resolvedSrc.firstSlice;
+            region.srcSubresource.layerCount = info.resolvedSrc.sliceCount;
+            region.srcOffset = { singleMip ? static_cast<int32_t>(info.srcX) : 0,
+                                 singleMip ? static_cast<int32_t>(info.srcY) : 0, 0 };
+            region.dstSubresource.aspectMask = aspect;
+            region.dstSubresource.mipLevel = dstMip;
+            region.dstSubresource.baseArrayLayer = info.resolvedDst.firstSlice;
+            region.dstSubresource.layerCount = info.resolvedDst.sliceCount;
+            region.dstOffset = { singleMip ? static_cast<int32_t>(info.dstX) : 0,
+                                 singleMip ? static_cast<int32_t>(info.dstY) : 0, 0 };
+            region.extent.width = singleMip ? info.copyWidth : TextureSubresource::getMipSize(srcImg.width, srcMip);
+            region.extent.height = singleMip ? info.copyHeight : TextureSubresource::getMipSize(srcImg.height, srcMip);
+            region.extent.depth = 1u;
+            regions.push_back(region);
+        }
+
+        vkCmdCopyImage(cmdBuf,
+            srcImg.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            dstImg.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            static_cast<uint32_t>(regions.size()), regions.data());
+
+        const VkImageLayout srcFinal = (srcImg.layout == VK_IMAGE_LAYOUT_UNDEFINED)
+            ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : srcImg.layout;
+        const VkImageLayout dstFinal = (dstImg.layout == VK_IMAGE_LAYOUT_UNDEFINED)
+            ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : dstImg.layout;
+
+        insertImageBarrier(cmdBuf, srcImg.image,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, srcFinal,
+            VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT, aspect);
+        insertImageBarrier(cmdBuf, dstImg.image,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, dstFinal,
+            VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT, aspect);
+
+        if (srcImg.layoutPtr != nullptr) { *srcImg.layoutPtr = srcFinal; }
+        if (dstImg.layoutPtr != nullptr) { *dstImg.layoutPtr = dstFinal; }
         return T3D_OK;
     }
 

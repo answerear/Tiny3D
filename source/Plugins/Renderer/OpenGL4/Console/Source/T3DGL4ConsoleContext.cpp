@@ -336,6 +336,7 @@ namespace Tiny3D
     TResult GL4ConsoleContext::blit(Texture *src, RenderTarget *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset, const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource) { return T3D_OK; }
     TResult GL4ConsoleContext::blit(RenderTarget *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset, const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource) { return T3D_OK; }
     TResult GL4ConsoleContext::blit(Texture *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset, const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource) { return T3D_OK; }
+    TResult GL4ConsoleContext::copyTexture(PixelBuffer *src, PixelBuffer *dst, const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource, const TextureBox &srcBox, uint32_t dstX, uint32_t dstY, uint32_t dstZ) { return T3D_OK; }
     TResult GL4ConsoleContext::copyBuffer(RenderBuffer *src, RenderBuffer *dst, size_t srcOffset, size_t size, size_t dstOffset) { return T3D_OK; }
     TResult GL4ConsoleContext::generateMips(PixelBuffer *buffer) { return T3D_OK; }
     TResult GL4ConsoleContext::writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer, size_t dstOffset) { return T3D_OK; }

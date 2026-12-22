@@ -287,6 +287,9 @@ namespace Tiny3D
         mCapabilities.supportsDeviceLostDetection = (glad_glGetGraphicsResetStatus != nullptr)
             || (glad_glGetGraphicsResetStatusKHR != nullptr)
             || (glad_glGetGraphicsResetStatusARB != nullptr);
+        // GL_ARB_texture_filter_minmax / GL_EXT_texture_filter_minmax 支持 Min / Max 归约采样器
+        mCapabilities.supportsSamplerMinMax = (GLAD_GL_ARB_texture_filter_minmax != 0)
+            || (GLAD_GL_EXT_texture_filter_minmax != 0);
 
         if (has43)
         {
