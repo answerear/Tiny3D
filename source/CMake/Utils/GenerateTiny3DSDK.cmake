@@ -34,6 +34,14 @@ function(tiny3d_generate_sdk_config)
         set(T3DSDK_CXX_COMPILER       "${CMAKE_CXX_COMPILER}")
     endif ()
 
+    if (APPLE)
+        set(T3DSDK_OSX_ARCHITECTURES     "${CMAKE_OSX_ARCHITECTURES}")
+        set(T3DSDK_OSX_DEPLOYMENT_TARGET "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    else ()
+        set(T3DSDK_OSX_ARCHITECTURES     "")
+        set(T3DSDK_OSX_DEPLOYMENT_TARGET "")
+    endif ()
+
     # CMAKE_GENERATOR 已经是剥掉 IDE 前缀的底层生成器：脚本里传的
     # "CodeBlocks - Unix Makefiles" 会被拆成 CMAKE_GENERATOR=Unix Makefiles
     # 加 CMAKE_EXTRA_GENERATOR=CodeBlocks。用前者，业务工程就不会被生成一堆

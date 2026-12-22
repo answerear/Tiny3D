@@ -19,6 +19,8 @@ set(TINY3D_SDK_GENERATOR          "@T3DSDK_GENERATOR@")
 set(TINY3D_SDK_GENERATOR_PLATFORM "@T3DSDK_GENERATOR_PLATFORM@")
 set(TINY3D_SDK_GENERATOR_TOOLSET  "@T3DSDK_GENERATOR_TOOLSET@")
 set(TINY3D_SDK_CXX_COMPILER       "@T3DSDK_CXX_COMPILER@")
+set(TINY3D_SDK_OSX_ARCHITECTURES     "@T3DSDK_OSX_ARCHITECTURES@")
+set(TINY3D_SDK_OSX_DEPLOYMENT_TARGET "@T3DSDK_OSX_DEPLOYMENT_TARGET@")
 
 #-------------------------------------------------------------------------------
 # 编译期一致性。这几项由下面的 tiny3d_sdk_setup_plugin() 直接套到目标上，
@@ -122,6 +124,15 @@ function(tiny3d_sdk_setup_plugin TARGET VARIANT)
     if (MSVC AND TINY3D_SDK_MSVC_RUNTIME)
         set_target_properties(${TARGET} PROPERTIES
             MSVC_RUNTIME_LIBRARY "${TINY3D_SDK_MSVC_RUNTIME}")
+    endif ()
+
+    if (APPLE AND TINY3D_SDK_OSX_ARCHITECTURES)
+        list(LENGTH TINY3D_SDK_OSX_ARCHITECTURES _sdk_arch_count)
+        if (_sdk_arch_count GREATER 1)
+            set_target_properties(${TARGET} PROPERTIES
+                XCODE_ATTRIBUTE_ONLY_ACTIVE_ARCH "NO")
+        endif ()
+        unset(_sdk_arch_count)
     endif ()
 
     # debug / optimized 关键字让多配置生成器（VS / Xcode）在同一个构建目录里

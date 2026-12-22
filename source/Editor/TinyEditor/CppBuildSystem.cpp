@@ -591,6 +591,8 @@ namespace Tiny3D
         const String platform = parseSDKValue("TINY3D_SDK_GENERATOR_PLATFORM");
         const String toolset = parseSDKValue("TINY3D_SDK_GENERATOR_TOOLSET");
         const String compiler = parseSDKValue("TINY3D_SDK_CXX_COMPILER");
+        const String osxArchs = parseSDKValue("TINY3D_SDK_OSX_ARCHITECTURES");
+        const String osxDeployTarget = parseSDKValue("TINY3D_SDK_OSX_DEPLOYMENT_TARGET");
 
         if (!generator.empty())
         {
@@ -610,6 +612,16 @@ namespace Tiny3D
         if (!compiler.empty())
         {
             cmd += " -DCMAKE_CXX_COMPILER=" + quote(compiler);
+        }
+
+        if (!osxArchs.empty())
+        {
+            cmd += " -DCMAKE_OSX_ARCHITECTURES=" + quote(osxArchs);
+        }
+
+        if (!osxDeployTarget.empty())
+        {
+            cmd += " -DCMAKE_OSX_DEPLOYMENT_TARGET=" + quote(osxDeployTarget);
         }
 
         cmd += " -DTINY3D_SDK_ROOT=" + quote(Dir::getAppPath());
