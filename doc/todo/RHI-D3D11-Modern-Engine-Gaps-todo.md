@@ -336,9 +336,9 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 | 9 | G-19 | **已完成**（D3D11、GL4 编译并实机可视化 + 读回验证通过，已新建 `HiZOcclusionApp`；Vulkan / GLES3 / Metal / Null 与各 Console 后端已对齐实现） |
 | 10 | G-18 | **已完成**（D3D11、GL4 编译并实机可视化 + 读回验证通过，已新建 `ReversedZApp`；阴影 / 软粒子 / 天空盒 / ComputeApp 回归全过；Vulkan / GLES3 / Metal 已对齐实现） |
 | 11 | G-20 各子项 | 按需拆开；Conservative 至少先做到「不支持就拒绝」 |
-| 12 | 已完成条目的尾巴 | sRGB 后缓冲、SampleMask、普通纹理 `generateMips`、HDRI / BC6H、`CascadedShadowApp`、§7.1 第 8 条跨后端降级 |
+| 12 | 已完成条目的尾巴 | sRGB 后缓冲、SampleMask、普通纹理 `generateMips`、HDRI / BC6H、`CascadedShadowApp`、§7.1 第 8 条跨后端降级、§7.1 第 11 条存量 Sample 去 RHI 化（`doc/todo/samples/`） |
 
-验证方案见 §7。**统一原则：凡是能通过画面直观呈现的能力，一律新建独立的可视化 Sample 验证，不再往 `ComputeApp` 追加用例，也不要把新条目挂进某个已有 Sample 里只做读回 / 打日志验证。** 目前 G-15 已有独立可视化 Sample `TextureUpdateApp`，G-14 已有独立可视化 Sample `ReflectionProbeApp`，G-19 已有独立可视化 Sample `HiZOcclusionApp`，G-18 已有独立可视化 Sample `ReversedZApp`（见 §7.2 / §7.3）；G-16 在 `OITApp` 挂了读回自检（历史上已落地，后续不再沿用该做法）；G-20 中具备视觉表现的子项，推进实现时应各自规划并新建独立可视化 Sample。
+验证方案见 §7。**统一原则：1）凡是能通过画面直观呈现的能力，一律新建独立的可视化 Sample 验证，不再往 `ComputeApp` 追加用例，也不要把新条目挂进某个已有 Sample 里只做读回 / 打日志验证；2）所有可视化 Sample 只能通过引擎 Core 接口与标准渲染管线实现和验证，禁止绕开引擎直接裸调 `RHIContext` / `T3D_RENDER_STATE_MGR` / `T3D_RENDER_BUFFER_MGR`（见 §7.1 第 11 条）。** 目前 G-15 已有独立可视化 Sample `TextureUpdateApp`，G-14 已有独立可视化 Sample `ReflectionProbeApp`，G-19 已有独立可视化 Sample `HiZOcclusionApp`，G-18 已有独立可视化 Sample `ReversedZApp`（见 §7.2 / §7.3）；G-16 在 `OITApp` 挂了读回自检（历史上已落地，后续不再沿用该做法）；G-20 中具备视觉表现的子项，推进实现时应各自规划并新建独立可视化 Sample。
 
 ---
 
@@ -356,8 +356,22 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 8. **跨后端。** 每个 Sample 至少在 D3D11 和 GL4 上跑通。后端不支持某项能力时，场景退回到不带该效果的版本，并在日志里说明原因，不能黑屏。
 9. **场景资产。** 优先用内置几何体和现有 Samples 的资源搭建；需要新模型或贴图时放在对应 Sample 自己的资源目录下。
 10. **按主要验证的功能命名。** 与现有 `ShadowApp`、`LightApp`、`SkyboxApp` 一致，用功能名加 `App`，不用场景名。同一功能已有 Sample 时加限定词区分，例如方向光阴影已是 `ShadowApp`，点光源阴影叫 `PointLightShadowApp`。场景内容写在各 Sample 的说明里。
+11. **强制走引擎 Core 接口，禁止在可视化 Sample 中绕开引擎直接裸调 RHI。** 可视化 Sample 的定位是验证「引擎提供的上层能力在真实使用路径下是否成立」，而非验证 RHI 底层原语本身：
+    - **必须使用引擎层门面与标准管线**：场景与几何走 `Scene` / `GameObject` / `Transform3D` / `Mesh` / `Geometry` / `Bound` / `Light` / `Skybox`；渲染驱动走 `Camera` + `ForwardRenderPipeline` + `Material` / `Shader` / `Pass`；纹理与目标操作走 `Texture` / `RenderTexture` / `RenderTarget` 门面（`update` / `copyTo` / `blitTo` / `generateMips` / `applySamplerDesc` / `clearColor*` / `map` / `unmap`）；能力查询统一走 `T3D_AGENT.getRenderCapabilities()`（只读 `RHICapabilities` 结构体允许引用）。
+    - **禁止直接调用底层 RHI**：可视化 Sample 代码中**不得** `#include "RHI/T3DRHIContext.h"`，**不得**调用 `T3D_AGENT.getActiveRHIContext()` 或任何 `ctx->setRenderTarget / beginPass / render / dispatch / clearColor / blit / set*Buffers / map` 原语，也**不得**直接调用 `T3D_RENDER_STATE_MGR` / `T3D_RENDER_BUFFER_MGR` 绕开 `Material` 与 `Mesh` 体系手工拼装管线；补充自检也必须真实调用对应引擎组件（如 `FrustumBound`），不得在 Sample 里手写公式绕过引擎实现。
+    - **先补引擎门面，再写 Sample**：若新实现的 RHI 能力在 Core 引擎层尚无对应的上层接口（例如动态网格更新、Compute 材质派发、相机清屏标志、只读深度管线接入等），**必须先在 Core 层补齐引擎抽象与门面，再通过该引擎接口编写可视化 Sample**，严禁为了图省事在 Sample 中直接裸调 RHI 交差。
+    - **唯一允许的边界例外**：
+      1. `CameraBehaviour::onPreRender/onPostRender` 与 `CameraEffectBehaviour::onRenderImage` 因基类虚函数签名携带 `RHIContext *ctx`，回调体内只允许忽略该参数，或原样透传给引擎管线/基类方法（如 `ForwardRenderPipeline::drawFullscreen(ctx, ...)`、`CameraEffectBehaviour::blitCopy(ctx, ...)`），禁止主动调用 `ctx->...`；
+      2. 纯 RHI 底层契约与负向边界测试（无画面意义、依赖裸 RHI 状态隔离的用例，如 `writeBuffer` 拒绝纹理、`ColorMask=0` 清屏穿透、设备丢失底层状态机）归位至 `ComputeApp`，不混入可视化 Sample；
+      3. 内嵌 HLSL / GLSL 源码的 `*Shaders.cpp` 在未切离线 `.shader` 资产前，允许通过 `T3D_AGENT.getActiveRHIRenderer()` 只读查询后端名称与着色器语言。
 
-> **2026-12-16 复查 & 2026-12-21 补充**：第 8 条尚未落实。`PointLightShadowApp`、`SoftParticleApp`、`OITApp`、`OcclusionCullingApp` 等只带 HLSL / GLSL 源码，在 Vulkan 上打 error 后往往只剩清屏颜色，不满足「退回不带该效果的版本」。应单独排期：无 SPIR-V / 无能力时走日志说明 + 无效果降级，禁止黑屏或空场景硬失败。**2026-12-21 明确重申第 1 条与第 7 条**：后续推进 G-14、G-18、G-19、G-20 时，凡是能够可视化验证的能力，一律新建独立可视化 Sample（或实现 §7.2 中对应的待建可视化 Sample），不再往 `ComputeApp` 新增用例，也不再挂进已有 Sample 仅靠读回和日志输出验收。
+> **2026-12-16 复查 & 2026-12-21 / 2026-12-22 补充**：
+> - 第 8 条尚未落实。`PointLightShadowApp`、`SoftParticleApp`、`OITApp`、`OcclusionCullingApp` 等只带 HLSL / GLSL 源码，在 Vulkan 上打 error 后往往只剩清屏颜色，不满足「退回不带该效果的版本」。应单独排期：无 SPIR-V / 无能力时走日志说明 + 无效果降级，禁止黑屏或空场景硬失败。
+> - **2026-12-21 重申第 1 条与第 7 条**：后续推进 G-14、G-18、G-19、G-20 时，凡是能够可视化验证的能力，一律新建独立可视化 Sample（或实现 §7.2 中对应的待建可视化 Sample），不再往 `ComputeApp` 新增用例，也不再挂进已有 Sample 仅靠读回和日志输出验收。
+> - **2026-12-22 新增第 11 条并完成存量 Sample 摸底**：`HiZOcclusionApp`、`ReflectionProbeApp`、`TextureUpdateApp`、`OITApp`（E-07 重构后）、`OcclusionCullingApp` 已符合纯引擎接口要求；其余 6 个存在 RHI 直调或绕过引擎组件自检的 Sample 已在 `doc/todo/samples/` 分别立项整改指导文档：
+>   - P0（引擎能力完备、立即可改）：[`samples/ReversedZApp-Core-Migration-todo.md`](samples/ReversedZApp-Core-Migration-todo.md)、[`samples/SRGBApp-Core-Migration-todo.md`](samples/SRGBApp-Core-Migration-todo.md)；
+>   - P1（纯场景树/多相机迁移）：[`samples/PointLightShadowApp-Core-Migration-todo.md`](samples/PointLightShadowApp-Core-Migration-todo.md)、[`samples/ClearColorMRTApp-Core-Migration-todo.md`](samples/ClearColorMRTApp-Core-Migration-todo.md)；
+>   - P2（需先补 Core 门面再迁移）：[`samples/SoftParticleApp-Core-Migration-todo.md`](samples/SoftParticleApp-Core-Migration-todo.md)、[`samples/HDRApp-Core-Migration-todo.md`](samples/HDRApp-Core-Migration-todo.md)（阶段一能力查询清理属 P0）。
 
 ### 7.2 Sample 与条目对应
 
