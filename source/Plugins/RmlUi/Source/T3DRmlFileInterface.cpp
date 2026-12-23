@@ -24,9 +24,6 @@
 
 #include "T3DRmlFileInterface.h"
 
-#include "Kernel/T3DArchive.h"
-#include "Resource/T3DAssetManager.h"
-
 #include <filesystem>
 #include <string>
 #include <system_error>
@@ -36,7 +33,12 @@ namespace Tiny3D
 {
     struct RmlFileInterface::WatchMap
     {
-        std::unordered_map<std::string, std::filesystem::file_time_type> Files;
+        struct File
+        {
+            std::filesystem::path disk;
+            std::filesystem::file_time_type stamp;
+        };
+        std::unordered_map<std::string, File> Files;
     };
 
     //--------------------------------------------------------------------------
@@ -74,7 +76,10 @@ namespace Tiny3D
 
     static bool diskFile(const Rml::String &source, std::filesystem::path &out)
     {
-        Archive *archive = T3D_ASSET_MGR.getArchive();
+        // AssetManager 返回组合档案，不能把它的名称当成磁盘根目录。
+        const Archive *archive = T3D_ASSET_MGR.getArchive();
+        while (auto *mounted = dynamic_cast<const CompositeArchive *>(archive))
+            archive = mounted->findSource(source);
         if (archive == nullptr)
         {
             return false;
@@ -124,14 +129,10 @@ namespace Tiny3D
         {
             return;
         }
-        if (mWatch->Files.find(path) != mWatch->Files.end())
-        {
-            return;
-        }
-
         std::filesystem::path disk;
         if (!diskFile(path, disk))
         {
+            mWatch->Files.erase(path);
             return;
         }
 
@@ -141,7 +142,8 @@ namespace Tiny3D
         {
             return;
         }
-        mWatch->Files.emplace(path, stamp);
+        // 仅在读取时解析挂载链。帧轮询只查时间戳，不再遍历档案或持有档案指针。
+        mWatch->Files.insert_or_assign(path, WatchMap::File {disk, stamp});
     }
 
     //--------------------------------------------------------------------------
@@ -157,20 +159,14 @@ namespace Tiny3D
         bool document = false;
         for (auto &entry : mWatch->Files)
         {
-            std::filesystem::path disk;
-            if (!diskFile(entry.first, disk))
-            {
-                continue;
-            }
-
             std::error_code error;
-            const auto stamp = std::filesystem::last_write_time(disk, error);
-            if (error || stamp == entry.second)
+            const auto stamp = std::filesystem::last_write_time(entry.second.disk, error);
+            if (error || stamp == entry.second.stamp)
             {
                 continue;
             }
 
-            entry.second = stamp;
+            entry.second.stamp = stamp;
             if (endsWithIgnoreCase(entry.first, ".rml"))
             {
                 document = true;

@@ -55,6 +55,8 @@
 #include <Kernel/T3DPixelFormat.h>
 #include <Kernel/T3DTime.h>
 #include <Input/T3DInput.h>
+#include <UI/T3DUIModel.h>
+#include <UI/T3DUICanvas.h>
 #include <UI/T3DUISystem.h>
 
 /** \brief Resource，其中包含 Scene 与 SceneManager */
@@ -176,6 +178,7 @@
 #include <Render/T3DRenderWindow.h>
 #include <Render/T3DViewport.h>
 #include <Render/T3DGraphics.h>
+#include <Render/T3DRenderPipeline.h>
 #include <Render/T3DGPUProfiler.h>
 
 // Behaviour

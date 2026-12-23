@@ -1795,6 +1795,9 @@ namespace Tiny3D
     {
         if (system == nullptr)
         {
+            // 实现可能由插件继续持有。再次登记同一个实例时也不能复活旧句柄或回调。
+            if (mUISystem != nullptr)
+                mUISystem->releaseAll();
             mUISystem = nullptr;
             mUISystemStarted = false;
             return T3D_OK;

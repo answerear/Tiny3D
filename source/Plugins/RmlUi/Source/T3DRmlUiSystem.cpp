@@ -31,22 +31,8 @@
 #include "T3DRmlSystemInterface.h"
 #include "T3DRmlTextInputHandler.h"
 
-#include "Input/T3DInput.h"
 #include "Application/T3DApplication.h"
-
-#include "Component/T3DCamera.h"
 #include "Device/T3DDeviceInfo.h"
-#include "Kernel/T3DGameObject.h"
-#include "Kernel/T3DPixelFormat.h"
-#include "Render/T3DRenderTarget.h"
-#include "Render/T3DRenderTexture.h"
-#include "Render/T3DRenderWindow.h"
-#include "Render/T3DViewport.h"
-#include "Render/T3DPixelBuffer.h"
-#include "Kernel/T3DArchive.h"
-#include "Kernel/T3DAgent.h"
-#include "RHI/T3DRHIRenderer.h"
-#include "Resource/T3DAssetManager.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
@@ -344,6 +330,72 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    TResult RmlUiSystem::createCanvasImpl(uint64_t id, Camera *camera, const UICanvasDesc &desc)
+    {
+        GameObject *owner = camera->getGameObject();
+        if (!mInitialised || !owner || !owner->isActiveInHierarchy()
+            || owner->getComponent<Camera>().get() != camera)
+            return T3D_ERR_INVALID_PARAM;
+        if (owner->getComponent<RmlCanvas>() != nullptr)
+            return T3D_ERR_DUPLICATED_ITEM;
+
+        auto canvas = owner->addComponent<RmlCanvas>();
+        if (!canvas || !canvas->getContext())
+        {
+            if (canvas)
+                owner->removeComponent<RmlCanvas>();
+            return T3D_ERR_FAIL;
+        }
+        canvas->mCanvasId = id;
+        canvas->setDpRatio(desc.dpRatio);
+        canvas->setSortOrder(desc.sortOrder);
+        // Inspector 的历史序列化值与 UIRenderPhase 的顺序相反。
+        canvas->setRenderMode(desc.phase == UIRenderPhase::kOverlay
+            ? RmlCanvas::RenderMode::kOverlay : RmlCanvas::RenderMode::kBeforePostProcess);
+        mManaged.try_emplace(id).first->second.canvas = canvas.get();
+        return T3D_OK;
+    }
+
+    TResult RmlUiSystem::bindModelImpl(uint64_t id, const String &name, const UIState &initial)
+    {
+        auto &entry = mManaged.at(id);
+        return entry.model.bind(entry.canvas->getContext(), name, initial);
+    }
+
+    TResult RmlUiSystem::setValueImpl(uint64_t id, const String &key, const UIValue &value)
+    {
+        return mManaged.at(id).model.setValue(key, value);
+    }
+
+    TResult RmlUiSystem::declareActionImpl(uint64_t id, const String &name)
+    {
+        return mManaged.at(id).model.declareAction(name, [this, id, name]() {
+            auto entry = mManaged.find(id);
+            if (entry != mManaged.end() && entry->second.canvas->mAcceptActions)
+                queueAction(id, name);
+        });
+    }
+
+    void RmlUiSystem::loadDocumentImpl(uint64_t id, const String &path)
+    {
+        auto &entry = mManaged.at(id);
+        entry.reload = !entry.canvas->getDocuments().empty();
+        entry.canvas->setDocuments({path});
+    }
+
+    void RmlUiSystem::closeCanvasImpl(uint64_t id)
+    {
+        auto it = mManaged.find(id);
+        if (it == mManaged.end())
+            return;
+        RmlCanvas *canvas = it->second.canvas;
+        GameObject *owner = canvas->getGameObject();
+        unregisterCanvas(canvas);
+        // 组件可能已被场景移到帧末销毁队列。不要删除随后新建的同类组件。
+        if (owner && owner->getComponent<RmlCanvas>().get() == canvas)
+            owner->removeComponent<RmlCanvas>();
+    }
+
     void RmlUiSystem::loadDocuments(RmlCanvas *canvas)
     {
         if (canvas->documentsLoaded())
@@ -357,20 +409,39 @@ namespace Tiny3D
             return;
         }
 
-        bool loaded = !canvas->getDocuments().empty();
+        const uint64_t id = canvas->mCanvasId;
         for (const String &path : canvas->getDocuments())
         {
+            // 明确缺失的受管文档直接反馈给 Core，避免文件桥和解析器重复报告。
+            if (id)
+            {
+                Archive *archive = T3D_ASSET_MGR.getArchive();
+                if (!archive || !archive->exists(path))
+                {
+                    reportDocumentStatus(id, archive ? T3D_ERR_NOT_FOUND : T3D_ERR_FAIL,
+                        archive ? "Document not found: " + path : "No asset archive");
+                    continue;
+                }
+            }
             Rml::ElementDocument *document = context->LoadDocument(path);
             if (document == nullptr)
             {
-                loaded = false;
-                T3D_LOG_WARNING(LOG_TAG_RMLUI, "LoadDocument failed: %s", path.c_str());
+                if (id)
+                    reportDocumentStatus(id, T3D_ERR_FAIL, "LoadDocument failed: " + path);
+                else
+                {
+                    T3D_LOG_WARNING(LOG_TAG_RMLUI, "Canvas %s: LoadDocument failed: %s",
+                        canvas->getUUID().toString().c_str(), path.c_str());
+                }
                 continue;
             }
             document->Show();
+            if (id)
+                reportDocumentStatus(id, T3D_OK);
         }
 
-        canvas->setDocumentsLoaded(loaded);
+        // 一批路径只尝试一次。失败时等待显式重试或文件变更，不能逐帧重复加载成功项。
+        canvas->setDocumentsLoaded(true);
     }
 
     //--------------------------------------------------------------------------
@@ -470,7 +541,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void RmlUiSystem::reloadDocuments()
+    void RmlUiSystem::reloadDocuments(RmlCanvas *only)
     {
 #if defined(T3D_RMLUI_DEBUGGER)
         const bool restore = mDebuggerReady;
@@ -483,13 +554,19 @@ namespace Tiny3D
 
         for (RmlCanvas *canvas : mCanvases)
         {
-            if (canvas == nullptr || canvas->getContext() == nullptr)
+            if (canvas == nullptr || canvas->getContext() == nullptr || (only && only != canvas))
             {
                 continue;
             }
+            if (canvas->mCanvasId)
+            {
+                markDocumentPending(canvas->mCanvasId);
+                mManaged.at(canvas->mCanvasId).reload = false;
+            }
             canvas->getContext()->UnloadAllDocuments();
             canvas->setDocumentsLoaded(false);
-            loadDocuments(canvas);
+            if (canvas->isActiveAndEnabled())
+                loadDocuments(canvas);
         }
 
 #if defined(T3D_RMLUI_DEBUGGER)
@@ -595,6 +672,9 @@ namespace Tiny3D
             if (!enabled)
             {
                 mInput->clear();
+                // 上一帧布局过程中产生、尚未派发的动作同样不能穿过禁用边界。
+                for (const auto &entry : mManaged)
+                    discardActions(entry.first);
             }
             else
             {
@@ -602,6 +682,7 @@ namespace Tiny3D
             }
         }
 
+        dispatchActions();
         ensureFont();
         applyFileChanges();
         for (RmlCanvas *canvas : mCanvases)
@@ -612,6 +693,13 @@ namespace Tiny3D
             }
 
             syncCanvas(canvas);
+            if (canvas->mCanvasId)
+            {
+                auto &entry = mManaged.at(canvas->mCanvasId);
+                entry.model.flush();
+                if (entry.reload)
+                    reloadDocuments(canvas);
+            }
             loadDocuments(canvas);
             const auto started = std::chrono::steady_clock::now();
             canvas->getContext()->Update();
@@ -691,7 +779,7 @@ namespace Tiny3D
     {
         for (RmlCanvas *canvas : mCanvases)
         {
-            if (canvas != nullptr && canvas->getContext() != nullptr && canvas->getContext()->IsMouseInteracting())
+            if (canvas && canvas->mAcceptActions && canvas->getContext() && canvas->getContext()->IsMouseInteracting())
             {
                 return true;
             }
@@ -708,9 +796,13 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void RmlUiSystem::releaseAll()
+    void RmlUiSystem::releaseAllImpl()
     {
         shutdownDebugger();
+        if (mInput)
+            mInput->clear();
+        while (!mManaged.empty())
+            closeCanvasImpl(mManaged.begin()->first);
         TArray<RmlCanvas *> canvases = mCanvases;
         mCanvases.clear();
         for (RmlCanvas *canvas : canvases)
@@ -744,6 +836,17 @@ namespace Tiny3D
         if (found != mCanvases.end())
         {
             mCanvases.erase(found);
+            shutdownDebugger();
+            const uint64_t id = canvas->mCanvasId;
+            if (id)
+                invalidateCanvas(id);
+            canvas->releaseContext();
+            // 模型 getter 和集合定义必须活得比它们所属的 Context 久。
+            if (id)
+            {
+                mManaged.erase(id);
+                canvas->mCanvasId = 0;
+            }
         }
     }
 

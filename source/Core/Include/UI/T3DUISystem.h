@@ -29,33 +29,25 @@
 
 #include "T3DPrerequisites.h"
 #include "T3DTypedef.h"
+#include "UI/T3DUICanvas.h"
+#include <memory>
 
 
 namespace Tiny3D
 {
     /**
-     * \brief 运行时 UI 的绘制阶段。ForwardRenderPipeline::renderForward 对每台相机按阶段各调用一次 UISystem::render
-     */
-    enum class UIRenderPhase : uint32_t
-    {
-        /// 场景 pass 已 endPass、相机 PostRender Behaviour 之后，后处理与 blit 之前。目标是相机源 RenderTarget，源目标为空时用相机 RenderTarget。源目标与最终目标不同时，画进该目标的内容会进入后处理
-        kBeforePostProcess = 0,
-        /// blit 之后。目标是 camera->getRenderTarget()，这一阶段的绘制不再进入后处理
-        kOverlay,
-    };
-
-    /**
      * \brief 运行时 UI 接口。插件经 Agent::setUISystem 登记，未登记时 Agent::getUISystem() 为 nullptr
-     * \remarks 已有实现时再次登记会被拒绝。方法体由派生类实现，仓库内的覆盖是 RmlUiSystem。
+     * \remarks Core 管理画布身份、业务回调和请求状态；后端管理实际组件、文档和模型快照。
      */
     class T3D_ENGINE_API UISystem : public Object
     {
+        friend class UICanvas;
+        friend class UIConnection;
     public:
-        /**
-         * \brief 析构
-         * \remarks 定义在 T3DUISystem.cpp，函数体为空
-         */
         ~UISystem() override;
+
+        /// 主线程调用。每个激活的相机宿主仅允许一块受管画布，不接管场景已有组件。
+        TResult createCanvas(Camera *camera, const UICanvasDesc &desc, UICanvas &out);
 
         /**
          * \brief 返回实现名称
@@ -65,46 +57,39 @@ namespace Tiny3D
 
         /**
          * \brief 启动 UI 实现
-         * \return 调用成功返回 T3D_OK。RmlUiSystem 在 Rml::Initialise 失败时返回 T3D_ERR_FAIL
+         * \return 成功返回 T3D_OK，失败后实现应回滚已创建的资源。
          * \remarks Agent::init 在 initRenderer 之后调用；autoCreateWindow 为 true 时默认窗口已经创建。mIsRunning 为 true 时 setUISystem 会立刻调用。
          *          失败时 Agent 记录日志，把登记指针和 mUISystemStarted 都清掉，引擎初始化继续。
-         *          RmlUiSystem 已经初始化则直接返回 T3D_OK；初始化失败时删掉刚创建的接口。成功且 Application 实例存在时，把输入桥注册为事件监听。
          */
         virtual TResult startup() = 0;
 
         /**
          * \brief 关闭 UI 实现
          * \remarks ~Agent 仅在 startup 已成功时调用，位于销毁活动 RHI 与卸载场景之前，返回后立刻清空登记指针。
-         *          RmlUiPlugin::shutdown 也会调用。RmlUiSystem 未初始化时直接返回；否则先 releaseAll，卸下文本输入处理器，
-         *          Application 实例仍在时移除输入桥监听，再 Rml::Shutdown 并删除 File、System、Render、Input、Text 接口。
+         *          实现须先 releaseAll 再关闭后端。插件退出时可重复调用。
          */
         virtual void shutdown() = 0;
 
         /**
          * \brief 每帧更新 UI
          * \remarks Agent::update 在当前场景的 Scene::update 之后调用；没有当前场景时同样调用。
-         *          RmlUiSystem 未初始化时直接返回。没有画布时清空已入队输入并复位性能计数后返回。
-         *          有画布时记录性能；输入实例存在且已启用、并且 F8 刚按下时切换调试器。输入被关掉时清空队列，否则把输入投递给画布。
-         *          然后尝试加载字体，播放中处理文件变更，再对激活且已有 Context 的画布调用 Context::Update。
+         *          后端投递输入后调用 dispatchActions，再提交模型变更，每块活动画布更新一次布局。
          */
         virtual void update() = 0;
 
         /**
          * \brief 绘制一台相机在指定阶段的 UI
          * \param [in] ctx : 本帧 RHI 上下文。ForwardRenderPipeline 传入活动渲染器的 Context，可以为 nullptr
-         * \param [in] camera : 当前正在渲染的相机。前向管线调用前已解引用该指针；RmlUiSystem 仍把 nullptr 当早退
+         * \param [in] camera : 当前正在渲染的相机
          * \param [in] target : 本阶段绘制目标，可以为 nullptr。kBeforePostProcess 为相机源 RenderTarget，源目标为空时改为相机 RenderTarget；kOverlay 为 camera->getRenderTarget()
          * \param [in] phase : 绘制阶段
-         * \remarks RmlUiSystem 在未初始化，或 ctx、camera、target 任一为 nullptr 时直接返回。
-         *          只收集 GameObject 与该相机相同、isActiveAndEnabled 为真、阶段匹配且已有 Context 的画布，按 SortOrder 升序绘制；没有这样的画布、取不到大于 0 的目标宽高，或视口宽高不大于 0 时返回。
-         *          否则 setRenderTarget、setViewport、beginPass；beginFrame 成功时对画布 Context::Render 并 endFrame，然后 endPass。不调用 clear，也不调用 Context::Update。
+         * \remarks 仅按排序绘制该相机和阶段的活动画布，不清屏、不更新布局、不调业务代码。
          */
         virtual void render(RHIContext *ctx, Camera *camera, RenderTarget *target, UIRenderPhase phase) = 0;
 
         /**
          * \brief 指针是否落在 UI 上
-         * \return 任一 Context 非空的画布 IsMouseInteracting 为真时返回 true，否则 false
-         * \remarks RmlUiSystem 不检查 mInitialised，也不检查画布是否激活
+         * \return 最近一次处理输入后，指针是否与活动画布交互
          */
         virtual bool isPointerOverUI() const = 0;
 
@@ -116,11 +101,33 @@ namespace Tiny3D
         virtual bool wantsKeyboard() const = 0;
 
         /**
-         * \brief 卸掉全部已登记画布的 Rml context
-         * \remarks PlayModeController::unloadGamePlugin 在卸载业务插件之前调用。RmlUiSystem::shutdown 一开始也会调用。
-         *          T3D_RMLUI_DEBUGGER 下若调试器已启动则 Rml::Debugger::Shutdown，然后清空画布表，并对每个画布 RemoveContext。不调用 Rml::Shutdown，mInitialised 保持原值。
+         * \brief 清除全部业务订阅并释放画布，保留系统供下一次 Play 使用。
+         * \remarks 卸载业务 DLL 前必须在回调栈之外调用。动作内调用只会在本批派发结束时完成后端清理。
          */
-        virtual void releaseAll() = 0;
+        void releaseAll();
+
+    protected:
+        UISystem();
+        virtual TResult createCanvasImpl(uint64_t id, Camera *camera, const UICanvasDesc &desc) = 0;
+        virtual TResult bindModelImpl(uint64_t id, const String &name, const UIState &initial) = 0;
+        virtual TResult setValueImpl(uint64_t id, const String &key, const UIValue &value) = 0;
+        virtual TResult declareActionImpl(uint64_t id, const String &name) = 0;
+        virtual void loadDocumentImpl(uint64_t id, const String &path) = 0;
+        virtual void closeCanvasImpl(uint64_t id) = 0;
+        virtual void releaseAllImpl() = 0;
+
+        /// 输入遍历期间只入队，退出后端输入栈后再派发。
+        void queueAction(uint64_t id, const String &name);
+        void dispatchActions();
+        void discardActions(uint64_t id);
+        void markDocumentPending(uint64_t id);
+        void reportDocumentStatus(uint64_t id, TResult result, const String &message = {});
+        void invalidateCanvas(uint64_t id);
+
+    private:
+        struct State;
+        std::unique_ptr<State> mState;
+        void requestDocument(uint64_t id, const String &path);
     };
 }
 

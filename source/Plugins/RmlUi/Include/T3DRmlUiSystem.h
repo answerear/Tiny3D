@@ -28,6 +28,7 @@
 
 
 #include "T3DRmlUiPrerequisites.h"
+#include "T3DRmlModelAdapter.h"
 
 
 namespace Tiny3D
@@ -55,20 +56,27 @@ namespace Tiny3D
         void render(RHIContext *ctx, Camera *camera, RenderTarget *target, UIRenderPhase phase) override;
         bool isPointerOverUI() const override;
         bool wantsKeyboard() const override;
-        void releaseAll() override;
-
         void registerCanvas(RmlCanvas *canvas);
         void unregisterCanvas(RmlCanvas *canvas);
 
     private:
+        friend class RmlCanvas;
         RmlUiSystem() = default;
+
+        TResult createCanvasImpl(uint64_t id, Camera *camera, const UICanvasDesc &desc) override;
+        TResult bindModelImpl(uint64_t id, const String &name, const UIState &initial) override;
+        TResult setValueImpl(uint64_t id, const String &key, const UIValue &value) override;
+        TResult declareActionImpl(uint64_t id, const String &name) override;
+        void loadDocumentImpl(uint64_t id, const String &path) override;
+        void closeCanvasImpl(uint64_t id) override;
+        void releaseAllImpl() override;
 
         void ensureFont();
         void syncCanvas(RmlCanvas *canvas);
         void loadDocuments(RmlCanvas *canvas);
         void applyFileChanges();
         void reloadStyleSheets();
-        void reloadDocuments();
+        void reloadDocuments(RmlCanvas *only = nullptr);
         void notePerformance();
         void toggleDebugger();
         void shutdownDebugger();
@@ -89,6 +97,13 @@ namespace Tiny3D
         RmlTextInputHandler *mText {nullptr};
 
         TArray<RmlCanvas *> mCanvases {};
+        struct ManagedCanvas
+        {
+            RmlCanvas *canvas {nullptr};
+            RmlModelAdapter model;
+            bool reload {false};
+        };
+        TMap<uint64_t, ManagedCanvas> mManaged;
         bool mDebuggerReady {false};
         bool mDpLogged {false};
         bool mPerfReady {false};

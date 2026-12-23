@@ -104,9 +104,14 @@ namespace Tiny3D
         explicit RmlCanvas(const UUID &uuid);
 
         void onAwake() override;
+        void onEnable() override;
+        void onDisable() override;
         void onDestroy() override;
 
     private:
+        friend class RmlUiSystem;
+        uint64_t mCanvasId {0};     ///< 0 为场景原有组件，不受业务句柄管理
+        bool mAcceptActions {false};
         TArray<String> mDocuments {};
         RenderMode mRenderMode {RenderMode::kOverlay};
         int32_t mSortOrder {0};

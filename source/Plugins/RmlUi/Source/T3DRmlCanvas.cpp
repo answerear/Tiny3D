@@ -67,13 +67,25 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    void RmlCanvas::onEnable()
+    {
+        mAcceptActions = true;
+    }
+
+    void RmlCanvas::onDisable()
+    {
+        mAcceptActions = false;
+        if (RmlUiSystem *system = RmlUiSystem::getInstance())
+            system->discardActions(mCanvasId);
+    }
+
     void RmlCanvas::onDestroy()
     {
-        releaseContext();
         if (RmlUiSystem *system = RmlUiSystem::getInstance())
         {
             system->unregisterCanvas(this);
         }
+        releaseContext();
         Behaviour::onDestroy();
     }
 
