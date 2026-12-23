@@ -29,6 +29,10 @@ namespace Tiny3D
 
     void OSXConsole::print(const char *pText)
     {
-        printf("%s", pText);
+        if (pText != nullptr)
+        {
+            printf("%s", pText);
+            fflush(stdout);
+        }
     }
 }

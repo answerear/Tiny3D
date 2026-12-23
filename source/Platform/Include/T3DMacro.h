@@ -77,8 +77,8 @@
 	/// 展开为空
 	#define T3D_IMPORT_API
 
-    /// 展开为 __forceinline
-    #define FORCEINLINE __forceinline
+    /// 展开为 inline __attribute__((always_inline))
+    #define FORCEINLINE inline __attribute__((always_inline))
 
 #elif defined T3D_OS_ANDROID    // Android
 
@@ -98,8 +98,8 @@
 	/// 展开为空
 	#define T3D_IMPORT_API
 
-    /// 展开为 __forceinline
-    #define FORCEINLINE __forceinline
+    /// 展开为 inline __attribute__((always_inline))
+    #define FORCEINLINE inline __attribute__((always_inline))
 
 #endif
 

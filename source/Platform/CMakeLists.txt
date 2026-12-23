@@ -91,17 +91,14 @@ set_project_files(Include\\\\Asset ${CMAKE_CURRENT_SOURCE_DIR}/Include/Asset/ .h
 if (TINY3D_OS_WINDOWS)
 	# Windows
 	set_project_files(Include\\\\Adapter\\\\Windows ${CMAKE_CURRENT_SOURCE_DIR}/Include/Adapter/Windows/ .h)
-	set_project_files(Include\\\\Adapter\\\\Desktop ${CMAKE_CURRENT_SOURCE_DIR}/Include/Adapter/Desktop/ .h)
 elseif (TINY3D_OS_MACOSX)
 	# Mac OS X
 	set_project_files(Include\\\\Adapter\\\\Unix ${CMAKE_CURRENT_SOURCE_DIR}/Include/Adapter/Unix/ .h)
 	set_project_files(Include\\\\Adapter\\\\OSX ${CMAKE_CURRENT_SOURCE_DIR}/Include/Adapter/OSX/ .h)
-	set_project_files(Include\\\\Adapter\\\\Desktop ${CMAKE_CURRENT_SOURCE_DIR}/Include/Adapter/Desktop/ .h)
 elseif (TINY3D_OS_LINUX)
 	# Linux
 	set_project_files(Include\\\\Adapter\\\\Unix ${CMAKE_CURRENT_SOURCE_DIR}/Include/Adapter/Unix/ .h)
 	set_project_files(Include\\\\Adapter\\\\Linux ${CMAKE_CURRENT_SOURCE_DIR}/Include/Adapter/Linux/ .h)
-	set_project_files(Include\\\\Adapter\\\\Desktop ${CMAKE_CURRENT_SOURCE_DIR}/Include/Adapter/Desktop/ .h)
 elseif (TINY3D_OS_IOS)
 	# iOS
 	set_project_files(Include\\\\Adapter\\\\Unix ${CMAKE_CURRENT_SOURCE_DIR}/Include/Adapter/Unix/ .h)
@@ -140,13 +137,11 @@ set_project_files(Source\\\\Asset ${CMAKE_CURRENT_SOURCE_DIR}/Source/Asset/ .cpp
 if (TINY3D_OS_WINDOWS)
 	# Windows
 	set_project_files(Source\\\\Adapter\\\\Windows ${CMAKE_CURRENT_SOURCE_DIR}/Source/Adapter/Windows/ .cpp)
-	set_project_files(Source\\\\Adapter\\\\Desktop ${CMAKE_CURRENT_SOURCE_DIR}/Source/Adapter/Desktop/ .cpp)
 elseif (TINY3D_OS_MACOSX)
 	# Mac OS X
 	set_project_files(Source\\\\Adapter\\\\Unix ${CMAKE_CURRENT_SOURCE_DIR}/Source/Adapter/Unix/ .cpp)
 	set_project_files(Source\\\\Adapter\\\\OSX ${CMAKE_CURRENT_SOURCE_DIR}/Source/Adapter/OSX/ .cpp)
 	set_project_files(Source\\\\Adapter\\\\OSX ${CMAKE_CURRENT_SOURCE_DIR}/Source/Adapter/OSX/ .mm)
-	set_project_files(Source\\\\Adapter\\\\Desktop ${CMAKE_CURRENT_SOURCE_DIR}/Source/Adapter/Desktop/ .cpp)
 
 	#foreach(FW ${TINY3D_FRAMEWORKS})
     #    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -framework ${FW}")
@@ -156,7 +151,6 @@ elseif (TINY3D_OS_LINUX)
 	# Linux
 	set_project_files(Source\\\\Adapter\\\\Unix ${CMAKE_CURRENT_SOURCE_DIR}/Source/Adapter/Unix/ .cpp)
 	set_project_files(Source\\\\Adapter\\\\Linux ${CMAKE_CURRENT_SOURCE_DIR}/Source/Adapter/Linux/ .cpp)
-	set_project_files(Source\\\\Adapter\\\\Desktop ${CMAKE_CURRENT_SOURCE_DIR}/Source/Adapter/Desktop/ .cpp)
 elseif (TINY3D_OS_IOS)
 	# iOS
 	set_project_files(Source\\\\Adapter\\\\Unix ${CMAKE_CURRENT_SOURCE_DIR}/Source/Adapter/Unix/ .cpp)
@@ -211,10 +205,15 @@ if (TINY3D_OS_WINDOWS)
 		PATTERN "Windows" EXCLUDE)
 elseif (TINY3D_OS_MACOSX)
 	# Mac OS X
+	find_library(FWK_CORESERVICES CoreServices)
+	find_library(FWK_COREGRAPHICS CoreGraphics)
+	target_compile_definitions(${LIB_NAME} PRIVATE $<$<CONFIG:Debug>:DEBUG>)
 	target_link_libraries(
 		${LIB_NAME}
 		${SDL2_LIBRARY}
 		${SDL2_OSX_FRAMEWORKS}
+		${FWK_CORESERVICES}
+		${FWK_COREGRAPHICS}
 		${CMAKE_DL_LIBS}
 		)
 elseif (TINY3D_OS_LINUX)

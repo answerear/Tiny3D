@@ -54,7 +54,11 @@ namespace Tiny3D
         static AndroidMemManager instance;
     #endif
 #elif defined (T3D_OS_OSX)
+    #if defined (T3D_DEBUG)
+        static OSXDebugMemManager instance;
+    #else
         static OSXMemManager instance;
+    #endif
 #else
     #error "MemoryManager not implemented for this platform!"
 #endif

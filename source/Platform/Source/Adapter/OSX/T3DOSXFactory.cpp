@@ -49,102 +49,102 @@ namespace Tiny3D
 
     IApplication *OSXFactory::createPlatformApplication()
     {
-        return new SDLApplication();
+        return T3D_NEW SDLApplication();
     }
 
     IWindow *OSXFactory::createPlatformWindow()
     {
-        return new SDLDesktopWindow();
+        return T3D_NEW SDLDesktopWindow();
     }
 	
 	ITime *OSXFactory::createPlatformTime()
 	{
-		return new UnixTime();
+		return T3D_NEW UnixTime();
 	}
     
     ITimerService *OSXFactory::createPlatformTimerService()
     {
-        return new TimerService();
+        return T3D_NEW TimerService();
     }
 	
 	IDir *OSXFactory::createPlatformDir()
 	{
-		return new OSXDir();
+		return T3D_NEW OSXDir();
 	}
 	
 	IDeviceInfo *OSXFactory::createPlatformDeviceInfo()
 	{
-		return new OSXDeviceInfo();
+		return T3D_NEW OSXDeviceInfo();
 	}
 	
 	IConsole *OSXFactory::createPlatformConsole()
 	{
-		return new OSXConsole();
+		return T3D_NEW OSXConsole();
 	}
 
     IPlatform *OSXFactory::createPlatform()
     {
-        return new OSXPlatform();
+        return T3D_NEW OSXPlatform();
     }
 
     IThread *OSXFactory::createPlatformThread()
     {
-        return new OSXThread();
+        return T3D_NEW OSXThread();
     }
 
     ICriticalSection *OSXFactory::createPlatformCriticalSection()
     {
-        return new OSXCriticalSection();
+        return T3D_NEW OSXCriticalSection();
     }
 
     IMutex *OSXFactory::createPlatformMutex()
     {
-        return new OSXMutex();
+        return T3D_NEW OSXMutex();
     }
 
     IRecursiveMutex *OSXFactory::createPlatformRecursiveMutex()
     {
-        return new OSXRecursiveMutex();
+        return T3D_NEW OSXRecursiveMutex();
     }
 
     ISemaphore *OSXFactory::createPlatformSemaphore()
     {
-        return new OSXSemaphore();
+        return T3D_NEW OSXSemaphore();
     }
 
     IEvent *OSXFactory::createPlatformEvent()
     {
-        return new PosixEvent();
+        return T3D_NEW PosixEvent();
     }
 
     IWaitCondition *OSXFactory::createPlatformWaitCondition()
     {
-        return new PosixWaitCondition();
+        return T3D_NEW PosixWaitCondition();
     }
 
     IProcess *OSXFactory::createPlatformProcess()
     {
-        return new PosixProcess();
+        return T3D_NEW PosixProcess();
     }
 
     ILocale *OSXFactory::createPlatformLocale()
     {
-        return new PosixLocale();
+        return T3D_NEW PosixLocale();
     }
 
     IFSMonitor *OSXFactory::createFileSystemMonitor()
     {
-        return new OSXFSMonitor();
+        return T3D_NEW OSXFSMonitor();
     }
 
 	IZipAssetManager *OSXFactory::createPlatformZipAssetManager()
 	{
-		return new OSXAssetManager();
+		return T3D_NEW OSXAssetManager();
 	}
 
     ISharedLibrary *OSXFactory::createPlatformSharedLibrary()
     {
-        return new UnixSharedLibrary();
+        return T3D_NEW UnixSharedLibrary();
     }
 
     EPlatform OSXFactory::getPlatform()
@@ -154,6 +154,6 @@ namespace Tiny3D
 
     IFactory *createPlatformFactory()
     {
-        return new OSXFactory();
+        return T3D_NEW OSXFactory();
     }
 }
