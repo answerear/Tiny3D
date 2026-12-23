@@ -1,0 +1,34 @@
+---
+description: 使用 Tiny3D 引擎的外部代码统一通过 #include <Tiny3D.h> 引入引擎公开头文件，禁止零散 include Core 子头文件
+globs: source/Samples/**/*.{h,hpp,cpp,mm}, source/Editor/**/*.{h,hpp,cpp,mm}, source/Player/**/*.{h,hpp,cpp,mm}, source/Plugins/**/*.{h,hpp,cpp,mm}, source/Tools/**/*.{h,hpp,cpp,mm}
+alwaysApply: false
+---
+
+# 使用引擎代码统一 `#include <Tiny3D.h>`
+
+所有**使用引擎 Core 的外部代码**（`Samples`、`Editor`、`Player`、`Plugins`、`Tools` 等依赖 `T3DCore` 的工程），只需 `#include <Tiny3D.h>` 即可引入全部引擎对外公开头文件，**禁止零散 `#include` `Core/Include/` 下的子头文件**。
+
+> 注意：本规则仅适用于引擎外部使用方；`source/Core/**` 引擎自身内部实现及底层独立库（`Platform`/`System`/`Math`/`Log`/`Utils`/`Framework`）不适用。
+
+## 规则要点
+
+1. 需要引擎类型或接口时，直接 `#include <Tiny3D.h>`（若本文件已通过公共前置头如 `SampleApp.h`、`EditorPrerequisites.h`、`*Prerequisites.h` 间接包含了 `<Tiny3D.h>`，也无需重复引入）。
+2. 禁止在引擎外部代码中零散包含 `Kernel/T3D*.h`、`Component/T3D*.h`、`Resource/T3D*.h`、`Material/T3D*.h`、`Render/T3D*.h`、`Behaviour/T3D*.h`、`Input/T3D*.h`、`UI/T3D*.h`、`Light/T3D*.h`、`Bound/T3D*.h`、`RHI/T3D*.h` 等 Core 内部子路径头文件。
+3. 本工程自身头文件、插件独立头文件（如 `T3DRmlCanvas.h`）以及第三方/标准库头文件正常按需 `#include`。
+4. 若发现某个引擎对外公开头尚未聚合进 `source/Core/Include/Tiny3D.h`，应将其补充到 `Tiny3D.h`，而不是在调用方零散 include。
+
+## 示例
+
+```cpp
+// ❌ BAD：零散 include 引擎 Core 内部子头文件
+#include "Kernel/T3DAgent.h"
+#include "Component/T3DCamera.h"
+#include "Material/T3DPass.h"
+#include "Material/T3DTechnique.h"
+#include "Render/T3DBlendState.h"
+#include "Resource/T3DMaterial.h"
+#include "Resource/T3DShaderManager.h"
+
+// ✅ GOOD：统一通过 Tiny3D.h 引入全部引擎公开头文件
+#include <Tiny3D.h>
+```

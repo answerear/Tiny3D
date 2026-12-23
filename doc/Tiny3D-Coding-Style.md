@@ -424,6 +424,23 @@ const Vector3& eye;                      // & 不要靠近类型
 #include <algorithm>
 ```
 
+### 4.4 引擎外部使用方统一包含 `<Tiny3D.h>`
+
+所有**使用引擎 Core 的外部代码**（如 `source/Samples/**`、`source/Editor/**`、`source/Player/**`、`source/Plugins/**`、依赖 `T3DCore` 的 `source/Tools/**` 等），统一通过 `#include <Tiny3D.h>`（或本工程已包含 `<Tiny3D.h>` 的公共前置头，如 `SampleApp.h`、`*Prerequisites.h`）引入引擎全部对外公开头文件，**不要零散 `#include` `Core/Include/` 下的子头文件**（如 `Kernel/T3DAgent.h`、`Component/T3DCamera.h`、`Material/T3DPass.h`、`Resource/T3DShader.h`、`Render/T3DBlendState.h` 等）。
+
+> `source/Core/**` 引擎内部实现仍按需精确 `#include` 各子头文件，避免循环依赖。
+
+```cpp
+// 错误：使用引擎的代码零散 include Core 子头文件
+#include "Kernel/T3DAgent.h"
+#include "Component/T3DCamera.h"
+#include "Material/T3DPass.h"
+#include "Resource/T3DMaterial.h"
+
+// 正确：直接包含统一入口头 Tiny3D.h
+#include <Tiny3D.h>
+```
+
 ---
 
 ## 5. 注释规范
