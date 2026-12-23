@@ -14,8 +14,14 @@ alwaysApply: false
 
 1. 需要引擎类型或接口时，直接 `#include <Tiny3D.h>`（若本文件已通过公共前置头如 `SampleApp.h`、`EditorPrerequisites.h`、`*Prerequisites.h` 间接包含了 `<Tiny3D.h>`，也无需重复引入）。
 2. 禁止在引擎外部代码中零散包含 `Kernel/T3D*.h`、`Component/T3D*.h`、`Resource/T3D*.h`、`Material/T3D*.h`、`Render/T3D*.h`、`Behaviour/T3D*.h`、`Input/T3D*.h`、`UI/T3D*.h`、`Light/T3D*.h`、`Bound/T3D*.h`、`RHI/T3D*.h` 等 Core 内部子路径头文件。
-3. 本工程自身头文件、插件独立头文件（如 `T3DRmlCanvas.h`）以及第三方/标准库头文件正常按需 `#include`。
+3. 本工程自身头文件、标准库及本模块允许依赖的第三方头文件按需引入。插件实现可包含自己的内部头文件，但不能据此向业务代码开放后端依赖。
 4. 若发现某个引擎对外公开头尚未聚合进 `source/Core/Include/Tiny3D.h`，应将其补充到 `Tiny3D.h`，而不是在调用方零散 include。
+
+## 运行时 GUI 的业务边界
+
+- `Samples`（含 `RmlUiApp`）、`GamePlugin` 等业务代码只经 `<Tiny3D.h>` 使用 `T3D_AGENT.getUISystem()` 和 Core 的 `UICanvas`、`UIState`、`UIConnection`。先创建画布、绑定模型和订阅动作，再请求加载文档；用 `setValue` 更新状态，保留订阅令牌并在业务对象销毁前断开。
+- 只有 GUI 后端实现可引用其组件、第三方类型及原生 API。业务不得包含 `T3DRml*.h`、`RmlUi/*`，不得以前置声明、宏或字符串反射绕过边界，也不访问 DOM、保存原生指针或手动刷新布局。允许传 `.rml` 资源路径，布局、样式和交互声明写在 RML/RCSS 资源中。
+- 业务目标不得添加后端头文件搜索路径或直接链接 `T3DRmlUi`、`rmlui_core`。部署层可按开关安排构建顺序、复制运行库和资源、生成配置。编辑器自身的 ImGui 不属于运行时 GUI。详见 [UI 接口约定 §7](../../doc/todo/UI-System-Interface-Design-todo.md)。
 
 ## 示例
 

@@ -1,8 +1,8 @@
 # 运行时 UI 系统接口设计（Core 侧）
 
-> 目标：Core 定义一套抽象的运行时 UI 接口 `UISystem`，具体 UI 方案（当前选型 RmlUi）在独立模块里实现并注册给 `Agent`。Core 在生命周期的关键点直接调用接口，不依赖任何具体 UI 库；将来更换 UI 方案，只需重新实现这套接口，引擎侧的接入点不变。
+> 业务通过 `T3D_AGENT.getUISystem()` **创建画布、提交状态、响应动作**。Core 负责公开契约与帧驱动；插件向 `Agent` 注册实现，负责把契约适配到具体 UI 库。
 >
-> 本文档为施工蓝图，代码片段均以「建议实现」形式给出并标注现有参考位置，不代表已落地。
+> §3–§6 说明引擎驱动接口与接入点；[§7](#7-业务公开接口) 定义业务 API 并给出示例。§8 是待执行的回归清单，不是测试结果。
 >
 > 相关文档：
 > - [`RmlUi-Integration-Design-todo.md`](RmlUi-Integration-Design-todo.md)：本接口的第一个实现。
@@ -19,8 +19,8 @@
 | 释放 UI 的 GPU 资源与全局缓存 | `~Agent` 中 RHI 销毁之前 | 插件的 `shutdown()` 在 `~Agent` 末尾的 `unloadPlugins()`（`T3DAgent.cpp:248`）才执行，那时 RHI（`:117-126`）和渲染资源管理器（`:219-220`）早已销毁。渲染后端自己也是插件，不能把所有插件的关闭整体提前 |
 | 在后处理之后绘制屏幕空间 UI | 每台相机效果链与 blit 之后（`T3DForwardRenderPipeline.cpp:591-595` 之间） | 管线现有的钩子都在效果链之前（`onPostRender`，`:566`）；`Application::onRender` 拿不到相机与它的最终目标 |
 | 刷新布局与数据绑定 | 所有游戏逻辑（含 `onLateUpdate`）之后 | 由 UI 组件的 `onUpdate` 做，顺序取决于组件更新队列，不确定 |
-| 屏蔽 UI 点击穿透 | 游戏逻辑读输入时 | 游戏代码、编辑器若要查询，就得链接具体 UI 模块 |
-| 编辑器卸载业务 DLL 前清理 UI | `PlayModeController::unloadGamePlugin` | 编辑器若要通知，就得认识具体 UI 模块 |
+| 屏蔽 UI 点击穿透 | 游戏逻辑读输入时 | 业务与编辑器需要通过 Core 查询最近一次输入结果 |
+| 编辑器卸载业务 DLL 前清理 UI | `PlayModeController::unloadGamePlugin` | 只有宿主掌握卸载时机，必须在卸载前经 Core 清理回调 |
 
 ### 1.1 考虑过的方案
 
@@ -41,8 +41,9 @@
 
 ### 2.1 接口覆盖什么
 
-**只覆盖「引擎需要调用 UI」的部分**：
+同一套 `UISystem` 服务两类调用方：
 
+- 业务：为相机创建画布，按值提交模型和列表，订阅无参数命名动作，请求加载或重载资源，查询状态、关闭画布。业务决定游戏规则，资源决定显示方式。
 - 生命周期：启动、关闭。
 - 帧驱动：每帧更新、按相机绘制。
 - 查询：指针是否在 UI 上、UI 是否占用键盘。
@@ -50,24 +51,26 @@
 
 ### 2.2 接口不覆盖什么
 
-**UI 本身的编写 API 留在实现模块里**，包括：UI 描述文件（RmlUi 的 RML / RCSS）、数据绑定、DOM / 控件操作、UI 组件（如 `RmlCanvas`）、脚本绑定。
+`Samples`（包括 `RmlUiApp`）与 `GamePlugin` 只通过 `<Tiny3D.h>` 或已聚合它的公共头使用引擎 API。不得包含或前置声明插件、第三方 UI 类型，不添加其 include 路径或直接链接其库，也不按实现类型名反射创建组件。构建顺序、插件配置、库和资源打包是部署层的职责。
 
-理由：不同 UI 库的编写模型差异极大（HTML/CSS 式、UGUI 式的 `RectTransform` 树、即时模式），强行抽象只会得到一个最小公分母，或者是一层漏风的包装。
+具体组件、Context、DOM、原生监听器、模型适配和布局刷新只在后端实现中使用。Core 不解析标记或选择具体插件。业务可传 `.rml` 路径，但不在 C++ 中拼接标记或样式，不持有原生指针，不轮询节点。布局、条件样式、列表和动作声明留在 RML/RCSS 资源里。
 
-由此带来的结论需要说清楚：**更换 UI 方案时，引擎侧接入点不用动；但 UI 资源和 UI 逻辑代码（布局文件、数据绑定、对控件的调用）仍需要重写。** 这是任何 UI 抽象都免不了的，接口不应假装能做到。
+更换后端时可以沿用业务的状态字段和动作名，布局资源与路径仍需适配。首版不提供通用 DOM 包装、双向表单、脚本绑定或新布局格式。
 
 ### 2.3 其它约定
 
 - **同一时刻只有一套 UI 实现**：单槽位，不像渲染器那样维护列表。
 - **编辑器 ImGui 不在此列**：ImGui 是编辑器自身的界面，不进 Player，与本接口无关。
-- **可选**：未加载任何 UI 实现时，`Agent::getUISystem()` 返回 `nullptr`，所有调用点判空后跳过，没有额外开销。
+- **可选**：未登记 UI 实现时，`Agent::getUISystem()` 返回 `nullptr`。普通样例只跳过 HUD，保留游戏逻辑和自检；专用样例报告缺少前置条件。配置显式要求却找不到插件属于启动错误，不能靠业务判空处理。
 
 ---
 
-## 3. 接口定义
+## 3. 引擎驱动接口（节选）
+
+以下只列引擎调用的接口。`UISystem` 同时提供 §7 的 `createCanvas`；启动、更新、绘制、全局清理均不由业务驱动。
 
 ```cpp
-// 建议实现：source/Core/Include/UI/T3DUISystem.h
+// source/Core/Include/UI/T3DUICanvas.h、T3DUISystem.h（省略业务入口和后端扩展点）
 namespace Tiny3D
 {
     /**
@@ -137,18 +140,18 @@ namespace Tiny3D
          * \remarks 编辑器卸载业务插件 DLL 之前调用。调用后 UI 系统仍可继续使用，
          *          新创建的 UI 组件照常工作。
          */
-        virtual void releaseAll() = 0;
+        void releaseAll();  // Core 清理受管记录，再由后端 releaseAllImpl() 释放实例
     };
 }
 ```
 
 ```cpp
-// 建议实现：T3DTypedef.h（同 T3DTypedef.h:188 的 RHIRenderer）
+// T3DTypedef.h
 T3D_DECLARE_SMART_PTR(UISystem);
 ```
 
 ```cpp
-// 建议实现：T3DAgent.h
+// T3DAgent.h
 /**
  * \brief 注册运行时 UI 实现；传 nullptr 表示注销
  * \return 已有其它实现注册时返回错误，不替换
@@ -164,7 +167,7 @@ UISystemPtr mUISystem {nullptr};
 bool        mUISystemStarted {false};
 ```
 
-**为什么 `isPointerOverUI` / `wantsKeyboard` 是「截至最近一次 update」**：`update` 排在 `Scene::update` 之后，所以游戏代码在 `onUpdate` 里读到的是上一帧末的结果。这与 ImGui 的 `WantCaptureMouse` 同性质，对屏蔽点击穿透足够；如需本帧精确结果，游戏逻辑应在 UI 回调里处理点击，而不是事后查询。
+`isPointerOverUI()` / `wantsKeyboard()` 反映最近一次输入处理结果。场景 `onUpdate` 早于本帧 UI 投递，不能据此判断刚落下的触点是否命中。按钮由动作处理；需要本帧命中的全屏轻触逻辑应放到 UI 投递后的应用阶段，避免同一次点击又触发场景操作。
 
 ---
 
@@ -179,7 +182,7 @@ bool        mUISystemStarted {false};
 | `shutdown()` | `~Agent`：`mFrameEndTasks.clear()`（`:110`）之后、`stopRenderThread()`（`:117`）之前；调用后 `mUISystem = nullptr` | 先于 RHI 销毁、场景卸载。后续插件 `uninstall` 里的 `setUISystem(nullptr)` 成为空操作 |
 | `releaseAll()` | `PlayModeController::unloadGamePlugin`：`flushPendingDestroys()`（`PlayModeController.cpp:210`）之后、`T3D_AGENT.unloadPlugin` 之前 | 打开工程、热重载、关闭工程都经过这个函数，一处覆盖所有卸载路径 |
 | `wantsKeyboard()` | `EditorApp` 的输入门控（`EditorApp.cpp:879-897`） | Play 模式下 UI 输入框获得焦点时，ImGui 不再控制系统文本输入，避免互相关闭输入法 |
-| `isPointerOverUI()` | 游戏代码 / 脚本 | 可选在 Core `Input` 上加便捷转发 `Input::isPointerOverUI()`，内部判空后转调 |
+| `isPointerOverUI()` | 游戏代码 | 经 `T3D_AGENT.getUISystem()` 判空后查询，注意 §3 的命中时机 |
 
 编辑器中，编辑器场景相机与 GameView 相机都会经过 `renderForward`。实现按相机判断有没有 UI，编辑器相机上不挂 UI 组件，自然不绘制。
 
@@ -235,33 +238,188 @@ sequenceDiagram
 
 ---
 
-## 7. 现有代码改动清单
+## 7. 业务公开接口
 
-| # | 文件 | 改动 |
-|---|------|------|
-| 1 | 新增 `source/Core/Include/UI/T3DUISystem.h`、`source/Core/Source/UI/T3DUISystem.cpp` | 接口与 `UIRenderPhase`；cpp 只放空的析构实现 |
-| 2 | `source/Core/Include/T3DTypedef.h` | `T3D_DECLARE_SMART_PTR(UISystem)` |
-| 3 | `source/Core/Include/Kernel/T3DAgent.h`、`T3DAgent.cpp` | `setUISystem / getUISystem`；`init` 两个版本中调用 `startup`；`update` 中调用 `update`；`~Agent` 开头调用 `shutdown` |
-| 4 | `source/Core/Source/Render/T3DForwardRenderPipeline.cpp` | `renderForward` 两处调用 `render` |
-| 5 | `source/Editor/TinyEditor/PlayModeController.cpp` | `unloadGamePlugin` 中调用 `releaseAll` |
-| 6 | `source/Editor/TinyEditor/EditorApp.cpp` | 文本输入门控查询 `wantsKeyboard` |
-| 7 | `source/Core/Include/Input/T3DInput.h/.cpp`（可选） | `isPointerOverUI()` 便捷转发 |
+### 7.1 入口、句柄与状态
 
-编辑器不需要链接任何具体 UI 模块：Add Component 依赖 RTTR（UI 插件经 `Tiny3D.cfg` 加载即注册），其余交互全部经过本接口。
+业务只需 `#include <Tiny3D.h>`。以下是 `Tiny3D` 命名空间中的 C++17 接口摘要，省略导出宏、内部成员及 §3 已列的系统方法。声明见 [模型](../../source/Core/Include/UI/T3DUIModel.h)、[画布](../../source/Core/Include/UI/T3DUICanvas.h) 与 [系统](../../source/Core/Include/UI/T3DUISystem.h)。`createCanvas` 是既有 `UISystem` 的成员，创建和订阅都返回 `TResult`，通过最后一个参数交付结果。
+
+```cpp
+struct UICanvasDesc
+{
+    UIRenderPhase phase {UIRenderPhase::kOverlay};
+    int32_t sortOrder {0};
+    Real dpRatio {0};  // <= 0 使用平台自动值
+};
+
+enum class UIDocumentState { kEmpty, kPending, kReady, kFailed };
+struct UIDocumentStatus
+{
+    UIDocumentState state {UIDocumentState::kEmpty};
+    TResult result {T3D_OK};
+    String path;
+    String message;
+};
+
+enum class UIScalarKind { kBool, kInt32, kFloat, kString };
+using UIScalar = TVariant<bool, int32_t, float, String>;
+using UIRow = TMap<String, UIScalar>;
+struct UIList
+{
+    TMap<String, UIScalarKind> columns;
+    TArray<UIRow> rows;
+};
+using UIValue = TVariant<bool, int32_t, float, String, UIList>;
+using UIState = TMap<String, UIValue>;
+
+class UIConnection
+{
+public:
+    UIConnection() = default;
+    UIConnection(UIConnection&&) noexcept;
+    UIConnection &operator=(UIConnection&&) noexcept;
+    UIConnection(const UIConnection&) = delete;
+    UIConnection &operator=(const UIConnection&) = delete;
+    ~UIConnection();
+    void disconnect();
+    bool connected() const;
+};
+
+class UICanvas
+{
+public:
+    UICanvas() = default;
+    bool valid() const;
+    TResult bindModel(const String &name, const UIState &initial);
+    TResult setValue(const String &key, const UIValue &value);
+    TResult onAction(const String &name, TFunction<void()> fn, UIConnection &out);
+    TResult loadDocument(const String &path);
+    TResult reloadDocument();
+    TResult getDocumentStatus(UIDocumentStatus &out) const;
+    TResult close();
+};
+
+// UISystem 的 public 成员
+TResult createCanvas(Camera *camera, const UICanvasDesc &desc, UICanvas &out);
+```
+
+### 7.2 创建与所有权
+
+- 所有操作都在引擎主线程执行。系统须已启动，相机及宿主有效、宿主已激活并能执行 Awake。`out` 必须为空或已失效；失败不覆盖有效句柄，只回滚本次创建的组件。
+- 每个相机宿主最多一块受管画布，每块最多一个模型和一份主文档。已有同类组件时报重复，不接管 Inspector 或场景配置的画布。多个相机可以使用同名模型，状态和订阅互相隔离。
+- `UICanvas` 默认无效，可复制，不拥有组件，析构不会关闭画布。任一副本 `close()` 或宿主实际销毁后，全部副本失效。`close()` 可重复调用。暂时停用宿主只暂停交互和更新，不删除模型。
+- `UIConnection` 只能移动，移动赋值先释放原订阅，析构自动断开。保留令牌，在业务对象开始析构、切换场景或应用终止时主动 `disconnect()`，可重复调用。回调不要强持有保存它的对象。
+
+### 7.3 状态数据
+
+`bindModel` 一次声明全部字段和初值，静态文档可省略。`setValue` 只能按原类型更新已有字段，失败保留旧值。值在返回前保存为快照，不绑定调用方地址。同一刷新批次同名键以最后一次写入为准，等值标量不重复标脏。
+
+- 模型、字段、动作名以 ASCII 字母开头，其后只用字母、数字、下划线，区分大小写。动作和变量不重名，避开 `it`、`it_index`、`ev`、`true`、`false`、`size`、`literal` 等保留名。
+- 字符串是 UTF-8 纯文本，使用显式 `String("ON")`；超出 `int32_t` 范围的统计值格式化为十进制文本，不截断。
+- `UIList.columns` 至少声明一列，空表也要保留列定义。每行的键和标量类型须与列完全一致。仅在列表变化时整表提交，不绑定行地址，不支持按索引写入或嵌套列表。
+
+### 7.4 动作、文档与错误
+
+1. 顺序为 `createCanvas` → `bindModel` → `onAction` → `loadDocument`。订阅要求已绑定模型、回调非空且输出令牌未连接。首次有效加载请求锁定字段、动作名和路径。每个无参数动作最多一个活动订阅；可断开后重新订阅已声明动作，未订阅时忽略。旧事件不能交给新订阅。
+2. `loadDocument` 成功仅表示请求受理，状态从 `kEmpty` 转为 `kPending`。在下一次活动画布加载点尝试，停用时保留请求。重复请求同一路径不重复加载；更换路径须关闭后重建。
+3. `getDocumentStatus` 返回按值快照。`kReady` 表示主文档已加载并显示，不保证所有资源或表达式正确；`kFailed` 记录错误，不逐帧重试。用 `reloadDocument()` 或受监控的资源变更触发重试；未指定路径时不能重载，已有待处理请求时不重复排队。重载复用模型与订阅，不保证焦点、滚动位置、未绑定文本或失败时的旧画面。`message` 仅诊断用，不作控制流。
+4. 空相机报 `T3D_ERR_INVALID_POINTER`；非法名称、空路径、类型或顺序错误报 `T3D_ERR_INVALID_PARAM`；已知缺失的键或文件报 `T3D_ERR_NOT_FOUND`；重复项报 `T3D_ERR_DUPLICATED_ITEM`；过期句柄的写入和查询报 `T3D_ERR_INVALID_ID`；后端创建或加载失败报 `T3D_ERR_FAIL`。区分请求的同步返回值与异步加载的 `status.result`。关闭不是文档状态。
+
+### 7.5 最小示例
+
+以下独立示例使用示意资源 `health.rml`，不是 `main.rml` 的完整模型。假定已挂载资源、宿主地址稳定，退出前调用 `stop()`。无 UI 时普通样例可直接跳过此初始化。
+
+```cpp
+#include <Tiny3D.h>
+using namespace Tiny3D;
+
+class HealthHud
+{
+    UICanvas canvas;
+    UIConnection hit;
+    int32_t hp {86};
+
+public:
+    TResult start(Camera *camera)
+    {
+        auto *ui = T3D_AGENT.getUISystem();
+        if (!ui) return T3D_ERR_NOT_FOUND;
+        TResult rc = ui->createCanvas(camera, UICanvasDesc{}, canvas);
+        if (T3D_FAILED(rc)) return rc;
+        rc = canvas.bindModel("hud", UIState{{"hp", hp}});
+        if (T3D_SUCCEEDED(rc))
+            rc = canvas.onAction("hit", [this]() {
+                hp = hp > 10 ? hp - 10 : 0;
+                if (T3D_FAILED(canvas.setValue("hp", hp)))
+                    T3D_LOG_ERROR("HealthHud", "hp update failed");
+            }, hit);
+        if (T3D_SUCCEEDED(rc))
+            rc = canvas.loadDocument("assets/samples/ui/health.rml");
+        if (T3D_FAILED(rc)) stop();
+        return rc;
+    }
+
+    void stop() { hit.disconnect(); canvas.close(); }
+};
+```
+
+对应的 RML 片段。点击 `hit` 只表达意图，扣血和下限由业务决定，`.low` 样式在 RCSS 中定义。
+
+```xml
+<body data-model="hud">
+  <p data-class-low="hp &lt; 30">HP {{ hp }}</p>
+  <button type="button" data-event-click="hit">Hit -10</button>
+</body>
+```
+
+### 7.6 帧内与退出时序
+
+1. `pollEvents()` 只收集输入；场景 `onUpdate` / `onLateUpdate` 发布本帧状态。`UISystem::update()` 投递输入，后端只将动作入队，不在遍历原生节点时调用业务。
+2. 输入桥返回后，Core 按顺序校验画布和订阅身份并派发本批动作。动作不合并，回调里的 `setValue` 可在本帧提交。回调中断开或关闭立即阻止后续派发；实际释放和重载等到安全点。布局期间新增动作留到下次派发，丢弃旧文档未派发动作。
+3. 处理延迟清理、资源变更和加载，同步尺寸、提交脏值，每个有效活动画布正常布局更新一次。首帧加载前的输入不追投。应用 `onPreRender`、相机绘制和 `onPostRender` 不刷新布局；此时提交的统计在下一次 UI 更新可见。
+4. `close()`、宿主销毁及 `releaseAll()` 应先停发动作、清空对应队列和业务回调、失效句柄，再安全释放后端对象。业务 DLL 卸载须等回调栈退出且临时回调副本销毁；`releaseAll()` 后可重新 Play，旧句柄和令牌不能命中新对象。`shutdown()` 复用清理流程并在 RHI 销毁前关闭后端。释放画布不等于可带存活组件卸载后端 DLL。
 
 ---
 
 ## 8. 验证
 
-接口可以**先于任何 UI 库落地**，用一个测试实现验证调用点：
+以下为回归要点，平台、构建组合、交互和退出结果须分别实测记录。
 
-- 在 `source/Samples/` 中写一个 `DebugUISystem`：`render(kOverlay)` 画一个半透明色块，`render(kBeforePostProcess)` 画另一个色块，`update` 统计帧数，`isPointerOverUI` 在鼠标位于色块内时返回 true。
+- **Core 契约**：使用无需 GPU 的最小测试后端验证双画布同名字段隔离、复制后关闭、重复创建与失败回滚、未知键和错型保留原值、空表与缺列、清空后重填。一次更新内两次点击应执行两次，只提交最终值；首个回调自取消或关闭时跳过第二次。断开再订阅、系统替换及 Agent 退出后，旧事件、句柄和令牌均不得影响新对象。
+- **集成**：验证首帧初值、缺文件仅报告一次、修复后显式重试、热重载保持状态且不重复触发。检查键鼠、中文 IME、触摸防穿透、相机销毁、反复 Play / Stop 和退出前无残留回调。三个样例和 `TINY3D_BUILD_RMLUI` 开关的验收见 [RmlUi 接入设计 §10、§14](RmlUi-Integration-Design-todo.md)。
+
+渲染调用点可另外使用测试实现验证：
+
+- 在独立测试目标中使用 `DebugUISystem`：`render(kOverlay)` 画一个半透明色块，`render(kBeforePostProcess)` 画另一个色块，`update` 统计帧数，`isPointerOverUI` 在鼠标位于色块内时返回 true。
 - **验收**：
   - 相机挂灰度等后处理时，`kOverlay` 色块保持原色，`kBeforePostProcess` 色块被处理。
   - D3D11 / GL4 / Vulkan 下 `kOverlay` 色块下方的场景内容保留（验证不清屏，见 §9 第 1 项）。
   - 编辑器 GameView 显示色块，Scene View 不显示。
   - 退出引擎时 `shutdown` 先于 RHI 销毁被调用，无崩溃、无泄漏。
   - 编辑器热重载业务插件时 `releaseAll` 被调用。
+
+### 8.1 可执行回归与本次结果
+
+Windows 已配置 `TINY3D_BUILD_SAMPLES=ON`、`TINY3D_BUILD_RMLUI=ON` 后，在仓库根目录用 PowerShell 执行。测试目标位于 `source/Tests/UIContract/`，不参与默认构建；关闭 UI 时仍可单独构建并运行 `UIContractTests`。
+
+```powershell
+$tests = 'UIContractTests','RmlModelTests','RmlUiAppUITests','DynamicBatchAppUITests','ClearColorMRTAppUITests'
+cmake --build source/vs2019-x64 --config Debug --target $tests
+if ($LASTEXITCODE) { throw '测试目标构建失败' }
+Push-Location source/bin/Windows/Debug
+try {
+    foreach ($test in $tests) {
+        & ".\$test.exe"
+        if ($LASTEXITCODE) { throw "$test 失败" }
+    }
+} finally { Pop-Location }
+```
+
+- **Windows x64 / Debug / D3D11**：Core C01–C06、真实解析器的三份布局与 16 个命名动作、64 行列表扩容及清空均通过。三个 `*AppUITests` 只替换样例 `main`，在真实主循环的帧末触发按钮，下一帧核对业务状态和界面；只有测试入口直接观察 DOM。
+- **主 HUD**：扣血至 0、加分、清空后重新添加、RML 和 RCSS 各连续变更三次通过。通过修改并恢复部署副本时间戳测试监听，不改源码资产。`AssetManager` 返回组合档案；文件桥按挂载优先级查找实际磁盘档案，不监控 APK。重复 `releaseAll()` 后复用相机，验证文件缺失不逐帧重试、补齐后显式重载、停用期间保持等待、禁用输入丢弃点击、销毁宿主后令牌及画布失效。测试在部署目录临时创建并清理一份重试文档。
+- **两个普通样例**：动态合批关闭、打开、切换及 MRT 四模式、轮换、暂停、隐藏、恢复通过。MRT 读回自检 `PASS=23, FAIL=0, SKIP=0`，自检预期的非法参数日志不是 UI 失败。Windows 同一目录 ON → OFF → ON，两普通样例 OFF 可启动；配置要求插件但库缺失时启动明确失败。三个样例及两套 Core 的导入表均无后端库。
+- **Android x86_64 / Debug**：检查 RmlUiApp ON、DynamicBatchApp ON 和 OFF、HelloApp OFF 的 APK 配置、库和资源，使用 NDK `llvm-readelf -d` 核对样例链接边界。构建复用已生成的主机 `rpp.exe`。模拟器因 SurfaceFlinger 图层耗尽而无法创建窗口，未验证设备交互。
+- **未覆盖**：真实键鼠与中文 IME、移动端轻触和拖动、DPI 与后处理视觉对照、编辑器反复 Play / Stop 及真实业务 DLL 卸载、静态宿主、其他 ABI 和图形后端。自动化的按钮调用不等同于物理输入验证。
 
 ---
 

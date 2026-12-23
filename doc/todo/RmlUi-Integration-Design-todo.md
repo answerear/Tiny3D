@@ -2,11 +2,11 @@
 
 > 目标：以 [RmlUi](https://github.com/mikke89/RmlUi)（HTML/CSS 风格的 C++ UI 库）作为 Tiny3D 的**运行时 UI 系统**，覆盖 Windows（D3D11 / GL4 / Vulkan）与 Android（GLES3 / Vulkan），在编辑器 GameView 与独立运行时表现一致。
 >
-> 选型结论：**UI 内核（布局 / 样式 / 文本 / 控件 / 事件 / 数据绑定）全部交给 RmlUi；引擎只负责四件事 —— 渲染接口、文件接口、系统与输入接口、把 UI 挂到相机上的组件。**
+> **业务只依赖 Core 的画布、状态和动作契约**。布局、样式、交互声明留在 RML/RCSS；插件负责组件、数据模型和动作适配、输入、文件及渲染。下文所有 `Rml::` 调用和组件访问均限于后端实现，不是业务示例。
 >
 > 与引擎的接入方式：`T3DRmlUi` 实现 Core 的运行时 UI 接口 `UISystem`，Core 在启动、每帧更新、相机绘制、关闭等时机直接调用该接口。接口本身的定义、调用点与实现约定见 [`UI-System-Interface-Design-todo.md`](UI-System-Interface-Design-todo.md)（下称「UI 接口文档」），本文只写 RmlUi 这一侧。
 >
-> 本文档为施工蓝图，代码片段均以「建议实现」形式给出并标注现有参考位置，不代表已落地。基线版本：**RmlUi 6.3（2026-08-22 发布）**。
+> 本文是后端设计与验收要求，非验证报告。业务签名、错误语义和最小示例见 [UI 接口文档 §7](UI-System-Interface-Design-todo.md#7-业务公开接口)。基线版本：**RmlUi 6.3（2026-08-22 发布）**。
 
 ---
 
@@ -119,7 +119,7 @@
 | `ProcessTextInput(String)` | 已提交的文本 |
 | `SetDimensions(Vector2i)` / `SetDensityIndependentPixelRatio(float)` | 尺寸与 DPI |
 | `Update()` / `Render()` | 每帧驱动 |
-| `IsMouseInteracting()` | 指针是否落在 UI 上（游戏侧据此屏蔽点击穿透） |
+| `IsMouseInteracting()` | 插件汇总命中结果，游戏侧只查询 `UISystem::isPointerOverUI()` |
 
 ---
 
@@ -257,23 +257,17 @@ source/External/RmlUi/             RmlUi 6.3 源码，SHARED（rmlui），导出
 source/Plugins/RmlUi/                      引擎适配层 T3DRmlUi，SHARED
 ├── Include/  T3DRmlXxx.h
 ├── Source/   T3DRmlXxx.cpp
-└── Script/   TS / V8 绑定，仅开启脚本系统时编译（§9.3）
+├── Runtime/  运行时目标
+└── Editor/   编辑器目标
 ```
 
-`T3DRmlUi` 同时承担两种身份：
+`T3DRmlUi` 是按配置加载的后端插件。`install` 创建 `RmlUiSystem`，经 `T3D_AGENT.setUISystem(...)` 登记，`uninstall` 注销。Core 不引用插件名选择实现；Editor / Player 经 `UISystem` 驱动，编辑器的 Add Component 与 Inspector 通过反射使用组件。
 
-| 身份 | 用途 |
-|------|------|
-| **被加载的插件** | 导出 `dllStartPlugin / dllStopPlugin`，在 `Tiny3D.cfg` 的 `plugins` 里登记。`install` 时创建 `RmlUiSystem` 并 `T3D_AGENT.setUISystem(...)` 注册，`uninstall` 时注销。引擎、编辑器、Player 只通过 Core 的 `UISystem` 接口与它交互，**无需链接** |
-| **被链接的库** | 用 C++ 写 UI 逻辑的游戏代码 / GamePlugin 链接它，拿到 `RmlCanvas` 的 C++ API，并直接使用 `Rml::` API（数据模型、事件监听、DOM 操作） |
+- `Samples`（含 `RmlUiApp`）与 `GamePlugin` 只经 `<Tiny3D.h>` 或聚合它的公共头使用 Core。业务创建 `UICanvas`、按值发布 `UIState`、保留 `UIConnection`，不包含或前置声明后端类型，不通过反射按名称创建具体组件，不链接插件或第三方 UI 库。
+- 业务可传 `.rml` 路径；不要在 C++ 中内嵌布局、拼接样式、访问 DOM、缓存文档指针、注册原生监听器或手动 `Update()`。更换后端时仍需适配资源，编辑器自身的 ImGui 不在本次范围内。
+- Core 管理画布身份、订阅、动作队列和文档状态。插件拥有组件、Context、模型快照与原生桥接对象。运行库与资产由部署层按开关交付，打包不构成业务链接（§10）。
 
-同一个 DLL 既被链接又被 `DylibManager` 加载，操作系统返回的是同一模块句柄，不会重复初始化。
-
-不放进 Core 的理由：RmlUi + FreeType 是可选的第三方依赖（Android 包体约增加 2–3 MB），不用 UI 的应用不应被迫携带；Core 只依赖 `UISystem` 抽象接口，耦合面很小。
-
-不做纯插件（只按配置加载、不被链接）的理由：C++ 用户必须直接调用 `Rml::` API 做数据绑定和事件处理，纯插件拿不到这些符号。TS 用户不直接接触 `Rml::` 符号，走 §9 的脚本绑定。
-
-**Core 侧的接入设施**全部定义在 UI 接口文档中：`UISystem` 接口与 `UIRenderPhase`（§3）、`Agent::setUISystem / getUISystem`（§3）、Core 各调用点（§4）、实现约定（§6）。本文不再重复。
+引擎调用点见 UI 接口文档 §3–§6，受管画布的后端适配见本文 §8。
 
 ### 4.2 类结构
 
@@ -296,11 +290,12 @@ classDiagram
     RmlUiSystem *-- RmlFileInterface
     RmlUiSystem *-- RmlTextInputHandler
     RmlUiSystem *-- RmlInputBridge
-    RmlCanvas --> RmlUiSystem : onEnable 注册 / onDisable 注销
+    RmlCanvas --> RmlUiSystem : onAwake 注册 / onDestroy 注销
     RmlCanvas o-- Rml_Context
 
     class UISystem {
         <<interface>>
+        +createCanvas(camera, desc, out)
         +startup()
         +shutdown()
         +update()
@@ -318,14 +313,13 @@ classDiagram
         +TArray~String~ mDocuments
         +int32 mSortOrder
         +getContext() Rml::Context*
-        +loadDocument(path)
     }
 ```
 
 | 类 | 职责 |
 |----|------|
 | `RmlUiPlugin` | 插件入口。`install()`：创建 `RmlUiSystem` 并 `T3D_AGENT.setUISystem`；`uninstall()`：`setUISystem(nullptr)` 并释放 |
-| `RmlUiSystem` | 实现 `UISystem`。`startup()`：安装四个 Rml 接口、`Rml::Initialise()`、注册输入桥、加载默认字体；`update()`：加载待加载文档、投递输入、`Context::Update()`；`render()`：按相机与阶段绘制 canvas；`shutdown()`：销毁全部 context、`Rml::Shutdown()`、释放 GPU 资源；`releaseAll()`：销毁全部 context 与文档缓存（§11 第 3 条）。同时维护 canvas 列表 |
+| `RmlUiSystem` | 实现 `UISystem`。`startup()` 安装接口、初始化并注册输入桥；`update()` 按 §4.3 投递输入、派发动作、处理加载和布局；`render()` 按相机与阶段绘制；`releaseAllImpl()` 释放 Context 与适配器；`shutdown()` 先调用 Core 的 `releaseAll()`，再关闭 RmlUi、释放 GPU 资源 |
 | `RmlRenderInterface` | §7 |
 | `RmlFileInterface` | §5 |
 | `RmlSystemInterface` | §6.4 |
@@ -341,8 +335,8 @@ flowchart TB
         P1["RmlInputBridge::onAppEvent<br/>只入队，不立即处理"]
     end
     subgraph Update["Agent::update"]
-        U1["Scene::update<br/>游戏 Behaviour 的 onUpdate / onLateUpdate：改数据模型、DOM"]
-        U2["UISystem::update → RmlUiSystem::update<br/>① 首次：加载 canvas 的文档<br/>② 投递本帧输入 → Rml 回调（游戏逻辑在此响应 UI）<br/>③ 各 context 的 Context::Update()"]
+        U1["Scene::update<br/>onUpdate / onLateUpdate：发布业务状态"]
+        U2["UISystem::update → RmlUiSystem::update<br/>① 投递输入，原生事件只入队动作<br/>② 输入桥返回后 Core 派发动作<br/>③ 处理清理、资源变更和加载<br/>④ 同步尺寸、提交状态、更新布局"]
     end
     subgraph Render["ForwardRenderPipeline::renderForward(camera)"]
         R1["场景绘制 → onPostRender<br/>→ UISystem::render(kBeforePostProcess)"]
@@ -355,7 +349,8 @@ flowchart TB
 设计要点：
 
 - **输入入队、在 `UISystem::update` 投递**：`pollEvents` 发生在 `update()` 之前（`T3DAgent.cpp:666-669`）。若在监听器里直接 `ProcessMouseButtonDown`，UI 回调就跑在场景 `onStart` 刷新和固定步长更新之前，回调里访问的组件状态可能还没就绪。改为入队，由 `UISystem::update` 在 `Scene::update` 之后统一投递。
-- **回调与 `Update()` 都在更新阶段**：UI 回调里改的数据和本帧游戏逻辑改的数据，都在随后的 `Context::Update()` 中一次性刷新到布局。`render` 只调用 `Context::Render()`，渲染阶段不运行任何游戏代码或脚本（UI 接口文档 §6）。
+- **动作有序，值可合并**：输入桥返回后 `dispatchActions()` 按画布、订阅身份校验并派发，连续两次点击是两个动作。回调和场景写入同一字段只提交最后值。首帧加载前的输入不追投；布局期间新产生的动作留到下一次派发。
+- **每帧一次正常布局更新**：安全点处理延迟清理、字体、资源变更和文档请求，提交脏字段后对每个有效活动画布执行一次 `Context::Update()`。绘制只调用 `Context::Render()`，不运行游戏回调。应用 `onPreRender` 或 `onPostRender` 写入的状态在下一次 UI 更新可见。
 - **画进相机目标**：编辑器 GameView（RT）与运行时窗口走同一条路径，无需特殊分支。编辑器 Scene View 的编辑器相机不挂 `RmlCanvas`，`render` 对它直接返回。
 
 ### 4.4 坐标系与尺寸
@@ -452,7 +447,7 @@ Bundle 能按路径读到 `.rml` / `.rcss` / `.ttf` / `.png`，前提有两个�
 
 **门控**：`T3D_INPUT.isEnabled()` 为 false 时整批丢弃。编辑器的 Play / 焦点 / ImGui 文本输入门控（`EditorApp.cpp:879-897`）因此对 UI 同样生效。
 
-**防止点击穿透**：`RmlUiSystem` 实现接口的 `isPointerOverUI()`（汇总各 context 的 `IsMouseInteracting()`）与 `wantsKeyboard()`（是否有输入框获得焦点）。游戏代码经 `T3D_AGENT.getUISystem()` 查询，不需要链接 `T3DRmlUi`（等价 ImGui 的 `WantCaptureMouse / WantCaptureKeyboard`；结果截至上一次 `update`，见 UI 接口文档 §3）。
+**防止点击穿透**：经 `T3D_AGENT.getUISystem()` 判空后查询 `isPointerOverUI()` 与 `wantsKeyboard()`。结果截至最近一次 UI 投递；场景更新还看不到本帧的新触点。按钮走动作，全屏轻触在 UI 投递后的应用阶段判断命中；禁用输入时不得派发残余点击。
 
 ### 6.2 编辑器 GameView 坐标映射
 
@@ -648,108 +643,55 @@ UI 绘制夹在 `UISystem::render` 里，进入前上一个 pass 已结束；`kO
 
 ---
 
-## 8. `RmlCanvas` 组件
+## 8. 受管画布与插件适配
+
+### 8.1 组件与相机
+
+业务持有 `UICanvas` 值句柄。插件在相机宿主上创建 [`RmlCanvas`](../../source/Plugins/RmlUi/Include/T3DRmlCanvas.h)，沿用 `onAwake` 创建 Context 和登记组件的路径。创建失败只回滚本次组件；已有同类组件则报重复，不接管场景、Inspector 创建的组件，不清空其多文档配置。
+
+- 保持 `Documents`、`SortOrder`、`DpRatio`、`RenderMode` 的反射名称和序列化值。运行时句柄、状态和回调不写入场景。
+- `UIRenderPhase::kOverlay` 为 1，`RenderMode::kOverlay` 为 0，两者的 `kBeforePostProcess` 也相反，按枚举名称显式映射，不能按整数强转。绘制按 `sortOrder` 升序、输入降序；`dpRatio <= 0` 使用平台值。拒绝无效阶段和非有限比例。
+- 在 `render(camera)` 依宿主、阶段和激活状态筛选，不在组件里另做帧更新。多台相机共享窗口时，把全屏 HUD 交给最后绘制的呈现相机，避免被后续相机覆盖。
+
+### 8.2 快照与命名动作
+
+一个受管画布使用一个 Context，最多一个模型和一份主文档。插件在加载前校验初值，再创建模型和声明动作。失败须撤销半成品。标量 getter 只读取插件保存的快照。列表按 `UIList.columns` 声明行结构，通过索引和字段名访问当前快照，不跨更新缓存数组元素地址。整表在安全点替换，按顶层键标脏。模型名、字段和动作均来自调用方，不在插件写死样例逻辑。
+
+例如 `items` 初始为空时也要声明列。以下为业务片段，假定 `canvas` 已创建且尚未加载文档；增删分两次 UI 更新观察，清空时保留 `columns`。
 
 ```cpp
-// 建议实现：source/Plugins/RmlUi/Include/T3DRmlCanvas.h
-TCLASS()
-class T3D_RMLUI_API RmlCanvas : public Behaviour
-{
-    TRTTI_ENABLE(Behaviour)
-    TRTTI_FRIEND
-
-public:
-    /// 与 Core 的 UIRenderPhase 一一对应；单独定义是为了能被 RTTR 反射、在 Inspector 中编辑
-    TENUM()
-    enum class RenderMode : uint32_t
-    {
-        kOverlay = 0,          ///< 后处理之后绘制（默认）→ UIRenderPhase::kOverlay
-        kBeforePostProcess,    ///< 场景之后、后处理之前（UI 参与 bloom 等效果）→ UIRenderPhase::kBeforePostProcess
-    };
-
-    static RmlCanvasPtr create();
-
-    /// 本 canvas 的 RmlUi 上下文；onAwake 之后有效
-    Rml::Context *getContext() const { return mContext; }
-
-    /// 立即加载并显示一个文档；返回 nullptr 表示失败
-    Rml::ElementDocument *loadDocument(const String &path);
-
-    TPROPERTY(RTTRFuncName="RenderMode", RTTRFuncType="getter")
-    RenderMode getRenderMode() const { return mRenderMode; }
-    // ... setter
-
-    /// 启动时自动加载的文档列表（相对 assets 路径）
-    TPROPERTY(RTTRFuncName="Documents", RTTRFuncType="getter")
-    const TArray<String> &getDocuments() const { return mDocuments; }
-    // ... setter
-
-    /// 多 canvas 时的绘制与吃事件顺序；越大越靠上
-    TPROPERTY(...) int32_t getSortOrder() const;
-
-    /// dp-ratio；<= 0 表示按设备 DPI 自动计算
-    TPROPERTY(...) Real getDpRatio() const;
-
-protected:
-    RmlCanvas() = default;
-    explicit RmlCanvas(const UUID &uuid);
-
-    bool executeInEditMode() const override { return true; }   // 编辑模式静态预览
-
-    void onAwake() override;      // 创建 Rml::Context（名字取 UUID 字符串）
-    void onEnable() override;     // 加入 RmlUiSystem 的 canvas 列表，开始参与更新与绘制
-    void onDisable() override;    // 移出列表
-    void onDestroy() override;    // 系统未关闭时 Rml::RemoveContext；已关闭时 context 已随 Rml::Shutdown 销毁
-
-    Rml::Context   *mContext    {nullptr};
-    RenderMode      mRenderMode {RenderMode::kOverlay};
-    TArray<String>  mDocuments  {};
-    int32_t         mSortOrder  {0};
-    Real            mDpRatio    {0.0f};
-    bool            mDocumentsLoaded {false};
-};
-```
-
-组件不重写 `onUpdate`，也不需要继承 `CameraBehaviour`：更新与绘制全部由 `RmlUiSystem` 在 `UISystem::update / render` 中统一驱动（§4.3），多个 canvas 之间的顺序由系统按 `SortOrder` 统筹。canvas 与相机的关系仍是「挂在相机所在的 GameObject 上」，`render(camera)` 时系统按 GameObject 匹配。
-
-**文档加载时机与数据绑定**：RmlUi 要求 `CreateDataModel` 在 `LoadDocument` 之前完成。所以 `mDocuments` 的自动加载推迟到 canvas 加入列表后的**首次 `RmlUiSystem::update`**。它排在 `Scene::update` 之后，此时同场景所有 `onAwake / onStart` 都已执行完，用户 Behaviour 可以在 `onStart` 里：
-
-```cpp
-// 用户代码示例
-void HudBehaviour::onStart()
-{
-    Rml::Context *ctx = getGameObject()->getComponent<RmlCanvas>()->getContext();
-    if (auto ctor = ctx->CreateDataModel("hud"))
-    {
-        ctor.Bind("hp", &mHp);
-        ctor.Bind("score", &mScore);
-        mHudModel = ctor.GetModelHandle();
-    }
-}
-
-void HudBehaviour::onUpdate()
-{
-    if (mHpChanged) { mHudModel.DirtyVariable("hp"); }
+UIList items;
+items.columns = {{"name", UIScalarKind::kString}, {"count", UIScalarKind::kInt32}};
+TResult rc = canvas.bindModel("hud", UIState{{"items", items}});
+// 绑定成功后，在业务增删物品时提交新快照：
+if (T3D_SUCCEEDED(rc)) {
+    items.rows.push_back({{"name", String("Potion")}, {"count", int32_t{2}}});
+    rc = canvas.setValue("items", items);
 }
 ```
 
-**多相机**：canvas 挂在哪台相机上，就画进那台相机的最终目标。若多台相机共享同一窗口，应挂在 `order` 最大（最后绘制）的相机上，否则 UI 可能被后续相机覆盖。
+RML 在 `data-model="hud"` 下用 `data-for="item : items"` 展示 `{{ item.name }} × {{ item.count }}`。按钮用 `data-event-click="hit"` 等命名动作。插件对每个动作只绑定一次原生桥；桥只按画布身份和动作名调用 `queueAction`，不捕获业务对象。Core 持有回调并校验订阅序号，断开再订阅不会收到旧事件。
 
-TS 脚本侧的等价写法见 §9.4。
+### 8.3 加载、重载与销毁
+
+- `loadDocument` 受理请求后进入 `kPending`，在活动画布的加载点尝试一次。受管主文档只走一条加载路径，不能与原组件的多文档加载重复。显示后上报 `kReady`；失败上报 `kFailed`，记录路径与结果，不逐帧重试。修复资源后可显式 `reloadDocument()`。
+- 可监控文件系统的播放态下，RCSS 变更只刷新样式，RML 变更重建文档、丢弃旧文档未派发动作，复用 Context、当前模型和订阅。重载失败可能暂时无画面，不保证保留焦点或未绑定文本。APK 内资产不承诺自动监控。
+- 停用宿主暂停输入、派发和更新，保留状态。回调内 `close()` 立即失效所有副本并停止派发；物理移除、重载等到输入和回调栈退出。宿主销毁走同一失效路径，不递归移除自身。先让 Context 停止引用 getter 和集合定义，再销毁适配器。
+- `releaseAll()` 清空队列和业务回调、失效句柄后才释放后端实例；重新 Play 使用新身份。`shutdown()` 在 RHI 销毁前复用清理流程。不要从正在执行的回调里直接卸载 DLL（§11 第 3 条）。
 
 ---
 
 ## 9. TypeScript / V8 脚本绑定
 
-> 引擎脚本语言定为 **TypeScript + V8**（[`引擎接入TypeScript和V8.md`](引擎接入TypeScript和V8.md)，下称「V8 文档」），不使用 Lua。本章说明 RmlUi 如何接入这条脚本路线。
+> 引擎脚本路线为 **TypeScript + V8**（[`引擎接入TypeScript和V8.md`](引擎接入TypeScript和V8.md)，下称「V8 文档」），不使用 Lua。脚本绑定不在首版范围内，后续业务入口以 §9.2 的 Core 契约为准。
 
 ### 9.1 可行性
 
 - **RmlUi 内核与脚本语言无关**。官方的 Lua 支持只是一个可选插件（`RMLUI_LUA_BINDINGS`，本方案保持 `OFF`），它完全基于 RmlUi 公开的 C++ 扩展点实现，没有用到内部接口。同样的扩展点可以接 V8。
 - **官方没有 JS / TS 绑定**，社区有过 Duktape / QuickJS 的私有接入，但没有可直接复用的成熟插件，需要自己实现。
-- **TS 对 RmlUi 不可见**：TS 先由 `tsc` / esbuild 编译为 JS（V8 文档 M4.6），RmlUi 接触到的只有 V8 中的 JS 函数和对象。所谓「适配 TS」实际是「适配 V8」+「提供 `.d.ts`」。
+- **编译与绑定**：TS 先由 `tsc` / esbuild 编译为 JS（V8 文档 M4.6），适配工作包括 V8 绑定和 `.d.ts` 类型声明。UI 后端无需直接接触 JS 函数或对象。
 
-可用的 RmlUi 扩展点：
+以下为第三方原生扩展点调研，仅供对照，不是拟实现的脚本 API：
 
 | 扩展点 | 用途 | Lua 插件中的对应 |
 |--------|------|-----------------|
@@ -759,160 +701,31 @@ TS 脚本侧的等价写法见 §9.4。
 | `Rml::ElementInstancer` 注册 `body` → `ElementDocument` 子类，重写 `LoadInlineScript / LoadExternalScript` | RML 中的 `<script>` 标签 | Lua 文档类 |
 | `Rml::DataModelConstructor::BindCustomDataVariable` + 自定义 `Rml::VariableDefinition`；`BindEventCallback` | 数据模型绑定到 JS 对象；`data-event-*` 回调进 JS | Lua 数据模型 |
 
-### 9.2 接入层级
+### 9.2 后续脚本边界（不在首版范围内）
 
-| 层级 | 能力 | 结论 |
-|------|------|------|
-| **L1 外部驱动** | RML / RCSS 只写结构与样式；TS 组件通过 `RmlCanvas` 拿到文档，`getElementById`、`addEventListener`、改 class / 属性 / 样式；数据模型绑定 JS 对象，`data-event-click="buy(item)"` 回调到 TS | **本期实现**。覆盖 HUD / 菜单 / 设置界面的全部需求，且所有逻辑都在 TS 文件里，享受类型检查与热重载 |
-| **L2 内联事件** | `<button onclick="self.startGame()">` | 可选。字符串里的 JS 逃出了 TS 类型检查，且与 `data-event-*` 能力重叠；仅当需要兼容既有 RML 写法时再做 |
-| **L3 `<script>` 标签** | 文档自带脚本，网页式开发 | **不做**。需要每文档独立作用域、模块解析、与 `ScriptBehaviour` 两套脚本入口并存，收益最低 |
-
-推荐模式与 Unity UI Toolkit 一致：**结构 / 样式在 RML / RCSS，逻辑在挂到 GameObject 上的 TS `Behaviour` 里**。
+上表是第三方扩展点调研，不是脚本公开 API。后续若提供 TypeScript 绑定，应复用 Core 契约。结构和样式仍在资源中，逻辑放在 `ScriptBehaviour`；不向脚本导出插件组件、原生 Context、DOM 或事件对象，不引入内联脚本入口。
 
 ### 9.3 模块与依赖
 
-```
-source/Plugins/RmlUi/
-├── Include/ ...
-├── Source/  ...
-└── Script/                         仅 TINY3D_BUILD_SCRIPT=ON 时编译（宏 T3D_RMLUI_SCRIPT）
-    ├── T3DRmlScriptBindings.cpp    Element / Document / Event / Context / DataModel 的 V8 包装
-    ├── T3DRmlScriptPlugin.cpp      Rml::Plugin：元素销毁 → 包装失效；context 销毁 → 释放 JS 句柄
-    ├── T3DRmlScriptListener.cpp    Rml::EventListener 持有 v8::Global<Function>
-    ├── T3DRmlScriptDataModel.cpp   VariableDefinition ↔ JS 对象
-    └── typings/rmlui.d.ts          手写类型声明，随 SDK 与 engine.d.ts 一起分发
-```
+脚本模块依赖 Core，`v8::` 限于脚本模块。`TINY3D_BUILD_SCRIPT` 关闭时 C++ 接口不受影响。若 V8 文档 M4.2 的 RTTR 自动绑定不能覆盖值类型、订阅令牌，需评估手写绑定；`.d.ts` 只描述引擎公开契约。
 
-- **依赖方向**：`T3DRmlUi` → Core 的 `ScriptEngine`。`ScriptEngine` 不知道 RmlUi 的存在。
-- **注册时机**：`RmlUiSystem` 在 `Rml::Initialise()` 之后检查 `ScriptEngine` 是否存在，存在则注册绑定与 `Rml::Plugin`；不存在（未开启脚本）时整个 `Script/` 子目录不参与编译，C++ 用法不受影响。
-- **对 V8 文档的要求**：V8 文档的 M4.2 只规划了「RTTR → V8 自动绑定」。`Rml::Element` 等不是 RTTR 类型，自动绑定覆盖不到，需要 `ScriptEngine` **额外提供一个手写原生绑定的注册接口**（例如 `registerNativeModule(name, initFn)`，回调里拿到 isolate / 全局对象自行装 `FunctionTemplate`）。数学类型等非 RTTR 类型本来也需要这个接口，建议并入 M4.2。
-- **`v8::` 的出现范围**：V8 文档约定 `v8::` 只出现在 `Script/` 目录内，本模块的 `source/Plugins/RmlUi/Script/` 遵循同一约定，`T3DRmlUi` 的其余代码不包含 V8 头文件。
-- **`RmlCanvas` 自身**：`RenderMode / Documents / SortOrder / DpRatio` 是 `TPROPERTY`，由 RTTR 自动绑定暴露；`context`、`loadDocument` 等返回 `Rml::` 类型的成员由本模块手写，挂到自动生成的 `RmlCanvas` JS 类原型上。
+### 9.4 值编组、调用时机与异常
 
-### 9.4 TS API 形态（L1）
+复用 V8 文档 M4.2 的转换设施，按模型声明校验 `boolean`、`number`（区分 `int32_t` 与 `float`）、UTF-8 文本和带列声明的列表。按值提交，不保存 JS 对象地址，不在布局期间进入 V8 取值。
 
-```ts
-// 建议实现：source/Plugins/RmlUi/Script/typings/rmlui.d.ts（节选）
-declare namespace Rml {
-  class Element {
-    readonly isValid: boolean;            // 底层元素已销毁时为 false，此时调用其它成员抛异常
-    readonly id: string;
-    readonly tagName: string;
-    innerRML: string;
-    getAttribute(name: string): string | null;
-    setAttribute(name: string, value: string): void;
-    setClass(name: string, on: boolean): void;
-    setProperty(name: string, value: string): void;   // RCSS 属性
-    getElementById(id: string): Element | null;
-    querySelector(selector: string): Element | null;
-    querySelectorAll(selector: string): Element[];
-    addEventListener(type: string, fn: (ev: Event) => void, capture?: boolean): void;
-    removeEventListener(type: string, fn: (ev: Event) => void, capture?: boolean): void;
-  }
-  class Document extends Element {
-    show(): void; hide(): void; close(): void;
-  }
-  class Event {
-    readonly type: string;
-    readonly target: Element;
-    readonly currentTarget: Element;
-    readonly parameters: Record<string, string | number | boolean>;
-    stopPropagation(): void;
-  }
-  type DataModel<T extends object> = T & { markDirty(key?: keyof T): void };
-  class Context {
-    loadDocument(path: string): Document | null;
-    createDataModel<T extends object>(name: string, data: T): DataModel<T>;
-  }
-}
-declare interface RmlCanvas { readonly context: Rml.Context; }
-```
+主线程派发命名动作时建立 `HandleScope`、`Context::Scope` 和 `TryCatch`，异常转日志。渲染阶段不运行脚本，回调内关闭遵守 §8.3。
 
-```ts
-// 用户脚本 Hud.ts，挂在带 RmlCanvas 的相机 GameObject 上
-export class Hud extends Behaviour {
-  private model!: Rml.DataModel<{ hp: number; score: number; items: Item[];
-                                  buy(ev: Rml.Event, item: Item): void }>;
-  private onPause = (ev: Rml.Event) => { /* ... */ };
+### 9.5 生命周期与热重载
 
-  onStart() {
-    const ctx = this.gameObject.getComponent(RmlCanvas).context;
-    // 必须在 RmlUiSystem 首次 update 加载文档之前（§8），onStart 满足
-    this.model = ctx.createDataModel("hud", {
-      hp: 100, score: 0, items: [],
-      buy: (ev, item) => this.buy(item),         // data-event-click="buy(it)"
-    });
-  }
-  onEnable()  { this.pauseButton()?.addEventListener("click", this.onPause); }
-  onDisable() { this.pauseButton()?.removeEventListener("click", this.onPause); }
-
-  takeDamage(n: number) { this.model.hp -= n; }  // 顶层赋值自动标脏
-  addItem(it: Item)     { this.model.items.push(it); this.model.markDirty("items"); }
-}
-```
-
-### 9.5 数据模型桥接
-
-RmlUi 数据模型默认绑定 C++ 内存地址。绑定 JS 对象时：
-
-1. `createDataModel(name, data)`：C++ 侧 `Context::CreateDataModel(name)`，对 `data` 的每个顶层键调用 `BindCustomDataVariable`，变量指针存「JS 对象句柄 + 键名」；函数类型的键改为 `BindEventCallback(name, ...)`。
-2. 自定义 `VariableDefinition`：
-   - `Get / Set`：从 V8 读写对应属性，按 §9.6 的值编组规则与 `Rml::Variant` 互转。
-   - JS 数组 → `DataVariableType::Array`（`Size / Child` 读 `length` 与下标）；普通对象 → `Struct`（`Child` 按成员名取）。嵌套结构递归生成子变量。
-3. **脏标记**：返回给 TS 的是一个 `Proxy`（由随 `rmlui.d.ts` 分发的一小段 JS 运行时创建），顶层属性的 `set` 陷阱自动调用原生 `DirtyVariable(key)`。数组 `push`、嵌套字段修改无法被顶层 `Proxy` 观察到，需手动 `markDirty(key)`；不传参数等价 `DirtyAllVariables()`。v1 不做深层 `Proxy`，避免每次读取都经过陷阱。
-4. **事件回调按名查找**：`BindEventCallback` 注册的 C++ 回调每次触发时才从 JS 对象上按名取函数，而不是注册时缓存。这样热重载替换了 `model.buy` 之后，界面上的 `data-event-click` 立即调用新函数。
-
-### 9.6 值编组
-
-复用 V8 文档 M4.2 的 `RTTRVariant ↔ v8::Value` 转换表，另补 `Rml::Variant` 一张：
-
-| `Rml::Variant` | JS |
-|----------------|----|
-| `BOOL` | `boolean` |
-| `INT / INT64 / UINT / FLOAT / DOUBLE` | `number`（`INT64` 超过 2^53 时精度丢失，数据模型里避免用大整数） |
-| `STRING` | `string` |
-| `VECTOR2 / COLOURB` 等 | 不支持，数据模型只用标量；颜色在 RCSS 里用字符串 |
-
-### 9.7 生命周期规则
-
-RmlUi 的元素归 `Rml::Context` 所有，随时可能被删除（关闭文档、`innerRML` 重写、`data-for` 重建）。这与 V8 文档 M4.5「C++ 侧引用计数 + JS 侧 GC」的对象模型不同，规则更简单 —— **JS 对 RmlUi 对象只有观察权，没有所有权**：
-
-| 方向 | 规则 |
-|------|------|
-| JS 包装 → `Rml::Element` | 包装对象的 internal field 存 `Rml::ObserverPtr<Element>`（`Element::GetObserverPtr()`），每次调用先判空，失效则抛可捕获的 JS 异常，绝不解引用悬挂指针 |
-| 包装缓存 | `Element* → v8::Global<Object>`（弱句柄）缓存，同一元素复用同一包装，保证 `===` 语义；`Rml::Plugin::OnElementDestroy` 时移除缓存项 |
-| C++ → JS 函数 | `addEventListener` 创建的 `EventListener` 持有 `v8::Global<Function>`（强引用），在 `OnDetach`（元素销毁或 `removeEventListener`）时 `Reset` 并 `delete this` |
-| C++ → JS 数据对象 | 数据模型持有 `v8::Global<Object>`，在 `OnContextDestroy`（`RmlCanvas::onDestroy`）时释放 |
-| 退出顺序 | 所有 `v8::Global` 必须在 V8 isolate 销毁前 `Reset`。`~Agent` 最前面调用 `UISystem::shutdown()`（§3.6），其中的 `Rml::Shutdown()` 会销毁全部 context 与元素、触发上面的释放；`ScriptEngine` 也在 Core 里，`~Agent` 中把 `ScriptEngine::shutdown()` 直接写在它之后即可 |
-| 卸载业务插件 | `UISystem::releaseAll()`（UI 接口文档 §4）销毁全部 context，JS 句柄随之释放；V8 热重载不卸载 DLL，不经过这条路径 |
-
-### 9.8 调用时机与异常
-
-- **所有 JS 回调都在 `UISystem::update` 中、主线程上**：输入投递（事件监听器、`data-event-*`）与 `Context::Update()`（数据模型 `Get`、`load / resize` 等事件）都在这里完成。`UISystem::render` 只调用 `Context::Render()`，不触发任何 JS（UI 接口文档 §6 的约定），所以即使将来渲染管线录制移到独立线程，也不影响 V8 的单线程要求。
-- **每个 C++ → JS 入口**（监听器、`VariableDefinition::Get/Set`、事件回调）都要建立 `HandleScope` + `Context::Scope` + `TryCatch`，异常转引擎日志，不穿透 RmlUi（V8 文档风险第 4 条）。
-- **重入**：JS 回调里可能关闭文档、删除当前元素。RmlUi 的事件派发本身支持监听器内删除元素，绑定层只需保证回调返回后不再访问已失效的 `ObserverPtr`。
-
-### 9.9 热重载
-
-V8 文档 M4.7 的热重载流程会重建 `ScriptBehaviour` 的 JS 实例，不重跑 `onStart`，`onEnable` 是否补发写的是「视策略」。UI 需要把策略定为：**`Reset` 旧实例之前先对旧实例调用 `onDisable`，新实例回填字段后调用 `onEnable`**（需同步写进 V8 文档 M4.7）。在此前提下，对 UI 的影响与约定：
-
-| 对象 | 重载后行为 | 约定 |
-|------|-----------|------|
-| `addEventListener` 注册的闭包 | 仍指向旧代码 | **在 `onEnable` 注册、`onDisable` 注销**（§9.4 示例），重载补发的这对回调会自动换成新闭包 |
-| 数据模型 | 仍存在，数据保留 | 事件回调按名查找（§9.5 第 4 条），新函数立即生效；新增的数据字段需要重新加载文档 |
-| `.rml / .rcss` 改动 | 与脚本无关 | 走 Phase 4 的文档热重载 |
-
-### 9.10 L2 内联事件（可选）
-
-如需支持 `onclick="..."`：
-
-- 注册 `EventListenerInstancer`，把属性字符串包装成 `(function(event, element, document, self) { <code> })` 编译一次，缓存为该监听器的 `v8::Global<Function>`。参数与 Lua 插件的内联事件一致，额外的 `self` 用于连到 TS 逻辑。
-- `self` 由 TS 显式设置：`canvas.scriptScope = this`，未设置时为 `undefined`。不提供隐式全局查找，避免模块化 TS 代码依赖全局变量。
-- `RmlUi` 全局只能注册一个 `EventListenerInstancer`；未开启脚本时不注册，内联事件属性被忽略。
+V8 文档 M4.7 的实例重建需考虑旧实例 `onDisable` 断开订阅、`Reset`、新实例回填字段后 `onEnable` 重新订阅。资源重载与脚本实例重建分开处理；前者保留订阅，后者不复用旧闭包。业务插件卸载前清空回调，所有 `v8::Global` 须在 isolate 销毁前释放。
 
 ---
 
 ## 10. 构建与部署
+
+实际入口为 `source/Samples/CMakeLists.txt` 的 `tiny3d_deploy_sample`。样例只对 `Tiny3DSampleRuntime` 建立构建顺序依赖。Windows 的 `Tiny3DSampleAssets` 及 Android 的 `deployTiny3DSampleAssets` 共用 `source/CMake/Utils/DeploySampleAssets.cmake`。`JsonArchive` 顺序读取 `Magic`、`Version`、`Object`，因此只替换并回读校验插件数组，不能将整份配置按键重排。
+
+Android 在样例 `Android` 目录使用 `gradlew.bat :app:assembleDebug -PTINY3D_BUILD_RMLUI=ON` 或 `OFF`。`source/Platform/Android/tiny3d-sample-runtime.gradle` 在合并前过滤旧配置和旧 UI 资源；库由 app 的 CMake 目标及其运行依赖提供，不取历史 `app/libs`。这些样例内嵌的 Tiny3D 库只提供 Java 和资源，独立 AAR 仍自行构建原生库。不同样例共享引擎 ABI 输出目录，切换构建组合时应串行构建。
 
 ### 10.1 FreeType
 
@@ -940,24 +753,25 @@ set_property(TARGET rmlui PROPERTY FOLDER "External/RmlUi")
 ```
 
 - `BUILD_SHARED_LIBS` 是全局变量，必须在包装 `CMakeLists.txt` 内以 `block()` / 函数作用域隔离，或在 `add_subdirectory` 之后恢复，避免影响 protobuf / rttr。
-- `rmlui` 为 SHARED：用户代码与 `T3DRmlUi` 都要用 `Rml::` 符号，静态库塞进 `T3DRmlUi.dll` 会导致符号不导出或出现两份全局状态。
+- 第三方库是后端实现依赖。是否需要单独部署动态库取决于插件实际依赖，不得向业务透传头文件、编译选项或链接需求。
 - Debugger 插件（`rmlui_debugger`）只在非 Shipping 配置链接。
 - `source/External/CMakeLists.txt` 增加 `add_subdirectory(freetype)` 与 `add_subdirectory(RmlUi)`，受新选项 `TINY3D_BUILD_RMLUI`（桌面与 Android 默认 `ON`）控制。
 
 ### 10.3 `T3DRmlUi`
 
 - `source/Plugins/CMakeLists.txt` 加 `add_subdirectory(RmlUi)`（受 `TINY3D_BUILD_RMLUI` 控制）。
-- 链接 `T3DCore`（运行时）与 `rmlui`；编辑器构建链接 `T3DCoreEditor` 版本（同 Core 分 Runtime / Editor 两个 target 的做法）。
+- Runtime 和 Editor 插件目标分别依赖 `T3DCore` 和 `T3DCoreEditor`，应将 `rmlui_core` 及非 Release 的 `rmlui_debugger` 设为插件私有依赖。Core、插件和业务模块按同一版接口重编，不承诺旧二进制 ABI 兼容。
 - `tiny3d_enable_reflection(T3DRmlUi ...)` 生成 `RmlCanvas` 的反射代码；rpp 约束：每个带 `TCLASS` 的非模板头必须有同名 `.cpp`。
 - 导出宏 `T3D_RMLUI_API`，日志标签 `LOG_TAG_RMLUI`。
 
 ### 10.4 部署
 
-| 平台 | 动作 |
-|------|------|
-| Windows | `rmlui.dll`、`T3DRmlUi.dll` 输出到 `bin/Windows/<Config>/`；`assets/config/Windows/Tiny3D.cfg` 的 `plugins` 加 `T3DRmlUi` |
-| Android | `librmlui.so`、`libT3DRmlUi.so` 拷入 `app/libs/<ABI>`（同 `HelloApp/CMakeLists.txt:122-127` 的拷贝逻辑）；`assets/config/Android/Tiny3D.cfg` 加 `T3DRmlUi` |
-| Editor / Player | 不链接，只在各自配置的 `plugins` 中加载 `T3DRmlUi`；加载后 Add Component 菜单通过 RTTR 自动出现 `RmlCanvas`，其余交互经 `UISystem` 接口 |
+以下针对动态插件路径。`Samples` 的公共部署逻辑负责库、配置和资源清单，单独构建样例可用构建顺序依赖或部署目标，不用 `target_link_libraries` 捎带生成插件。静态宿主如需注册，由最终装配层单独处理，不能据此推断静态启动链已验证。
+
+- 以 `assets/config/{Windows,Android}/Tiny3D.cfg` 为模板，在部署目录按 `TINY3D_BUILD_RMLUI` 生成或选择最终配置。只处理 `pluginSettings.plugins` 中对应插件条目，保持其他插件顺序，不覆盖仓库模板。
+- **ON**：最终配置只有一个 `T3DRmlUi` 条目，部署插件及其真实动态依赖、RML/RCSS、字体、纹理和着色器；加入 `RmlUiApp`。检查 Windows 实际启动目录和共享该配置的每个 APK 的 `assets/Tiny3D.cfg`、`assets/assets/samples/ui/` 与 `lib/<abi>/`。Gradle 与 CMake 使用同一开关和同一份配置，避免后续复制覆盖。
+- **OFF**：最终配置不请求该插件，排除残留 UI 库，不构建专用样例。普通样例应能无 HUD 启动，仍保留快捷键、触摸与自检。配置仍要求加载但库缺失时，应报告部署错误；不能全局忽略插件加载失败。
+- **边界检查**：检查三个样例的手写源码、实际编译命令和链接响应文件，排除插件及第三方头路径、原生类型、字符串反射和内嵌标记。用 Windows `dumpbin /DEPENDENTS` 或 NDK `llvm-readelf -d` 检查样例自身可执行文件或 `.so`，不应直接导入 UI 插件或第三方 UI 库。插件自己的依赖与打包清单另查。
 
 ### 10.5 字体
 
@@ -971,7 +785,7 @@ set_property(TARGET rmlui PROPERTY FOLDER "External/RmlUi")
 
 1. **GL 渲染到纹理时 scissor 上下颠倒**（§3.4）：Phase 1 必须修，否则 GL4 / GLES3 下 GameView 与带后处理的相机里所有裁剪（滚动区域、`overflow: hidden`）都错位。
 2. **预乘 alpha 贯穿全链路**：顶点色、`GenerateTexture`、`LoadTexture`、混合因子必须一致使用预乘。任一环节用了直通 alpha，表现为半透明边缘发黑或发白。`LoadTexture` 的 CPU 预乘最容易漏。
-3. **业务 DLL 卸载**：`Rml::Shutdown()` 必须在 RHI 销毁之前，已由 `UISystem::shutdown()` 保证（§3.6）。另一个问题是编辑器热重载 GamePlugin：用户数据模型可能绑定了 DLL 里的成员与函数，事件监听器可能是 DLL 里的类。`PlayModeController::unloadGamePlugin` 在 FreeLibrary 之前调用 `UISystem::releaseAll()`，`RmlUiSystem` 销毁所有 context 与文档缓存。但 **`Rml::Factory` 的全局注册（自定义元素 / 装饰器 / 事件监听器 instancer）无法由 `releaseAll()` 统一撤销**：约定业务 DLL 不直接向 `Rml::Factory` 注册；确需自定义元素或装饰器时，放进 `T3DRmlUi` 或一个不参与热重载的常驻插件。
+3. **业务 DLL 卸载**：业务不向 `Rml::Factory` 注册对象。即使状态按值保存，Core 持有的 `TFunction` 仍可能在业务 DLL 中执行或析构。`PlayModeController::unloadGamePlugin` 必须等动作派发栈退出，调用 `releaseAll()`，在卸载前释放全部回调和临时副本。卸载 UI 后端本身还须先销毁插件组件并排空延迟销毁队列；不支持带存活组件热切换后端。
 4. **输入事件时机**：若图省事在 `pollEvents` 回调里直接投递给 RmlUi，UI 回调会早于场景 `onStart` 刷新。坚持「入队 + `UISystem::update` 投递」（§4.3）。
 5. **Vulkan 的 pass 管理**：`UISystem::render` 里必须自己 `beginPass / endPass`，且 `beginPass` 不能清掉已有颜色 —— 需确认 Vulkan 后端在未调用 `clearColor` 时 render pass 的 loadOp 是 `LOAD`（UI 接口文档 §9 第 1 项）。
 6. **小 geometry 数量**：复杂界面可能有上千个 geometry，每个一对静态缓冲，每次绘制写一次常量缓冲。桌面问题不大；移动端若成为瓶颈，优化方向是把 translation 合进顶点（放弃 geometry 复用）或做 geometry 大缓冲子分配。Phase 4 用 RmlUi 自带 Debugger + 帧统计实测。
@@ -980,9 +794,9 @@ set_property(TARGET rmlui PROPERTY FOLDER "External/RmlUi")
 9. **字体包体**：全量 CJK 字体对移动端包体影响大，必须子集化；动态字符（玩家昵称）超出子集时需要系统字体回退（Android 读 `/system/fonts`），排 Phase 6。
 10. **MSAA**：UI 画在已 resolve 的最终目标上，不参与 MSAA。RmlUi 的文字与圆角自带 alpha 抗锯齿，一般无影响；倾斜的 transform 元素边缘会有锯齿。
 11. **RmlUi 布局行为随版本变化**：6.3 有两项会改变布局的 breaking change（滚动容器尺寸、表单控件按 dp-ratio 缩放）。升级 RmlUi 版本时要回归 UI 截图。
-12. **JS 悬挂访问**（§9.7）：TS 代码长期持有的 `Rml.Element` 在 `data-for` 重建或文档关闭后失效。绑定层必须全程走 `ObserverPtr` 判空；TS 侧习惯是「用时再查」或检查 `isValid`，不要把元素引用缓存到跨帧的字段里，除非元素是文档的固定结构。
-13. **退出时 V8 句柄泄漏或崩溃**（§9.7）：`ScriptEngine::shutdown()` 若早于 `UISystem::shutdown()`，监听器与数据模型里的 `v8::Global` 会在 isolate 销毁后才 `Reset`，直接崩溃。两者都由 `~Agent` 直接调用，按顺序写即可，但要在代码里注释这条依赖。
-14. **数据模型跨边界开销**（§9.5）：`Context::Update()` 对每个脏变量调用一次 `VariableDefinition::Get`，每次是一次 C++ → V8 调用。大列表整体 `markDirty` 时开销与元素数成正比；Phase S2 用 1000 行列表实测，必要时改为增量更新或在 C++ 侧缓存。
+12. **脚本重载**（§9.5）：新实例不得收到旧订阅的排队事件，也不得复用已失效的画布。
+13. **退出时 V8 句柄泄漏或崩溃**（§9.5）：在 isolate 销毁前释放回调持有的 `v8::Global`，核对 `ScriptEngine` 与 UI 的关闭顺序。
+14. **数据模型跨边界开销**（§9.4）：大列表整表提交时需测量转换、快照复制及布局开销，避免每帧重复提交未变化的列表。
 
 ---
 
@@ -1001,7 +815,7 @@ set_property(TARGET rmlui PROPERTY FOLDER "External/RmlUi")
 | 9 | `rmlui` 与引擎各 `.so` 在 Android 上是否统一使用 `c++_shared` STL | 检查 Android 工具链参数；STL 不一致会导致跨库 `std::string` 崩溃 |
 | 10 | 内置 shader 是否已含 ESSL / SPIR-V 变体（`BuiltinGenerator` 只传 `-t hlsl`，§3.5） | 检查 `assets/editor/builtin/shaders/*.tshader` 的语言键；Android 上加载任一内置 shader 实测 |
 | 11 | RmlUi 6.3 中 `BindCustomDataVariable`、`VariableDefinition` 虚函数签名、`Plugin` 回调列表、`ElementDocument::LoadInlineScript` 签名是否与 §9.1 一致 | 读上游 `Include/RmlUi/Core/DataModelHandle.h`、`DataVariable.h`、`Plugin.h`、`ElementDocument.h`；对照 Lua 插件源码 `Source/Lua/` |
-| 12 | `ScriptEngine::shutdown` 与 `UISystem::shutdown` 在 `~Agent` 中的实际先后顺序（§9.7） | V8 M4.1 落地后读 `~Agent`；退出时在 `EventListener` 析构里打日志确认先于 isolate 销毁 |
+| 12 | `ScriptEngine::shutdown` 与 `UISystem::shutdown` 在 `~Agent` 中的实际先后顺序（§9.5） | V8 M4.1 落地后读 `~Agent`；记录订阅释放和 isolate 销毁的顺序 |
 
 ---
 
@@ -1013,23 +827,33 @@ set_property(TARGET rmlui PROPERTY FOLDER "External/RmlUi")
 | 2 | `source/CMake/Packages/FindFreetype.cmake` | 改写为优先命中 in-tree `freetype` target | 0 |
 | 3 | `source/CMakeLists.txt`、`source/Plugins/CMakeLists.txt` | 新选项 `TINY3D_BUILD_RMLUI`；Plugins 里 `add_subdirectory(RmlUi)` | 0 |
 | 4 | 新增 `source/Plugins/RmlUi/` | 适配层模块全部代码 | 0–4 |
-| 5 | Core `UISystem` 接口及其全部调用点（Agent、渲染管线、`PlayModeController`、`EditorApp` 文本输入门控） | 按 UI 接口文档 §7 实施。编辑器的文本输入互斥（§6.4）与卸载业务插件前的清理都经接口完成，编辑器**不链接** `T3DRmlUi` | 前置 |
+| 5 | Core `UISystem` 接口及其全部调用点（Agent、渲染管线、`PlayModeController`、`EditorApp` 文本输入门控） | 按 UI 接口文档 §3–§7 实施。编辑器的文本输入互斥（§6.4）与卸载业务插件前的清理都经接口完成，编辑器**不链接** `T3DRmlUi` | 前置 |
 | 6 | `source/Plugins/Renderer/OpenGL4/.../T3DGL4Context.cpp`、`OpenGLES3/.../T3DGLES3Context.cpp` | `setScissorRect` 在 `mRenderingToFBO` 时不翻转 y（§3.4） | 1 |
 | 7 | `source/Core/.../T3DForwardRenderPipeline.*` → 新增 `ShaderBinder`（暂名） | 把 `setupShaders / setupShaderConstants` 抽成公共工具，管线与 RmlUi 共用 | 1 |
 | 8 | `source/Tools/BuiltinGenerator/...`、`assets/editor/builtin/shaders/` | 新增 `RmlUI-Color`、`RmlUI-Texture` 内置 shader（Phase 5 再加 gradient / blur 等），UUID 用 `BuiltinGuidUtil::readExistingMetaUUID` 保持稳定；scc 调用改为输出全部目标语言（§3.5） | 1 |
 | 9 | `source/Platform/Include/Adapter/T3DWindowInterface.h`、`Window`、桌面 / 移动 SDL 适配器 | `startTextInput / stopTextInput / setTextInputRect`、剪贴板、系统光标（§6.4） | 3 |
 | 10 | `source/Core/Include/Input/T3DInput.h/.cpp` | `setPointerMapping / mapPointer`，`getMousePosition` 同步走映射（§6.2） | 3 |
 | 11 | `source/Editor/TinyEditor/UIGameWindow.cpp` | 每帧设置指针映射 | 3 |
-| 12 | `assets/config/{Windows,Android}/Tiny3D.cfg` 及编辑器使用的配置 | `plugins` 加 `T3DRmlUi` | 1 |
-| 13 | 新增 `source/Samples/RmlUiApp/`（含 `Android/`） | 分阶段验收 | 1–4 |
+| 12 | Windows / Android 配置与样例部署逻辑 | 按开关处理最终插件条目、运行库和资源（§10.4） | 1 |
+| 13 | `DynamicBatchApp`、`ClearColorMRTApp`、`RmlUiApp` 与 `assets/samples/ui/` | 业务使用 Core API，布局和样式移入资源；移除后端编译与链接依赖 | 1–4 |
 | 14 | `source/Core/.../Script/T3DScriptEngine.h`（V8 文档 M4.2） | 新增手写原生绑定注册接口（如 `registerNativeModule`），供非 RTTR 类型使用（§9.3） | S1 |
-| 15 | `source/Core/Source/Kernel/T3DAgent.cpp` | `~Agent` 中 `ScriptEngine::shutdown()` 写在 `UISystem::shutdown()` 之后，并注释这条依赖（§9.7） | S1 |
-| 16 | V8 文档 M4.7 热重载流程 | 明确「旧实例 `onDisable` → `Reset` → 新实例回填 → `onEnable`」（§9.9） | S1 |
-| 17 | 新增 `source/Plugins/RmlUi/Script/`、`typings/rmlui.d.ts`；`source/Plugins/RmlUi/CMakeLists.txt` 按 `TINY3D_BUILD_SCRIPT` 条件编译 | TS 绑定（§9） | S1–S2 |
+| 15 | `source/Core/Source/Kernel/T3DAgent.cpp` | 核对 `~Agent` 中 `ScriptEngine::shutdown()` 与 `UISystem::shutdown()` 的先后顺序（§9.5） | S1 |
+| 16 | V8 文档 M4.7 热重载流程 | 明确「旧实例 `onDisable` → `Reset` → 新实例回填 → `onEnable`」（§9.5） | S1 |
+| 17 | 脚本模块及类型声明 | 后续若启用脚本，仅绑定 Core 业务契约（§9） | S1–S2 |
 
 ---
 
 ## 14. 分阶段实施计划
+
+### 统一接口回归清单（待实测）
+
+- **平台与开关**：按 §10.4 检查配置和最终产物。Windows ON 测三个样例，OFF 测两个普通样例；Android ON 测 `RmlUiApp`、`DynamicBatchApp`，OFF 测 `DynamicBatchApp` 及一个非 UI 样例。在同一输出环境至少切换一次 ON → OFF → ON，另测配置要求插件但缺库的负例。
+- **DynamicBatchApp**：`dynamic_batch.rml` 与同名 RCSS；切换、启用、禁用三个按钮与快捷键同步，HUD 点击和空白轻触各只切换一次，拖动不误触。第 N 帧 `onPostRender` 提交的统计在 N+1 显示。
+- **ClearColorMRTApp**：`clear_color_mrt.rml` 与同名 RCSS；只在 PresentCamera 上绘制 Overlay。四个模式、轮换、暂停、隐藏和恢复与 `1`–`4`、`G`、`P`、`H` 一致，当帧状态在 UI 更新前或动作中提交。场景降级或无 HUD 时仍执行 ClearColor 自检。
+- **RmlUiApp**：`main.rml` 的 `hud` 模型覆盖 `clicks`、`hp`、`score` 和 `items`。检查 `ping` 单次加一、血量从 86 每次减 10 至 0、得分从 120 每次加 25、`data-for` 增删、清空再添加，回归中文 IME、滚动、图片、裁剪和旋转。
+- **时序与清理**：验证首次显示、缺文件后修复重试、RML 和 RCSS 各重载三次后状态保留且单击只触发一次、双相机阶段隔离、DPI 和尺寸变化后的触点对齐。检查每活动画布每帧一次正常更新；关闭、相机销毁、反复 Play / Stop、退出后无残留回调和过期句柄访问。`T3D_RMLUI_SMOKE` 退出烟测不能代替交互验收。
+
+### 后端分阶段目标
 
 每阶段以 `source/Samples/RmlUiApp/` 中一个可运行场景作为验收；「四后端」指 D3D11 / GL4 / Vulkan（Windows）+ GLES3（Android）。
 
@@ -1052,7 +876,7 @@ FreeType + RmlUi 源码编入；`FindFreetype.cmake` 改写；`T3DRmlUi` 最小�
 - 编辑器 GameView（Edit 模式静态预览）与独立运行一致；GL4 下滚动区域裁剪位置正确（验证 §3.4 修复）。
 - 窗口 resize 后布局正确重排。
 
-> 这一阶段的价值在打通链路：预乘 alpha、FBO 翻转、shader 多后端全部在这里暴露（绘制时机与关闭顺序已在前置步骤验证）。先只做「一个静态文档」，不要提前堆输入。
+> 此阶段用一个静态文档检查预乘 alpha、FBO 翻转、shader 多后端；绘制时机与关闭顺序另按前置步骤验证。
 
 ### Phase 2：Transform 与 Clip Mask
 
@@ -1078,7 +902,7 @@ FreeType + RmlUi 源码编入；`FindFreetype.cmake` 改写；`T3DRmlUi` 最小�
 
 **验收**：
 
-- 修改 C++ 变量后调用 `DirtyVariable`，界面同步更新；`data-for` 列表增删正确。
+- 业务调用 `UICanvas::setValue`，插件提交脏值，界面随布局刷新；`data-for` 列表增删正确。
 - 编辑器 Play 中修改 `.rcss` 保存后，界面在 1 秒内刷新。
 - 1280×720 与 Pixel 7 实机上，以 `dp` 编写的界面物理尺寸一致。
 - Bundle 打包后 Android 实机加载正常（验证 §5.2 的路径链路）。
@@ -1092,32 +916,32 @@ Layer 栈（`PushLayer / PopLayer / CompositeLayers`，`RenderTexture` 池）；
 
 ### Phase 6：扩展
 
-世界空间 UI（canvas 渲染到 `RenderTexture`，由 3D 材质采样；输入需射线 → UV 映射）；系统字体回退；HarfBuzz；本地化（`TranslateString` 接入）；L2 内联事件（§9.10，按需）。
+世界空间 UI（canvas 渲染到 `RenderTexture`，由 3D 材质采样；输入需射线 → UV 映射）；系统字体回退；HarfBuzz；本地化（`TranslateString` 接入）。
 
 ### 脚本绑定线：Phase S1–S2
 
 独立于 Phase 0–6 的一条并行线，**前置条件**：本文 Phase 4 完成（C++ 侧数据模型与事件已验证），V8 文档 M4.1（`ScriptEngine`）、M4.2（含手写绑定注册接口）、M4.4（`ScriptBehaviour`）完成。在此之前 UI 逻辑用 C++ 写，两条线互不阻塞。
 
-**Phase S1：DOM 与事件**
+**Phase S1：画布与动作**
 
-`Script/` 子目录与条件编译；`Rml::Plugin` 生命周期跟踪；`Element / Document / Event / Context` 包装与包装缓存；`addEventListener / removeEventListener`；`RmlCanvas.context`；`rmlui.d.ts`；退出顺序与热重载约定落实到 Core 与 V8 文档（§13 第 14–16 项）。
+评估脚本模块对 Core 画布、命名动作及订阅令牌的绑定；核对退出顺序与热重载约定（§13 第 14–17 项）。
 
 **验收**：
 
-- 纯 TS 实现主菜单：按钮点击切换页面、hover 改 class、关闭文档；TS 工程引入 `rmlui.d.ts` 后有补全与编译检查。
-- 在监听器里关闭当前文档、删除当前元素不崩溃；之后访问旧元素抛可捕获异常，`isValid` 为 `false`。
+- 纯 TS 实现主菜单：按钮动作切换页面、资源声明 hover 样式、关闭画布；类型声明支持补全与编译检查。
+- 回调中关闭画布后，旧句柄失效，剩余动作不再派发。
 - 编辑器 Play → Stop 循环 20 次、退出引擎，无 V8 句柄泄漏、无崩溃（验证 §12 第 12 项）。
 - 修改监听器代码后热重载，点击按钮执行新代码。
 
 **Phase S2：数据模型**
 
-`createDataModel` + 自定义 `VariableDefinition`（标量 / 数组 / 结构）；`Proxy` 自动标脏与 `markDirty`；`data-event-*` 按名回调。
+按 §9.4 编组标量和列表，通过 Core 提交模型与变更，响应命名动作。
 
 **验收**：
 
 - 用 TS 重写 Phase 4 的 HUD 示例（血量、分数、`data-for` 背包列表、`data-event-click` 购买），表现与 C++ 版一致。
 - 热重载替换 `buy` 实现后，点击立即走新逻辑，数据不丢。
-- 1000 行列表整体 `markDirty` 的 `Context::Update()` 耗时记录（§11 第 14 条）。
+- 记录 1000 行列表整表提交与布局更新的耗时（§11 第 14 条）。
 
 ---
 
@@ -1128,7 +952,7 @@ Layer 栈（`PushLayer / PopLayer / CompositeLayers`，`RenderTexture` 池）；
 | UI 内核 | RmlUi 6.3 | 文本 / 布局 / 控件 / IME / 数据绑定这些引擎为零的部分全部成熟；MIT；C++17；渲染接口是「三角形 + 纹理 + scissor」的薄接口，与已验证的 `ImGuiImplTiny3D` 同构 |
 | 依赖获取 | 源码编入（RmlUi + FreeType） | Android 多 ABI 免维护预编译；FreeType 无强制依赖 |
 | 与 Core 的接入 | 实现 Core 的 `UISystem` 接口，插件 `install` 时注册 | Core 可在启动、更新、绘制、关闭、卸载业务代码时直接调用 UI，而不依赖具体 UI 库；与渲染器插件同构；更换 UI 方案时引擎侧接入点不变（UI 接口文档） |
-| 模块形态 | 独立 `T3DRmlUi`，既作为插件加载又可被链接 | 引擎与编辑器只经接口交互；C++ 游戏代码需要直接使用 `Rml::` API；RmlUi 作为可选依赖不进 Core |
+| 模块形态 | 按配置加载独立后端，业务只依赖 Core | 画布、状态与动作不暴露原生类型；部署插件不要求业务链接插件或第三方库 |
 | UI 归属 | `RmlCanvas : Behaviour`，挂在相机 GameObject 上，一个 canvas 一个 `Rml::Context` | 跟着相机走，GameView 与运行时同一路径；驱动与绘制由 `RmlUiSystem` 统筹，组件只保存配置；Hierarchy / Inspector / 序列化走现有反射 |
 | 绘制插入点 | 管线在效果链与 blit 之后调用 `UISystem::render(kOverlay)`，`onPostRender` 之后调用 `kBeforePostProcess` | 现有钩子都在后处理之前（§3.2）；Overlay 语义要求不受后处理影响 |
 | 渲染队列 | 不走 `Renderable` / 队列 | RmlUi 立即提交，自己决定顺序与裁剪（§3.3）；旧方案的队列重构因此不再是前置 |
@@ -1138,5 +962,4 @@ Layer 栈（`PushLayer / PopLayer / CompositeLayers`，`RenderTexture` 池）；
 | 文本输入 | 平台层补 SDL 文本输入 / 剪贴板 / 光标封装 + `TextInputHandler` | 平台层当前完全没有这些封装；6.3 SDL 后端有可对照的 IME 实现 |
 | 关闭 | `~Agent` 开头直接调用 `UISystem::shutdown()` | 插件卸载晚于 RHI 销毁（§3.6）；有了接口，Core 直接调用即可，无需回调机制 |
 | 脚本 | TypeScript + V8 自研绑定，关闭官方 Lua 插件 | 与引擎脚本路线统一；RmlUi 扩展点公开，Lua 插件可作实现参考（§9.1） |
-| 脚本接入深度 | 只做 L1（TS 外部驱动 + 数据模型），L2 内联事件按需，L3 `<script>` 不做 | 逻辑全部在 TS 文件里，享受类型检查与热重载；内联字符串逃出类型检查（§9.2） |
-| JS 对 UI 对象的引用 | 只观察不拥有，`ObserverPtr` + `OnElementDestroy` 失效 | 元素生命周期由 RmlUi 决定，不能套用引擎对象的引用计数模型（§9.7） |
+| 脚本接入深度 | 后续沿用 Core 的画布、状态和动作 | 不向脚本暴露后端对象，脚本重载与文档重载分别管理订阅（§9.2、§9.5） |
