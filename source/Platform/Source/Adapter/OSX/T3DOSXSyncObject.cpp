@@ -24,21 +24,53 @@
 
 #include "Adapter/OSX/T3DOSXSyncObject.h"
 #include "T3DCommonErrorDef.h"
+#include <chrono>
 #include <errno.h>
+#include <sched.h>
+#include <time.h>
+#include <unistd.h>
 
 
 namespace Tiny3D
 {
     static TResult posixTryLock(pthread_mutex_t *mutex, uint32_t timeout)
     {
-        if (timeout == 0)
+        if (timeout == (uint32_t)-1)
         {
-            int ret = pthread_mutex_trylock(mutex);
-            return (ret == 0) ? T3D_OK : T3D_ERR_TIMEOUT;
+            return (pthread_mutex_lock(mutex) == 0) ? T3D_OK : T3D_ERR_FAIL;
         }
 
-        pthread_mutex_lock(mutex);
-        return T3D_OK;
+        if (pthread_mutex_trylock(mutex) == 0)
+        {
+            return T3D_OK;
+        }
+
+        if (timeout == 0)
+        {
+            return T3D_ERR_TIMEOUT;
+        }
+
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout);
+        uint32_t spin = 0;
+        while (std::chrono::steady_clock::now() < deadline)
+        {
+            if (spin < 16)
+            {
+                sched_yield();
+                ++spin;
+            }
+            else
+            {
+                usleep(1000);
+            }
+
+            if (pthread_mutex_trylock(mutex) == 0)
+            {
+                return T3D_OK;
+            }
+        }
+
+        return (pthread_mutex_trylock(mutex) == 0) ? T3D_OK : T3D_ERR_TIMEOUT;
     }
 
     TResult OSXCriticalSection::tryLock(uint32_t timeout)
@@ -69,13 +101,50 @@ namespace Tiny3D
         }
 
         pthread_mutex_lock(&mMutex);
-        if (mCount > 0)
+
+        if (timeout == 0)
         {
-            --mCount;
+            if (mCount > 0)
+            {
+                --mCount;
+                pthread_mutex_unlock(&mMutex);
+                return T3D_OK;
+            }
             pthread_mutex_unlock(&mMutex);
-            return T3D_OK;
+            return T3D_ERR_TIMEOUT;
         }
+
+        struct timespec ts {};
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_sec += timeout / 1000;
+        ts.tv_nsec += (timeout % 1000) * 1000000L;
+        if (ts.tv_nsec >= 1000000000L)
+        {
+            ts.tv_sec += 1;
+            ts.tv_nsec -= 1000000000L;
+        }
+
+        while (mCount == 0)
+        {
+            const int ret = pthread_cond_timedwait(&mCond, &mMutex, &ts);
+            if (ret == ETIMEDOUT)
+            {
+                if (mCount > 0)
+                {
+                    break;
+                }
+                pthread_mutex_unlock(&mMutex);
+                return T3D_ERR_TIMEOUT;
+            }
+            else if (ret != 0 && ret != EINTR)
+            {
+                pthread_mutex_unlock(&mMutex);
+                return T3D_ERR_FAIL;
+            }
+        }
+
+        --mCount;
         pthread_mutex_unlock(&mMutex);
-        return T3D_ERR_TIMEOUT;
+        return T3D_OK;
     }
 }

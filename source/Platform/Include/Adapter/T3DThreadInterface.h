@@ -61,6 +61,7 @@ namespace Tiny3D
         /**
          * \brief 挂起线程
          * \return 调用成功返回 T3D_OK。线程尚未创建时返回 T3D_ERR_THREAD_NOT_CREATED；系统调用失败时返回错误码
+         * \remarks 跨平台契约：POSIX 平台（macOS/Linux/Android/iOS）仅保证对尚未启动或显式检查挂起点的线程生效（供 RunnableThread::start 初始化同步使用），不保证异步冻结正在运行的用户代码
          */
         virtual TResult suspend() = 0;
 

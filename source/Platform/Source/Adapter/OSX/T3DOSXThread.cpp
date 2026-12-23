@@ -54,7 +54,12 @@ namespace Tiny3D
         }
 
         const mach_port_t machThread = pthread_mach_thread_np(mThread);
-        thread_policy_set(machThread, THREAD_AFFINITY_POLICY,
+        const kern_return_t kr = thread_policy_set(machThread, THREAD_AFFINITY_POLICY,
             (thread_policy_t)&policy, THREAD_AFFINITY_POLICY_COUNT);
+        // Apple Silicon (arm64) 内核不支持 THREAD_AFFINITY_POLICY 并返回 KERN_NOT_SUPPORTED，属平台预期行为
+        if (kr != KERN_SUCCESS && kr != KERN_NOT_SUPPORTED)
+        {
+            (void)kr;
+        }
     }
 }

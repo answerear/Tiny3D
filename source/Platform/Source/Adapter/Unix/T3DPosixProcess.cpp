@@ -23,7 +23,10 @@
  ******************************************************************************/
 
 #include "Adapter/Unix/T3DPosixProcess.h"
+#include "IO/T3DDir.h"
 #include "T3DCommonErrorDef.h"
+#include <chrono>
+#include <errno.h>
 #include <unistd.h>
 #include <sys/wait.h>
 #include <signal.h>
@@ -33,6 +36,86 @@
 
 namespace Tiny3D
 {
+    namespace
+    {
+        void parseCommandLineArgs(const String &cmdLine, std::vector<String> &outArgs)
+        {
+            String current;
+            bool inToken = false;
+            bool inSingleQuote = false;
+            bool inDoubleQuote = false;
+
+            for (size_t i = 0; i < cmdLine.size(); ++i)
+            {
+                const char c = cmdLine[i];
+                if (inSingleQuote)
+                {
+                    if (c == '\'')
+                    {
+                        inSingleQuote = false;
+                    }
+                    else
+                    {
+                        current.push_back(c);
+                    }
+                }
+                else if (inDoubleQuote)
+                {
+                    if (c == '\\' && i + 1 < cmdLine.size() &&
+                        (cmdLine[i + 1] == '"' || cmdLine[i + 1] == '\\'))
+                    {
+                        current.push_back(cmdLine[++i]);
+                    }
+                    else if (c == '"')
+                    {
+                        inDoubleQuote = false;
+                    }
+                    else
+                    {
+                        current.push_back(c);
+                    }
+                }
+                else
+                {
+                    if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
+                    {
+                        if (inToken)
+                        {
+                            outArgs.push_back(current);
+                            current.clear();
+                            inToken = false;
+                        }
+                    }
+                    else if (c == '\'')
+                    {
+                        inSingleQuote = true;
+                        inToken = true;
+                    }
+                    else if (c == '"')
+                    {
+                        inDoubleQuote = true;
+                        inToken = true;
+                    }
+                    else if (c == '\\' && i + 1 < cmdLine.size())
+                    {
+                        current.push_back(cmdLine[++i]);
+                        inToken = true;
+                    }
+                    else
+                    {
+                        current.push_back(c);
+                        inToken = true;
+                    }
+                }
+            }
+
+            if (inToken)
+            {
+                outArgs.push_back(current);
+            }
+        }
+    }
+
     //--------------------------------------------------------------------------
 
     PosixProcess::PosixProcess()
@@ -46,6 +129,14 @@ namespace Tiny3D
 
     PosixProcess::~PosixProcess()
     {
+        if (mRunning && mPid > 0)
+        {
+            int status = 0;
+            if (waitpid(mPid, &status, WNOHANG) == mPid)
+            {
+                mRunning = false;
+            }
+        }
     }
 
     //--------------------------------------------------------------------------
@@ -76,32 +167,24 @@ namespace Tiny3D
                 break;
             }
 
-            // Parse command line into arguments
+            if (exePath.empty())
+            {
+                ret = T3D_ERR_INVALID_PARAM;
+                break;
+            }
+
+            // Parse command line into arguments (supports quotes & escapes)
             std::vector<String> args;
             args.push_back(exePath);
 
             if (!cmdLine.empty())
             {
-                // Simple split by space
-                String remaining = cmdLine;
-                size_t pos = 0;
-                while ((pos = remaining.find(' ')) != String::npos)
-                {
-                    String arg = remaining.substr(0, pos);
-                    if (!arg.empty())
-                    {
-                        args.push_back(arg);
-                    }
-                    remaining = remaining.substr(pos + 1);
-                }
-                if (!remaining.empty())
-                {
-                    args.push_back(remaining);
-                }
+                parseCommandLineArgs(cmdLine, args);
             }
 
             // Build argv array
             std::vector<char *> argv;
+            argv.reserve(args.size() + 1);
             for (auto &arg : args)
             {
                 argv.push_back(const_cast<char *>(arg.c_str()));
@@ -126,7 +209,8 @@ namespace Tiny3D
                 // Parent process
                 mPid = pid;
                 mRunning = true;
-                mName = exePath;
+                String dir;
+                Dir::parsePath(exePath, dir, mName);
             }
         } while (false);
 
@@ -141,7 +225,7 @@ namespace Tiny3D
 
         do
         {
-            if (!mRunning)
+            if (!mRunning || mPid <= 0)
             {
                 ret = T3D_ERR_FAIL;
                 break;
@@ -151,35 +235,53 @@ namespace Tiny3D
 
             if (timeout == (uint32_t)-1)
             {
-                // Infinite wait
-                waitpid(mPid, &status, 0);
+                // Infinite wait (retry on EINTR)
+                pid_t result = 0;
+                do
+                {
+                    result = waitpid(mPid, &status, 0);
+                } while (result < 0 && errno == EINTR);
+
+                if (result != mPid)
+                {
+                    ret = T3D_ERR_FAIL;
+                    break;
+                }
             }
             else
             {
-                // Poll-based wait with timeout
-                uint32_t elapsed = 0;
-                const uint32_t sleepInterval = 10; // 10ms
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout);
+                bool exited = false;
 
-                while (elapsed < timeout)
+                for (;;)
                 {
                     pid_t result = waitpid(mPid, &status, WNOHANG);
                     if (result == mPid)
                     {
+                        exited = true;
                         break;
                     }
                     else if (result < 0)
                     {
+                        if (errno == EINTR)
+                        {
+                            continue;
+                        }
                         ret = T3D_ERR_FAIL;
                         break;
                     }
 
-                    usleep(sleepInterval * 1000);
-                    elapsed += sleepInterval;
+                    if (std::chrono::steady_clock::now() >= deadline)
+                    {
+                        ret = T3D_ERR_TIMEOUT;
+                        break;
+                    }
+
+                    usleep(5000);
                 }
 
-                if (elapsed >= timeout && ret == T3D_OK)
+                if (!exited)
                 {
-                    ret = T3D_ERR_TIMEOUT;
                     break;
                 }
             }
@@ -188,7 +290,11 @@ namespace Tiny3D
             {
                 if (WIFEXITED(status))
                 {
-                    mExitCode = WEXITSTATUS(status);
+                    mExitCode = static_cast<uint32_t>(WEXITSTATUS(status));
+                }
+                else if (WIFSIGNALED(status))
+                {
+                    mExitCode = static_cast<uint32_t>(128 + WTERMSIG(status));
                 }
                 else
                 {
@@ -209,20 +315,25 @@ namespace Tiny3D
 
         do
         {
-            if (!mRunning)
+            if (!mRunning || mPid <= 0)
             {
                 ret = T3D_ERR_FAIL;
                 break;
             }
 
-            if (kill(mPid, SIGKILL) != 0)
+            if (kill(mPid, SIGKILL) != 0 && errno != ESRCH)
             {
                 ret = T3D_ERR_FAIL;
                 break;
             }
 
             int status = 0;
-            waitpid(mPid, &status, 0);
+            pid_t result = 0;
+            do
+            {
+                result = waitpid(mPid, &status, 0);
+            } while (result < 0 && errno == EINTR);
+
             mExitCode = (uint32_t)exitCode;
             mRunning = false;
         } while (false);

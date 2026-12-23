@@ -46,7 +46,8 @@ namespace Tiny3D
         /**
          * \brief 保存亲和性掩码；线程已创建时按最低置位设置 Mach 亲和标签
          * \param [in] mask : 位掩码。为 0 时亲和标签为 0；非 0 时标签是最低置位的序号加 1
-         * \remarks mCreated 为 false 时只写入 mAffinityMask 并返回。已创建时对 pthread 对应的 mach 线程调用 thread_policy_set，返回值未检查
+         * \remarks mCreated 为 false 时只写入 mAffinityMask 并返回。Intel macOS 上通过 Mach THREAD_AFFINITY_POLICY 提示内核；
+         *          Apple Silicon（arm64）内核不支持 THREAD_AFFINITY_POLICY（返回 KERN_NOT_SUPPORTED），此时交由系统 QoS 调度器自动调度
          */
         void setAffinityMask(uint64_t mask) override;
     };
