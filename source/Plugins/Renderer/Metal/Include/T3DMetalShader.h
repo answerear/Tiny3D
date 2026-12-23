@@ -39,12 +39,17 @@ namespace Tiny3D
 
         void setNativeObject(void *function);
 
+        uint64_t getFunctionId() const { return mFunctionId; }
+
+        void setFunctionId(uint64_t id) { mFunctionId = id; }
+
     protected:
         MetalShader() = default;
 
         ~MetalShader() override;
 
-        void *mNative {nullptr};
+        void       *mNative {nullptr};
+        uint64_t    mFunctionId {0};
     };
 
     class MetalVertexShader : public MetalShader

@@ -45,6 +45,32 @@ namespace Tiny3D
 {
     #define LOG_TAG_METALRENDERER        "MetalRenderer"
 
+    /// Metal 图形管线槽位上限与布局约定：
+    /// - 缓冲区共 31 槽：低位 0..22 留给 CB 等资源，逻辑 VB 0..7 映射到 23..30
+    static constexpr uint32_t kMetalMaxBufferSlots          = 31;
+    static constexpr uint32_t kMetalMaxVertexBufferSlots    = 8;
+    static constexpr uint32_t kMetalVertexBufferIndexBase   = 23;
+    static constexpr uint32_t kMetalMaxConstantBufferSlots  = kMetalVertexBufferIndexBase;
+    static constexpr uint32_t kMetalMaxTextureSlots         = 31;
+    static constexpr uint32_t kMetalMaxSamplerSlots         = 16;
+    static constexpr uint32_t kMetalMaxVertexAttributes     = 31;
+
+    static_assert(kMetalVertexBufferIndexBase + kMetalMaxVertexBufferSlots == kMetalMaxBufferSlots,
+        "Metal vertex buffer slot range must fit within kMetalMaxBufferSlots");
+
+    /// Metal 渲染后端诊断计数（供 Metal 探针验证缓存命中、绘制与拒绝路径，不改 Core）
+    struct MetalDiagnostics
+    {
+        uint64_t psoCacheHits       {0};
+        uint64_t psoCacheMisses     {0};
+        uint64_t psoCacheSize       {0};
+        uint64_t libraryCacheHits   {0};
+        uint64_t libraryCacheMisses {0};
+        uint64_t drawCalls          {0};
+        uint64_t rejectedDraws      {0};
+        uint64_t encoderCreations   {0};
+    };
+
     class MetalRenderer;
     class MetalContext;
     class MetalWindow;

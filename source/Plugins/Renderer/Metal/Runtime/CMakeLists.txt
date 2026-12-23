@@ -28,6 +28,7 @@ include_directories(
     "${TINY3D_LOG_SOURCE_DIR}/Include"
 	"${TINY3D_UTILS_SOURCE_DIR}/Include"
     "${TINY3D_METALRENDERER_SOURCE_DIR}/Include"
+    "${TINY3D_METALRENDERER_SOURCE_DIR}/Base/Include"
     "${SDL2_INCLUDE_DIR}"
     "${RTTR_INCLUDE_DIR}"
     "${T3D_COMMON_INCLUDE_DIR}"
@@ -36,10 +37,12 @@ include_directories(
 
 # Setup project header files
 set_project_files(Include ${TINY3D_METALRENDERER_SOURCE_DIR}/Include/ .h)
+set_project_files(BaseInclude ${TINY3D_METALRENDERER_SOURCE_DIR}/Base/Include/ .h)
 
 # Setup project source files
 set_project_files(Source ${TINY3D_METALRENDERER_SOURCE_DIR}/Source/ .cpp)
 set_project_files(Source ${TINY3D_METALRENDERER_SOURCE_DIR}/Source/ .mm)
+set_project_files(BaseSource ${TINY3D_METALRENDERER_SOURCE_DIR}/Base/Source/ .cpp)
 
 
 if (TINY3D_BUILD_SHARED_LIBS)
@@ -65,6 +68,7 @@ if (APPLE)
     target_link_libraries(${LIB_NAME} ${METAL_LIBRARIES} ${COCOA_LIBRARY})
     target_compile_options(${LIB_NAME} PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
     set_target_properties(${LIB_NAME} PROPERTIES
+        XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC "YES"
         BUILD_WITH_INSTALL_RPATH 1
         MACOSX_RPATH 1
         INSTALL_NAME_DIR "@rpath"
