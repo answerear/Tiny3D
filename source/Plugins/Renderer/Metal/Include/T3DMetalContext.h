@@ -660,15 +660,24 @@ namespace Tiny3D
 
         TResult ensureEncoder();
         TResult bindCurrentPipeline();
+        TResult flushGraphicsBindings();
+        TResult validateDrawPreconditions(bool indexed) const;
         void endEncoder();
         void applyEncoderState();
         void getCurrentTargetSize(uint32_t &width, uint32_t &height) const;
-        void *createMTLBuffer(size_t size, const void *data);
-        void *compileMSLFunction(ShaderVariant *shader);
 
         struct Impl;
         Impl *mImpl {nullptr};
+
+        friend T3D_METALRENDERER_API MetalDiagnostics getMetalDiagnostics(RHIContext *ctx);
+        friend T3D_METALRENDERER_API void resetMetalDiagnostics(RHIContext *ctx);
+        friend T3D_METALRENDERER_API void *getMetalCommandQueue(RHIContext *ctx);
     };
+
+    /// Metal 后端诊断与队列查询接口（仅限 Metal 插件与 Metal 探针使用，不修改 Core）
+    T3D_METALRENDERER_API MetalDiagnostics getMetalDiagnostics(RHIContext *ctx);
+    T3D_METALRENDERER_API void resetMetalDiagnostics(RHIContext *ctx);
+    T3D_METALRENDERER_API void *getMetalCommandQueue(RHIContext *ctx);
 }
 
 

@@ -50,6 +50,7 @@ namespace Tiny3D
     MTLSamplerAddressMode MetalMapAddress(TextureAddressMode mode);
     MTLBlendFactor MetalMapBlendFactor(BlendFactor factor);
     MTLBlendOperation MetalMapBlendOp(BlendOperation op);
+    MTLColorWriteMask MetalMapColorWriteMask(uint8_t mask);
     MTLStencilOperation MetalMapStencilOp(StencilOp op);
     MTLCullMode MetalMapCull(CullingMode mode);
     MTLTriangleFillMode MetalMapFill(PolygonMode mode);

@@ -25,6 +25,10 @@
 
 #include "T3DMetalMapping.h"
 
+#if !__has_feature(objc_arc)
+#error "T3DMetalMapping.mm must be compiled with ARC (-fobjc-arc)"
+#endif
+
 
 namespace Tiny3D
 {
@@ -137,7 +141,7 @@ namespace Tiny3D
         case VertexAttribute::Type::E_VAT_UINT4: return MTLVertexFormatUInt4;
         case VertexAttribute::Type::E_VAT_FLOAT16_2: return MTLVertexFormatHalf2;
         case VertexAttribute::Type::E_VAT_FLOAT16_4: return MTLVertexFormatHalf4;
-        default: return MTLVertexFormatFloat3;
+        default: return MTLVertexFormatInvalid;
         }
     }
 
@@ -233,6 +237,28 @@ namespace Tiny3D
         case BlendOperation::kAdd:
         default: return MTLBlendOperationAdd;
         }
+    }
+
+    MTLColorWriteMask MetalMapColorWriteMask(uint8_t mask)
+    {
+        MTLColorWriteMask result = MTLColorWriteMaskNone;
+        if ((mask & kWriteMaskRed) != 0)
+        {
+            result |= MTLColorWriteMaskRed;
+        }
+        if ((mask & kWriteMaskGreen) != 0)
+        {
+            result |= MTLColorWriteMaskGreen;
+        }
+        if ((mask & kWriteMaskBlue) != 0)
+        {
+            result |= MTLColorWriteMaskBlue;
+        }
+        if ((mask & kWriteMaskAlpha) != 0)
+        {
+            result |= MTLColorWriteMaskAlpha;
+        }
+        return result;
     }
 
     MTLStencilOperation MetalMapStencilOp(StencilOp op)

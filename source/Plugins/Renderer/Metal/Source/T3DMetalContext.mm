@@ -30,6 +30,7 @@
 #include "T3DMetalRenderState.h"
 #include "T3DMetalMapping.h"
 #include "T3DMetalError.h"
+#include "T3DMetalMSLReflect.h"
 
 #include "Render/T3DRenderWindow.h"
 #include "Render/T3DRenderTarget.h"
@@ -45,9 +46,16 @@
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 
+#if !__has_feature(objc_arc)
+#error "T3DMetalContext.mm must be compiled with ARC (-fobjc-arc)"
+#endif
+
 #include <algorithm>
+#include <cstring>
+#include <limits>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -59,9 +67,309 @@ namespace Tiny3D
         struct VBSlot
         {
             id<MTLBuffer> buffer {nil};
-            uint32_t stride {0};
-            uint32_t offset {0};
+            uint32_t      stride {0};
+            uint32_t      offset {0};
         };
+
+        struct CBSlot
+        {
+            id<MTLBuffer>       buffer {nil};
+            ConstantBufferRange range {};
+            uint32_t            offset {0};
+        };
+
+        struct StageBindings
+        {
+            CBSlot              cb[kMetalMaxConstantBufferSlots];
+            id<MTLTexture>      tex[kMetalMaxTextureSlots] {nil};
+            id<MTLSamplerState> sampler[kMetalMaxSamplerSlots] {nil};
+            uint32_t            cbDirtyMask {0};
+            uint32_t            texDirtyMask {0};
+            uint32_t            samplerDirtyMask {0};
+
+            void clearAll()
+            {
+                for (uint32_t i = 0; i < kMetalMaxConstantBufferSlots; ++i)
+                {
+                    cb[i] = CBSlot{};
+                }
+                for (uint32_t i = 0; i < kMetalMaxTextureSlots; ++i)
+                {
+                    tex[i] = nil;
+                }
+                for (uint32_t i = 0; i < kMetalMaxSamplerSlots; ++i)
+                {
+                    sampler[i] = nil;
+                }
+                cbDirtyMask = 0;
+                texDirtyMask = 0;
+                samplerDirtyMask = 0;
+            }
+
+            void markBoundDirty()
+            {
+                cbDirtyMask = 0;
+                for (uint32_t i = 0; i < kMetalMaxConstantBufferSlots; ++i)
+                {
+                    if (cb[i].buffer != nil)
+                    {
+                        cbDirtyMask |= (1u << i);
+                    }
+                }
+                texDirtyMask = 0;
+                for (uint32_t i = 0; i < kMetalMaxTextureSlots; ++i)
+                {
+                    if (tex[i] != nil)
+                    {
+                        texDirtyMask |= (1u << i);
+                    }
+                }
+                samplerDirtyMask = 0;
+                for (uint32_t i = 0; i < kMetalMaxSamplerSlots; ++i)
+                {
+                    if (sampler[i] != nil)
+                    {
+                        samplerDirtyMask |= (1u << i);
+                    }
+                }
+            }
+        };
+
+        inline void hashCombine(size_t &seed, size_t val)
+        {
+            seed ^= val + 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2);
+        }
+
+        struct LibraryCacheKey
+        {
+            const void *devicePtr {nullptr};
+            uint64_t    optionsKey {0};
+            std::string source;
+
+            bool operator==(const LibraryCacheKey &other) const
+            {
+                return devicePtr == other.devicePtr
+                    && optionsKey == other.optionsKey
+                    && source == other.source;
+            }
+        };
+
+        struct LibraryCacheKeyHash
+        {
+            size_t operator()(const LibraryCacheKey &k) const
+            {
+                size_t h = std::hash<const void *>()(k.devicePtr);
+                hashCombine(h, std::hash<uint64_t>()(k.optionsKey));
+                hashCombine(h, std::hash<std::string>()(k.source));
+                return h;
+            }
+        };
+
+        struct CachedFunctionEntry
+        {
+            id<MTLFunction> function {nil};
+            uint64_t        functionId {0};
+        };
+
+        struct CachedLibraryEntry
+        {
+            id<MTLLibrary> library {nil};
+            std::unordered_map<std::string, CachedFunctionEntry> functions;
+        };
+
+        struct MetalPSOVertexAttrKey
+        {
+            uint32_t        index {0};
+            MTLVertexFormat format {MTLVertexFormatInvalid};
+            uint32_t        offset {0};
+            uint32_t        bufferIndex {0};
+
+            bool operator==(const MetalPSOVertexAttrKey &other) const
+            {
+                return index == other.index
+                    && format == other.format
+                    && offset == other.offset
+                    && bufferIndex == other.bufferIndex;
+            }
+        };
+
+        struct MetalPSOVertexLayoutKey
+        {
+            bool                  active {false};
+            uint32_t              stride {0};
+            MTLVertexStepFunction stepFunction {MTLVertexStepFunctionPerVertex};
+            uint32_t              stepRate {1};
+
+            bool operator==(const MetalPSOVertexLayoutKey &other) const
+            {
+                return active == other.active
+                    && stride == other.stride
+                    && stepFunction == other.stepFunction
+                    && stepRate == other.stepRate;
+            }
+        };
+
+        struct MetalPSORTBlendKey
+        {
+            bool              blendEnable {false};
+            MTLBlendFactor    srcRGB {MTLBlendFactorOne};
+            MTLBlendFactor    dstRGB {MTLBlendFactorZero};
+            MTLBlendOperation opRGB {MTLBlendOperationAdd};
+            MTLBlendFactor    srcAlpha {MTLBlendFactorOne};
+            MTLBlendFactor    dstAlpha {MTLBlendFactorZero};
+            MTLBlendOperation opAlpha {MTLBlendOperationAdd};
+            MTLColorWriteMask writeMask {MTLColorWriteMaskAll};
+
+            bool operator==(const MetalPSORTBlendKey &other) const
+            {
+                return blendEnable == other.blendEnable
+                    && srcRGB == other.srcRGB
+                    && dstRGB == other.dstRGB
+                    && opRGB == other.opRGB
+                    && srcAlpha == other.srcAlpha
+                    && dstAlpha == other.dstAlpha
+                    && opAlpha == other.opAlpha
+                    && writeMask == other.writeMask;
+            }
+        };
+
+        struct MetalPSOKey
+        {
+            uint64_t                vsFuncId {0};
+            uint64_t                psFuncId {0};
+            uint32_t                colorAttachmentCount {0};
+            MTLPixelFormat          colorFormats[T3D_MAX_RENDER_TARGET] {};
+            MTLPixelFormat          depthFormat {MTLPixelFormatInvalid};
+            MTLPixelFormat          stencilFormat {MTLPixelFormatInvalid};
+            uint32_t                sampleCount {1};
+            bool                    alphaToCoverageEnable {false};
+            bool                    independentBlendEnable {false};
+            MetalPSORTBlendKey      rtBlends[T3D_MAX_RENDER_TARGET] {};
+            uint32_t                vertexAttrCount {0};
+            MetalPSOVertexAttrKey   vertexAttrs[kMetalMaxVertexAttributes] {};
+            MetalPSOVertexLayoutKey vertexLayouts[kMetalMaxVertexBufferSlots] {};
+
+            MetalPSOKey()
+            {
+                for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
+                {
+                    colorFormats[i] = MTLPixelFormatInvalid;
+                }
+            }
+
+            bool operator==(const MetalPSOKey &other) const
+            {
+                if (vsFuncId != other.vsFuncId
+                    || psFuncId != other.psFuncId
+                    || colorAttachmentCount != other.colorAttachmentCount
+                    || depthFormat != other.depthFormat
+                    || stencilFormat != other.stencilFormat
+                    || sampleCount != other.sampleCount
+                    || alphaToCoverageEnable != other.alphaToCoverageEnable
+                    || independentBlendEnable != other.independentBlendEnable
+                    || vertexAttrCount != other.vertexAttrCount)
+                {
+                    return false;
+                }
+
+                for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
+                {
+                    if (colorFormats[i] != other.colorFormats[i] || !(rtBlends[i] == other.rtBlends[i]))
+                    {
+                        return false;
+                    }
+                }
+
+                for (uint32_t i = 0; i < vertexAttrCount; ++i)
+                {
+                    if (!(vertexAttrs[i] == other.vertexAttrs[i]))
+                    {
+                        return false;
+                    }
+                }
+
+                for (uint32_t i = 0; i < kMetalMaxVertexBufferSlots; ++i)
+                {
+                    if (!(vertexLayouts[i] == other.vertexLayouts[i]))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+        };
+
+        struct MetalPSOKeyHash
+        {
+            size_t operator()(const MetalPSOKey &k) const
+            {
+                size_t h = std::hash<uint64_t>()(k.vsFuncId);
+                hashCombine(h, std::hash<uint64_t>()(k.psFuncId));
+                hashCombine(h, k.colorAttachmentCount);
+                hashCombine(h, static_cast<size_t>(k.depthFormat));
+                hashCombine(h, static_cast<size_t>(k.stencilFormat));
+                hashCombine(h, k.sampleCount);
+                hashCombine(h, k.alphaToCoverageEnable ? 1u : 0u);
+                hashCombine(h, k.independentBlendEnable ? 1u : 0u);
+                hashCombine(h, k.vertexAttrCount);
+
+                for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
+                {
+                    hashCombine(h, static_cast<size_t>(k.colorFormats[i]));
+                    const auto &b = k.rtBlends[i];
+                    hashCombine(h, b.blendEnable ? 1u : 0u);
+                    hashCombine(h, static_cast<size_t>(b.srcRGB));
+                    hashCombine(h, static_cast<size_t>(b.dstRGB));
+                    hashCombine(h, static_cast<size_t>(b.opRGB));
+                    hashCombine(h, static_cast<size_t>(b.srcAlpha));
+                    hashCombine(h, static_cast<size_t>(b.dstAlpha));
+                    hashCombine(h, static_cast<size_t>(b.opAlpha));
+                    hashCombine(h, static_cast<size_t>(b.writeMask));
+                }
+
+                for (uint32_t i = 0; i < k.vertexAttrCount; ++i)
+                {
+                    const auto &a = k.vertexAttrs[i];
+                    hashCombine(h, a.index);
+                    hashCombine(h, static_cast<size_t>(a.format));
+                    hashCombine(h, a.offset);
+                    hashCombine(h, a.bufferIndex);
+                }
+
+                for (uint32_t i = 0; i < kMetalMaxVertexBufferSlots; ++i)
+                {
+                    const auto &l = k.vertexLayouts[i];
+                    hashCombine(h, l.active ? 1u : 0u);
+                    hashCombine(h, l.stride);
+                    hashCombine(h, static_cast<size_t>(l.stepFunction));
+                    hashCombine(h, l.stepRate);
+                }
+
+                return h;
+            }
+        };
+
+        struct MetalPSOEntry
+        {
+            id<MTLRenderPipelineState> pso {nil};
+            id<MTLFunction>            vsKeepAlive {nil};
+            id<MTLFunction>            psKeepAlive {nil};
+        };
+
+        const char *GetStageName(SHADER_STAGE stage)
+        {
+            switch (stage)
+            {
+            case SHADER_STAGE::kVertex:   return "Vertex";
+            case SHADER_STAGE::kPixel:    return "Pixel";
+            case SHADER_STAGE::kCompute:  return "Compute";
+            case SHADER_STAGE::kGeometry: return "Geometry";
+            case SHADER_STAGE::kHull:     return "Hull";
+            case SHADER_STAGE::kDomain:   return "Domain";
+            default:                      return "Unknown";
+            }
+        }
 
         bool IsDepthFormat(PixelFormat format)
         {
@@ -224,7 +532,11 @@ namespace Tiny3D
         MetalPixelShaderPtr         ps;
         MetalIndexBufferPtr         ib;
 
-        VBSlot                      vb[8];
+        VBSlot                      vb[kMetalMaxVertexBufferSlots];
+        uint32_t                    vbDirtyMask {0};
+        StageBindings               vsBindings;
+        StageBindings               psBindings;
+
         PrimitiveType               primitive {PrimitiveType::kTriangleList};
         Viewport                    viewport {};
         MTLScissorRect              scissor {};
@@ -243,6 +555,7 @@ namespace Tiny3D
         uint32_t                    activeColorAttachmentCount {0};
         MTLPixelFormat              depthFormat {MTLPixelFormatInvalid};
         MTLPixelFormat              stencilFormat {MTLPixelFormatInvalid};
+        uint32_t                    activeSampleCount {1};
 
         bool hasPendingColorClear() const
         {
@@ -262,7 +575,226 @@ namespace Tiny3D
             }
         }
 
-        std::unordered_map<uint64_t, id<MTLRenderPipelineState>> psoCache;
+        void markBoundVBDirty()
+        {
+            vbDirtyMask = 0;
+            for (uint32_t i = 0; i < kMetalMaxVertexBufferSlots; ++i)
+            {
+                if (vb[i].buffer != nil)
+                {
+                    vbDirtyMask |= (1u << i);
+                }
+            }
+        }
+
+        id<MTLBuffer> createMTLBuffer(size_t size, const void *data)
+        {
+            if (device == nil || size == 0)
+            {
+                return nil;
+            }
+
+            id<MTLBuffer> buffer = [device newBufferWithLength:size
+                options:MTLResourceStorageModeShared];
+            if (buffer == nil)
+            {
+                return nil;
+            }
+
+            if (data != nullptr)
+            {
+                memcpy([buffer contents], data, size);
+            }
+
+            return buffer;
+        }
+
+        id<MTLFunction> compileMSLFunction(ShaderVariant *shader, MTLFunctionType expectedType,
+            uint64_t *outFunctionId, TResult *outError)
+        {
+            if (outFunctionId != nullptr)
+            {
+                *outFunctionId = 0;
+            }
+            if (outError != nullptr)
+            {
+                *outError = T3D_OK;
+            }
+
+            if (shader == nullptr || device == nil)
+            {
+                if (outError != nullptr)
+                {
+                    *outError = T3D_ERR_INVALID_POINTER;
+                }
+                return nil;
+            }
+
+            const SHADER_STAGE stage = shader->getShaderStage();
+            if (stage == SHADER_STAGE::kHull
+                || stage == SHADER_STAGE::kDomain
+                || stage == SHADER_STAGE::kGeometry)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "compileMSLFunction: shader stage %s is not supported on Metal !",
+                    GetStageName(stage));
+                if (outError != nullptr)
+                {
+                    *outError = T3D_ERR_NOT_IMPLEMENT;
+                }
+                return nil;
+            }
+
+            size_t length = 0;
+            const char *code = shader->getBytesCode(length);
+            if (code == nullptr || length == 0)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "compileMSLFunction(%s): shader source is empty !", GetStageName(stage));
+                if (outError != nullptr)
+                {
+                    *outError = T3D_ERR_METAL_SHADER;
+                }
+                return nil;
+            }
+
+            NSString *src = [[NSString alloc] initWithBytes:code length:length
+                encoding:NSUTF8StringEncoding];
+            if (src == nil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "compileMSLFunction(%s): failed to decode MSL source as UTF-8 (len=%zu) !",
+                    GetStageName(stage), length);
+                if (outError != nullptr)
+                {
+                    *outError = T3D_ERR_METAL_SHADER;
+                }
+                return nil;
+            }
+
+            LibraryCacheKey libKey;
+            libKey.devicePtr = (__bridge const void *)device;
+            libKey.optionsKey = 0;
+            libKey.source.assign(code, length);
+
+            auto libIt = libraryCache.find(libKey);
+            if (libIt == libraryCache.end())
+            {
+                NSError *error = nil;
+                id<MTLLibrary> library = [device newLibraryWithSource:src options:nil error:&error];
+                if (library == nil)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "compileMSLFunction(%s): newLibraryWithSource failed: %s",
+                        GetStageName(stage),
+                        error != nil ? [[error localizedDescription] UTF8String] : "unknown");
+                    if (outError != nullptr)
+                    {
+                        *outError = T3D_ERR_METAL_SHADER;
+                    }
+                    return nil;
+                }
+                CachedLibraryEntry entry;
+                entry.library = library;
+                auto inserted = libraryCache.emplace(std::move(libKey), std::move(entry));
+                libIt = inserted.first;
+                diagnostics.libraryCacheMisses++;
+            }
+            else
+            {
+                diagnostics.libraryCacheHits++;
+            }
+
+            static const char *kVertexNames[] = { "main0", "main", "vertex_main", "vs_main", nullptr };
+            static const char *kFragmentNames[] = { "main0", "main", "fragment_main", "ps_main", nullptr };
+            static const char *kKernelNames[] = { "main0", "main", "compute_main", "cs_main", nullptr };
+
+            const char **candidates = nullptr;
+            switch (expectedType)
+            {
+            case MTLFunctionTypeVertex:
+                candidates = kVertexNames;
+                break;
+            case MTLFunctionTypeFragment:
+                candidates = kFragmentNames;
+                break;
+            case MTLFunctionTypeKernel:
+                candidates = kKernelNames;
+                break;
+            default:
+                if (outError != nullptr)
+                {
+                    *outError = T3D_ERR_NOT_IMPLEMENT;
+                }
+                return nil;
+            }
+
+            CachedLibraryEntry &libEntry = libIt->second;
+            for (int i = 0; candidates[i] != nullptr; ++i)
+            {
+                const std::string funcKey = std::to_string(static_cast<uint32_t>(expectedType))
+                    + ":" + candidates[i];
+                auto fnIt = libEntry.functions.find(funcKey);
+                if (fnIt != libEntry.functions.end())
+                {
+                    if (outFunctionId != nullptr)
+                    {
+                        *outFunctionId = fnIt->second.functionId;
+                    }
+                    return fnIt->second.function;
+                }
+
+                NSString *nsName = [NSString stringWithUTF8String:candidates[i]];
+                id<MTLFunction> fn = [libEntry.library newFunctionWithName:nsName];
+                if (fn == nil)
+                {
+                    continue;
+                }
+
+                if (fn.functionType != expectedType)
+                {
+                    T3D_LOG_WARNING(LOG_TAG_METALRENDERER,
+                        "compileMSLFunction(%s): candidate entry '%s' has mismatched MTLFunctionType %lu (expected %lu), skipping",
+                        GetStageName(stage), candidates[i],
+                        (unsigned long)fn.functionType, (unsigned long)expectedType);
+                    continue;
+                }
+
+                CachedFunctionEntry fnEntry;
+                fnEntry.function = fn;
+                fnEntry.functionId = ++nextFunctionId;
+                libEntry.functions.emplace(funcKey, fnEntry);
+                if (outFunctionId != nullptr)
+                {
+                    *outFunctionId = fnEntry.functionId;
+                }
+                return fn;
+            }
+
+            NSArray<NSString *> *available = [libEntry.library functionNames];
+            std::string availStr;
+            for (NSString *n in available)
+            {
+                if (!availStr.empty())
+                {
+                    availStr += ", ";
+                }
+                availStr += [n UTF8String];
+            }
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "compileMSLFunction(%s): no matching entry function found (expected type=%lu; available=[%s]) !",
+                GetStageName(stage), (unsigned long)expectedType, availStr.c_str());
+            if (outError != nullptr)
+            {
+                *outError = T3D_ERR_METAL_SHADER;
+            }
+            return nil;
+        }
+
+        std::unordered_map<LibraryCacheKey, CachedLibraryEntry, LibraryCacheKeyHash> libraryCache;
+        uint64_t                    nextFunctionId {0};
+        std::unordered_map<MetalPSOKey, MetalPSOEntry, MetalPSOKeyHash> psoCache;
+        MetalDiagnostics            diagnostics {};
 
         /// 调试分组压在哪：编码器存在时压在编码器上，否则压在命令缓冲上。
         /// 编码器上的分组必须在 endEncoding 前弹完，弹完后 encoderGen 置 0 表示已关闭
@@ -319,6 +851,7 @@ namespace Tiny3D
             mImpl->encoder = nil;
             mImpl->cmd = nil;
             mImpl->psoCache.clear();
+            mImpl->libraryCache.clear();
             delete mImpl;
             mImpl = nullptr;
         }
@@ -451,30 +984,6 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void *MetalContext::createMTLBuffer(size_t size, const void *data)
-    {
-        if (mImpl == nullptr || mImpl->device == nil || size == 0)
-        {
-            return nullptr;
-        }
-
-        id<MTLBuffer> buffer = [mImpl->device newBufferWithLength:size
-            options:MTLResourceStorageModeShared];
-        if (buffer == nil)
-        {
-            return nullptr;
-        }
-
-        if (data != nullptr)
-        {
-            memcpy([buffer contents], data, size);
-        }
-
-        return (__bridge void *)buffer;
-    }
-
-    //--------------------------------------------------------------------------
-
     void MetalContext::endEncoder()
     {
         if (mImpl != nullptr && mImpl->encoder != nil)
@@ -572,13 +1081,23 @@ namespace Tiny3D
             colorCount = 1;
         }
 
-        if ((colorCount == 0 || colorTexs[0] == nil) && depthTex == nil)
+        bool hasAnyColor = false;
+        for (uint32_t i = 0; i < colorCount && i < T3D_MAX_RENDER_TARGET; ++i)
+        {
+            if (colorTexs[i] != nil)
+            {
+                hasAnyColor = true;
+                break;
+            }
+        }
+        if (!hasAnyColor && depthTex == nil)
         {
             return T3D_ERR_INVALID_POINTER;
         }
 
         if (depthTex == nil && mImpl->window != nullptr && mImpl->currentRT != nullptr
-            && mImpl->currentRT->getType() == RenderTarget::Type::E_RT_WINDOW)
+            && mImpl->currentRT->getType() == RenderTarget::Type::E_RT_WINDOW
+            && colorTexs[0] != nil)
         {
             const uint32_t w = (uint32_t)colorTexs[0].width;
             const uint32_t h = (uint32_t)colorTexs[0].height;
@@ -595,6 +1114,44 @@ namespace Tiny3D
             }
             depthTex = mImpl->windowDepthTex;
         }
+
+        // 校验所有有效颜色和深度附件的 sampleCount 一致性
+        uint32_t detectedSampleCount = 0;
+        for (uint32_t i = 0; i < colorCount && i < T3D_MAX_RENDER_TARGET; ++i)
+        {
+            if (colorTexs[i] == nil)
+            {
+                continue;
+            }
+            const uint32_t sc = std::max<uint32_t>(1u, static_cast<uint32_t>(colorTexs[i].sampleCount));
+            if (detectedSampleCount == 0)
+            {
+                detectedSampleCount = sc;
+            }
+            else if (detectedSampleCount != sc)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "ensureEncoder: color attachment %u sampleCount (%u) mismatches (%u) !",
+                    i, sc, detectedSampleCount);
+                return T3D_ERR_INVALID_PARAM;
+            }
+        }
+        if (depthTex != nil)
+        {
+            const uint32_t sc = std::max<uint32_t>(1u, static_cast<uint32_t>(depthTex.sampleCount));
+            if (detectedSampleCount == 0)
+            {
+                detectedSampleCount = sc;
+            }
+            else if (detectedSampleCount != sc)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "ensureEncoder: depth attachment sampleCount (%u) mismatches color attachments (%u) !",
+                    sc, detectedSampleCount);
+                return T3D_ERR_INVALID_PARAM;
+            }
+        }
+        mImpl->activeSampleCount = (detectedSampleCount > 0) ? detectedSampleCount : 1u;
 
         MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
         mImpl->activeColorAttachmentCount = colorCount;
@@ -661,6 +1218,12 @@ namespace Tiny3D
             return T3D_ERR_METAL_DEVICE;
         }
         mImpl->encoderGen++;
+        mImpl->diagnostics.encoderCreations++;
+
+        // 新 encoder 创建时将所有当前已绑定的有效槽标脏，供绘制前统一重放
+        mImpl->markBoundVBDirty();
+        mImpl->vsBindings.markBoundDirty();
+        mImpl->psBindings.markBoundDirty();
 
         applyEncoderState();
         return T3D_OK;
@@ -721,128 +1284,52 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult MetalContext::bindCurrentPipeline()
+    TResult MetalContext::validateDrawPreconditions(bool indexed) const
     {
-        if (mImpl->vs == nullptr || mImpl->ps == nullptr)
+        if (mImpl == nullptr || mImpl->cmd == nil)
         {
             return T3D_ERR_INVALID_POINTER;
         }
 
-        uint64_t colorFmtHash = mImpl->activeColorAttachmentCount;
-        for (uint32_t i = 0; i < mImpl->activeColorAttachmentCount && i < T3D_MAX_RENDER_TARGET; ++i)
+        if (mImpl->vs == nullptr || mImpl->vs->getNativeObject() == nullptr
+            || mImpl->ps == nullptr || mImpl->ps->getNativeObject() == nullptr)
         {
-            colorFmtHash ^= ((uint64_t)mImpl->colorFormats[i] + 0x9e3779b9u + (colorFmtHash << 6) + (colorFmtHash >> 2));
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "draw rejected: vertex or pixel shader is not bound !");
+            return T3D_ERR_INVALID_POINTER;
         }
 
-        const uint64_t key =
-            ((uint64_t)(uintptr_t)mImpl->vs->getNativeObject() << 1)
-            ^ (uint64_t)(uintptr_t)mImpl->ps->getNativeObject()
-            ^ ((uint64_t)(uintptr_t)mImpl->blendState.get() << 8)
-            ^ ((uint64_t)(uintptr_t)mImpl->vertexDecl.get() << 16)
-            ^ (colorFmtHash << 24)
-            ^ ((uint64_t)mImpl->depthFormat << 32)
-            ^ ((uint64_t)mImpl->stencilFormat << 40);
-
-        auto it = mImpl->psoCache.find(key);
-        id<MTLRenderPipelineState> pso = nil;
-        if (it != mImpl->psoCache.end())
+        if (indexed && (mImpl->ib == nullptr || mImpl->ib->getNativeObject() == nullptr))
         {
-            pso = it->second;
-        }
-        else
-        {
-            MTLRenderPipelineDescriptor *desc = [[MTLRenderPipelineDescriptor alloc] init];
-            desc.vertexFunction = (__bridge id<MTLFunction>)mImpl->vs->getNativeObject();
-            desc.fragmentFunction = (__bridge id<MTLFunction>)mImpl->ps->getNativeObject();
-            for (uint32_t i = 0; i < mImpl->activeColorAttachmentCount && i < T3D_MAX_RENDER_TARGET; ++i)
-            {
-                desc.colorAttachments[i].pixelFormat = mImpl->colorFormats[i];
-            }
-            desc.depthAttachmentPixelFormat = mImpl->depthFormat;
-            desc.stencilAttachmentPixelFormat = mImpl->stencilFormat;
-
-            if (mImpl->blendState != nullptr)
-            {
-                const BlendDesc &blendDesc = mImpl->blendState->getDesc();
-                for (uint32_t i = 0; i < mImpl->activeColorAttachmentCount && i < T3D_MAX_RENDER_TARGET; ++i)
-                {
-                    const BlendDesc::RTBlendDesc &rt = blendDesc.IndependentBlendEnable
-                        ? blendDesc.RenderTargetStates[i] : blendDesc.RenderTargetStates[0];
-                    MTLRenderPipelineColorAttachmentDescriptor *ca = desc.colorAttachments[i];
-                    ca.blendingEnabled = rt.BlendEnable;
-                    ca.sourceRGBBlendFactor = MetalMapBlendFactor(rt.SrcBlend);
-                    ca.destinationRGBBlendFactor = MetalMapBlendFactor(rt.DestBlend);
-                    ca.rgbBlendOperation = MetalMapBlendOp(rt.BlendOp);
-                    ca.sourceAlphaBlendFactor = MetalMapBlendFactor(rt.SrcBlendAlpha);
-                    ca.destinationAlphaBlendFactor = MetalMapBlendFactor(rt.DstBlendAlpha);
-                    ca.alphaBlendOperation = MetalMapBlendOp(rt.BlendOpAlpha);
-                    ca.writeMask = (MTLColorWriteMask)rt.ColorMask;
-                }
-            }
-
-            if (mImpl->vertexDecl != nullptr)
-            {
-                MTLVertexDescriptor *vd = [[MTLVertexDescriptor alloc] init];
-                const VertexAttributes &attrs = mImpl->vertexDecl->getAttributes();
-                uint32_t strides[8] = {0};
-                bool perInstance[8] = {false};
-                uint32_t stepRates[8] = {0};
-                for (size_t i = 0; i < attrs.size(); ++i)
-                {
-                    const VertexAttribute &a = attrs[i];
-                    const uint32_t slot = a.getSlot();
-                    vd.attributes[i].format = MetalMapVertexFormat(a.getType());
-                    vd.attributes[i].offset = a.getOffset();
-                    vd.attributes[i].bufferIndex = slot;
-                    const uint32_t end = a.getOffset() + a.getSize();
-                    if (end > strides[slot])
-                    {
-                        strides[slot] = end;
-                    }
-                    // 同 slot 的 InputRate 已由 VertexDeclaration::validateInputRates() 保证一致
-                    perInstance[slot] = (a.getInputRate() == VertexAttribute::InputRate::kPerInstance);
-                    stepRates[slot] = a.getInstanceStepRate();
-                }
-                for (uint32_t slot = 0; slot < 8; ++slot)
-                {
-                    if (strides[slot] > 0)
-                    {
-                        vd.layouts[slot].stride = strides[slot];
-                        if (perInstance[slot])
-                        {
-                            vd.layouts[slot].stepFunction = MTLVertexStepFunctionPerInstance;
-                            vd.layouts[slot].stepRate = (stepRates[slot] > 0) ? stepRates[slot] : 1;
-                        }
-                        else
-                        {
-                            vd.layouts[slot].stepFunction = MTLVertexStepFunctionPerVertex;
-                            vd.layouts[slot].stepRate = 1;
-                        }
-                    }
-                }
-                desc.vertexDescriptor = vd;
-            }
-
-            NSError *error = nil;
-            pso = [mImpl->device newRenderPipelineStateWithDescriptor:desc error:&error];
-            if (pso == nil)
-            {
-                T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "Failed to create PSO: %s",
-                    error != nil ? [[error localizedDescription] UTF8String] : "unknown");
-                return T3D_ERR_METAL_PSO;
-            }
-            mImpl->psoCache[key] = pso;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "draw rejected: index buffer is not bound !");
+            return T3D_ERR_INVALID_POINTER;
         }
 
-        [mImpl->encoder setRenderPipelineState:pso];
-        applyEncoderState();
-
-        for (uint32_t i = 0; i < 8; ++i)
+        if (mImpl->vertexDecl != nullptr)
         {
-            if (mImpl->vb[i].buffer != nil)
+            const VertexAttributes &attrs = mImpl->vertexDecl->getAttributes();
+            if (attrs.size() > kMetalMaxVertexAttributes)
             {
-                [mImpl->encoder setVertexBuffer:mImpl->vb[i].buffer
-                    offset:mImpl->vb[i].offset atIndex:i];
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "draw rejected: vertex attribute count %zu exceeds limit %u !",
+                    attrs.size(), kMetalMaxVertexAttributes);
+                return T3D_ERR_INVALID_PARAM;
+            }
+            for (const VertexAttribute &a : attrs)
+            {
+                const uint32_t slot = a.getSlot();
+                if (slot >= kMetalMaxVertexBufferSlots)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "draw rejected: vertex attribute slot %u exceeds limit %u !",
+                        slot, kMetalMaxVertexBufferSlots);
+                    return T3D_ERR_OUT_OF_BOUND;
+                }
+                if (mImpl->vb[slot].buffer == nil)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "draw rejected: vertex declaration requires VB slot %u, which is unbound !", slot);
+                    return T3D_ERR_INVALID_POINTER;
+                }
             }
         }
 
@@ -851,72 +1338,392 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void *MetalContext::compileMSLFunction(ShaderVariant *shader)
+    TResult MetalContext::flushGraphicsBindings()
     {
-        if (shader == nullptr || mImpl->device == nil)
+        if (mImpl == nullptr || mImpl->encoder == nil)
         {
-            return nullptr;
+            return T3D_ERR_INVALID_POINTER;
         }
 
-        size_t length = 0;
-        const char *code = shader->getBytesCode(length);
-        if (code == nullptr || length == 0)
-        {
-            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "Shader source is empty !");
-            return nullptr;
-        }
+        id<MTLRenderCommandEncoder> enc = mImpl->encoder;
 
-        NSString *src = [[NSString alloc] initWithBytes:code length:length
-            encoding:NSUTF8StringEncoding];
-        if (src == nil)
+        // 顶点缓冲统一映射至 Metal buffer 23..30
+        if (mImpl->vbDirtyMask != 0)
         {
-            src = [[NSString alloc] initWithBytes:code length:length
-                encoding:NSASCIIStringEncoding];
-        }
-
-        NSError *error = nil;
-        id<MTLLibrary> library = [mImpl->device newLibraryWithSource:src options:nil error:&error];
-        if (library == nil)
-        {
-            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "newLibraryWithSource failed: %s",
-                error != nil ? [[error localizedDescription] UTF8String] : "unknown");
-            return nullptr;
-        }
-
-        const char *names[] = { "main", "vertex_main", "fragment_main", "vs_main", "ps_main", nullptr };
-        id<MTLFunction> function = nil;
-        for (int i = 0; names[i] != nullptr && function == nil; ++i)
-        {
-            function = [library newFunctionWithName:[NSString stringWithUTF8String:names[i]]];
-        }
-
-        if (function == nil)
-        {
-            NSArray<NSString *> *fnNames = [library functionNames];
-            if (fnNames.count > 0)
+            for (uint32_t slot = 0; slot < kMetalMaxVertexBufferSlots; ++slot)
             {
-                function = [library newFunctionWithName:fnNames.firstObject];
+                const uint32_t bit = (1u << slot);
+                if ((mImpl->vbDirtyMask & bit) == 0)
+                {
+                    continue;
+                }
+                const VBSlot &vbs = mImpl->vb[slot];
+                const NSUInteger offset = (vbs.buffer != nil) ? static_cast<NSUInteger>(vbs.offset) : 0;
+                [enc setVertexBuffer:vbs.buffer offset:offset atIndex:(kMetalVertexBufferIndexBase + slot)];
+                mImpl->vbDirtyMask &= ~bit;
             }
         }
 
-        if (function == nil)
+        // VS 常量缓冲 / 纹理 / 采样器（CB 占 0..22）
+        if (mImpl->vsBindings.cbDirtyMask != 0)
         {
-            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "No Metal function found in shader library !");
-            return nullptr;
+            for (uint32_t i = 0; i < kMetalMaxConstantBufferSlots; ++i)
+            {
+                const uint32_t bit = (1u << i);
+                if ((mImpl->vsBindings.cbDirtyMask & bit) == 0)
+                {
+                    continue;
+                }
+                const CBSlot &cbs = mImpl->vsBindings.cb[i];
+                const NSUInteger offset = (cbs.buffer != nil) ? static_cast<NSUInteger>(cbs.offset) : 0;
+                [enc setVertexBuffer:cbs.buffer offset:offset atIndex:i];
+                mImpl->vsBindings.cbDirtyMask &= ~bit;
+            }
+        }
+        if (mImpl->vsBindings.texDirtyMask != 0)
+        {
+            for (uint32_t i = 0; i < kMetalMaxTextureSlots; ++i)
+            {
+                const uint32_t bit = (1u << i);
+                if ((mImpl->vsBindings.texDirtyMask & bit) == 0)
+                {
+                    continue;
+                }
+                [enc setVertexTexture:mImpl->vsBindings.tex[i] atIndex:i];
+                mImpl->vsBindings.texDirtyMask &= ~bit;
+            }
+        }
+        if (mImpl->vsBindings.samplerDirtyMask != 0)
+        {
+            for (uint32_t i = 0; i < kMetalMaxSamplerSlots; ++i)
+            {
+                const uint32_t bit = (1u << i);
+                if ((mImpl->vsBindings.samplerDirtyMask & bit) == 0)
+                {
+                    continue;
+                }
+                [enc setVertexSamplerState:mImpl->vsBindings.sampler[i] atIndex:i];
+                mImpl->vsBindings.samplerDirtyMask &= ~bit;
+            }
         }
 
-        return (__bridge void *)function;
+        // PS 常量缓冲 / 纹理 / 采样器（CB 占 0..22）
+        if (mImpl->psBindings.cbDirtyMask != 0)
+        {
+            for (uint32_t i = 0; i < kMetalMaxConstantBufferSlots; ++i)
+            {
+                const uint32_t bit = (1u << i);
+                if ((mImpl->psBindings.cbDirtyMask & bit) == 0)
+                {
+                    continue;
+                }
+                const CBSlot &cbs = mImpl->psBindings.cb[i];
+                const NSUInteger offset = (cbs.buffer != nil) ? static_cast<NSUInteger>(cbs.offset) : 0;
+                [enc setFragmentBuffer:cbs.buffer offset:offset atIndex:i];
+                mImpl->psBindings.cbDirtyMask &= ~bit;
+            }
+        }
+        if (mImpl->psBindings.texDirtyMask != 0)
+        {
+            for (uint32_t i = 0; i < kMetalMaxTextureSlots; ++i)
+            {
+                const uint32_t bit = (1u << i);
+                if ((mImpl->psBindings.texDirtyMask & bit) == 0)
+                {
+                    continue;
+                }
+                [enc setFragmentTexture:mImpl->psBindings.tex[i] atIndex:i];
+                mImpl->psBindings.texDirtyMask &= ~bit;
+            }
+        }
+        if (mImpl->psBindings.samplerDirtyMask != 0)
+        {
+            for (uint32_t i = 0; i < kMetalMaxSamplerSlots; ++i)
+            {
+                const uint32_t bit = (1u << i);
+                if ((mImpl->psBindings.samplerDirtyMask & bit) == 0)
+                {
+                    continue;
+                }
+                [enc setFragmentSamplerState:mImpl->psBindings.sampler[i] atIndex:i];
+                mImpl->psBindings.samplerDirtyMask &= ~bit;
+            }
+        }
+
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult MetalContext::bindCurrentPipeline()
+    {
+        if (mImpl->vs == nullptr || mImpl->vs->getNativeObject() == nullptr
+            || mImpl->ps == nullptr || mImpl->ps->getNativeObject() == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        id<MTLFunction> vsFn = (__bridge id<MTLFunction>)mImpl->vs->getNativeObject();
+        id<MTLFunction> psFn = (__bridge id<MTLFunction>)mImpl->ps->getNativeObject();
+        if (vsFn == nil || psFn == nil)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        // 先构造规范化的 MetalPSOKey，作为缓存键与 MTLRenderPipelineDescriptor 的单一事实来源
+        MetalPSOKey key;
+        key.vsFuncId = (mImpl->vs->getFunctionId() != 0)
+            ? mImpl->vs->getFunctionId()
+            : static_cast<uint64_t>(reinterpret_cast<uintptr_t>(mImpl->vs->getNativeObject()));
+        key.psFuncId = (mImpl->ps->getFunctionId() != 0)
+            ? mImpl->ps->getFunctionId()
+            : static_cast<uint64_t>(reinterpret_cast<uintptr_t>(mImpl->ps->getNativeObject()));
+        key.colorAttachmentCount = std::min<uint32_t>(mImpl->activeColorAttachmentCount, T3D_MAX_RENDER_TARGET);
+        for (uint32_t i = 0; i < key.colorAttachmentCount; ++i)
+        {
+            key.colorFormats[i] = mImpl->colorFormats[i];
+        }
+        key.depthFormat = mImpl->depthFormat;
+        key.stencilFormat = mImpl->stencilFormat;
+        key.sampleCount = std::max<uint32_t>(1u, mImpl->activeSampleCount);
+
+        if (mImpl->blendState != nullptr)
+        {
+            const BlendDesc &blendDesc = mImpl->blendState->getDesc();
+            key.alphaToCoverageEnable = blendDesc.AlphaToCoverageEnable;
+            key.independentBlendEnable = blendDesc.IndependentBlendEnable;
+            for (uint32_t i = 0; i < key.colorAttachmentCount; ++i)
+            {
+                if (key.colorFormats[i] == MTLPixelFormatInvalid)
+                {
+                    continue;
+                }
+                const BlendDesc::RTBlendDesc &rt = blendDesc.IndependentBlendEnable
+                    ? blendDesc.RenderTargetStates[i] : blendDesc.RenderTargetStates[0];
+                MetalPSORTBlendKey &dst = key.rtBlends[i];
+                dst.blendEnable = rt.BlendEnable;
+                dst.writeMask = MetalMapColorWriteMask(rt.ColorMask);
+                if (rt.BlendEnable)
+                {
+                    dst.srcRGB = MetalMapBlendFactor(rt.SrcBlend);
+                    dst.dstRGB = MetalMapBlendFactor(rt.DestBlend);
+                    dst.opRGB = MetalMapBlendOp(rt.BlendOp);
+                    dst.srcAlpha = MetalMapBlendFactor(rt.SrcBlendAlpha);
+                    dst.dstAlpha = MetalMapBlendFactor(rt.DstBlendAlpha);
+                    dst.opAlpha = MetalMapBlendOp(rt.BlendOpAlpha);
+                }
+            }
+        }
+
+        if (mImpl->vertexDecl != nullptr)
+        {
+            const VertexAttributes &attrs = mImpl->vertexDecl->getAttributes();
+            if (attrs.size() > kMetalMaxVertexAttributes)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "bindCurrentPipeline: vertex attribute count %zu exceeds %u !",
+                    attrs.size(), kMetalMaxVertexAttributes);
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            uint32_t minStrides[kMetalMaxVertexBufferSlots] = {0};
+            bool slotUsed[kMetalMaxVertexBufferSlots] = {false};
+            bool slotPerInstance[kMetalMaxVertexBufferSlots] = {false};
+            uint32_t slotStepRate[kMetalMaxVertexBufferSlots] = {1};
+
+            for (size_t i = 0; i < attrs.size(); ++i)
+            {
+                const VertexAttribute &a = attrs[i];
+                const MTLVertexFormat fmt = MetalMapVertexFormat(a.getType());
+                if (fmt == MTLVertexFormatInvalid)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "bindCurrentPipeline: attribute %zu has invalid vertex format (%d) !",
+                        i, static_cast<int>(a.getType()));
+                    return T3D_ERR_INVALID_PARAM;
+                }
+
+                const uint32_t slot = a.getSlot();
+                if (slot >= kMetalMaxVertexBufferSlots)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "bindCurrentPipeline: attribute %zu slot %u exceeds %u !",
+                        i, slot, kMetalMaxVertexBufferSlots);
+                    return T3D_ERR_OUT_OF_BOUND;
+                }
+
+                const uint32_t attrOffset = a.getOffset();
+                const uint32_t attrSize = a.getSize();
+                if (attrSize == 0 || attrOffset > std::numeric_limits<uint32_t>::max() - attrSize)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "bindCurrentPipeline: attribute %zu invalid offset/size (%u + %u) !",
+                        i, attrOffset, attrSize);
+                    return T3D_ERR_INVALID_PARAM;
+                }
+
+                const uint32_t end = attrOffset + attrSize;
+                const bool isPerInst = (a.getInputRate() == VertexAttribute::InputRate::kPerInstance);
+                const uint32_t effRate = isPerInst
+                    ? ((a.getInstanceStepRate() > 0) ? a.getInstanceStepRate() : 1u)
+                    : 1u;
+
+                if (slotUsed[slot])
+                {
+                    if (slotPerInstance[slot] != isPerInst || slotStepRate[slot] != effRate)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "bindCurrentPipeline: slot %u has inconsistent input rate or step rate !", slot);
+                        return T3D_ERR_INVALID_PARAM;
+                    }
+                }
+                else
+                {
+                    slotUsed[slot] = true;
+                    slotPerInstance[slot] = isPerInst;
+                    slotStepRate[slot] = effRate;
+                }
+
+                if (end > minStrides[slot])
+                {
+                    minStrides[slot] = end;
+                }
+
+                key.vertexAttrs[i].index = static_cast<uint32_t>(i);
+                key.vertexAttrs[i].format = fmt;
+                key.vertexAttrs[i].offset = attrOffset;
+                key.vertexAttrs[i].bufferIndex = kMetalVertexBufferIndexBase + slot;
+            }
+            key.vertexAttrCount = static_cast<uint32_t>(attrs.size());
+
+            for (uint32_t slot = 0; slot < kMetalMaxVertexBufferSlots; ++slot)
+            {
+                if (!slotUsed[slot])
+                {
+                    continue;
+                }
+
+                uint32_t effStride = minStrides[slot];
+                if (mImpl->vb[slot].stride > 0)
+                {
+                    if (mImpl->vb[slot].stride < minStrides[slot])
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "bindCurrentPipeline: VB slot %u stride (%u) is smaller than required attribute extent (%u) !",
+                            slot, mImpl->vb[slot].stride, minStrides[slot]);
+                        return T3D_ERR_INVALID_PARAM;
+                    }
+                    effStride = mImpl->vb[slot].stride;
+                }
+
+                MetalPSOVertexLayoutKey &layout = key.vertexLayouts[slot];
+                layout.active = true;
+                layout.stride = effStride;
+                layout.stepFunction = slotPerInstance[slot]
+                    ? MTLVertexStepFunctionPerInstance
+                    : MTLVertexStepFunctionPerVertex;
+                layout.stepRate = slotStepRate[slot];
+            }
+        }
+
+        auto it = mImpl->psoCache.find(key);
+        id<MTLRenderPipelineState> pso = nil;
+        if (it != mImpl->psoCache.end())
+        {
+            pso = it->second.pso;
+            mImpl->diagnostics.psoCacheHits++;
+        }
+        else
+        {
+            MTLRenderPipelineDescriptor *desc = [[MTLRenderPipelineDescriptor alloc] init];
+            desc.vertexFunction = vsFn;
+            desc.fragmentFunction = psFn;
+            desc.rasterSampleCount = key.sampleCount;
+            desc.alphaToCoverageEnabled = key.alphaToCoverageEnable ? YES : NO;
+
+            for (uint32_t i = 0; i < key.colorAttachmentCount; ++i)
+            {
+                if (key.colorFormats[i] == MTLPixelFormatInvalid)
+                {
+                    continue;
+                }
+                MTLRenderPipelineColorAttachmentDescriptor *ca = desc.colorAttachments[i];
+                ca.pixelFormat = key.colorFormats[i];
+                const MetalPSORTBlendKey &b = key.rtBlends[i];
+                ca.blendingEnabled = b.blendEnable ? YES : NO;
+                ca.sourceRGBBlendFactor = b.srcRGB;
+                ca.destinationRGBBlendFactor = b.dstRGB;
+                ca.rgbBlendOperation = b.opRGB;
+                ca.sourceAlphaBlendFactor = b.srcAlpha;
+                ca.destinationAlphaBlendFactor = b.dstAlpha;
+                ca.alphaBlendOperation = b.opAlpha;
+                ca.writeMask = b.writeMask;
+            }
+
+            desc.depthAttachmentPixelFormat = key.depthFormat;
+            desc.stencilAttachmentPixelFormat = key.stencilFormat;
+
+            if (key.vertexAttrCount > 0)
+            {
+                MTLVertexDescriptor *vd = [[MTLVertexDescriptor alloc] init];
+                for (uint32_t i = 0; i < key.vertexAttrCount; ++i)
+                {
+                    const MetalPSOVertexAttrKey &a = key.vertexAttrs[i];
+                    vd.attributes[a.index].format = a.format;
+                    vd.attributes[a.index].offset = a.offset;
+                    vd.attributes[a.index].bufferIndex = a.bufferIndex;
+                }
+                for (uint32_t slot = 0; slot < kMetalMaxVertexBufferSlots; ++slot)
+                {
+                    const MetalPSOVertexLayoutKey &l = key.vertexLayouts[slot];
+                    if (!l.active)
+                    {
+                        continue;
+                    }
+                    const uint32_t metalIndex = kMetalVertexBufferIndexBase + slot;
+                    vd.layouts[metalIndex].stride = l.stride;
+                    vd.layouts[metalIndex].stepFunction = l.stepFunction;
+                    vd.layouts[metalIndex].stepRate = l.stepRate;
+                }
+                desc.vertexDescriptor = vd;
+            }
+
+            NSError *error = nil;
+            pso = [mImpl->device newRenderPipelineStateWithDescriptor:desc error:&error];
+            if (pso == nil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "Failed to create PSO (vs=%llu ps=%llu colors=%u depth=%lu stencil=%lu samples=%u attrs=%u): %s",
+                    (unsigned long long)key.vsFuncId, (unsigned long long)key.psFuncId,
+                    key.colorAttachmentCount, (unsigned long)key.depthFormat,
+                    (unsigned long)key.stencilFormat, key.sampleCount, key.vertexAttrCount,
+                    error != nil ? [[error localizedDescription] UTF8String] : "unknown");
+                return T3D_ERR_METAL_PSO;
+            }
+
+            MetalPSOEntry entry;
+            entry.pso = pso;
+            entry.vsKeepAlive = vsFn;
+            entry.psKeepAlive = psFn;
+            mImpl->psoCache.emplace(key, std::move(entry));
+            mImpl->diagnostics.psoCacheMisses++;
+            mImpl->diagnostics.psoCacheSize = mImpl->psoCache.size();
+        }
+
+        [mImpl->encoder setRenderPipelineState:pso];
+        applyEncoderState();
+        return T3D_OK;
     }
 
     //--------------------------------------------------------------------------
 
     RHIPixelBuffer2DPtr MetalContext::createRenderTexture(PixelBuffer2D *buffer)
     {
-        MetalPixelBuffer2DPtr metalBuffer = MetalPixelBuffer2D::create();
         if (buffer == nullptr || mImpl->device == nil)
         {
-            return metalBuffer;
+            return nullptr;
         }
+        MetalPixelBuffer2DPtr metalBuffer = MetalPixelBuffer2D::create();
 
         const PixelBuffer2DDesc &desc = buffer->getDescriptor();
         const MTLPixelFormat format = MetalMapPixelFormat(desc.format);
@@ -1232,10 +2039,9 @@ namespace Tiny3D
 
     RHIDepthStencilStatePtr MetalContext::createDepthStencilState(DepthStencilState *state)
     {
-        MetalDepthStencilStatePtr metalState = MetalDepthStencilState::create();
         if (state == nullptr || mImpl->device == nil)
         {
-            return metalState;
+            return nullptr;
         }
 
         const DepthStencilDesc &desc = state->getStateDesc();
@@ -1266,6 +2072,13 @@ namespace Tiny3D
         }
 
         id<MTLDepthStencilState> native = [mImpl->device newDepthStencilStateWithDescriptor:dss];
+        if (native == nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "Failed to create MTLDepthStencilState !");
+            return nullptr;
+        }
+
+        MetalDepthStencilStatePtr metalState = MetalDepthStencilState::create();
         metalState->setNativeObject((__bridge void *)native);
         metalState->setStencilRef(desc.StencilRef);
         return metalState;
@@ -1299,10 +2112,9 @@ namespace Tiny3D
             return nullptr;
         }
 
-        MetalSamplerStatePtr metalState = MetalSamplerState::create();
         if (mImpl->device == nil)
         {
-            return metalState;
+            return nullptr;
         }
 
         MTLSamplerDescriptor *sd = [[MTLSamplerDescriptor alloc] init];
@@ -1318,6 +2130,13 @@ namespace Tiny3D
         sd.compareFunction = desc.IsComparison ? MetalMapCompare(desc.CompareFunc) : MTLCompareFunctionNever;
 
         id<MTLSamplerState> native = [mImpl->device newSamplerStateWithDescriptor:sd];
+        if (native == nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "Failed to create MTLSamplerState !");
+            return nullptr;
+        }
+
+        MetalSamplerStatePtr metalState = MetalSamplerState::create();
         metalState->setNativeObject((__bridge void *)native);
         return metalState;
     }
@@ -1401,19 +2220,19 @@ namespace Tiny3D
 
     RHIVertexBufferPtr MetalContext::createVertexBuffer(VertexBuffer *buffer)
     {
-        MetalVertexBufferPtr metalBuffer = MetalVertexBuffer::create();
         if (buffer == nullptr)
         {
             return nullptr;
         }
 
-        void *native = createMTLBuffer(buffer->getBufferSize(), buffer->getBuffer().Data);
-        if (native == nullptr)
+        id<MTLBuffer> native = mImpl->createMTLBuffer(buffer->getBufferSize(), buffer->getBuffer().Data);
+        if (native == nil)
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "Failed to create MTLBuffer for vertex buffer !");
             return nullptr;
         }
-        metalBuffer->setNativeObject(native);
+        MetalVertexBufferPtr metalBuffer = MetalVertexBuffer::create();
+        metalBuffer->setNativeObject((__bridge void *)native);
         return metalBuffer;
     }
 
@@ -1422,26 +2241,48 @@ namespace Tiny3D
     TResult MetalContext::setVertexBuffers(uint32_t startSlot, const VertexBuffers &buffers,
         const VertexStrides &strides, const VertexOffsets &offsets)
     {
+        if (startSlot > kMetalMaxVertexBufferSlots || buffers.size() > kMetalMaxVertexBufferSlots - startSlot)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "setVertexBuffers: slot range [%u, %zu) exceeds max vertex buffer slots (%u) !",
+                startSlot, static_cast<size_t>(startSlot) + buffers.size(), kMetalMaxVertexBufferSlots);
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        // 先全量校验，避免部分槽位修改
         for (size_t i = 0; i < buffers.size(); ++i)
         {
-            const uint32_t slot = startSlot + (uint32_t)i;
-            if (slot >= 8 || buffers[i] == nullptr)
+            if (buffers[i] == nullptr)
             {
                 continue;
             }
-
             MetalVertexBufferPtr vb = smart_pointer_cast<MetalVertexBuffer>(buffers[i]->getRHIResource());
-            mImpl->vb[slot].buffer = (vb != nullptr)
-                ? (__bridge id<MTLBuffer>)vb->getNativeObject() : nil;
-            mImpl->vb[slot].stride = (i < strides.size()) ? strides[i] : 0;
-            mImpl->vb[slot].offset = (i < offsets.size()) ? offsets[i] : 0;
-
-            if (mImpl->encoder != nil && mImpl->vb[slot].buffer != nil)
+            if (vb == nullptr || vb->getNativeObject() == nullptr)
             {
-                [mImpl->encoder setVertexBuffer:mImpl->vb[slot].buffer
-                    offset:mImpl->vb[slot].offset atIndex:slot];
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "setVertexBuffers: buffer at slot %u has no valid native MTLBuffer !",
+                    startSlot + static_cast<uint32_t>(i));
+                return T3D_ERR_INVALID_POINTER;
             }
         }
+
+        for (size_t i = 0; i < buffers.size(); ++i)
+        {
+            const uint32_t slot = startSlot + static_cast<uint32_t>(i);
+            if (buffers[i] == nullptr)
+            {
+                mImpl->vb[slot] = VBSlot{};
+            }
+            else
+            {
+                MetalVertexBufferPtr vb = smart_pointer_cast<MetalVertexBuffer>(buffers[i]->getRHIResource());
+                mImpl->vb[slot].buffer = (__bridge id<MTLBuffer>)vb->getNativeObject();
+                mImpl->vb[slot].stride = (i < strides.size()) ? strides[i] : 0;
+                mImpl->vb[slot].offset = (i < offsets.size()) ? offsets[i] : 0;
+            }
+            mImpl->vbDirtyMask |= (1u << slot);
+        }
+
         return T3D_OK;
     }
 
@@ -1449,19 +2290,19 @@ namespace Tiny3D
 
     RHIIndexBufferPtr MetalContext::createIndexBuffer(IndexBuffer *buffer)
     {
-        MetalIndexBufferPtr metalBuffer = MetalIndexBuffer::create();
         if (buffer == nullptr)
         {
             return nullptr;
         }
 
-        void *native = createMTLBuffer(buffer->getBufferSize(), buffer->getBuffer().Data);
-        if (native == nullptr)
+        id<MTLBuffer> native = mImpl->createMTLBuffer(buffer->getBufferSize(), buffer->getBuffer().Data);
+        if (native == nil)
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "Failed to create MTLBuffer for index buffer !");
             return nullptr;
         }
-        metalBuffer->setNativeObject(native);
+        MetalIndexBufferPtr metalBuffer = MetalIndexBuffer::create();
+        metalBuffer->setNativeObject((__bridge void *)native);
         metalBuffer->setIndexType(buffer->getIndexType());
         return metalBuffer;
     }
@@ -1480,19 +2321,19 @@ namespace Tiny3D
 
     RHIConstantBufferPtr MetalContext::createConstantBuffer(ConstantBuffer *buffer)
     {
-        MetalConstantBufferPtr metalBuffer = MetalConstantBuffer::create();
         if (buffer == nullptr)
         {
             return nullptr;
         }
 
-        void *native = createMTLBuffer(buffer->getBufferSize(), buffer->getBuffer().Data);
-        if (native == nullptr)
+        id<MTLBuffer> native = mImpl->createMTLBuffer(buffer->getBufferSize(), buffer->getBuffer().Data);
+        if (native == nil)
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "Failed to create MTLBuffer for constant buffer !");
             return nullptr;
         }
-        metalBuffer->setNativeObject(native);
+        MetalConstantBufferPtr metalBuffer = MetalConstantBuffer::create();
+        metalBuffer->setNativeObject((__bridge void *)native);
         return metalBuffer;
     }
 
@@ -1532,10 +2373,9 @@ namespace Tiny3D
 
     RHIPixelBuffer1DPtr MetalContext::createPixelBuffer1D(PixelBuffer1D *buffer)
     {
-        MetalPixelBuffer1DPtr metalBuffer = MetalPixelBuffer1D::create();
         if (buffer == nullptr || mImpl->device == nil)
         {
-            return metalBuffer;
+            return nullptr;
         }
 
         const PixelBuffer1DDesc &desc = buffer->getDescriptor();
@@ -1545,6 +2385,12 @@ namespace Tiny3D
         td.textureType = MTLTextureType1D;
         td.usage = MTLTextureUsageShaderRead;
         id<MTLTexture> tex = [mImpl->device newTextureWithDescriptor:td];
+        if (tex == nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "Failed to create MTLTexture1D !");
+            return nullptr;
+        }
+        MetalPixelBuffer1DPtr metalBuffer = MetalPixelBuffer1D::create();
         metalBuffer->setNativeObject((__bridge void *)tex);
         return metalBuffer;
     }
@@ -1553,10 +2399,9 @@ namespace Tiny3D
 
     RHIPixelBuffer2DPtr MetalContext::createPixelBuffer2D(PixelBuffer2D *buffer)
     {
-        MetalPixelBuffer2DPtr metalBuffer = MetalPixelBuffer2D::create();
         if (buffer == nullptr || mImpl->device == nil)
         {
-            return metalBuffer;
+            return nullptr;
         }
 
         const PixelBuffer2DDesc &desc = buffer->getDescriptor();
@@ -1587,6 +2432,7 @@ namespace Tiny3D
         {
             uploadTexture2D(tex, buffer->getBuffer(), desc.format, desc.mipmaps);
         }
+        MetalPixelBuffer2DPtr metalBuffer = MetalPixelBuffer2D::create();
         metalBuffer->setNativeObject((__bridge void *)tex);
         return metalBuffer;
     }
@@ -1595,10 +2441,9 @@ namespace Tiny3D
 
     RHIPixelBuffer3DPtr MetalContext::createPixelBuffer3D(PixelBuffer3D *buffer)
     {
-        MetalPixelBuffer3DPtr metalBuffer = MetalPixelBuffer3D::create();
         if (buffer == nullptr || mImpl->device == nil)
         {
-            return metalBuffer;
+            return nullptr;
         }
 
         const PixelBuffer3DDesc &desc = buffer->getDescriptor();
@@ -1609,6 +2454,12 @@ namespace Tiny3D
         td.depth = std::max(1u, desc.depth);
         td.usage = MTLTextureUsageShaderRead;
         id<MTLTexture> tex = [mImpl->device newTextureWithDescriptor:td];
+        if (tex == nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "Failed to create MTLTexture3D !");
+            return nullptr;
+        }
+        MetalPixelBuffer3DPtr metalBuffer = MetalPixelBuffer3D::create();
         metalBuffer->setNativeObject((__bridge void *)tex);
         return metalBuffer;
     }
@@ -1617,10 +2468,9 @@ namespace Tiny3D
 
     RHIPixelBufferCubemapPtr MetalContext::createPixelBufferCubemap(PixelBufferCubemap *buffer)
     {
-        MetalPixelBufferCubemapPtr metalBuffer = MetalPixelBufferCubemap::create();
         if (buffer == nullptr || mImpl->device == nil)
         {
-            return metalBuffer;
+            return nullptr;
         }
 
         const PixelBuffer2DDesc &desc = buffer->getDescriptor();
@@ -1635,6 +2485,12 @@ namespace Tiny3D
             size:std::max(1u, desc.width) mipmapped:desc.mipmaps > 1];
         td.usage = MTLTextureUsageShaderRead;
         id<MTLTexture> tex = [mImpl->device newTextureWithDescriptor:td];
+        if (tex == nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "Failed to create MTLTextureCube !");
+            return nullptr;
+        }
+        MetalPixelBufferCubemapPtr metalBuffer = MetalPixelBufferCubemap::create();
         metalBuffer->setNativeObject((__bridge void *)tex);
         return metalBuffer;
     }
@@ -1643,13 +2499,21 @@ namespace Tiny3D
 
     RHIShaderPtr MetalContext::createVertexShader(ShaderVariant *shader)
     {
-        MetalVertexShaderPtr metalShader = MetalVertexShader::create();
-        void *fn = compileMSLFunction(shader);
-        if (fn == nullptr)
+        if (shader == nullptr || shader->getShaderStage() != SHADER_STAGE::kVertex)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "createVertexShader: invalid shader or stage mismatch !");
+            return nullptr;
+        }
+        uint64_t fnId = 0;
+        TResult err = T3D_OK;
+        id<MTLFunction> fn = mImpl->compileMSLFunction(shader, MTLFunctionTypeVertex, &fnId, &err);
+        if (fn == nil)
         {
             return nullptr;
         }
-        metalShader->setNativeObject(fn);
+        MetalVertexShaderPtr metalShader = MetalVertexShader::create();
+        metalShader->setNativeObject((__bridge void *)fn);
+        metalShader->setFunctionId(fnId);
         return metalShader;
     }
 
@@ -1665,12 +2529,78 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    static void bindConstantBuffers(id<MTLRenderCommandEncoder> encoder, bool vertex,
-        uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
+    static TResult stageSetConstantBuffers(StageBindings &bindings, const RHICapabilities &caps,
+        const char *funcName, uint32_t startSlot, const ConstantBuffers &buffers,
+        const ConstantBufferRanges &ranges)
     {
-        if (encoder == nil)
+        if (startSlot > kMetalMaxConstantBufferSlots || buffers.size() > kMetalMaxConstantBufferSlots - startSlot)
         {
-            return;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "%s: slot range [%u, %zu) exceeds max constant buffer slots (%u) !",
+                funcName, startSlot, static_cast<size_t>(startSlot) + buffers.size(),
+                kMetalMaxConstantBufferSlots);
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        if (!caps.checkConstantBufferRanges(LOG_TAG_METALRENDERER, funcName, buffers, ranges, false))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        // 先全量校验再提交，避免部分槽位修改
+        for (size_t i = 0; i < buffers.size(); ++i)
+        {
+            if (buffers[i] == nullptr)
+            {
+                continue;
+            }
+            RHIResourcePtr res = buffers[i]->getRHIResource();
+            if (res == nullptr || res->getNativeObject() == nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "%s: constant buffer at slot %u has no valid native MTLBuffer !",
+                    funcName, startSlot + static_cast<uint32_t>(i));
+                return T3D_ERR_INVALID_POINTER;
+            }
+        }
+
+        for (size_t i = 0; i < buffers.size(); ++i)
+        {
+            const uint32_t slot = startSlot + static_cast<uint32_t>(i);
+            if (buffers[i] == nullptr)
+            {
+                bindings.cb[slot] = CBSlot{};
+            }
+            else
+            {
+                bindings.cb[slot].buffer = (__bridge id<MTLBuffer>)buffers[i]->getRHIResource()->getNativeObject();
+                if (i < ranges.size())
+                {
+                    bindings.cb[slot].range = ranges[i];
+                    bindings.cb[slot].offset = static_cast<uint32_t>(ranges[i].offset);
+                }
+                else
+                {
+                    bindings.cb[slot].range = ConstantBufferRange{};
+                    bindings.cb[slot].offset = 0;
+                }
+            }
+            bindings.cbDirtyMask |= (1u << slot);
+        }
+
+        return T3D_OK;
+    }
+
+    static TResult stageSetTextures(StageBindings &bindings, const char *funcName,
+        uint32_t startSlot, const PixelBuffers &buffers)
+    {
+        if (startSlot > kMetalMaxTextureSlots || buffers.size() > kMetalMaxTextureSlots - startSlot)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "%s: slot range [%u, %zu) exceeds max texture slots (%u) !",
+                funcName, startSlot, static_cast<size_t>(startSlot) + buffers.size(),
+                kMetalMaxTextureSlots);
+            return T3D_ERR_OUT_OF_BOUND;
         }
 
         for (size_t i = 0; i < buffers.size(); ++i)
@@ -1679,113 +2609,104 @@ namespace Tiny3D
             {
                 continue;
             }
-            void *native = buffers[i]->getRHIResource() != nullptr
-                ? buffers[i]->getRHIResource()->getNativeObject() : nullptr;
-            if (native == nullptr)
+            RHIResourcePtr res = buffers[i]->getRHIResource();
+            if (res == nullptr || res->getNativeObject() == nullptr)
             {
-                continue;
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "%s: texture at slot %u has no valid native MTLTexture !",
+                    funcName, startSlot + static_cast<uint32_t>(i));
+                return T3D_ERR_INVALID_POINTER;
             }
-            id<MTLBuffer> buf = (__bridge id<MTLBuffer>)native;
-            const uint32_t index = startSlot + (uint32_t)i;
-            const NSUInteger offset = (i < ranges.size()) ? static_cast<NSUInteger>(ranges[i].offset) : 0;
-            if (vertex)
-            {
-                [encoder setVertexBuffer:buf offset:offset atIndex:index];
-            }
-            else
-            {
-                [encoder setFragmentBuffer:buf offset:offset atIndex:index];
-            }
-        }
-    }
-
-    static void bindTextures(id<MTLRenderCommandEncoder> encoder, bool vertex,
-        uint32_t startSlot, const PixelBuffers &buffers)
-    {
-        if (encoder == nil)
-        {
-            return;
         }
 
         for (size_t i = 0; i < buffers.size(); ++i)
         {
-            if (buffers[i] == nullptr || buffers[i]->getRHIResource() == nullptr)
-            {
-                continue;
-            }
-            id<MTLTexture> tex = (__bridge id<MTLTexture>)buffers[i]->getRHIResource()->getNativeObject();
-            const uint32_t index = startSlot + (uint32_t)i;
-            if (vertex)
-            {
-                [encoder setVertexTexture:tex atIndex:index];
-            }
-            else
-            {
-                [encoder setFragmentTexture:tex atIndex:index];
-            }
+            const uint32_t slot = startSlot + static_cast<uint32_t>(i);
+            bindings.tex[slot] = (buffers[i] != nullptr)
+                ? (__bridge id<MTLTexture>)buffers[i]->getRHIResource()->getNativeObject()
+                : nil;
+            bindings.texDirtyMask |= (1u << slot);
         }
+
+        return T3D_OK;
     }
 
-    static void bindSamplers(id<MTLRenderCommandEncoder> encoder, bool vertex,
+    static TResult stageSetSamplers(StageBindings &bindings, const char *funcName,
         uint32_t startSlot, const Samplers &samplers)
     {
-        if (encoder == nil)
+        if (startSlot > kMetalMaxSamplerSlots || samplers.size() > kMetalMaxSamplerSlots - startSlot)
         {
-            return;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "%s: slot range [%u, %zu) exceeds max sampler slots (%u) !",
+                funcName, startSlot, static_cast<size_t>(startSlot) + samplers.size(),
+                kMetalMaxSamplerSlots);
+            return T3D_ERR_OUT_OF_BOUND;
         }
 
         for (size_t i = 0; i < samplers.size(); ++i)
         {
-            if (samplers[i] == nullptr || samplers[i]->getRHIResource() == nullptr)
+            if (samplers[i] == nullptr)
             {
                 continue;
             }
-            id<MTLSamplerState> s = (__bridge id<MTLSamplerState>)samplers[i]->getRHIResource()->getNativeObject();
-            const uint32_t index = startSlot + (uint32_t)i;
-            if (vertex)
+            RHIResourcePtr res = samplers[i]->getRHIResource();
+            if (res == nullptr || res->getNativeObject() == nullptr)
             {
-                [encoder setVertexSamplerState:s atIndex:index];
-            }
-            else
-            {
-                [encoder setFragmentSamplerState:s atIndex:index];
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "%s: sampler at slot %u has no valid native MTLSamplerState !",
+                    funcName, startSlot + static_cast<uint32_t>(i));
+                return T3D_ERR_INVALID_POINTER;
             }
         }
+
+        for (size_t i = 0; i < samplers.size(); ++i)
+        {
+            const uint32_t slot = startSlot + static_cast<uint32_t>(i);
+            bindings.sampler[slot] = (samplers[i] != nullptr)
+                ? (__bridge id<MTLSamplerState>)samplers[i]->getRHIResource()->getNativeObject()
+                : nil;
+            bindings.samplerDirtyMask |= (1u << slot);
+        }
+
+        return T3D_OK;
     }
 
     TResult MetalContext::setVSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
-        if (!mCapabilities.checkConstantBufferRanges(LOG_TAG_METALRENDERER, "setVSConstantBuffers", buffers, ranges, false))
-        {
-            return T3D_ERR_INVALID_PARAM;
-        }
-        bindConstantBuffers(mImpl->encoder, true, startSlot, buffers, ranges);
-        return T3D_OK;
+        return stageSetConstantBuffers(mImpl->vsBindings, mCapabilities, "setVSConstantBuffers",
+            startSlot, buffers, ranges);
     }
 
     TResult MetalContext::setVSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
     {
-        bindTextures(mImpl->encoder, true, startSlot, buffers);
-        return T3D_OK;
+        (void)subresources;
+        return stageSetTextures(mImpl->vsBindings, "setVSPixelBuffers", startSlot, buffers);
     }
 
     TResult MetalContext::setVSSamplers(uint32_t startSlot, const Samplers &samplers)
     {
-        bindSamplers(mImpl->encoder, true, startSlot, samplers);
-        return T3D_OK;
+        return stageSetSamplers(mImpl->vsBindings, "setVSSamplers", startSlot, samplers);
     }
 
     //--------------------------------------------------------------------------
 
     RHIShaderPtr MetalContext::createPixelShader(ShaderVariant *shader)
     {
-        MetalPixelShaderPtr metalShader = MetalPixelShader::create();
-        void *fn = compileMSLFunction(shader);
-        if (fn == nullptr)
+        if (shader == nullptr || shader->getShaderStage() != SHADER_STAGE::kPixel)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "createPixelShader: invalid shader or stage mismatch !");
+            return nullptr;
+        }
+        uint64_t fnId = 0;
+        TResult err = T3D_OK;
+        id<MTLFunction> fn = mImpl->compileMSLFunction(shader, MTLFunctionTypeFragment, &fnId, &err);
+        if (fn == nil)
         {
             return nullptr;
         }
-        metalShader->setNativeObject(fn);
+        MetalPixelShaderPtr metalShader = MetalPixelShader::create();
+        metalShader->setNativeObject((__bridge void *)fn);
+        metalShader->setFunctionId(fnId);
         return metalShader;
     }
 
@@ -1799,54 +2720,132 @@ namespace Tiny3D
 
     TResult MetalContext::setPSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers, const ConstantBufferRanges &ranges)
     {
-        if (!mCapabilities.checkConstantBufferRanges(LOG_TAG_METALRENDERER, "setPSConstantBuffers", buffers, ranges, false))
-        {
-            return T3D_ERR_INVALID_PARAM;
-        }
-        bindConstantBuffers(mImpl->encoder, false, startSlot, buffers, ranges);
-        return T3D_OK;
+        return stageSetConstantBuffers(mImpl->psBindings, mCapabilities, "setPSConstantBuffers",
+            startSlot, buffers, ranges);
     }
 
     TResult MetalContext::setPSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
     {
-        bindTextures(mImpl->encoder, false, startSlot, buffers);
-        return T3D_OK;
+        (void)subresources;
+        return stageSetTextures(mImpl->psBindings, "setPSPixelBuffers", startSlot, buffers);
     }
 
     TResult MetalContext::setPSSamplers(uint32_t startSlot, const Samplers &samplers)
     {
-        bindSamplers(mImpl->encoder, false, startSlot, samplers);
-        return T3D_OK;
+        return stageSetSamplers(mImpl->psBindings, "setPSSamplers", startSlot, samplers);
     }
 
     //--------------------------------------------------------------------------
+    // Metal 后端不支持 Hull / Domain / Geometry 阶段：
+    // - 清除调用 set*Shader(nullptr) 允许返回 T3D_OK（PassInstance::bind 缺省清零路径）
+    // - 所有非空创建、绑定与资源绑定请求明确返回 nullptr / T3D_ERR_NOT_IMPLEMENT
 
-    RHIShaderPtr MetalContext::createHullShader(ShaderVariant *) { return MetalHullShader::create(); }
-    TResult MetalContext::setHullShader(ShaderVariant *) { return T3D_OK; }
-    TResult MetalContext::setHSConstantBuffers(uint32_t, const ConstantBuffers &, const ConstantBufferRanges &) { return T3D_OK; }
-    TResult MetalContext::setHSPixelBuffers(uint32_t, const PixelBuffers &, const TextureSubresources &) { return T3D_OK; }
-    TResult MetalContext::setHSSamplers(uint32_t, const Samplers &) { return T3D_OK; }
+    RHIShaderPtr MetalContext::createHullShader(ShaderVariant *)
+    {
+        T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "createHullShader: hull shader is not supported on Metal !");
+        return nullptr;
+    }
+    TResult MetalContext::setHullShader(ShaderVariant *shader)
+    {
+        if (shader == nullptr)
+        {
+            return T3D_OK;
+        }
+        T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "setHullShader: hull shader is not supported on Metal !");
+        return T3D_ERR_NOT_IMPLEMENT;
+    }
+    TResult MetalContext::setHSConstantBuffers(uint32_t, const ConstantBuffers &, const ConstantBufferRanges &)
+    {
+        T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "setHSConstantBuffers: hull shader is not supported on Metal !");
+        return T3D_ERR_NOT_IMPLEMENT;
+    }
+    TResult MetalContext::setHSPixelBuffers(uint32_t, const PixelBuffers &, const TextureSubresources &)
+    {
+        T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "setHSPixelBuffers: hull shader is not supported on Metal !");
+        return T3D_ERR_NOT_IMPLEMENT;
+    }
+    TResult MetalContext::setHSSamplers(uint32_t, const Samplers &)
+    {
+        T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "setHSSamplers: hull shader is not supported on Metal !");
+        return T3D_ERR_NOT_IMPLEMENT;
+    }
 
-    RHIShaderPtr MetalContext::createDomainShader(ShaderVariant *) { return MetalDomainShader::create(); }
-    TResult MetalContext::setDomainShader(ShaderVariant *) { return T3D_OK; }
-    TResult MetalContext::setDSConstantBuffers(uint32_t, const ConstantBuffers &, const ConstantBufferRanges &) { return T3D_OK; }
-    TResult MetalContext::setDSPixelBuffers(uint32_t, const PixelBuffers &, const TextureSubresources &) { return T3D_OK; }
-    TResult MetalContext::setDSSamplers(uint32_t, const Samplers &) { return T3D_OK; }
+    RHIShaderPtr MetalContext::createDomainShader(ShaderVariant *)
+    {
+        T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "createDomainShader: domain shader is not supported on Metal !");
+        return nullptr;
+    }
+    TResult MetalContext::setDomainShader(ShaderVariant *shader)
+    {
+        if (shader == nullptr)
+        {
+            return T3D_OK;
+        }
+        T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "setDomainShader: domain shader is not supported on Metal !");
+        return T3D_ERR_NOT_IMPLEMENT;
+    }
+    TResult MetalContext::setDSConstantBuffers(uint32_t, const ConstantBuffers &, const ConstantBufferRanges &)
+    {
+        T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "setDSConstantBuffers: domain shader is not supported on Metal !");
+        return T3D_ERR_NOT_IMPLEMENT;
+    }
+    TResult MetalContext::setDSPixelBuffers(uint32_t, const PixelBuffers &, const TextureSubresources &)
+    {
+        T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "setDSPixelBuffers: domain shader is not supported on Metal !");
+        return T3D_ERR_NOT_IMPLEMENT;
+    }
+    TResult MetalContext::setDSSamplers(uint32_t, const Samplers &)
+    {
+        T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "setDSSamplers: domain shader is not supported on Metal !");
+        return T3D_ERR_NOT_IMPLEMENT;
+    }
 
-    RHIShaderPtr MetalContext::createGeometryShader(ShaderVariant *) { return MetalGeometryShader::create(); }
-    TResult MetalContext::setGeometryShader(ShaderVariant *) { return T3D_OK; }
-    TResult MetalContext::setGSConstantBuffers(uint32_t, const ConstantBuffers &, const ConstantBufferRanges &) { return T3D_OK; }
-    TResult MetalContext::setGSPixelBuffers(uint32_t, const PixelBuffers &, const TextureSubresources &) { return T3D_OK; }
-    TResult MetalContext::setGSSamplers(uint32_t, const Samplers &) { return T3D_OK; }
+    RHIShaderPtr MetalContext::createGeometryShader(ShaderVariant *)
+    {
+        T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "createGeometryShader: geometry shader is not supported on Metal !");
+        return nullptr;
+    }
+    TResult MetalContext::setGeometryShader(ShaderVariant *shader)
+    {
+        if (shader == nullptr)
+        {
+            return T3D_OK;
+        }
+        T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "setGeometryShader: geometry shader is not supported on Metal !");
+        return T3D_ERR_NOT_IMPLEMENT;
+    }
+    TResult MetalContext::setGSConstantBuffers(uint32_t, const ConstantBuffers &, const ConstantBufferRanges &)
+    {
+        T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "setGSConstantBuffers: geometry shader is not supported on Metal !");
+        return T3D_ERR_NOT_IMPLEMENT;
+    }
+    TResult MetalContext::setGSPixelBuffers(uint32_t, const PixelBuffers &, const TextureSubresources &)
+    {
+        T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "setGSPixelBuffers: geometry shader is not supported on Metal !");
+        return T3D_ERR_NOT_IMPLEMENT;
+    }
+    TResult MetalContext::setGSSamplers(uint32_t, const Samplers &)
+    {
+        T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "setGSSamplers: geometry shader is not supported on Metal !");
+        return T3D_ERR_NOT_IMPLEMENT;
+    }
 
     RHIShaderPtr MetalContext::createComputeShader(ShaderVariant *shader)
     {
-        MetalComputeShaderPtr metalShader = MetalComputeShader::create();
-        void *fn = compileMSLFunction(shader);
-        if (fn != nullptr)
+        if (shader == nullptr || shader->getShaderStage() != SHADER_STAGE::kCompute)
         {
-            metalShader->setNativeObject(fn);
+            return nullptr;
         }
+        uint64_t fnId = 0;
+        TResult err = T3D_OK;
+        id<MTLFunction> fn = mImpl->compileMSLFunction(shader, MTLFunctionTypeKernel, &fnId, &err);
+        if (fn == nil)
+        {
+            return nullptr;
+        }
+        MetalComputeShaderPtr metalShader = MetalComputeShader::create();
+        metalShader->setNativeObject((__bridge void *)fn);
+        metalShader->setFunctionId(fnId);
         return metalShader;
     }
 
@@ -1873,10 +2872,39 @@ namespace Tiny3D
 
     TResult MetalContext::compileShader(ShaderVariant *shader)
     {
-        void *fn = compileMSLFunction(shader);
-        if (fn == nullptr)
+        if (shader == nullptr)
         {
-            return T3D_ERR_METAL_SHADER;
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        MTLFunctionType expectedType = MTLFunctionTypeVertex;
+        switch (shader->getShaderStage())
+        {
+        case SHADER_STAGE::kVertex:
+            expectedType = MTLFunctionTypeVertex;
+            break;
+        case SHADER_STAGE::kPixel:
+            expectedType = MTLFunctionTypeFragment;
+            break;
+        case SHADER_STAGE::kCompute:
+            expectedType = MTLFunctionTypeKernel;
+            break;
+        case SHADER_STAGE::kHull:
+        case SHADER_STAGE::kDomain:
+        case SHADER_STAGE::kGeometry:
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "compileShader: shader stage %s is not supported on Metal !",
+                GetStageName(shader->getShaderStage()));
+            return T3D_ERR_NOT_IMPLEMENT;
+        default:
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        TResult err = T3D_OK;
+        id<MTLFunction> fn = mImpl->compileMSLFunction(shader, expectedType, nullptr, &err);
+        if (fn == nil)
+        {
+            return T3D_FAILED(err) ? err : T3D_ERR_METAL_SHADER;
         }
 
         size_t length = 0;
@@ -1888,14 +2916,28 @@ namespace Tiny3D
         return T3D_OK;
     }
 
-    TResult MetalContext::reflectShaderAllBindings(ShaderVariant *, ShaderConstantParams &, ShaderSamplerParams &)
+    TResult MetalContext::reflectShaderAllBindings(ShaderVariant *shader,
+        ShaderConstantParams &constantParams, ShaderSamplerParams &samplerParams)
     {
-        return T3D_OK;
+        if (shader == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+        size_t length = 0;
+        const char *code = shader->getBytesCode(length);
+        return reflectMetalMSLAllBindings(code, length, shader->getShaderStage(), constantParams, samplerParams);
     }
 
-    TResult MetalContext::reflectSamplerBindings(ShaderVariant *, ShaderSamplerParams &)
+    TResult MetalContext::reflectSamplerBindings(ShaderVariant *shader,
+        ShaderSamplerParams &samplerParams)
     {
-        return T3D_OK;
+        if (shader == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+        size_t length = 0;
+        const char *code = shader->getBytesCode(length);
+        return reflectMetalMSLSamplerBindings(code, length, shader->getShaderStage(), samplerParams);
     }
 
     //--------------------------------------------------------------------------
@@ -1919,21 +2961,32 @@ namespace Tiny3D
     TResult MetalContext::renderIndexedInstanced(uint32_t indexCount, uint32_t instanceCount,
         uint32_t startIndex, int32_t baseVertex, uint32_t startInstance)
     {
-        TResult ret = ensureEncoder();
+        TResult ret = validateDrawPreconditions(true);
         if (T3D_FAILED(ret))
         {
+            mImpl->diagnostics.rejectedDraws++;
+            return ret;
+        }
+
+        ret = ensureEncoder();
+        if (T3D_FAILED(ret))
+        {
+            mImpl->diagnostics.rejectedDraws++;
             return ret;
         }
 
         ret = bindCurrentPipeline();
         if (T3D_FAILED(ret))
         {
+            mImpl->diagnostics.rejectedDraws++;
             return ret;
         }
 
-        if (mImpl->ib == nullptr || mImpl->ib->getNativeObject() == nullptr)
+        ret = flushGraphicsBindings();
+        if (T3D_FAILED(ret))
         {
-            return T3D_ERR_INVALID_POINTER;
+            mImpl->diagnostics.rejectedDraws++;
+            return ret;
         }
 
         id<MTLBuffer> indexBuffer = (__bridge id<MTLBuffer>)mImpl->ib->getNativeObject();
@@ -1949,21 +3002,38 @@ namespace Tiny3D
             instanceCount:instanceCount
             baseVertex:baseVertex
             baseInstance:startInstance];
+        mImpl->diagnostics.drawCalls++;
         return T3D_OK;
     }
 
     TResult MetalContext::renderInstanced(uint32_t vertexCount, uint32_t instanceCount,
         uint32_t startVertex, uint32_t startInstance)
     {
-        TResult ret = ensureEncoder();
+        TResult ret = validateDrawPreconditions(false);
         if (T3D_FAILED(ret))
         {
+            mImpl->diagnostics.rejectedDraws++;
+            return ret;
+        }
+
+        ret = ensureEncoder();
+        if (T3D_FAILED(ret))
+        {
+            mImpl->diagnostics.rejectedDraws++;
             return ret;
         }
 
         ret = bindCurrentPipeline();
         if (T3D_FAILED(ret))
         {
+            mImpl->diagnostics.rejectedDraws++;
+            return ret;
+        }
+
+        ret = flushGraphicsBindings();
+        if (T3D_FAILED(ret))
+        {
+            mImpl->diagnostics.rejectedDraws++;
             return ret;
         }
 
@@ -1972,6 +3042,7 @@ namespace Tiny3D
             vertexCount:vertexCount
             instanceCount:instanceCount
             baseInstance:startInstance];
+        mImpl->diagnostics.drawCalls++;
         return T3D_OK;
     }
 
@@ -1986,8 +3057,11 @@ namespace Tiny3D
         mImpl->ib = nullptr;
         for (auto &slot : mImpl->vb)
         {
-            slot = VBSlot();
+            slot = VBSlot{};
         }
+        mImpl->vbDirtyMask = 0;
+        mImpl->vsBindings.clearAll();
+        mImpl->psBindings.clearAll();
         return T3D_OK;
     }
 
@@ -2665,6 +3739,41 @@ namespace Tiny3D
         }
 
         return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    T3D_METALRENDERER_API MetalDiagnostics getMetalDiagnostics(RHIContext *ctx)
+    {
+        MetalContext *metalCtx = dynamic_cast<MetalContext *>(ctx);
+        if (metalCtx == nullptr || metalCtx->mImpl == nullptr)
+        {
+            return MetalDiagnostics{};
+        }
+        MetalDiagnostics diag = metalCtx->mImpl->diagnostics;
+        diag.psoCacheSize = metalCtx->mImpl->psoCache.size();
+        return diag;
+    }
+
+    T3D_METALRENDERER_API void resetMetalDiagnostics(RHIContext *ctx)
+    {
+        MetalContext *metalCtx = dynamic_cast<MetalContext *>(ctx);
+        if (metalCtx == nullptr || metalCtx->mImpl == nullptr)
+        {
+            return;
+        }
+        metalCtx->mImpl->diagnostics = MetalDiagnostics{};
+        metalCtx->mImpl->diagnostics.psoCacheSize = metalCtx->mImpl->psoCache.size();
+    }
+
+    T3D_METALRENDERER_API void *getMetalCommandQueue(RHIContext *ctx)
+    {
+        MetalContext *metalCtx = dynamic_cast<MetalContext *>(ctx);
+        if (metalCtx == nullptr || metalCtx->mImpl == nullptr)
+        {
+            return nullptr;
+        }
+        return (__bridge void *)metalCtx->mImpl->queue;
     }
 
     //--------------------------------------------------------------------------

@@ -31,6 +31,10 @@
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 
+#if !__has_feature(objc_arc)
+#error "T3DMetalWindow.mm must be compiled with ARC (-fobjc-arc)"
+#endif
+
 
 namespace Tiny3D
 {

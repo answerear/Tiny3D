@@ -5,4 +5,12 @@
 # Feel free to make use of it in any way you like.
 #-------------------------------------------------------------------------------
 
+if (APPLE)
+    enable_language(OBJCXX)
+endif ()
+
 add_subdirectory(Runtime)
+
+if (TINY3D_OS_MACOSX AND TINY3D_BUILD_SAMPLES)
+    add_subdirectory(Tests)
+endif ()
