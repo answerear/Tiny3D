@@ -1,0 +1,71 @@
+// -PTINY3D_BUILD_RMLUI=ON/OFF 同时控制 app、Tiny3D AAR 和最终 APK 资源。
+def ui = providers.gradleProperty('TINY3D_BUILD_RMLUI').getOrElse('ON').toUpperCase(Locale.ROOT)
+if (!(ui in ['ON', 'OFF'])) {
+    throw new GradleException('TINY3D_BUILD_RMLUI must be ON or OFF')
+}
+def nativeOptions = android.defaultConfig.externalNativeBuild.cmake
+nativeOptions.arguments "-DTINY3D_BUILD_RMLUI=${ui}"
+
+def uiLibraries = ['**/libT3DRmlUi.so', '**/librmlui.so', '**/librmlui_core.so',
+                   '**/librmlui_debugger.so', '**/libRmlUiApp.so']
+if (ui == 'OFF') {
+    android.packagingOptions.jniLibs.excludes.addAll(uiLibraries)
+}
+def sourceDir = ext.tiny3dSourceDir as File
+if (!plugins.hasPlugin('com.android.application') ||
+        !projectDir.toPath().startsWith(new File(sourceDir, 'Samples').toPath())) {
+    return
+}
+
+def sample = projectDir.parentFile.parentFile.name
+// 这两个底层旧工程不在 Samples/CMakeLists.txt 的运行时样例列表内。
+if (sample in ['PlatformApp', 'FrameworkApp']) {
+    return
+}
+if (sample == 'RmlUiApp' && ui == 'OFF') {
+    throw new GradleException('RmlUiApp requires -PTINY3D_BUILD_RMLUI=ON')
+}
+nativeOptions.arguments '-DTINY3D_GRADLE_DEPLOY=ON'
+// AGP 按 ABI 打包显式目标及其 runtimeFiles（包括非 Release 的 rmlui_debugger）。
+// 不依赖样例链接到插件，也不再从 app/libs 拿上次构建的 UI so。
+nativeOptions.targets sample, 'T3DPlatform', 'T3DCore', 'AndroidAssetArchive', 'FileSystemArchive',
+        'BundleFSArchive', 'FreeImageCodec', 'GLES3Renderer', 'NullRenderer'
+if (ui == 'ON') {
+    nativeOptions.targets 'T3DRmlUi', 'rmlui_core'
+}
+
+def deployScript = new File(sourceDir, 'CMake/Utils/DeploySampleAssets.cmake')
+def assets = new File(sourceDir, '../assets')
+def runtime = layout.buildDirectory.dir('generated/tiny3d/runtime').get().asFile
+def deploy = tasks.register('deployTiny3DSampleAssets', Exec) {
+    inputs.property('TINY3D_BUILD_RMLUI', ui)
+    inputs.files(deployScript, new File(assets, 'config/Android/Tiny3D.cfg'))
+    if (ui == 'ON') {
+        inputs.dir(new File(assets, 'samples/ui'))
+    }
+    outputs.dir(runtime)
+    // 输入有删除或改名时，也不能让上次部署的文件流入 APK。
+    doFirst { project.delete(runtime) }
+    commandLine 'cmake', '-DPLATFORM=Android', "-DTINY3D_BUILD_RMLUI=${ui}",
+            "-DSTAGE_DIR=${runtime.absolutePath.replace('\\', '/')}", '-P', deployScript.absolutePath
+}
+
+// 旧工程里 src/main/assets 和 libs 含历史副本。只同步其他资源，不修改源码目录。
+android.sourceSets.main.assets.srcDirs = [runtime]
+android.sourceSets.main.jniLibs.srcDirs = []
+android.buildTypes.all { type ->
+    def variant = type.name.capitalize()
+    def filtered = layout.buildDirectory.dir("generated/tiny3d/${type.name}").get().asFile
+    def sync = tasks.register("syncTiny3D${variant}Inputs", Sync) {
+        dependsOn "externalNativeBuild${variant}"
+        from('src/main/assets') {
+            exclude 'Tiny3D.cfg', 'assets/samples/ui/**'
+            into 'assets'
+        }
+        into filtered
+    }
+    android.sourceSets[type.name].assets.srcDir(new File(filtered, 'assets'))
+    tasks.matching { it.name == "merge${variant}Assets" }.configureEach {
+        dependsOn deploy, sync
+    }
+}

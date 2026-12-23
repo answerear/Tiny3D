@@ -159,9 +159,6 @@ elseif (TINY3D_OS_ANDROID)
     add_custom_command(TARGET ${BIN_NAME}
         POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory ${ANDROID_ASSETS_DIR}
-        COMMAND ${CMAKE_COMMAND} -E copy
-            "${CMAKE_SOURCE_DIR}/../assets/config/Android/Tiny3D.cfg"
-            "${ANDROID_ASSETS_DIR}/Tiny3D.cfg"
         # 把只读 bundle 资源拷进 APK 的 assets 根下，逻辑路径统一小写
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_SOURCE_DIR}/../assets/samples/bundle"
@@ -244,3 +241,4 @@ endif (TINY3D_OS_WINDOWS)
 
 # Setup project folder
 set_property(TARGET ${BIN_NAME} PROPERTY FOLDER "Samples")
+tiny3d_deploy_sample(${BIN_NAME})

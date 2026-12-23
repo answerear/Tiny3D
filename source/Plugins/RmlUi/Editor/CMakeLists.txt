@@ -44,8 +44,8 @@ else (TINY3D_BUILD_SHARED_LIBS)
 endif (TINY3D_BUILD_SHARED_LIBS)
 
 target_link_libraries(${LIB_NAME}
-    PUBLIC rmlui_core
     PRIVATE
+        rmlui_core
         T3DPlatform
         T3DSystem
         T3DLog

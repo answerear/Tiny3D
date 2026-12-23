@@ -22,8 +22,6 @@ include_directories(
     "${TINY3D_UTILS_INC_DIR}"
     "${TINY3D_CORE_INC_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}"
-    "${CMAKE_SOURCE_DIR}/Plugins/RmlUi/Include"
-    "${CMAKE_SOURCE_DIR}/External/RmlUi/RmlUi-6.3/Include"
     "${SDL2_INCLUDE_DIR}"
     "${RTTR_INCLUDE_DIR}"
     )
@@ -58,11 +56,6 @@ endif ()
 set_project_files(source ${CMAKE_CURRENT_SOURCE_DIR}/ .cpp)
 set_project_files(common ${CMAKE_CURRENT_SOURCE_DIR}/../Common/ .cpp)
 
-set(_clear_mrt_extra_libs "")
-if (TINY3D_BUILD_RMLUI)
-    list(APPEND _clear_mrt_extra_libs T3DRmlUi)
-endif ()
-
 if (TINY3D_OS_WINDOWS)
     add_executable(
         ${BIN_NAME} WIN32
@@ -78,7 +71,6 @@ if (TINY3D_OS_WINDOWS)
         T3DMath
         T3DFramework
         T3DCore
-        ${_clear_mrt_extra_libs}
         rttr_core
         )
 
@@ -102,7 +94,6 @@ elseif (TINY3D_OS_LINUX)
         T3DMath
         T3DFramework
         T3DCore
-        ${_clear_mrt_extra_libs}
         rttr_core
         )
 
@@ -126,7 +117,6 @@ elseif (TINY3D_OS_MACOSX)
         T3DMath
         T3DFramework
         T3DCore
-        ${_clear_mrt_extra_libs}
         rttr_core
         )
 
@@ -134,9 +124,7 @@ elseif (TINY3D_OS_MACOSX)
 endif ()
 
 set_property(TARGET ${BIN_NAME} PROPERTY FOLDER "Samples")
-if (TINY3D_BUILD_RMLUI AND TARGET ${BIN_NAME})
-    add_dependencies(${BIN_NAME} T3DRmlUi)
-endif ()
+tiny3d_deploy_sample(${BIN_NAME})
 
 tiny3d_enable_reflection(${BIN_NAME}
     SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}

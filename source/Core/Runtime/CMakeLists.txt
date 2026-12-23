@@ -204,12 +204,6 @@ if (TINY3D_OS_WINDOWS)
         COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:${BIN_NAME}>
         COMMAND ${CMAKE_COMMAND} -E copy ${SDL2_BINARY} $<TARGET_FILE_DIR:${BIN_NAME}>
         )
-    
-    add_custom_command(TARGET ${BIN_NAME}
-        POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/../assets/config/Windows/Tiny3D.cfg $<TARGET_FILE_DIR:${BIN_NAME}>/Tiny3D.cfg
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/../assets/samples" "$<TARGET_FILE_DIR:${BIN_NAME}>/Assets/samples"
-        )
 elseif (TINY3D_OS_MACOSX)
     # Mac OS X
 
@@ -294,21 +288,6 @@ elseif (TINY3D_OS_ANDROID)
         LINK_PRIVATE rttr_core
         LINK_PRIVATE log
 #       LINK_PRIVATE z
-        )
-    
-    set(ANDROID_ASSETS_DIR "${CMAKE_CURRENT_BINARY_DIR}/../../../../../src/main/assets")
-    
-    add_custom_command(TARGET ${BIN_NAME}
-        POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/../assets/config/Android/Tiny3D.cfg ${ANDROID_ASSETS_DIR}/Tiny3D.cfg
-    #    COMMAND ${CMAKE_COMMAND} -E make_directory ${ANDROID_ASSETS_DIR}/icon
-    #    COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/../assets/icon ${ANDROID_ASSETS_DIR}/icon
-    #    COMMAND ${CMAKE_COMMAND} -E make_directory ${ANDROID_ASSETS_DIR}/scripts
-    #    COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/../assets/scripts ${ANDROID_ASSETS_DIR}/scripts
-    #    COMMAND ${CMAKE_COMMAND} -E make_directory ${ANDROID_ASSETS_DIR}/textures
-    #    COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/../assets/textures ${ANDROID_ASSETS_DIR}/textures
-    #   COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/../assets/config/Tiny3D.cfg ${CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE}/Tiny3D.cfg
-    #   #COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/../assets ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/../assets
         )
 endif (TINY3D_OS_WINDOWS)
 

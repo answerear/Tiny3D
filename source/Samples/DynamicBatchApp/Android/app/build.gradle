@@ -62,20 +62,6 @@ android {
 ext.tiny3dSourceDir = sourceDir
 apply from: "${sourceDir}/Platform/Android/tiny3d-build-host-rpp.gradle"
 
-tasks.register('syncDynamicBatchAssets', Copy) {
-    from("${sourceDir}/../assets/config/Android/Tiny3D.cfg") {
-        into '.'
-    }
-    from("${sourceDir}/../assets/samples/ui") {
-        into 'assets/samples/ui'
-    }
-    into "${projectDir}/src/main/assets"
-}
-
-tasks.matching { it.name == 'mergeDebugAssets' || it.name == 'mergeReleaseAssets' }.all {
-    dependsOn 'syncDynamicBatchAssets'
-}
-
 dependencies {
     implementation project(':Tiny3DLib:Tiny3D')
 

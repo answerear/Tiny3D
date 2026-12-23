@@ -16,6 +16,47 @@ set(TINY3D_MATH_INC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Math/Include")
 set(TINY3D_CORE_INC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Core/Include")
 set(TINY3D_DEP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../dependencies")
 
+# 共享 cfg 里的插件属于运行时依赖，不把它们的头文件或链接项传给业务目标。
+# Windows DLL 已在启动目录；Android 由 AGP 从 CMake shared targets 收集各 ABI 的 so。
+if (TINY3D_OS_WINDOWS OR TINY3D_OS_ANDROID)
+    set(_runtime_plugins FileSystemArchive BundleFSArchive FreeImageCodec)
+    if (TINY3D_OS_WINDOWS)
+        list(APPEND _runtime_plugins D3D11Renderer GL4Renderer VKRenderer)
+    else ()
+        list(APPEND _runtime_plugins AndroidAssetArchive GLES3Renderer NullRenderer)
+    endif ()
+    if (TINY3D_BUILD_RMLUI)
+        list(APPEND _runtime_plugins T3DRmlUi)
+    endif ()
+
+    if (TINY3D_OS_ANDROID AND NOT TINY3D_GRADLE_DEPLOY)
+        # 独立 NDK 构建也提供同一份 assets 树。Gradle 构建由合并前的单个任务生成，
+        # 避免多个 ABI 并发写一个目录，或仅修改资源时因未重链而漏掉更新。
+        add_custom_target(Tiny3DSampleRuntime
+            COMMAND "${CMAKE_COMMAND}" -DPLATFORM=Android
+                "-DTINY3D_BUILD_RMLUI=${TINY3D_BUILD_RMLUI}"
+                "-DSTAGE_DIR=${CMAKE_BINARY_DIR}/SampleRuntime/assets"
+                -P "${CMAKE_SOURCE_DIR}/CMake/Utils/DeploySampleAssets.cmake"
+            VERBATIM)
+    else ()
+        add_custom_target(Tiny3DSampleRuntime)
+    endif ()
+    set_property(TARGET Tiny3DSampleRuntime PROPERTY FOLDER "CMakeTargets")
+    foreach (_plugin IN LISTS _runtime_plugins)
+        if (TARGET ${_plugin})
+            add_dependencies(Tiny3DSampleRuntime ${_plugin})
+        endif ()
+    endforeach ()
+endif ()
+
+function(tiny3d_deploy_sample target)
+    if (TARGET Tiny3DSampleRuntime)
+        add_dependencies(${target} Tiny3DSampleRuntime)
+    elseif (TINY3D_BUILD_RMLUI AND target MATCHES "^(DynamicBatchApp|ClearColorMRTApp|RmlUiApp)$")
+        add_dependencies(${target} T3DRmlUi)
+    endif ()
+endfunction()
+
 add_subdirectory(HelloApp)
 add_subdirectory(CameraApp)
 add_subdirectory(GeometryApp)
@@ -55,26 +96,3 @@ if (TINY3D_OS_DESKTOP)
     add_subdirectory(HiZOcclusionApp)
     add_subdirectory(ReversedZApp)
 endif (TINY3D_OS_DESKTOP)
-
-if (TINY3D_OS_ANDROID AND TINY3D_BUILD_RMLUI)
-    # 共享的 Android Tiny3D.cfg 会加载 T3DRmlUi。各样例 APK 只打包自己拷贝的 .so，
-    # 这里给已有 Android 工程补上运行时 UI 库，避免其它样例启动时找不到插件。
-    set(_t3d_android_samples
-        HelloApp CameraApp GeometryApp SceneApp DirectionalLightApp PointLightApp
-        SpotLightApp LightApp ShadowApp DynamicBatchApp BehaviourApp PostProcessingApp InputApp
-        TextureApp SkeletalAnimationApp ResourceApp SkyboxApp ComputeApp
-        PlatformApp FrameworkApp RmlUiApp)
-    foreach(_t3d_android_sample IN LISTS _t3d_android_samples)
-        if(TARGET ${_t3d_android_sample})
-            set(_t3d_android_libs "${CMAKE_CURRENT_SOURCE_DIR}/${_t3d_android_sample}/Android/app/libs/${ANDROID_ABI}")
-            add_custom_command(TARGET ${_t3d_android_sample} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E make_directory "${_t3d_android_libs}"
-                COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:T3DRmlUi> "${_t3d_android_libs}"
-                COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:rmlui_core> "${_t3d_android_libs}"
-                )
-        endif()
-    endforeach()
-    unset(_t3d_android_libs)
-    unset(_t3d_android_sample)
-    unset(_t3d_android_samples)
-endif ()

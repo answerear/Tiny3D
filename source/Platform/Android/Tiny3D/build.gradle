@@ -4,6 +4,11 @@ apply plugin: 'com.android.library'
 // Host RPP (ReflectionPreprocessor) auto-build configuration
 // ===========================================================================
 def sourceDir = file("../../../")  // => source/
+// 样例 app 的 CMake 已包含整个引擎。内嵌库只提供 Java 和资源，避免两棵构建树
+// 使用不同的 STL/插件开关向同一 ABI 目录写入同名 so。独立 AAR 保留原生构建。
+def embeddedInSample = project.path == ':Tiny3DLib:Tiny3D' &&
+        rootDir.toPath().startsWith(new File(sourceDir, 'Samples').toPath()) &&
+        !(rootDir.parentFile.name in ['PlatformApp', 'FrameworkApp'])
 
 android {
     namespace 'com.tiny3d.lib'
@@ -50,9 +55,11 @@ android {
         targetCompatibility JavaVersion.VERSION_1_8
     }
 
-    externalNativeBuild {
-        cmake {
-            path "../../../CMakeLists.txt"
+    if (!embeddedInSample) {
+        externalNativeBuild {
+            cmake {
+                path "../../../CMakeLists.txt"
+            }
         }
     }
 
@@ -60,8 +67,10 @@ android {
     ndkVersion '24.0.8215888'
 }
 
-ext.tiny3dSourceDir = sourceDir
-apply from: "${sourceDir}/Platform/Android/tiny3d-build-host-rpp.gradle"
+if (!embeddedInSample) {
+    ext.tiny3dSourceDir = sourceDir
+    apply from: "${sourceDir}/Platform/Android/tiny3d-build-host-rpp.gradle"
+}
 
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')

@@ -21,3 +21,25 @@ if (TINY3D_OS_DESKTOP)
     add_subdirectory(Editor)
 endif (TINY3D_OS_DESKTOP)
 
+# Core、CoreEditor 和所有样例共享同一启动目录。即使没有重新链接，也要同步配置和资源。
+if (TINY3D_OS_WINDOWS)
+    set(_runtime_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+    if (CMAKE_CONFIGURATION_TYPES)
+        set(_runtime_dir "")
+        foreach (_config IN LISTS CMAKE_CONFIGURATION_TYPES)
+            string(TOUPPER "${_config}" _upper)
+            string(APPEND _runtime_dir "$<$<CONFIG:${_config}>:${CMAKE_RUNTIME_OUTPUT_DIRECTORY_${_upper}}>")
+        endforeach ()
+    endif ()
+    add_custom_target(Tiny3DSampleAssets
+        COMMAND "${CMAKE_COMMAND}" -DPLATFORM=Windows
+            "-DTINY3D_BUILD_RMLUI=${TINY3D_BUILD_RMLUI}"
+            "-DSTAGE_DIR=${CMAKE_BINARY_DIR}/SampleRuntime/$<CONFIG>"
+            "-DRUNTIME_DIR=${_runtime_dir}"
+            -P "${CMAKE_SOURCE_DIR}/CMake/Utils/DeploySampleAssets.cmake"
+        VERBATIM)
+    set_property(TARGET Tiny3DSampleAssets PROPERTY FOLDER "CMakeTargets")
+    add_dependencies(T3DCore Tiny3DSampleAssets)
+    add_dependencies(T3DCoreEditor Tiny3DSampleAssets)
+endif ()
+

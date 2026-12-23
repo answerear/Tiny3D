@@ -166,3 +166,4 @@ endif (TINY3D_OS_WINDOWS)
 
 # Setup project folder
 set_property(TARGET ${BIN_NAME} PROPERTY FOLDER "Samples")
+tiny3d_deploy_sample(${BIN_NAME})

@@ -22,8 +22,6 @@ include_directories(
 	"${TINY3D_UTILS_INC_DIR}"
     "${TINY3D_CORE_INC_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}"
-    "${CMAKE_SOURCE_DIR}/Plugins/RmlUi/Include"
-    "${CMAKE_SOURCE_DIR}/External/RmlUi/RmlUi-6.3/Include"
     "${SDL2_INCLUDE_DIR}"
     "${RTTR_INCLUDE_DIR}"
     )
@@ -61,11 +59,6 @@ set_project_files(source ${CMAKE_CURRENT_SOURCE_DIR}/ .cpp)
 set_project_files(common ${CMAKE_CURRENT_SOURCE_DIR}/../Common/ .cpp)
 
 
-set(_dynamic_batch_extra_libs "")
-if (TINY3D_BUILD_RMLUI)
-    list(APPEND _dynamic_batch_extra_libs T3DRmlUi)
-endif ()
-
 if (TINY3D_OS_WINDOWS)
     # Setup executable project for Windows.
     add_executable(
@@ -82,7 +75,6 @@ if (TINY3D_OS_WINDOWS)
         T3DMath
         T3DFramework
         T3DCore
-        ${_dynamic_batch_extra_libs}
         rttr_core
         )
     
@@ -105,7 +97,6 @@ elseif (TINY3D_OS_ANDROID)
         T3DMath
         T3DFramework
         T3DCore
-        ${_dynamic_batch_extra_libs}
         rttr_core
         )
 
@@ -118,31 +109,12 @@ elseif (TINY3D_OS_ANDROID)
         COMMAND ${CMAKE_COMMAND} -E copy ${SDL2_BINARY} ${T3D_ANDROID_LIB_PATH}
         )
 
-    set(ANDROID_ASSETS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Android/app/src/main/assets")
-
-    add_custom_command(TARGET ${BIN_NAME}
-        POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${ANDROID_ASSETS_DIR}
-        COMMAND ${CMAKE_COMMAND} -E copy
-            "${CMAKE_SOURCE_DIR}/../assets/config/Android/Tiny3D.cfg"
-            "${ANDROID_ASSETS_DIR}/Tiny3D.cfg"
-        )
-
     add_custom_command(TARGET ${BIN_NAME}
         POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy
             $<TARGET_FILE:GLES3Renderer>
             ${T3D_ANDROID_LIB_PATH}
         )
-
-    if (TINY3D_BUILD_RMLUI)
-        add_custom_command(TARGET ${BIN_NAME}
-            POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_directory
-                "${CMAKE_SOURCE_DIR}/../assets/samples/ui"
-                "${ANDROID_ASSETS_DIR}/assets/samples/ui"
-            )
-    endif ()
 elseif (TINY3D_OS_IOS OR TINY3D_OS_MACOSX)
     # Setup executable project for iOS or Mac OS X.
     add_executable(
@@ -163,7 +135,6 @@ elseif (TINY3D_OS_IOS OR TINY3D_OS_MACOSX)
             T3DMath
             T3DFramework
             T3DCore
-            ${_dynamic_batch_extra_libs}
             rttr_core
             )
 
@@ -209,7 +180,6 @@ elseif (TINY3D_OS_IOS OR TINY3D_OS_MACOSX)
             T3DMath
             T3DFramework
             T3DCore
-            ${_dynamic_batch_extra_libs}
             rttr_core
             )
 
@@ -247,7 +217,6 @@ elseif (TINY3D_OS_LINUX)
         T3DMath
         T3DFramework
         T3DCore
-        ${_dynamic_batch_extra_libs}
         rttr_core
         )
 
@@ -262,6 +231,4 @@ endif (TINY3D_OS_WINDOWS)
 
 # Setup project folder
 set_property(TARGET ${BIN_NAME} PROPERTY FOLDER "Samples")
-if (TINY3D_BUILD_RMLUI)
-    add_dependencies(${BIN_NAME} T3DRmlUi)
-endif ()
+tiny3d_deploy_sample(${BIN_NAME})

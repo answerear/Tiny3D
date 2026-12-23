@@ -114,9 +114,6 @@ elseif (TINY3D_OS_ANDROID)
     add_custom_command(TARGET ${BIN_NAME}
         POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory ${ANDROID_ASSETS_DIR}
-        COMMAND ${CMAKE_COMMAND} -E copy
-            "${CMAKE_SOURCE_DIR}/../assets/config/Android/Tiny3D.cfg"
-            "${ANDROID_ASSETS_DIR}/Tiny3D.cfg"
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_SOURCE_DIR}/../assets/samples/textures"
             "${ANDROID_ASSETS_DIR}/assets/samples/textures"
@@ -250,4 +247,5 @@ endif (TINY3D_OS_WINDOWS)
 
 # Setup project folder
 set_property(TARGET ${BIN_NAME} PROPERTY FOLDER "Samples")
+tiny3d_deploy_sample(${BIN_NAME})
 

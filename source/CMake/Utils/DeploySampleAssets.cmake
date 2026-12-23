@@ -1,0 +1,67 @@
+# CMake 原生构建和 Android Gradle 共用；仅写暂存区和 Windows 运行目录。
+cmake_minimum_required(VERSION 3.19)
+
+if (NOT PLATFORM MATCHES "^(Windows|Android)$" OR NOT STAGE_DIR OR NOT DEFINED TINY3D_BUILD_RMLUI)
+    message(FATAL_ERROR "Expected PLATFORM, STAGE_DIR and TINY3D_BUILD_RMLUI")
+endif ()
+
+set(assets "${CMAKE_CURRENT_LIST_DIR}/../../../assets")
+file(READ "${assets}/config/${PLATFORM}/Tiny3D.cfg" cfg)
+# JsonArchive 是顺序读档，Magic 和 Version 都必须排在 Object 前面。
+# string(JSON REMOVE/SET) 会重排对象的键，所以只编辑插件数组，原样保留其余字节。
+set(path Object RTTI_Value pluginSettings RTTI_Value plugins RTTI_Value)
+string(JSON original GET "${cfg}" ${path})
+set(plugins "${original}")
+string(JSON count LENGTH "${plugins}")
+set(index 0)
+set(found FALSE)
+while (index LESS count)
+    string(JSON plugin GET "${plugins}" ${index} RTTI_Value)
+    if (plugin STREQUAL "T3DRmlUi")
+        if (NOT TINY3D_BUILD_RMLUI OR found)
+            string(JSON plugins REMOVE "${plugins}" ${index})
+            math(EXPR count "${count} - 1")
+            continue()
+        endif ()
+        set(found TRUE)
+    endif ()
+    math(EXPR index "${index} + 1")
+endwhile ()
+if (TINY3D_BUILD_RMLUI AND NOT found)
+    string(JSON plugins SET "${plugins}" ${count}
+        [[{"RTTI_Type":"std::string","RTTI_Value":"T3DRmlUi"}]])
+endif ()
+if (NOT plugins STREQUAL original)
+    # plugins 为 RTTI 包装的字符串列表。只替换这一段，随后按完整路径回读校验。
+    string(REGEX REPLACE "(\"plugins\"[^{]*\\{[^[]*)\\[[^]]*\\]" "\\1${plugins}" cfg "${cfg}")
+    string(JSON deployed GET "${cfg}" ${path})
+    if (NOT deployed STREQUAL plugins)
+        message(FATAL_ERROR "Unexpected plugin settings in ${PLATFORM}/Tiny3D.cfg")
+    endif ()
+endif ()
+
+file(MAKE_DIRECTORY "${STAGE_DIR}")
+file(CONFIGURE OUTPUT "${STAGE_DIR}/Tiny3D.cfg" CONTENT "@cfg@" @ONLY)
+
+if (PLATFORM STREQUAL "Windows")
+    if (NOT RUNTIME_DIR)
+        message(FATAL_ERROR "Expected Windows RUNTIME_DIR")
+    endif ()
+    file(MAKE_DIRECTORY "${RUNTIME_DIR}")
+    configure_file("${STAGE_DIR}/Tiny3D.cfg" "${RUNTIME_DIR}/Tiny3D.cfg" COPYONLY)
+    # file(COPY) 跳过时间戳未变的文件；UI 子树由下方的开关独立控制。
+    set(samples "${RUNTIME_DIR}/Assets/samples")
+    file(COPY "${assets}/samples/" DESTINATION "${samples}" PATTERN "ui" EXCLUDE)
+    if (NOT TINY3D_BUILD_RMLUI)
+        file(REMOVE "${RUNTIME_DIR}/T3DRmlUi.dll" "${RUNTIME_DIR}/T3DRmlUiEditor.dll"
+            "${RUNTIME_DIR}/rmlui.dll" "${RUNTIME_DIR}/rmlui_debugger.dll")
+    endif ()
+else ()
+    set(samples "${STAGE_DIR}/assets/samples")
+endif ()
+
+if (TINY3D_BUILD_RMLUI)
+    file(COPY "${assets}/samples/ui" DESTINATION "${samples}")
+else ()
+    file(REMOVE_RECURSE "${samples}/ui")
+endif ()

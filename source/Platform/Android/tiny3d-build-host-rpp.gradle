@@ -16,6 +16,9 @@ def sourceDir = ext.tiny3dSourceDir as File
 def rppBuildDir = new File(sourceDir, "build-rpp-host")
 def rppSrcDir = new File(sourceDir, "Tools/ReflectionPreprocessor")
 
+// 应用和 Tiny3D AAR 都配置同一棵 CMake 工程，必须在 AGP 创建 variants 前传入相同开关。
+apply from: "${sourceDir}/Platform/Android/tiny3d-sample-runtime.gradle"
+
 def variants
 if (android.hasProperty("applicationVariants")) {
     variants = android.applicationVariants
