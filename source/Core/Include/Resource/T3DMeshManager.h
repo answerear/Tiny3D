@@ -63,7 +63,7 @@ namespace Tiny3D
          */
         MeshPtr createMesh(const String &name, VertexAttributes &&attributes, Vertices &&vertices, VertexStrides &&strides, VertexOffsets &&offsets, SubMeshes &&submeshes,
             const Vector3 &position = Vector3::ZERO, const Quaternion &orientation = Quaternion::IDENTITY, const Vector3 &scaling = Vector3::UNIT_SCALE,
-            const String &meshNodeName = "", const UUID &uuid = UUID::INVALID);
+            const String &meshNodeName = "", const UUID &uuid = UUID::INVALID, bool dynamicVertices = false);
         
         /**
          * \brief 按文件名加载资源并静态转换为 Mesh

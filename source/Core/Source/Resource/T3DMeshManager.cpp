@@ -42,19 +42,14 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     MeshPtr MeshManager::createMesh(const String &name, VertexAttributes &&attributes, Vertices &&vertices, VertexStrides &&strides, VertexOffsets &&offsets, SubMeshes &&submeshes,
-        const Vector3 &position, const Quaternion &orientation, const Vector3 &scaling, const String &meshNodeName, const UUID &uuid/* = UUID::INVALID*/)
+        const Vector3 &position, const Quaternion &orientation, const Vector3 &scaling, const String &meshNodeName, const UUID &uuid/* = UUID::INVALID*/, bool dynamicVertices/* = false*/)
     {
         VertexAttributes attrs = std::move(attributes);
         Vertices verts = std::move(vertices);
         VertexStrides vstrides = std::move(strides);
         VertexOffsets voffsets = std::move(offsets);
         SubMeshes subs = std::move(submeshes);
-#if defined (T3D_EDITOR)
-        // 编辑器/工具环境下允许指定 UUID（用于保留已有资源 guid），创建时即设好
-        return smart_pointer_cast<Mesh>(createResource(name, 10, &attrs, &verts, &vstrides, &voffsets, &subs, &position, &orientation, &scaling, &meshNodeName, &uuid));
-#else
-        return smart_pointer_cast<Mesh>(createResource(name, 9, &attrs, &verts, &vstrides, &voffsets, &subs, &position, &orientation, &scaling, &meshNodeName));
-#endif
+        return smart_pointer_cast<Mesh>(createResource(name, 11, &attrs, &verts, &vstrides, &voffsets, &subs, &position, &orientation, &scaling, &meshNodeName, &uuid, &dynamicVertices));
     }
 
     //--------------------------------------------------------------------------
@@ -123,12 +118,7 @@ namespace Tiny3D
         VertexStrides vstrides = std::move(strides);
         VertexOffsets voffsets = std::move(offsets);
         SubMeshes subs = std::move(submeshes);
-#if defined (T3D_EDITOR)
-        // 编辑器/工具环境下允许指定 UUID（用于保留已有资源 guid），创建时即设好
         return smart_pointer_cast<SkinnedMesh>(createResource(name, 12, &attrs, &verts, &vstrides, &voffsets, &subs, skeleton, skeletalAni, &position, &orientation, &scaling, &meshNodeName, &uuid));
-#else
-        return smart_pointer_cast<SkinnedMesh>(createResource(name, 11, &attrs, &verts, &vstrides, &voffsets, &subs, skeleton, skeletalAni, &position, &orientation, &scaling, &meshNodeName));
-#endif
     }
 
     //--------------------------------------------------------------------------
@@ -138,7 +128,7 @@ namespace Tiny3D
         ResourcePtr res;
         T3D_ASSERT(argc == 9 || argc == 10 || argc == 11 || argc == 12);
         
-        if (argc == 9 || argc == 10)
+        if (argc == 9 || argc == 10 || argc == 11)
         {
             // Mesh
             VertexAttributes *attributes = va_arg(args, VertexAttributes*);
@@ -150,16 +140,20 @@ namespace Tiny3D
             Quaternion *ori = va_arg(args, Quaternion*);
             Vector3 *scale = va_arg(args, Vector3*);
             String *meshNodeName = va_arg(args, String*);
-            res = Mesh::create(name, std::move(*attributes), std::move(*vertices), std::move(*strides), std::move(*offsets), std::move(*submeshes), *pos, *ori, *scale, *meshNodeName);
+            const UUID *uuid = (argc >= 10) ? va_arg(args, const UUID*) : nullptr;
+            const bool *dynamicVertices = (argc == 11) ? va_arg(args, const bool*) : nullptr;
+            res = Mesh::create(name, std::move(*attributes), std::move(*vertices), std::move(*strides), std::move(*offsets), std::move(*submeshes), *pos, *ori, *scale, *meshNodeName,
+                (dynamicVertices != nullptr) ? *dynamicVertices : false);
 #if defined (T3D_EDITOR)
-            if (argc == 10)
+            if (uuid != nullptr)
             {
-                const UUID *uuid = va_arg(args, const UUID*);
-                applyCreationUUID(res, uuid != nullptr ? *uuid : UUID::INVALID);
+                applyCreationUUID(res, *uuid);
             }
+#else
+            (void)uuid;
 #endif
         }
-        else if (argc == 11 || argc == 12)
+        else if (argc == 12)
         {
             // Skinned Mesh
             VertexAttributes *attributes = va_arg(args, VertexAttributes*);
@@ -173,13 +167,15 @@ namespace Tiny3D
             Quaternion *ori = va_arg(args, Quaternion*);
             Vector3 *scale = va_arg(args, Vector3*);
             String *meshNodeName = va_arg(args, String*);
+            const UUID *uuid = va_arg(args, const UUID*);
             res = SkinnedMesh::create(name, std::move(*attributes), std::move(*vertices), std::move(*strides), std::move(*offsets), std::move(*submeshes), skeleton, skeletalAni, *pos, *ori, *scale, *meshNodeName);
 #if defined (T3D_EDITOR)
-            if (argc == 12)
+            if (uuid != nullptr)
             {
-                const UUID *uuid = va_arg(args, const UUID*);
-                applyCreationUUID(res, uuid != nullptr ? *uuid : UUID::INVALID);
+                applyCreationUUID(res, *uuid);
             }
+#else
+            (void)uuid;
 #endif
         }
         

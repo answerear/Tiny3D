@@ -69,7 +69,7 @@ namespace Tiny3D
          */
         static MeshPtr create(const String &name, VertexAttributes &&attributes, Vertices &&vertices, VertexStrides &&strides, VertexOffsets &&offsets, SubMeshes &&submeshes, 
             const Vector3 &position = Vector3::ZERO, const Quaternion &orientation = Quaternion::IDENTITY, const Vector3 &scaling = Vector3::UNIT_SCALE,
-            const String &meshNodeName = "");
+            const String &meshNodeName = "", bool dynamicVertices = false);
 
         /**
          * \brief 释放尚未交给顶点缓冲的 CPU 顶点块
@@ -161,6 +161,30 @@ namespace Tiny3D
 
         /// 返回渲染用顶点缓冲数组 mVBuffers
         const VertexBuffers &getVertexBuffers() const { return mVBuffers; }
+
+        /**
+         * \brief 声明网格顶点缓冲是否按动态流创建（需在 generateRenderResource 之前调用）
+         * \param [in] dynamic : 为 true 时创建为 Usage::kDynamic | kCPUWrite | MemoryType::kBoth
+         */
+        void setDynamicVertices(bool dynamic) { mDynamicVertices = dynamic; }
+
+        /**
+         * \brief 顶点缓冲是否按动态流创建
+         * \return 启用动态顶点或派生类覆写返回 true 时返回 true
+         */
+        virtual bool isDynamicVertices() const { return mDynamicVertices; }
+
+        /**
+         * \brief 更新指定顶点流槽的动态顶点数据（转发底层动态 VertexBuffer::writeData）
+         * \param [in] slot : 顶点流槽下标
+         * \param [in] data : 待写入的源数据指针
+         * \param [in] byteSize : 待写入字节数（为 0 时直接返回 T3D_OK）
+         * \param [in] byteOffset : 写入目标缓冲的字节偏移，默认 0
+         * \param [in] discard : 是否丢弃整块缓冲，默认 true（为 true 时 byteOffset 应为 0）
+         * \return 写入成功返回 T3D_OK；未开启动态顶点、槽位越界或字节范围越界时记录错误日志并返回对应错误码
+         */
+        TResult updateVertexData(uint32_t slot, const void *data, size_t byteSize,
+            size_t byteOffset = 0, bool discard = true);
 
         /**
          * \brief 按名称在 mSubMeshes 中查找子网格
@@ -317,7 +341,7 @@ namespace Tiny3D
          */
         Mesh(const String &name, VertexAttributes &&attributes, Vertices &&vertices, VertexStrides &&strides, VertexOffsets &&offsets, SubMeshes &&submeshes,
             const Vector3 &position = Vector3::ZERO, const Quaternion &orientation = Quaternion::IDENTITY, const Vector3 &scaling = Vector3::UNIT_SCALE,
-            const String &meshNodeName = "");
+            const String &meshNodeName = "", bool dynamicVertices = false);
         
         /**
          * \brief 用相同名称创建一个空 Mesh，并拷贝包围体种子
@@ -403,13 +427,6 @@ namespace Tiny3D
          *          loadVertexBuffer 返回空时不改错误码
          */
         virtual TResult generateRenderResource(Archive *archive);
-
-        /**
-         * \brief 顶点缓冲是否按动态流创建
-         * \return 本类固定返回 false
-         * \remarks generateRenderResource 对每个 stream 调用它。派生类返回 true 时，POSITION 或 NORMAL 所在槽使用 Dynamic 缓冲
-         */
-        virtual bool isDynamicVertices() const { return false; }
         
     protected:
         /// 顶点属性列表
@@ -444,6 +461,8 @@ namespace Tiny3D
         bool    mIsAttrDirty {false};
         /// 完整数据构造时为 true。onCreate 据此调用 generateRenderResource(nullptr)
         bool    mCreatedFromData {false};
+        /// 为 true 时 generateRenderResource 将所有顶点流创建为动态可写 VB
+        bool    mDynamicVertices {false};
     };
 }
 

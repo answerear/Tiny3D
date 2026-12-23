@@ -49,9 +49,9 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     MeshPtr Mesh::create(const String &name, VertexAttributes &&attributes, Vertices &&vertices, VertexStrides &&strides, VertexOffsets &&offsets, SubMeshes &&submeshes,
-        const Vector3 &position, const Quaternion &rotation, const Vector3 &scale, const String &meshNodeName)
+        const Vector3 &position, const Quaternion &rotation, const Vector3 &scale, const String &meshNodeName, bool dynamicVertices)
     {
-        return T3D_NEW Mesh(name, std::move(attributes), std::move(vertices), std::move(strides), std::move(offsets), std::move(submeshes), position, rotation, scale, meshNodeName);
+        return T3D_NEW Mesh(name, std::move(attributes), std::move(vertices), std::move(strides), std::move(offsets), std::move(submeshes), position, rotation, scale, meshNodeName, dynamicVertices);
     }
     
     //--------------------------------------------------------------------------
@@ -108,7 +108,7 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     Mesh::Mesh(const String &name, VertexAttributes &&attributes, Vertices &&vertices, VertexStrides &&strides, VertexOffsets &&offsets, SubMeshes &&submeshes,
-        const Vector3 &position, const Quaternion &orientation, const Vector3 &scaling, const String &meshNodeName)
+        const Vector3 &position, const Quaternion &orientation, const Vector3 &scaling, const String &meshNodeName, bool dynamicVertices)
         : Resource(name)
         , mVertexAttributes(std::move(attributes))
         , mVertices(std::move(vertices))
@@ -119,6 +119,7 @@ namespace Tiny3D
         , mMeshT(position)
         , mMeshQ(orientation)
         , mMeshS(scaling)
+        , mDynamicVertices(dynamicVertices)
     {
         mCreatedFromData = true;
     }
@@ -150,6 +151,7 @@ namespace Tiny3D
             mBoundSeedA = mesh->mBoundSeedA;
             mBoundSeedB = mesh->mBoundSeedB;
             mBoundSeedRadius = mesh->mBoundSeedRadius;
+            mDynamicVertices = mesh->mDynamicVertices;
         }
     }
 
@@ -316,16 +318,21 @@ namespace Tiny3D
                 const auto &buffer = mVertices[i];
                 const uint32_t vertexSize = mVertexStrides[i];
                 const uint32_t vertexCount = buffer.DataSize / vertexSize;
-                bool isDynamic = isDynamicVertices();
                 Usage usage = Usage::kImmutable;
                 CPUAccessMode access = CPUAccessMode::kCPUNone;
                 MemoryType memType = MemoryType::kVRAM;
-                if (isDynamic)
+                if (mDynamicVertices)
+                {
+                    usage = Usage::kDynamic;
+                    access = CPUAccessMode::kCPUWrite;
+                    memType = MemoryType::kBoth;
+                }
+                else if (isDynamicVertices())
                 {
                     auto *attribPos = findVertexAttributeBySemantic(VertexAttribute::Semantic::E_VAS_POSITION, 0);
                     auto *attribNormal = findVertexAttributeBySemantic(VertexAttribute::Semantic::E_VAS_NORMAL, 0);
-                    if (attribPos != nullptr && attribPos->getSlot() == i
-                        || attribNormal != nullptr && attribNormal->getSlot() == i)
+                    if ((attribPos != nullptr && attribPos->getSlot() == i)
+                        || (attribNormal != nullptr && attribNormal->getSlot() == i))
                     {
                         usage = Usage::kDynamic;
                         access = CPUAccessMode::kCPUWrite;
@@ -341,6 +348,67 @@ namespace Tiny3D
         } while (false);
         
         return ret;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Mesh::updateVertexData(uint32_t slot, const void *data, size_t byteSize,
+        size_t byteOffset, bool discard)
+    {
+        if (byteSize == 0)
+        {
+            return T3D_OK;
+        }
+
+        if (data == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_RESOURCE, "Mesh::updateVertexData(%s) : data pointer is null !", getName().c_str());
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (!isDynamicVertices())
+        {
+            T3D_LOG_ERROR(LOG_TAG_RESOURCE, "Mesh::updateVertexData(%s) : mesh is not marked dynamic vertices !", getName().c_str());
+            return T3D_ERR_HW_BUFFER_WRITE;
+        }
+
+        if (slot >= mVBuffers.size() || mVBuffers[slot] == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_RESOURCE, "Mesh::updateVertexData(%s) : slot %u out of bound (count=%zu) !",
+                getName().c_str(), slot, mVBuffers.size());
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        VertexBuffer *vb = mVBuffers[slot].get();
+        if (vb->getUsage() == Usage::kImmutable || !(vb->getCPUAccessMode() & kCPUWrite))
+        {
+            T3D_LOG_ERROR(LOG_TAG_RESOURCE, "Mesh::updateVertexData(%s) : vertex buffer slot %u is not CPU writable !",
+                getName().c_str(), slot);
+            return T3D_ERR_HW_BUFFER_WRITE;
+        }
+
+        if (byteOffset + byteSize > vb->getBufferSize())
+        {
+            T3D_LOG_ERROR(LOG_TAG_RESOURCE, "Mesh::updateVertexData(%s) : write range [%zu, %zu) exceeds buffer size %zu !",
+                getName().c_str(), byteOffset, byteOffset + byteSize, vb->getBufferSize());
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        Buffer buf;
+        buf.Data = static_cast<uint8_t *>(const_cast<void *>(data));
+        buf.DataSize = byteSize;
+        const size_t written = vb->writeData(byteOffset, buf, discard);
+        buf.Data = nullptr;
+        buf.DataSize = 0;
+
+        if (written != byteSize)
+        {
+            T3D_LOG_ERROR(LOG_TAG_RESOURCE, "Mesh::updateVertexData(%s) : slot %u wrote %zu/%zu bytes !",
+                getName().c_str(), slot, written, byteSize);
+            return T3D_ERR_HW_BUFFER_WRITE;
+        }
+
+        return T3D_OK;
     }
 
     //--------------------------------------------------------------------------
