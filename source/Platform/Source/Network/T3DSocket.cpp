@@ -246,10 +246,13 @@ namespace Tiny3D
             memcpy(&addrRemote.sin_addr, lpszHost->h_addr_list[0], lpszHost->h_length);
         }
 
-        if (::connect(mSocket, (SOCKADDR *)&addrRemote, sizeof(addrRemote)) == SOCKET_ERROR
-            && T3DGetError() != T3D_EAGAIN)
+        if (::connect(mSocket, (SOCKADDR *)&addrRemote, sizeof(addrRemote)) == SOCKET_ERROR)
         {
-            return T3D_ERR_SOCKET_ERROR;
+            int32_t err = T3DGetError();
+            if (err != T3D_EAGAIN && err != T3D_EINPROGRESS)
+            {
+                return T3D_ERR_SOCKET_ERROR;
+            }
         }
 
         mState = State::kConnecting;
@@ -277,10 +280,13 @@ namespace Tiny3D
         addrRemote.sin_port = T3D_HTONS(unHostPort);
         addrRemote.sin_addr.s_addr = ulHostIP;
 
-        if (::connect(mSocket, (SOCKADDR *)&addrRemote, sizeof(addrRemote)) == SOCKET_ERROR
-            && T3DGetError() != T3D_EAGAIN)
+        if (::connect(mSocket, (SOCKADDR *)&addrRemote, sizeof(addrRemote)) == SOCKET_ERROR)
         {
-            return T3D_ERR_SOCKET_ERROR;
+            int32_t err = T3DGetError();
+            if (err != T3D_EAGAIN && err != T3D_EINPROGRESS)
+            {
+                return T3D_ERR_SOCKET_ERROR;
+            }
         }
 
         mState = State::kConnecting;
@@ -534,12 +540,15 @@ namespace Tiny3D
     
     uint32_t Socket::getSocketError() const
     {
-        socklen_t iSockErr, iSockErrLen = sizeof(iSockErr);
-        int32_t ret = ::getsockopt(mSocket, SOL_SOCKET, SO_ERROR, (char*)&iSockErr, &iSockErrLen);
-        if (ret == SOCKET_ERROR) 
-            return iSockErr;
+        int iSockErr = 0;
+        socklen_t iSockErrLen = sizeof(iSockErr);
+        int32_t ret = ::getsockopt(mSocket, SOL_SOCKET, SO_ERROR, (char *)&iSockErr, &iSockErrLen);
+        if (ret == SOCKET_ERROR)
+        {
+            return T3DGetError();
+        }
 
-        return 0;
+        return static_cast<uint32_t>(iSockErr);
     }
 
     //--------------------------------------------------------------------------
@@ -636,7 +645,7 @@ namespace Tiny3D
         {
             if (socket->isConnecting() || socket->isConnected())
             {
-                if (handle = socket->prepareFdSet(readfds, writefds, errorfds) != (int32_t)INVALID_SOCKET)
+                if ((handle = socket->prepareFdSet(readfds, writefds, errorfds)) != (int32_t)INVALID_SOCKET)
                 {
                     if (handle > maxHandle)
                     {

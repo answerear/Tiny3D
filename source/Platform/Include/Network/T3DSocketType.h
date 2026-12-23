@@ -69,7 +69,7 @@
     #include <unistd.h>
     #include <stdlib.h>
     #include <sys/wait.h>
-    #include <sys/Socket.h>
+    #include <sys/socket.h>
     #include <netinet/in.h>
     #include <sys/ioctl.h>
     #include <netdb.h>
