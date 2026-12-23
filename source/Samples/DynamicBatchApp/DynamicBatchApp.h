@@ -29,18 +29,6 @@
 #include "../Common/SampleApp.h"
 
 
-namespace Rml
-{
-    class ElementDocument;
-    class EventListener;
-}
-
-namespace Tiny3D
-{
-    class RmlCanvas;
-}
-
-
 class DynamicBatchApp : public SampleWindowApp
 {
 public:
@@ -80,24 +68,19 @@ protected:
     Tiny3D::MaterialPtr mCubeMaterial {nullptr};
     Tiny3D::MaterialPtr mPlaneMaterial {nullptr};
 
-    void setupUI(Tiny3D::GameObject *cameraObject);
-    void ensureHudDocument();
-    void attachHudListeners();
-    void detachHudListeners();
+    void setupUI(Tiny3D::Camera *camera);
+    void stopUI();
     void setDynamicBatchMode(bool enabled);
-    bool updateStatsDisplay(bool forceUpdate);
 
-    Tiny3D::RmlCanvas    *mCanvas                {nullptr};
-    Rml::ElementDocument *mHudDoc                {nullptr};
-    Rml::EventListener   *mToggleListener        {nullptr};
-    Rml::EventListener   *mOnListener            {nullptr};
-    Rml::EventListener   *mOffListener           {nullptr};
-    Tiny3D::Vector2       mTouchStartPos         {Tiny3D::Vector2::ZERO};
-    bool                  mTouchTracking         {false};
-    bool                  mTouchTapCandidate     {false};
-    uint32_t              mLastDynamicBatchCount {UINT32_MAX};
-    uint32_t              mLastTotalDrawCalls    {UINT32_MAX};
-    bool                  mLastBatchEnabled      {true};
+    Tiny3D::UICanvas mCanvas;
+    Tiny3D::UIConnection mToggle, mEnable, mDisable;
+    Tiny3D::Vector2 mTouchStartPos {Tiny3D::Vector2::ZERO};
+    bool mTouchTracking {false};
+    bool mTouchTapCandidate {false};
+    bool mHudActionThisFrame {false};
+    Tiny3D::RenderPipeline::FrameStats mLastStats {};
+    bool mHasStats {false};
+    bool mLastBatchEnabled {true};
 };
 
 

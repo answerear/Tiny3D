@@ -23,17 +23,7 @@
  ******************************************************************************/
 
 #include "DynamicBatchApp.h"
-#include "Render/T3DRenderPipeline.h"
-#include "T3DRmlCanvas.h"
-#include "UI/T3DUISystem.h"
 
-#include <RmlUi/Core/Context.h>
-#include <RmlUi/Core/Element.h>
-#include <RmlUi/Core/ElementDocument.h>
-#include <RmlUi/Core/Event.h>
-#include <RmlUi/Core/EventListener.h>
-
-#include <functional>
 #include <sstream>
 
 #define ARCHIVE_TYPE_FS         "FileSystem"
@@ -72,25 +62,22 @@ extern const char *FORWARD_PIXEL_SHADER_GLES;
 
 namespace
 {
-    class HudButtonListener : public Rml::EventListener
+    using Stats = RenderPipeline::FrameStats;
+    struct StatField
     {
-    public:
-        explicit HudButtonListener(std::function<void()> onClick)
-            : mOnClick(std::move(onClick))
-        {
-        }
+        const char *key;
+        uint32_t Stats::*member;
+    };
 
-        void ProcessEvent(Rml::Event &event) override
-        {
-            (void)event;
-            if (mOnClick)
-            {
-                mOnClick();
-            }
-        }
-
-    private:
-        std::function<void()> mOnClick;
+    constexpr StatField kStatFields[] = {
+        {"batches", &Stats::dynamicBatchCount},
+        {"batched_objects", &Stats::batchedObjects},
+        {"unbatched_objects", &Stats::unbatchedObjects},
+        {"vertices", &Stats::batchedVertices},
+        {"indices", &Stats::batchedIndices},
+        {"draw_calls", &Stats::totalDrawCalls},
+        {"shadow_calls", &Stats::shadowDrawCalls},
+        {"forward_calls", &Stats::forwardDrawCalls}
     };
 }
 
@@ -100,12 +87,7 @@ DynamicBatchApp::DynamicBatchApp()
 
 DynamicBatchApp::~DynamicBatchApp()
 {
-    delete mToggleListener;
-    delete mOnListener;
-    delete mOffListener;
-    mToggleListener = nullptr;
-    mOnListener = nullptr;
-    mOffListener = nullptr;
+    stopUI();
 }
 
 TResult DynamicBatchApp::applicationDidFinishLaunching(int32_t argc, char *argv[])
@@ -226,236 +208,84 @@ TResult DynamicBatchApp::applicationDidFinishLaunching(int32_t argc, char *argv[
     return T3D_OK;
 }
 
-void DynamicBatchApp::setupUI(GameObject *cameraObject)
+void DynamicBatchApp::setupUI(Camera *camera)
 {
-    if (cameraObject == nullptr || T3D_AGENT.getUISystem() == nullptr)
+    mHasStats = false;
+    UISystem *ui = T3D_AGENT.getUISystem();
+    if (!ui)
     {
         return;
     }
 
-    RmlCanvasPtr canvas = cameraObject->addComponent<RmlCanvas>();
-    if (canvas == nullptr || canvas->getContext() == nullptr)
-    {
-        return;
-    }
-
-    mCanvas = canvas.get();
-    mCanvas->setDocumentsLoaded(true);
-}
-
-void DynamicBatchApp::ensureHudDocument()
-{
-    if (mHudDoc != nullptr || mCanvas == nullptr || mCanvas->getContext() == nullptr)
-    {
-        return;
-    }
-
-    const char *rmlSource = R"(
-<rml>
-<head>
-    <title>DynamicBatch HUD</title>
-    <style>
-        body {
-            font-family: "Noto Sans SC";
-            font-size: 16dp;
-            color: #f0f4f8;
-            width: 100%;
-            height: 100%;
-            pointer-events: none;
-        }
-        #stats_box {
-            display: block;
-            position: absolute;
-            top: 16dp;
-            right: 16dp;
-            width: 340dp;
-            padding: 12dp 16dp;
-            background-color: #141c28d9;
-            border-width: 1dp;
-            border-color: #4a6282;
-            border-radius: 6dp;
-            pointer-events: auto;
-        }
-        .title {
-            display: block;
-            font-size: 18dp;
-            color: #ffd166;
-            margin-bottom: 8dp;
-        }
-        .row {
-            display: block;
-            margin-bottom: 4dp;
-        }
-        .actions {
-            display: block;
-            margin-top: 10dp;
-            padding-top: 8dp;
-            border-top-width: 1dp;
-            border-top-color: #2d3e55;
-        }
-        .btn {
-            display: inline-block;
-            width: 96dp;
-            height: 32dp;
-            line-height: 32dp;
-            text-align: center;
-            margin-right: 8dp;
-            background-color: #263850;
-            color: #f0f4f8;
-            border-width: 1dp;
-            border-color: #4a6282;
-            border-radius: 4dp;
-            font-size: 14dp;
-        }
-        .btn:hover {
-            background-color: #324a68;
-        }
-        .btn:active {
-            background-color: #44658c;
-        }
-        .btn.last {
-            margin-right: 0dp;
-        }
-        .btn.active_on {
-            background-color: #1f5c3a;
-            border-color: #52e580;
-            color: #ffffff;
-        }
-        .btn.active_off {
-            background-color: #5c242b;
-            border-color: #ff6b6b;
-            color: #ffffff;
-        }
-        .hint {
-            display: block;
-            margin-top: 8dp;
-            font-size: 13dp;
-            color: #9bb4d0;
-        }
-    </style>
-</head>
-<body>
-    <div id="stats_box">
-        <div class="title">Dynamic Batching Stats</div>
-        <div id="line_mode" class="row">DynamicBatch: ON</div>
-        <div id="line_batches" class="row">Batches: 0 (Batched: 0, Unbatched: 0)</div>
-        <div id="line_verts" class="row">Batched Mesh: 0 verts / 0 indices</div>
-        <div id="line_draws" class="row">DrawCalls: 0 (Shadow: 0, Forward: 0)</div>
-        <div class="actions">
-            <button id="btn_toggle" class="btn" type="button">Toggle</button>
-            <button id="btn_on" class="btn active_on" type="button">Batch ON</button>
-            <button id="btn_off" class="btn last" type="button">Batch OFF</button>
-        </div>
-        <div id="line_hint" class="hint">Tap buttons or screen to switch</div>
-    </div>
-</body>
-</rml>
-)";
-
-    mHudDoc = mCanvas->getContext()->LoadDocumentFromMemory(rmlSource);
-    if (mHudDoc != nullptr)
-    {
-        if (Rml::Element *elHint = mHudDoc->GetElementById("line_hint"))
-        {
 #if defined(T3D_OS_MOBILE)
-            elHint->SetInnerRML("Tap buttons or screen to switch");
+    constexpr bool touchHint = true;
 #else
-            elHint->SetInnerRML("[Space / B]: Toggle  |  [1]: ON  |  [2]: OFF  |  Click HUD");
+    constexpr bool touchHint = false;
 #endif
-        }
+    UIState state {{"enabled", T3D_RENDER_PIPELINE.isDynamicBatchEnabled()}, {"touch_hint", touchHint}};
+    for (const auto &field : kStatFields)
+    {
+        state.emplace(field.key, String("0"));
+    }
 
-        attachHudListeners();
-        mHudDoc->Show();
-        mLastDynamicBatchCount = UINT32_MAX;
-        mLastTotalDrawCalls = UINT32_MAX;
+    const auto apply = [this](bool enabled) {
+        mHudActionThisFrame = true;
+        setDynamicBatchMode(enabled);
+    };
+    TResult rc = ui->createCanvas(camera, UICanvasDesc{}, mCanvas);
+    if (T3D_SUCCEEDED(rc))
+    {
+        rc = mCanvas.bindModel("batch", state);
+    }
+    if (T3D_SUCCEEDED(rc))
+    {
+        rc = mCanvas.onAction("toggle_batch", [apply]() {
+            apply(!T3D_RENDER_PIPELINE.isDynamicBatchEnabled());
+        }, mToggle);
+    }
+    if (T3D_SUCCEEDED(rc))
+    {
+        rc = mCanvas.onAction("enable_batch", [apply]() { apply(true); }, mEnable);
+    }
+    if (T3D_SUCCEEDED(rc))
+    {
+        rc = mCanvas.onAction("disable_batch", [apply]() { apply(false); }, mDisable);
+    }
+    if (T3D_SUCCEEDED(rc))
+    {
+        rc = mCanvas.loadDocument("assets/samples/ui/dynamic_batch.rml");
+    }
+    if (T3D_FAILED(rc))
+    {
+        T3D_LOG_WARNING(LOG_TAG_APP, "DynamicBatch HUD unavailable (%d).", rc);
+        stopUI();
     }
 }
 
-void DynamicBatchApp::attachHudListeners()
+void DynamicBatchApp::stopUI()
 {
-    if (mHudDoc == nullptr)
-    {
-        return;
-    }
-
-    if (mToggleListener == nullptr)
-    {
-        mToggleListener = new HudButtonListener([this]()
-        {
-            setDynamicBatchMode(!T3D_RENDER_PIPELINE.isDynamicBatchEnabled());
-        });
-    }
-    if (mOnListener == nullptr)
-    {
-        mOnListener = new HudButtonListener([this]()
-        {
-            setDynamicBatchMode(true);
-        });
-    }
-    if (mOffListener == nullptr)
-    {
-        mOffListener = new HudButtonListener([this]()
-        {
-            setDynamicBatchMode(false);
-        });
-    }
-
-    if (Rml::Element *btnToggle = mHudDoc->GetElementById("btn_toggle"))
-    {
-        btnToggle->AddEventListener("click", mToggleListener);
-    }
-    if (Rml::Element *btnOn = mHudDoc->GetElementById("btn_on"))
-    {
-        btnOn->AddEventListener("click", mOnListener);
-    }
-    if (Rml::Element *btnOff = mHudDoc->GetElementById("btn_off"))
-    {
-        btnOff->AddEventListener("click", mOffListener);
-    }
-}
-
-void DynamicBatchApp::detachHudListeners()
-{
-    if (mHudDoc == nullptr)
-    {
-        return;
-    }
-
-    if (mToggleListener != nullptr)
-    {
-        if (Rml::Element *btnToggle = mHudDoc->GetElementById("btn_toggle"))
-        {
-            btnToggle->RemoveEventListener("click", mToggleListener);
-        }
-    }
-    if (mOnListener != nullptr)
-    {
-        if (Rml::Element *btnOn = mHudDoc->GetElementById("btn_on"))
-        {
-            btnOn->RemoveEventListener("click", mOnListener);
-        }
-    }
-    if (mOffListener != nullptr)
-    {
-        if (Rml::Element *btnOff = mHudDoc->GetElementById("btn_off"))
-        {
-            btnOff->RemoveEventListener("click", mOffListener);
-        }
-    }
+    mToggle.disconnect();
+    mEnable.disconnect();
+    mDisable.disconnect();
+    mCanvas.close();
 }
 
 void DynamicBatchApp::setDynamicBatchMode(bool enabled)
 {
     T3D_AGENT.getSettings().renderSettings.enableDynamicBatch = enabled;
     T3D_RENDER_PIPELINE.enableDynamicBatch(enabled);
-    mLastDynamicBatchCount = UINT32_MAX;
-    mLastTotalDrawCalls = UINT32_MAX;
+    if (mCanvas.valid() && T3D_FAILED(mCanvas.setValue("enabled", T3D_RENDER_PIPELINE.isDynamicBatchEnabled())))
+    {
+        T3D_LOG_WARNING(LOG_TAG_APP, "DynamicBatch HUD could not update enabled.");
+        stopUI();
+    }
 }
 
 void DynamicBatchApp::onPreRender()
 {
-    ensureHudDocument();
-
+    // 输入分发后再判断触点；快速轻触结束时指针可能已经离开了按钮。
+    const bool hudAction = mHudActionThisFrame;
+    mHudActionThisFrame = false;
     if (Input::getInstancePtr() != nullptr)
     {
         if (T3D_INPUT.getKeyDown(APP_SCANCODE_1) || T3D_INPUT.getKeyDown(APP_SCANCODE_KP_1))
@@ -492,10 +322,11 @@ void DynamicBatchApp::onPreRender()
             }
             else if (touch.phase == TouchPhase::Ended)
             {
-                // 若触点落在 HUD 控件上，则由 RmlUi 按钮 click 事件处理，避免重复切换；
-                // 同时兼容同帧完成按下+抬起的快速轻触（未经过 Began 帧、直接进入 Ended）。
-                const bool shouldToggle = mTouchTracking ? mTouchTapCandidate : !overUI;
-                if (shouldToggle && !overUI)
+                // 同帧按下并抬起时可能只收到 Ended。
+                const Vector2 delta = touch.position - mTouchStartPos;
+                const bool tap = !mTouchTracking || (mTouchTapCandidate
+                    && delta.x() * delta.x() + delta.y() * delta.y() <= 24.0f * 24.0f);
+                if (tap && !overUI && !hudAction)
                 {
                     setDynamicBatchMode(!T3D_RENDER_PIPELINE.isDynamicBatchEnabled());
                 }
@@ -518,95 +349,43 @@ void DynamicBatchApp::onPreRender()
 
 void DynamicBatchApp::onPostRender()
 {
-    if (updateStatsDisplay(false) && mCanvas != nullptr && mCanvas->getContext() != nullptr)
+    // 第 N 帧的统计在下一次 UI 更新时显示。用十进制文本保留完整的 uint32_t。
+    const Stats &stats = T3D_RENDER_PIPELINE.getFrameStats();
+    const bool enabled = T3D_RENDER_PIPELINE.isDynamicBatchEnabled();
+    const bool hasCanvas = mCanvas.valid();
+    bool changed = !mHasStats || mLastBatchEnabled != enabled;
+    for (const auto &field : kStatFields)
     {
-        // DOM 文本变更后同步 Update 一次，保证下一帧 UI 立即绘出最新数据
-        mCanvas->getContext()->Update();
+        const uint32_t value = stats.*field.member;
+        if (!mHasStats || value != mLastStats.*field.member)
+        {
+            changed = true;
+            if (hasCanvas && T3D_FAILED(mCanvas.setValue(field.key, std::to_string(value))))
+            {
+                T3D_LOG_WARNING(LOG_TAG_APP, "DynamicBatch HUD could not update %s.", field.key);
+                stopUI();
+                break;
+            }
+        }
     }
-}
-
-bool DynamicBatchApp::updateStatsDisplay(bool forceUpdate)
-{
-    const RenderPipeline::FrameStats &stats = T3D_RENDER_PIPELINE.getFrameStats();
-    const bool batchOn = T3D_RENDER_PIPELINE.isDynamicBatchEnabled();
-
-    if (!forceUpdate
-        && stats.dynamicBatchCount == mLastDynamicBatchCount
-        && stats.totalDrawCalls == mLastTotalDrawCalls
-        && batchOn == mLastBatchEnabled)
+    if (!changed)
     {
-        return false;
+        return;
     }
-
-    mLastDynamicBatchCount = stats.dynamicBatchCount;
-    mLastTotalDrawCalls = stats.totalDrawCalls;
-    mLastBatchEnabled = batchOn;
-
+    mLastStats = stats;
+    mLastBatchEnabled = enabled;
+    mHasStats = true;
     T3D_LOG_INFO(LOG_TAG_APP,
-        "DynamicBatch: %s | Batches: %u (BatchedObjs: %u, UnbatchedObjs: %u) | DrawCalls: %u (Shadow: %u, Forward: %u)",
-        batchOn ? "ON" : "OFF",
-        stats.dynamicBatchCount,
-        stats.batchedObjects,
-        stats.unbatchedObjects,
-        stats.totalDrawCalls,
-        stats.shadowDrawCalls,
-        stats.forwardDrawCalls);
-
-    if (mHudDoc == nullptr)
-    {
-        return false;
-    }
-
-    if (Rml::Element *elMode = mHudDoc->GetElementById("line_mode"))
-    {
-        elMode->SetInnerRML(batchOn
-            ? "DynamicBatch: <span style=\"color: #52e580;\">ON</span>"
-            : "DynamicBatch: <span style=\"color: #ff6b6b;\">OFF</span>");
-    }
-
-    if (Rml::Element *elBatches = mHudDoc->GetElementById("line_batches"))
-    {
-        std::stringstream ss;
-        ss << "Batches: " << stats.dynamicBatchCount
-           << " (Batched: " << stats.batchedObjects
-           << ", Unbatched: " << stats.unbatchedObjects << ")";
-        elBatches->SetInnerRML(ss.str());
-    }
-
-    if (Rml::Element *elVerts = mHudDoc->GetElementById("line_verts"))
-    {
-        std::stringstream ss;
-        ss << "Batched Mesh: " << stats.batchedVertices
-           << " verts / " << stats.batchedIndices << " indices";
-        elVerts->SetInnerRML(ss.str());
-    }
-
-    if (Rml::Element *elDraws = mHudDoc->GetElementById("line_draws"))
-    {
-        std::stringstream ss;
-        ss << "DrawCalls: " << stats.totalDrawCalls
-           << " (Shadow: " << stats.shadowDrawCalls
-           << ", Forward: " << stats.forwardDrawCalls << ")";
-        elDraws->SetInnerRML(ss.str());
-    }
-
-    if (Rml::Element *btnOn = mHudDoc->GetElementById("btn_on"))
-    {
-        btnOn->SetClass("active_on", batchOn);
-    }
-    if (Rml::Element *btnOff = mHudDoc->GetElementById("btn_off"))
-    {
-        btnOff->SetClass("active_off", !batchOn);
-    }
-
-    return true;
+        "DynamicBatch: %s | Batches: %u (BatchedObjs: %u, UnbatchedObjs: %u) | "
+        "Mesh: %u verts / %u indices | DrawCalls: %u (Shadow: %u, Forward: %u)",
+        enabled ? "ON" : "OFF", stats.dynamicBatchCount, stats.batchedObjects,
+        stats.unbatchedObjects, stats.batchedVertices, stats.batchedIndices,
+        stats.totalDrawCalls, stats.shadowDrawCalls, stats.forwardDrawCalls);
 }
 
 void DynamicBatchApp::applicationWillTerminate()
 {
-    detachHudListeners();
-    mHudDoc = nullptr;
-    mCanvas = nullptr;
+    stopUI();
     mCubeMesh = nullptr;
     mPlaneMesh = nullptr;
     mCubeMaterial = nullptr;
@@ -652,7 +431,7 @@ void DynamicBatchApp::buildCamera(Transform3D *parent)
     auto frustum = go->addComponent<FrustumBound>();
     T3D_ASSERT(frustum != nullptr);
 
-    setupUI(go.get());
+    setupUI(camera.get());
 }
 
 PassPtr DynamicBatchApp::buildShadowPass()

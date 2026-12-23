@@ -1,0 +1,22 @@
+<rml>
+<head>
+    <title>DynamicBatch HUD</title>
+    <link type="text/rcss" href="dynamic_batch.rcss"/>
+</head>
+<body data-model="batch">
+    <div id="stats_box">
+        <div class="title">Dynamic Batching Stats</div>
+        <div class="row">DynamicBatch: <span class="on" data-if="enabled">ON</span><span class="off" data-if="!enabled">OFF</span></div>
+        <div class="row">Batches: {{ batches }} (Batched: {{ batched_objects }}, Unbatched: {{ unbatched_objects }})</div>
+        <div class="row">Batched Mesh: {{ vertices }} verts / {{ indices }} indices</div>
+        <div class="row">DrawCalls: {{ draw_calls }} (Shadow: {{ shadow_calls }}, Forward: {{ forward_calls }})</div>
+        <div class="actions">
+            <button class="btn" type="button" data-event-click="toggle_batch">Toggle</button>
+            <button class="btn" type="button" data-class-active_on="enabled" data-event-click="enable_batch">Batch ON</button>
+            <button class="btn last" type="button" data-class-active_off="!enabled" data-event-click="disable_batch">Batch OFF</button>
+        </div>
+        <div class="hint" data-if="touch_hint">Tap buttons or screen to switch</div>
+        <div class="hint" data-if="!touch_hint">[Space / B]: Toggle  |  [1]: ON  |  [2]: OFF  |  Click HUD</div>
+    </div>
+</body>
+</rml>
