@@ -37,6 +37,9 @@
 
 #elif defined(T3D_OS_LINUX)
 
-#elif defined(T3D_OS_OSX) || defined(T3D_OS_IOS)
+#elif defined(T3D_OS_OSX)
+#include "SampleShaders_msl.h"
+
+#elif defined(T3D_OS_IOS)
 
 #endif
