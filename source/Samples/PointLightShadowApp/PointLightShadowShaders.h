@@ -31,28 +31,24 @@
 
 namespace Tiny3D
 {
-    enum class PLShader : uint32_t
+    enum class PointLightShadowShaderKind : uint32_t
     {
-        /// Writes linear light distance moments (d, d^2) into one cube face
-        kShadowVS = 0,
-        kShadowPS,
-        /// Lit scene, variance shadow test against a mip of the distance cube
-        kSceneVS,
-        kScenePS,
+        /// 阴影距离 Pass：写入归一化光源距离矩 (d, d^2) 到 Cubemap 面
+        kShadowDistance = 0,
+        /// 主场景 VSM 点光源软阴影 Pass：采样带 mip 链的 gDistanceCube
+        kLitRoom,
+        /// 光源标记小球自发光 Pass
+        kLightMarker,
+        /// 安全降级 Pass：后端不支持浮点 Cube RT 时渲染无阴影基础点光源光照
+        kFallback,
     };
 
-    /// Name of the constant buffer the shadow shaders read; GL matches uniform blocks by this name
-    extern const char *const kPLShadowParamsName;
-    /// Name of the constant buffer the scene shaders read
-    extern const char *const kPLSceneParamsName;
-
     /**
-     * \brief Compile and reflect one of the sample's shaders for the active renderer (D3D11 HLSL / GL 4.3 GLSL)
-     * \param [in] id : which shader
-     * \param [out] dummyShader : owner of the dummy pass the variant hangs on, keep it alive with the variant
-     * \return nullptr when the renderer has no source or compilation fails
+     * \brief 创建 PointLightShadowApp 所需的标准 ForwardBase Shader
+     * \param [in] kind : 着色器类型
+     * \return 当前渲染后端无对应内嵌源码或构建失败时打 WARNING 并返回 nullptr
      */
-    ShaderVariantPtr createPLShader(PLShader id, ShaderPtr &dummyShader);
+    ShaderPtr createPointLightShadowShader(PointLightShadowShaderKind kind);
 }
 
 

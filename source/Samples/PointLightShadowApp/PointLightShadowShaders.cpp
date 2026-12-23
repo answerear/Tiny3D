@@ -22,317 +22,464 @@
  * SOFTWARE.
  ******************************************************************************/
 
-
 #include "PointLightShadowShaders.h"
-#include "Kernel/T3DAgent.h"
-#include "Material/T3DPass.h"
-#include "Material/T3DShaderKeyword.h"
-#include "Material/T3DShaderVariant.h"
-#include "Material/T3DTechnique.h"
-#include "Resource/T3DShader.h"
-#include "Resource/T3DShaderManager.h"
-#include "RHI/T3DRHIRenderer.h"
+
 
 #define LOG_TAG_APP     "APP"
 
 
 namespace Tiny3D
 {
-    const char *const kPLShadowParamsName = "PLShadowParams";
-    const char *const kPLSceneParamsName = "PLSceneParams";
-
     namespace
     {
-        // HLSL matrices are row_major and multiplied as mul(M, v); the GL side uploads the
-        // transpose and multiplies M * v, so both read the same Matrix4.
+        // =====================================================================
+        // Common Vertex Shader (HLSL / GLSL)
+        // 使用引擎标准 Tiny3DPerDraw + Tiny3DPerFrame 常量缓冲
+        // =====================================================================
 
-        const char *kShadowVSHLSL = R"(
-cbuffer PLShadowParams : register(b0)
+        const char *kCommonVSHLSL = R"(
+cbuffer type_Tiny3DPerDraw : register(b0)
 {
-    row_major float4x4 gFaceViewProj;
-    float4 gLightPosRange;
+    row_major float4x4 Tiny3DPerDraw_tiny3d_ObjectToWorld : packoffset(c0);
+    row_major float4x4 Tiny3DPerDraw_tiny3d_WorldToObject : packoffset(c4);
 };
-struct VSIn { float3 position : POSITION; float3 normal : NORMAL; float3 color : COLOR; };
-struct VSOut { float4 position : SV_POSITION; float3 world : TEXCOORD0; };
-VSOut main(VSIn input)
+
+cbuffer type_Tiny3DPerFrame : register(b1)
 {
-    VSOut o;
-    o.position = mul(gFaceViewProj, float4(input.position, 1.0f));
-    o.world = input.position;
-    return o;
+    row_major float4x4 Tiny3DPerFrame_tiny3d_MatrixV : packoffset(c0);
+    row_major float4x4 Tiny3DPerFrame_tiny3d_MatrixP : packoffset(c4);
+    row_major float4x4 Tiny3DPerFrame_tiny3d_MatrixVP : packoffset(c8);
+};
+
+struct VSInput
+{
+    float3 position : POSITION;
+    float3 normal   : NORMAL;
+    float3 color    : COLOR;
+};
+
+struct VSOutput
+{
+    float3 worldPos    : TEXCOORD0;
+    float3 worldNormal : TEXCOORD1;
+    float3 color       : TEXCOORD2;
+    float4 position    : SV_Position;
+};
+
+VSOutput main(VSInput input)
+{
+    VSOutput output;
+    float4 worldPos = mul(Tiny3DPerDraw_tiny3d_ObjectToWorld, float4(input.position, 1.0f));
+    output.position = mul(Tiny3DPerFrame_tiny3d_MatrixVP, worldPos);
+    output.worldPos = worldPos.xyz;
+    output.worldNormal = mul(Tiny3DPerDraw_tiny3d_ObjectToWorld, float4(input.normal, 0.0f)).xyz;
+    output.color = input.color;
+    return output;
 }
 )";
 
-        const char *kShadowPSHLSL = R"(
-cbuffer PLShadowParams : register(b0)
+        const char *kCommonVSGL = R"(#version 400
+#extension GL_ARB_separate_shader_objects : require
+
+out gl_PerVertex
 {
-    row_major float4x4 gFaceViewProj;
-    float4 gLightPosRange;
+    vec4 gl_Position;
 };
-struct VSOut { float4 position : SV_POSITION; float3 world : TEXCOORD0; };
-float4 main(VSOut input) : SV_TARGET
+
+layout(std140) uniform type_Tiny3DPerDraw
 {
-    float d = length(input.world - gLightPosRange.xyz) / gLightPosRange.w;
+    mat4 tiny3d_ObjectToWorld;
+    mat4 tiny3d_WorldToObject;
+} Tiny3DPerDraw;
+
+layout(std140) uniform type_Tiny3DPerFrame
+{
+    mat4 tiny3d_MatrixV;
+    mat4 tiny3d_MatrixP;
+    mat4 tiny3d_MatrixVP;
+} Tiny3DPerFrame;
+
+layout(location = 0) in vec3 in_var_POSITION;
+layout(location = 1) in vec3 in_var_NORMAL;
+layout(location = 2) in vec3 in_var_COLOR;
+
+layout(location = 0) out vec3 out_var_TEXCOORD0;
+layout(location = 1) out vec3 out_var_TEXCOORD1;
+layout(location = 2) out vec3 out_var_TEXCOORD2;
+
+void main()
+{
+    vec4 worldPos = vec4(in_var_POSITION, 1.0) * Tiny3DPerDraw.tiny3d_ObjectToWorld;
+    gl_Position = worldPos * Tiny3DPerFrame.tiny3d_MatrixVP;
+    out_var_TEXCOORD0 = worldPos.xyz;
+    out_var_TEXCOORD1 = (vec4(in_var_NORMAL, 0.0) * Tiny3DPerDraw.tiny3d_ObjectToWorld).xyz;
+    out_var_TEXCOORD2 = in_var_COLOR;
+}
+)";
+
+        // =====================================================================
+        // 1. Shadow Distance PS：输出归一化线性距离矩 (d, d^2)
+        // =====================================================================
+
+        const char *kShadowDistancePSHLSL = R"(
+cbuffer type_PLShadowParams : register(b0)
+{
+    float4 PLShadowParams_gLightPosRange : packoffset(c0);
+};
+
+struct PSInput
+{
+    float3 worldPos    : TEXCOORD0;
+    float3 worldNormal : TEXCOORD1;
+    float3 color       : TEXCOORD2;
+    float4 position    : SV_Position;
+};
+
+float4 main(PSInput input) : SV_Target0
+{
+    float d = length(input.worldPos - PLShadowParams_gLightPosRange.xyz) / PLShadowParams_gLightPosRange.w;
     return float4(d, d * d, 0.0f, 1.0f);
 }
 )";
 
-        const char *kSceneVSHLSL = R"(
-cbuffer PLSceneParams : register(b0)
+        const char *kShadowDistancePSGL = R"(#version 400
+#extension GL_ARB_separate_shader_objects : require
+
+layout(std140) uniform type_PLShadowParams
 {
-    row_major float4x4 gViewProj;
-    float4 gLightPosRange;
-    float4 gLightColor;
-    float4 gShadowParams;
-};
-struct VSIn { float3 position : POSITION; float3 normal : NORMAL; float3 color : COLOR; };
-struct VSOut
+    vec4 gLightPosRange;
+} PLShadowParams;
+
+layout(location = 0) in vec3 in_var_TEXCOORD0;
+layout(location = 1) in vec3 in_var_TEXCOORD1;
+layout(location = 2) in vec3 in_var_TEXCOORD2;
+
+layout(location = 0) out vec4 out_var_SV_Target;
+
+void main()
 {
-    float4 position : SV_POSITION;
-    float3 world : TEXCOORD0;
-    float3 normal : TEXCOORD1;
-    float3 color : TEXCOORD2;
-};
-VSOut main(VSIn input)
-{
-    VSOut o;
-    o.position = mul(gViewProj, float4(input.position, 1.0f));
-    o.world = input.position;
-    o.normal = input.normal;
-    o.color = input.color;
-    return o;
+    float d = length(in_var_TEXCOORD0 - PLShadowParams.gLightPosRange.xyz) / PLShadowParams.gLightPosRange.w;
+    out_var_SV_Target = vec4(d, d * d, 0.0, 1.0);
 }
 )";
 
-        const char *kScenePSHLSL = R"(
-cbuffer PLSceneParams : register(b0)
-{
-    row_major float4x4 gViewProj;
-    float4 gLightPosRange;  // xyz - light position, w - range
-    float4 gLightColor;
-    float4 gShadowParams;   // x - mip to sample, y - min variance, z - light bleeding cut, w - shadows on
-};
-TextureCube<float4> gShadowCube : register(t0);
-SamplerState samplergShadowCube : register(s0);
-struct VSOut
-{
-    float4 position : SV_POSITION;
-    float3 world : TEXCOORD0;
-    float3 normal : TEXCOORD1;
-    float3 color : TEXCOORD2;
-};
-float4 main(VSOut input) : SV_TARGET
-{
-    // The light marker has no normal and is drawn unlit
-    if (dot(input.normal, input.normal) < 0.01f)
-        return float4(input.color, 1.0f);
+        // =====================================================================
+        // 2. Lit Room PS：主场景点光源 VSM 软阴影（采样 gDistanceCube 的 mip）
+        // =====================================================================
 
-    float3 n = normalize(input.normal);
-    float3 toLight = gLightPosRange.xyz - input.world;
-    float dist = length(toLight);
+        const char *kLitRoomPSHLSL = R"(
+cbuffer type_PLSceneParams : register(b0)
+{
+    float4 PLSceneParams_gLightPosRange : packoffset(c0); // xyz = light pos, w = range
+    float4 PLSceneParams_gLightColor    : packoffset(c1); // rgb = light color
+    float4 PLSceneParams_gShadowParams  : packoffset(c2); // x = mip, y = minVariance, z = bleedReduction, w = enable
+};
+
+TextureCube<float4> gDistanceCube : register(t0);
+SamplerState samplergDistanceCube : register(s0);
+
+struct PSInput
+{
+    float3 worldPos    : TEXCOORD0;
+    float3 worldNormal : TEXCOORD1;
+    float3 color       : TEXCOORD2;
+    float4 position    : SV_Position;
+};
+
+float4 main(PSInput input) : SV_Target0
+{
+    float3 n = normalize(input.worldNormal);
+    float3 toLight = PLSceneParams_gLightPosRange.xyz - input.worldPos;
+    float dist = max(length(toLight), 1e-4f);
     float3 l = toLight / dist;
     float ndl = saturate(dot(n, l));
-    float atten = saturate(1.0f - dist / gLightPosRange.w);
+    float atten = saturate(1.0f - dist / PLSceneParams_gLightPosRange.w);
     atten *= atten;
 
     float lit = 1.0f;
-    if (gShadowParams.w > 0.5f)
+    if (PLSceneParams_gShadowParams.w > 0.5f)
     {
-        float2 m = gShadowCube.SampleLevel(samplergShadowCube, -l, gShadowParams.x).xy;
-        float d = dist / gLightPosRange.w;
+        float2 m = gDistanceCube.SampleLevel(samplergDistanceCube, -l, PLSceneParams_gShadowParams.x).xy;
+        float d = dist / PLSceneParams_gLightPosRange.w;
         if (d > m.x)
         {
-            float variance = max(m.y - m.x * m.x, gShadowParams.y);
+            float variance = max(m.y - m.x * m.x, PLSceneParams_gShadowParams.y);
             float diff = d - m.x;
             float p = variance / (variance + diff * diff);
-            lit = saturate((p - gShadowParams.z) / (1.0f - gShadowParams.z));
+            lit = saturate((p - PLSceneParams_gShadowParams.z) / (1.0f - PLSceneParams_gShadowParams.z));
         }
     }
 
-    float3 color = input.color * (0.06f + gLightColor.rgb * ndl * atten * lit);
+    float3 color = input.color * (0.06f + PLSceneParams_gLightColor.rgb * ndl * atten * lit);
     return float4(color, 1.0f);
 }
 )";
 
-        const char *kShadowVSGL = R"(#version 430
-layout(std140, binding = 0) uniform PLShadowParams { mat4 gFaceViewProj; vec4 gLightPosRange; };
-layout(location = 0) in vec3 inPosition;
-layout(location = 1) in vec3 inNormal;
-layout(location = 2) in vec3 inColor;
-out vec3 vWorld;
+        const char *kLitRoomPSGL = R"(#version 400
+#extension GL_ARB_separate_shader_objects : require
+
+layout(std140) uniform type_PLSceneParams
+{
+    vec4 gLightPosRange;
+    vec4 gLightColor;
+    vec4 gShadowParams;
+} PLSceneParams;
+
+uniform samplerCube T3D_Combined_t0s0l13gDistanceCubesamplergDistanceCube;
+
+layout(location = 0) in vec3 in_var_TEXCOORD0;
+layout(location = 1) in vec3 in_var_TEXCOORD1;
+layout(location = 2) in vec3 in_var_TEXCOORD2;
+
+layout(location = 0) out vec4 out_var_SV_Target;
+
 void main()
 {
-    gl_Position = gFaceViewProj * vec4(inPosition, 1.0);
-    vWorld = inPosition;
-}
-)";
-
-        const char *kShadowPSGL = R"(#version 430
-layout(std140, binding = 0) uniform PLShadowParams { mat4 gFaceViewProj; vec4 gLightPosRange; };
-in vec3 vWorld;
-out vec4 fragColor;
-void main()
-{
-    float d = length(vWorld - gLightPosRange.xyz) / gLightPosRange.w;
-    fragColor = vec4(d, d * d, 0.0, 1.0);
-}
-)";
-
-        const char *kSceneVSGL = R"(#version 430
-layout(std140, binding = 0) uniform PLSceneParams { mat4 gViewProj; vec4 gLightPosRange; vec4 gLightColor; vec4 gShadowParams; };
-layout(location = 0) in vec3 inPosition;
-layout(location = 1) in vec3 inNormal;
-layout(location = 2) in vec3 inColor;
-out vec3 vWorld;
-out vec3 vNormal;
-out vec3 vColor;
-void main()
-{
-    gl_Position = gViewProj * vec4(inPosition, 1.0);
-    vWorld = inPosition;
-    vNormal = inNormal;
-    vColor = inColor;
-}
-)";
-
-        // Sampler name follows T3D_Combined_t<slot>s<slot>l<len><texture>sampler<key> so the
-        // backend binds texture slot 0 and sampler slot 0 like the HLSL registers.
-        const char *kScenePSGL = R"(#version 430
-layout(std140, binding = 0) uniform PLSceneParams { mat4 gViewProj; vec4 gLightPosRange; vec4 gLightColor; vec4 gShadowParams; };
-uniform samplerCube T3D_Combined_t0s0l11gShadowCubesamplergShadowCube;
-in vec3 vWorld;
-in vec3 vNormal;
-in vec3 vColor;
-out vec4 fragColor;
-void main()
-{
-    if (dot(vNormal, vNormal) < 0.01)
-    {
-        fragColor = vec4(vColor, 1.0);
-        return;
-    }
-
-    vec3 n = normalize(vNormal);
-    vec3 toLight = gLightPosRange.xyz - vWorld;
-    float dist = length(toLight);
+    vec3 n = normalize(in_var_TEXCOORD1);
+    vec3 toLight = PLSceneParams.gLightPosRange.xyz - in_var_TEXCOORD0;
+    float dist = max(length(toLight), 1e-4);
     vec3 l = toLight / dist;
     float ndl = clamp(dot(n, l), 0.0, 1.0);
-    float atten = clamp(1.0 - dist / gLightPosRange.w, 0.0, 1.0);
+    float atten = clamp(1.0 - dist / PLSceneParams.gLightPosRange.w, 0.0, 1.0);
     atten *= atten;
 
     float lit = 1.0;
-    if (gShadowParams.w > 0.5)
+    if (PLSceneParams.gShadowParams.w > 0.5)
     {
-        vec2 m = textureLod(T3D_Combined_t0s0l11gShadowCubesamplergShadowCube, -l, gShadowParams.x).xy;
-        float d = dist / gLightPosRange.w;
+        vec2 m = textureLod(T3D_Combined_t0s0l13gDistanceCubesamplergDistanceCube, -l, PLSceneParams.gShadowParams.x).xy;
+        float d = dist / PLSceneParams.gLightPosRange.w;
         if (d > m.x)
         {
-            float variance = max(m.y - m.x * m.x, gShadowParams.y);
+            float variance = max(m.y - m.x * m.x, PLSceneParams.gShadowParams.y);
             float diff = d - m.x;
             float p = variance / (variance + diff * diff);
-            lit = clamp((p - gShadowParams.z) / (1.0 - gShadowParams.z), 0.0, 1.0);
+            lit = clamp((p - PLSceneParams.gShadowParams.z) / (1.0 - PLSceneParams.gShadowParams.z), 0.0, 1.0);
         }
     }
 
-    vec3 color = vColor * (0.06 + gLightColor.rgb * ndl * atten * lit);
-    fragColor = vec4(color, 1.0);
+    vec3 color = in_var_TEXCOORD2 * (0.06 + PLSceneParams.gLightColor.rgb * ndl * atten * lit);
+    out_var_SV_Target = vec4(color, 1.0);
 }
 )";
 
-        struct Source
-        {
-            const char *hlsl;
-            const char *gl;
-            SHADER_STAGE stage;
-            const char *name;
-        };
+        // =====================================================================
+        // 3. Light Marker PS：光源标记小球自发光着色
+        // =====================================================================
 
-        const Source &lookup(PLShader id)
+        const char *kLightMarkerPSHLSL = R"(
+struct PSInput
+{
+    float3 worldPos    : TEXCOORD0;
+    float3 worldNormal : TEXCOORD1;
+    float3 color       : TEXCOORD2;
+    float4 position    : SV_Position;
+};
+
+float4 main(PSInput input) : SV_Target0
+{
+    return float4(input.color, 1.0f);
+}
+)";
+
+        const char *kLightMarkerPSGL = R"(#version 400
+#extension GL_ARB_separate_shader_objects : require
+
+layout(location = 0) in vec3 in_var_TEXCOORD0;
+layout(location = 1) in vec3 in_var_TEXCOORD1;
+layout(location = 2) in vec3 in_var_TEXCOORD2;
+
+layout(location = 0) out vec4 out_var_SV_Target;
+
+void main()
+{
+    out_var_SV_Target = vec4(in_var_TEXCOORD2, 1.0);
+}
+)";
+
+        // =====================================================================
+        // 4. Fallback Room PS：不含 VSM 阴影采样的基础点光源漫反射着色
+        // =====================================================================
+
+        const char *kFallbackPSHLSL = R"(
+cbuffer type_PLSceneParams : register(b0)
+{
+    float4 PLSceneParams_gLightPosRange : packoffset(c0);
+    float4 PLSceneParams_gLightColor    : packoffset(c1);
+    float4 PLSceneParams_gShadowParams  : packoffset(c2);
+};
+
+struct PSInput
+{
+    float3 worldPos    : TEXCOORD0;
+    float3 worldNormal : TEXCOORD1;
+    float3 color       : TEXCOORD2;
+    float4 position    : SV_Position;
+};
+
+float4 main(PSInput input) : SV_Target0
+{
+    float3 n = normalize(input.worldNormal);
+    float3 toLight = PLSceneParams_gLightPosRange.xyz - input.worldPos;
+    float dist = max(length(toLight), 1e-4f);
+    float3 l = toLight / dist;
+    float ndl = saturate(dot(n, l));
+    float atten = saturate(1.0f - dist / PLSceneParams_gLightPosRange.w);
+    atten *= atten;
+
+    float3 color = input.color * (0.06f + PLSceneParams_gLightColor.rgb * ndl * atten);
+    return float4(color, 1.0f);
+}
+)";
+
+        const char *kFallbackPSGL = R"(#version 400
+#extension GL_ARB_separate_shader_objects : require
+
+layout(std140) uniform type_PLSceneParams
+{
+    vec4 gLightPosRange;
+    vec4 gLightColor;
+    vec4 gShadowParams;
+} PLSceneParams;
+
+layout(location = 0) in vec3 in_var_TEXCOORD0;
+layout(location = 1) in vec3 in_var_TEXCOORD1;
+layout(location = 2) in vec3 in_var_TEXCOORD2;
+
+layout(location = 0) out vec4 out_var_SV_Target;
+
+void main()
+{
+    vec3 n = normalize(in_var_TEXCOORD1);
+    vec3 toLight = PLSceneParams.gLightPosRange.xyz - in_var_TEXCOORD0;
+    float dist = max(length(toLight), 1e-4);
+    vec3 l = toLight / dist;
+    float ndl = clamp(dot(n, l), 0.0, 1.0);
+    float atten = clamp(1.0 - dist / PLSceneParams.gLightPosRange.w, 0.0, 1.0);
+    atten *= atten;
+
+    vec3 color = in_var_TEXCOORD2 * (0.06 + PLSceneParams.gLightColor.rgb * ndl * atten);
+    out_var_SV_Target = vec4(color, 1.0);
+}
+)";
+
+        const char *getShaderName(PointLightShadowShaderKind kind)
         {
-            static const Source kSources[] =
+            switch (kind)
             {
-                { kShadowVSHLSL, kShadowVSGL, SHADER_STAGE::kVertex, "PLShadowVS" },
-                { kShadowPSHLSL, kShadowPSGL, SHADER_STAGE::kPixel, "PLShadowPS" },
-                { kSceneVSHLSL, kSceneVSGL, SHADER_STAGE::kVertex, "PLSceneVS" },
-                { kScenePSHLSL, kScenePSGL, SHADER_STAGE::kPixel, "PLScenePS" },
-            };
-            return kSources[static_cast<uint32_t>(id)];
+            case PointLightShadowShaderKind::kShadowDistance:
+                return "PointLightShadow-Distance";
+            case PointLightShadowShaderKind::kLitRoom:
+                return "PointLightShadow-LitRoom";
+            case PointLightShadowShaderKind::kLightMarker:
+                return "PointLightShadow-LightMarker";
+            case PointLightShadowShaderKind::kFallback:
+                return "PointLightShadow-Fallback";
+            default:
+                return "PointLightShadow-Unknown";
+            }
         }
 
-        uint32_t nextShaderId()
+        const char *getPSCode(PointLightShadowShaderKind kind, bool isGL)
         {
-            static uint32_t counter = 0;
-            return ++counter;
+            switch (kind)
+            {
+            case PointLightShadowShaderKind::kShadowDistance:
+                return isGL ? kShadowDistancePSGL : kShadowDistancePSHLSL;
+            case PointLightShadowShaderKind::kLitRoom:
+                return isGL ? kLitRoomPSGL : kLitRoomPSHLSL;
+            case PointLightShadowShaderKind::kLightMarker:
+                return isGL ? kLightMarkerPSGL : kLightMarkerPSHLSL;
+            case PointLightShadowShaderKind::kFallback:
+                return isGL ? kFallbackPSGL : kFallbackPSHLSL;
+            default:
+                return nullptr;
+            }
         }
     }
 
     //--------------------------------------------------------------------------
 
-    ShaderVariantPtr createPLShader(PLShader id, ShaderPtr &dummyShader)
+    ShaderPtr createPointLightShadowShader(PointLightShadowShaderKind kind)
     {
-        dummyShader = nullptr;
-
         RHIRendererPtr renderer = T3D_AGENT.getActiveRHIRenderer();
         if (renderer == nullptr)
         {
+            T3D_LOG_WARNING(LOG_TAG_APP, "PointLightShadowApp : no active renderer, skip shader creation !");
             return nullptr;
         }
 
-        const Source &source = lookup(id);
-        const char *code = nullptr;
         const String &rendererName = renderer->getName();
-        if (rendererName == RHIRenderer::DIRECT3D11)
+        const bool isD3D11 = (rendererName == RHIRenderer::DIRECT3D11);
+        const bool isGL4 = (rendererName == RHIRenderer::OPENGL4);
+        if (!isD3D11 && !isGL4)
         {
-            code = source.hlsl;
+            static bool sWarnedUnsupported = false;
+            if (!sWarnedUnsupported)
+            {
+                sWarnedUnsupported = true;
+                T3D_LOG_WARNING(LOG_TAG_APP,
+                    "PointLightShadowApp : renderer [%s] has no embedded shader sources yet, degrading gracefully !",
+                    rendererName.c_str());
+            }
+            return nullptr;
         }
-        else if (rendererName == RHIRenderer::OPENGL4)
-        {
-            code = source.gl;
-        }
-        if (code == nullptr)
+
+        const char *vsCode = isGL4 ? kCommonVSGL : kCommonVSHLSL;
+        const char *psCode = getPSCode(kind, isGL4);
+        if (vsCode == nullptr || psCode == nullptr)
         {
             return nullptr;
         }
 
-        ShaderKeyword keyword;
-        keyword.addKeyword("");
-        keyword.generate();
+        const SHADER_LANGUAGE lang = renderer->getShadingLanguage();
 
-        ShaderVariantPtr variant = ShaderVariant::create(std::move(keyword), code, strlen(code));
-        if (variant == nullptr)
+        ShaderKeyword vkw;
+        vkw.addKeyword("");
+        vkw.generate();
+        ShaderKeyword pkw(vkw);
+
+        ShaderVariantPtr vs = ShaderVariant::create(std::move(vkw), vsCode, strlen(vsCode));
+        vs->setShaderStage(SHADER_STAGE::kVertex);
+        vs->setLanguage(lang);
+
+        ShaderVariantPtr ps = ShaderVariant::create(std::move(pkw), psCode, strlen(psCode));
+        ps->setShaderStage(SHADER_STAGE::kPixel);
+        ps->setLanguage(lang);
+
+        // 房间外壳向内看且 Cubemap 阴影面与主相机共同渲染，关闭背面剔除保持双面一致
+        RenderStatePtr renderState = RenderState::create();
+        renderState->setBlendDesc(BlendDesc());
+        renderState->setDepthStencilDesc(DepthStencilDesc());
+
+        RasterizerDesc rasterDesc;
+        rasterDesc.CullMode = CullingMode::kNone;
+        renderState->setRasterizerDesc(rasterDesc);
+
+        const char *shaderName = getShaderName(kind);
+        PassPtr pass = Pass::create("ForwardBase");
+        pass->addTag(ShaderLab::kBuiltinTagLightMode, ShaderLab::kBuiltinLightModeForwardBaseStr);
+        if (T3D_FAILED(pass->addShaderVariant(vs->getShaderKeyword(), vs)))
+        {
+            T3D_LOG_WARNING(LOG_TAG_APP, "PointLightShadowApp : failed to add VS for [%s] !", shaderName);
+            return nullptr;
+        }
+        if (T3D_FAILED(pass->addShaderVariant(ps->getShaderKeyword(), ps)))
+        {
+            T3D_LOG_WARNING(LOG_TAG_APP, "PointLightShadowApp : failed to add PS for [%s] !", shaderName);
+            return nullptr;
+        }
+        pass->setRenderState(renderState);
+
+        TechniquePtr tech = Technique::create(String(shaderName) + "-Tech");
+        tech->addPass(pass);
+        tech->addTag(ShaderLab::kBuiltinTagQueue, ShaderLab::kBuiltinQueueGeometryStr);
+
+        ShaderPtr shader = T3D_SHADER_MGR.createShader(shaderName);
+        if (shader == nullptr)
         {
             return nullptr;
         }
-        variant->setShaderStage(source.stage);
-        variant->setLanguage(renderer->getShadingLanguage());
-
-        // D3D11 compileShader walks Pass -> Shader for the name, so every variant hangs on a
-        // dummy pass that never enters a material; the names must be unique per variant.
-        const String name = String(source.name) + "-" + std::to_string(nextShaderId());
-        ShaderPtr shader = T3D_SHADER_MGR.createShader("Hidden-" + name);
-        TechniquePtr tech = Technique::create(name);
-        PassPtr pass = Pass::create(name);
-        if (shader == nullptr || tech == nullptr || pass == nullptr
-            || !tech->addPass(pass) || !shader->addTechnique(tech))
-        {
-            T3D_LOG_ERROR(LOG_TAG_APP, "PointLightShadow : failed to create dummy pass for %s", name.c_str());
-            return nullptr;
-        }
-        variant->setPass(pass);
-
-        // GL assigns texture units from the reflected sampler names, so reflect after compiling
-        TResult ret = variant->compile();
-        if (T3D_SUCCEEDED(ret))
-        {
-            ret = variant->reflect();
-        }
-        if (T3D_FAILED(ret))
-        {
-            T3D_LOG_ERROR(LOG_TAG_APP, "PointLightShadow : failed to build %s ! ERROR [%d]", name.c_str(), ret);
-            return nullptr;
-        }
-
-        dummyShader = shader;
-        return variant;
+        shader->addTechnique(tech);
+        return shader;
     }
 }

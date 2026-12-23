@@ -26,29 +26,56 @@
 #define __POINT_LIGHT_SHADOW_BEHAVIOUR_H__
 
 
-#include "Behaviour/T3DCameraBehaviour.h"
-#include "Component/T3DCamera.h"
+#include <Tiny3D.h>
 
 
 namespace Tiny3D
 {
     /**
-     * \brief Omnidirectional shadow of an orbiting point light, drawn with raw RHI calls
-     * \remarks
-     *   Every frame the six faces of a cube render texture receive the linear light distance
-     *   moments (d, d^2), one RenderTarget per face selecting that cube slice, with a depth cube
-     *   selected the same way. generateMips() then filters the whole chain and the lit pass
-     *   samples a blurrier mip for soft variance shadow edges.
-     *   The world-space room geometry lives in the behaviour, the engine scene stays empty.
+     * \brief 挂在主相机上，在 6 台阴影面相机（order = -10..-5）绘制完成之后、
+     *        主相机（order = 0）绘制之前触发，对距离矩 Cubemap 调用 generateMips()（G-04）。
      */
     TCLASS()
-    class PointLightShadowBehaviour : public CameraBehaviour
+    class PointLightShadowSyncBehaviour : public CameraBehaviour
     {
         TRTTI_ENABLE(CameraBehaviour)
         TRTTI_FRIEND
 
     public:
-        ~PointLightShadowBehaviour() override;
+        ~PointLightShadowSyncBehaviour() override = default;
+
+        void setDistanceCube(RenderTexture *distanceCube, uint32_t mipCount)
+        {
+            mDistanceCube = distanceCube;
+            mMipCount = mipCount;
+        }
+
+        uint32_t getSyncCount() const { return mSyncCount; }
+
+    protected:
+        PointLightShadowSyncBehaviour() = default;
+        explicit PointLightShadowSyncBehaviour(const UUID &uuid);
+
+        void onPreRender(RHIContext *ctx) override;
+
+    private:
+        RenderTexture  *mDistanceCube {nullptr};
+        uint32_t        mMipCount {1};
+        uint32_t        mSyncCount {0};
+    };
+
+    /**
+     * \brief 驱动点光源沿椭圆轨道运动，同步更新 PointLightRig（含光源标记小球与 6 台阴影面相机）
+     *        以及阴影距离材质与主场景材质的 gLightPosRange / gShadowParams 参数。
+     */
+    TCLASS()
+    class PointLightOrbitBehaviour : public Behaviour
+    {
+        TRTTI_ENABLE(Behaviour)
+        TRTTI_FRIEND
+
+    public:
+        ~PointLightOrbitBehaviour() override = default;
 
         TPROPERTY(RTTRFuncName="ShadowMip", RTTRFuncType="getter")
         Real getShadowMip() const { return mShadowMip; }
@@ -56,73 +83,36 @@ namespace Tiny3D
         TPROPERTY(RTTRFuncName="ShadowMip", RTTRFuncType="setter")
         void setShadowMip(Real mip) { mShadowMip = mip; }
 
+        void setLightRig(Transform3D *lightRig) { mLightRig = lightRig; }
+        void setMaterials(Material *shadowMat, Material *sceneMat)
+        {
+            mShadowMat = shadowMat;
+            mSceneMat = sceneMat;
+        }
+        void setLightRange(Real range) { mLightRange = range; }
+        void setShadowEnabled(bool enabled) { mShadowEnabled = enabled; }
+
+        const Vector3 &getLightPos() const { return mLightPos; }
+
     protected:
-        PointLightShadowBehaviour() = default;
-        explicit PointLightShadowBehaviour(const UUID &uuid);
+        PointLightOrbitBehaviour() = default;
+        explicit PointLightOrbitBehaviour(const UUID &uuid);
 
         void onAwake() override;
         void onUpdate() override;
-        void onDestroy() override;
-        void onPostRender(RHIContext *ctx) override;
 
     private:
-        struct Vertex
-        {
-            Vector3 position;
-            Vector3 normal;
-            Vector3 color;
-        };
+        void syncLightState();
 
-        static constexpr uint32_t kShadowSize = 512;
-        static constexpr uint32_t kMarkerStacks = 12;
-        static constexpr uint32_t kMarkerSlices = 24;
-        static constexpr uint32_t kMarkerVertexCount = kMarkerStacks * kMarkerSlices * 6;
+        Transform3D    *mLightRig {nullptr};
+        Material       *mShadowMat {nullptr};
+        Material       *mSceneMat {nullptr};
 
-        bool setup(RHIContext *ctx);
-        void teardown();
-        void buildRoom(TArray<Vertex> &vertices) const;
-        void buildMarker(TArray<Vertex> &vertices) const;
-        TResult uploadCb(ConstantBuffer *cb, const void *data, size_t bytes);
-        void packMatrix(float *dst, const Matrix4 &m) const;
-        void bindGeometry(RHIContext *ctx, VertexDeclaration *decl, VertexBuffer *vb);
-        void renderShadowCube(RHIContext *ctx);
-        void renderScene(RHIContext *ctx);
-
-        CameraPtr mCamera {nullptr};
-
-        ShaderVariantPtr mShadowVS {nullptr};
-        ShaderVariantPtr mShadowPS {nullptr};
-        ShaderVariantPtr mSceneVS {nullptr};
-        ShaderVariantPtr mScenePS {nullptr};
-        TArray<ShaderPtr> mDummyShaders;
-
-        VertexDeclarationPtr mShadowDecl {nullptr};
-        VertexDeclarationPtr mSceneDecl {nullptr};
-        VertexBufferPtr mRoomVB {nullptr};
-        VertexBufferPtr mMarkerVB {nullptr};
-        uint32_t mRoomVertexCount {0};
-
-        ConstantBufferPtr mShadowCB {nullptr};
-        ConstantBufferPtr mSceneCB {nullptr};
-
-        RasterizerStatePtr mRasterizer {nullptr};
-        DepthStencilStatePtr mDepthState {nullptr};
-        BlendStatePtr mBlendState {nullptr};
-        SamplerStatePtr mShadowSampler {nullptr};
-
-        /// (d, d^2) moments, full mip chain refreshed by generateMips() after the six faces
-        RenderTexturePtr mDistanceCube {nullptr};
-        RenderTexturePtr mDepthCube {nullptr};
-        RenderTargetPtr mFaceTargets[6] {};
-
-        bool mInitialized {false};
-        bool mReady {false};
-        bool mGLFamily {false};
-
-        Real mElapsed {0.0f};
-        Vector3 mLightPos {0.0f, 2.5f, 0.0f};
-        Real mLightRange {16.0f};
-        Real mShadowMip {1.5f};
+        Real            mElapsed {0.0f};
+        Vector3         mLightPos {2.6f, 2.4f, 0.0f};
+        Real            mLightRange {16.0f};
+        Real            mShadowMip {1.5f};
+        bool            mShadowEnabled {true};
     };
 }
 
