@@ -192,6 +192,12 @@ namespace Tiny3D
 
     TResult RenderTexture::onCreate()
     {
+        TResult ret = Texture::onCreate();
+        if (T3D_FAILED(ret))
+        {
+            return ret;
+        }
+
         mPixelBuffer = T3D_RENDER_BUFFER_MGR.loadRenderTexture(&mDesc, MemoryType::kVRAM, Usage::kStatic, mCPUAccessMode);
         if (mPixelBuffer != nullptr)
         {
@@ -208,6 +214,12 @@ namespace Tiny3D
 
     TResult RenderTexture::onLoad(Archive *archive)
     {
+        TResult ret = Texture::onLoad(archive);
+        if (T3D_FAILED(ret))
+        {
+            return ret;
+        }
+
         mPixelBuffer = T3D_RENDER_BUFFER_MGR.loadRenderTexture(&mDesc, MemoryType::kVRAM, Usage::kStatic, mCPUAccessMode);
         if (mPixelBuffer != nullptr)
         {
