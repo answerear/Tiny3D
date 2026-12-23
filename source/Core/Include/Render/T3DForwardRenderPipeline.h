@@ -429,7 +429,7 @@ namespace Tiny3D
          * \param [in] camera : 目标相机
          * \return 调用成功返回 T3D_OK
          * \remarks 先调用已启用的 CameraBehaviour::onPreRender，再绑定相机 src RenderTarget（为空时回退至最终 RenderTarget）。
-         *          ClearFlags 为 kSkybox 但未解析到天空盒材质时退化为 kSolidColor；kSkybox/kSolidColor 清除颜色，非 kNothing 时清除深度与模板。
+         *          ClearFlags 为 kSkybox 但未解析到天空盒材质时退化为 kSolidColor；kSkybox/kSolidColor/kColorOnly 清除颜色，非 kNothing 且非 kColorOnly 时清除深度与模板。
          *          在 T3D_EDITOR 宏下，编辑器相机线框模式关闭天空盒并使用 kWireframe，着色加线框模式会追加一遍 kWireframeOverlay 绘制。
          *          后处理仅在 src 颜色纹理与最终目标纹理不同时执行；若结果纹理仍不同于最终目标则执行 blit，并在 reset 后归还临时 RT
          */

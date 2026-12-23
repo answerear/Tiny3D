@@ -1052,7 +1052,8 @@ void main()
         }
 
         if (clearFlags == Camera::ClearFlags::kSkybox
-            || clearFlags == Camera::ClearFlags::kSolidColor)
+            || clearFlags == Camera::ClearFlags::kSolidColor
+            || clearFlags == Camera::ClearFlags::kColorOnly)
         {
             // 清除 color（支持按颜色附件分别清除及带 Alpha 清除色）
             if (camera->hasAttachmentClearColors())
@@ -1078,7 +1079,8 @@ void main()
             }
         }
 
-        if (clearFlags != Camera::ClearFlags::kNothing)
+        if (clearFlags != Camera::ClearFlags::kNothing
+            && clearFlags != Camera::ClearFlags::kColorOnly)
         {
             // 清除 depth buffer、stencil buffer（Reversed-Z 下有效清屏深度自动从 1.0 映射为 0.0）
             ctx->clearDepthStencil(camera->getEffectiveClearDepth(), camera->getClearStencil());

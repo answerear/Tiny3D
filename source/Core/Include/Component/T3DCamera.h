@@ -77,7 +77,9 @@ namespace Tiny3D
             /// 不清颜色，只清深度与模板
             kDepthOnly,
             /// 不清颜色、深度和模板
-            kNothing
+            kNothing,
+            /// 只清颜色附件，不清深度与模板（适用于共享深度缓冲的 MRT / 叠加 Pass）
+            kColorOnly
         };
         
         /**
