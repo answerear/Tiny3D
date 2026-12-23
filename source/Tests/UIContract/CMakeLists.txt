@@ -1,0 +1,44 @@
+add_library(UIContractSupport INTERFACE)
+target_compile_features(UIContractSupport INTERFACE cxx_std_17)
+target_compile_definitions(UIContractSupport INTERFACE SDL_MAIN_HANDLED)
+target_include_directories(UIContractSupport INTERFACE
+    "${CMAKE_SOURCE_DIR}/Platform/Include"
+    "${CMAKE_SOURCE_DIR}/System/Include"
+    "${CMAKE_SOURCE_DIR}/Math/Include"
+    "${CMAKE_SOURCE_DIR}/Framework/Include"
+    "${CMAKE_SOURCE_DIR}/Log/Include"
+    "${CMAKE_SOURCE_DIR}/Core/Include"
+    "${CMAKE_SOURCE_DIR}/Utils/Include"
+    "${SDL2_INCLUDE_DIR}"
+    ${RTTR_INCLUDE_DIR}
+)
+target_link_libraries(UIContractSupport INTERFACE
+    T3DPlatform T3DSystem T3DLog T3DUtils T3DMath T3DFramework T3DCore rttr_core
+)
+add_executable(UIContractTests EXCLUDE_FROM_ALL UIContractTests.cpp)
+target_link_libraries(UIContractTests PRIVATE UIContractSupport)
+set_property(TARGET UIContractTests PROPERTY FOLDER "Tests")
+
+if (TINY3D_BUILD_RMLUI)
+    # 后端私有测试使用真实解析器及插件适配器，不给 Sample 或 Core 传播第三方依赖。
+    set(_plugin "${CMAKE_SOURCE_DIR}/Plugins/RmlUi")
+    add_executable(RmlModelTests EXCLUDE_FROM_ALL
+        RmlModelTests.cpp "${_plugin}/Source/T3DRmlModelAdapter.cpp")
+    target_include_directories(RmlModelTests PRIVATE "${_plugin}/Include")
+    target_link_libraries(RmlModelTests PRIVATE UIContractSupport rmlui_core)
+    set_target_properties(RmlModelTests PROPERTIES FOLDER "Tests"
+        VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:RmlModelTests>")
+
+    # 仅测试入口观察 DOM。业务代码、Agent 主循环、动态加载的后端均与真实样例相同。
+    foreach (sample RmlUiApp DynamicBatchApp ClearColorMRTApp)
+        set(test "${sample}UITests")
+        get_target_property(sources ${sample} SOURCES)
+        list(FILTER sources EXCLUDE REGEX "/[Mm]ain\\.cpp$")
+        add_executable(${test} EXCLUDE_FROM_ALL SampleUITests.cpp ${sources})
+        target_include_directories(${test} PRIVATE "${CMAKE_SOURCE_DIR}/Samples/${sample}")
+        target_link_libraries(${test} PRIVATE UIContractSupport rmlui_core)
+        add_dependencies(${test} Tiny3DSampleRuntime)
+        set_target_properties(${test} PROPERTIES FOLDER "Tests"
+            VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:${test}>")
+    endforeach ()
+endif ()
