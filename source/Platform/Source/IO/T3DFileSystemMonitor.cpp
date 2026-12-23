@@ -64,10 +64,16 @@ namespace Tiny3D
         
         if (mMonitor != nullptr)
         {
+            const String prevPath = mMonitor->getPath();
+            if (!prevPath.empty())
+            {
+                msMonitors.erase(prevPath);
+            }
+
             ret = mMonitor->startWatching(path, excludeExts, excludeFolders, onChanged);
             if (T3D_SUCCEEDED(ret))
             {
-                msMonitors.emplace(path, this);
+                msMonitors[path] = this;
             }
         }
 
@@ -82,10 +88,11 @@ namespace Tiny3D
         
         if (mMonitor != nullptr)
         {
+            const String watchedPath = mMonitor->getPath();
             ret = mMonitor->stopWatching();
-            if (T3D_SUCCEEDED(ret))
+            if (T3D_SUCCEEDED(ret) && !watchedPath.empty())
             {
-                msMonitors.erase(mMonitor->getPath());
+                msMonitors.erase(watchedPath);
             }
         }
 
@@ -106,9 +113,14 @@ namespace Tiny3D
     
     void FileSystemMonitor::poll()
     {
-        for (auto item : msMonitors)
+        Monitors snapshot = msMonitors;
+        for (const auto &item : snapshot)
         {
-            item.second->update();
+            auto it = msMonitors.find(item.first);
+            if (it != msMonitors.end() && it->second == item.second)
+            {
+                item.second->update();
+            }
         }
     }
 

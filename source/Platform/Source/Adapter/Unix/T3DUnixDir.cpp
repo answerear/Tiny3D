@@ -29,28 +29,40 @@
 namespace Tiny3D
 {
     UnixDir::UnixDir()
+        : m_pDir(nullptr)
+        , m_pDirent(nullptr)
+        , m_bExtractName(false)
     {
 
     }
 
     UnixDir::~UnixDir()
     {
-
+        close();
     }
 
     bool UnixDir::findFile(const String &strPath)
     {
-        if (strPath.empty() || strPath == "")
+        close();
+        m_strRoot.clear();
+        m_strExt.clear();
+
+        if (strPath.empty())
         {
             return false;
         }
 
         extractRoot(strPath, m_strRoot);
         extractExt(strPath, m_strExt);
+        if (m_strRoot.empty())
+        {
+            m_strRoot = "./";
+        }
+
         m_pDir = opendir(m_strRoot.c_str());
         m_bExtractName = false;
 
-        if (m_pDir == NULL)
+        if (m_pDir == nullptr)
         {
             return false;
         }
@@ -60,24 +72,30 @@ namespace Tiny3D
 
     bool UnixDir::findNextFile()
     {
-        if (NULL == m_pDir)
+        if (nullptr == m_pDir)
         {
             return false;
         }
 
-        m_pDirent = readdir(m_pDir);
-        if (m_pDirent != NULL && !isDirectory())
+        while ((m_pDirent = readdir(m_pDir)) != nullptr)
         {
-            String strName = m_pDirent->d_name;
-            String strExt;
-            extractExt(strName, strExt);
-            if (strExt != m_strExt && m_strExt != "*" && m_strExt != "")
-                findNextFile();
+            m_bExtractName = false;
+
+            if (!isDirectory() && !m_strExt.empty() && m_strExt != "*")
+            {
+                String strName = m_pDirent->d_name;
+                String strExt;
+                if (!extractExt(strName, strExt) || strExt != m_strExt)
+                {
+                    continue;
+                }
+            }
+
+            return true;
         }
 
         m_bExtractName = false;
-
-        return (m_pDirent != NULL);
+        return false;
     }
 
     void UnixDir::close()
@@ -146,6 +164,11 @@ namespace Tiny3D
 
     uint32_t UnixDir::getLength() const
     {
+        if (m_pDir == nullptr || m_pDirent == nullptr)
+        {
+            return 0;
+        }
+
         String strPath = m_strRoot + String(m_pDirent->d_name);
         struct stat s;
         int result = stat(strPath.c_str(), &s);

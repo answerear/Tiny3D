@@ -150,14 +150,20 @@ namespace Tiny3D
             FSEventStreamFlushAsync(static_cast<FSEventStreamRef>(mStream));
         }
 
-        if (mOnChanged != nullptr && mChangedQMutex != nullptr)
+        ChangedItemQueue pending;
+        FSMonitorOnChanged callback;
+        if (mChangedQMutex != nullptr)
         {
             ScopeLock lock(mChangedQMutex);
-            while (!mChangedItemsQ.empty())
+            pending.swap(mChangedItemsQ);
+            callback = mOnChanged;
+        }
+
+        if (callback != nullptr)
+        {
+            for (const auto &item : pending)
             {
-                const auto &item = mChangedItemsQ.front();
-                mOnChanged(item.filePath, item.action);
-                mChangedItemsQ.pop_front();
+                callback(item.filePath, item.action);
             }
         }
 
@@ -180,12 +186,18 @@ namespace Tiny3D
         {
             ScopeLock lock(mChangedQMutex);
             mChangedItemsQ.clear();
+            mPath.clear();
+            mExcludeExts.clear();
+            mExcludeFolders.clear();
+            mOnChanged = nullptr;
         }
-
-        mPath.clear();
-        mExcludeExts.clear();
-        mExcludeFolders.clear();
-        mOnChanged = nullptr;
+        else
+        {
+            mPath.clear();
+            mExcludeExts.clear();
+            mExcludeFolders.clear();
+            mOnChanged = nullptr;
+        }
         return T3D_OK;
     }
 
@@ -270,14 +282,41 @@ namespace Tiny3D
 
     bool OSXFSMonitor::isExcludedFolder(const String &folder) const
     {
-        String dir;
-        String title;
-        String ext;
-        if (!Dir::parsePath(folder, dir, title, ext) || title.empty())
+        if (mExcludeFolders.empty() || folder.empty())
         {
             return false;
         }
 
-        return std::find(mExcludeFolders.begin(), mExcludeFolders.end(), title) != mExcludeFolders.end();
+        size_t start = 0;
+        if (!mPath.empty() && folder.compare(0, mPath.size(), mPath) == 0)
+        {
+            start = mPath.size();
+            while (start < folder.size() && folder[start] == '/')
+            {
+                ++start;
+            }
+        }
+
+        size_t pos = start;
+        while (pos < folder.size())
+        {
+            const size_t slash = folder.find('/', pos);
+            const size_t len = (slash == String::npos) ? (folder.size() - pos) : (slash - pos);
+            if (len > 0)
+            {
+                const String segment = folder.substr(pos, len);
+                if (std::find(mExcludeFolders.begin(), mExcludeFolders.end(), segment) != mExcludeFolders.end())
+                {
+                    return true;
+                }
+            }
+            if (slash == String::npos)
+            {
+                break;
+            }
+            pos = slash + 1;
+        }
+
+        return false;
     }
 }

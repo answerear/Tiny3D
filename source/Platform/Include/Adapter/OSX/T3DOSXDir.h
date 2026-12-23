@@ -37,29 +37,33 @@ namespace Tiny3D
         virtual ~OSXDir();
 
         /**
-         * \brief 对当前目录项做 stat，返回 st_ctime
-         * \return stat 成功返回 st_ctime；失败返回 0
-         * \note 路径为 m_strRoot 与 m_pDirent->d_name 拼接。未判断 m_pDirent 是否为空
+         * \brief 对当前目录项做 stat，优先返回 st_birthtimespec.tv_sec，否则回退 st_ctime
+         * \return stat 成功返回创建时间；m_pDir/m_pDirent 为空或 stat 失败返回 0
          */
 		virtual long_t getCreationTime() const override;
 
         /**
+         * \brief 读取指定路径的创建时间，优先返回 st_birthtimespec.tv_sec，否则回退 st_ctime
+         * \param [in] filename : 文件或目录路径
+         * \return stat 成功返回创建时间；失败返回 0
+         */
+		virtual long_t getCreationTime(const String &filename) const override;
+
+        /**
          * \brief 对当前目录项做 stat，返回 st_atime
-         * \return stat 成功返回 st_atime；失败返回 0
-         * \note 路径为 m_strRoot 与 m_pDirent->d_name 拼接。未判断 m_pDirent 是否为空
+         * \return stat 成功返回 st_atime；m_pDir/m_pDirent 为空或 stat 失败返回 0
          */
 		virtual long_t getLastAccessTime() const override;
 
         /**
          * \brief 对当前目录项做 stat，返回 st_mtime
-         * \return stat 成功返回 st_mtime；失败返回 0
-         * \note 路径为 m_strRoot 与 m_pDirent->d_name 拼接。未判断 m_pDirent 是否为空
+         * \return stat 成功返回 st_mtime；m_pDir/m_pDirent 为空或 stat 失败返回 0
          */
 		virtual long_t getLastWriteTime() const override;
 
         /**
-         * \brief 返回可执行文件目录下的 Caches 子目录
-         * \return getAppPath() 追加 "/Caches"。getAppPath 为空时结果为 "/Caches"
+         * \brief 返回缓存目录路径
+         * \return 设置了 Company/AppName 或应用目录不可写时返回 ~/Library/Caches/<Company>/<AppName>；否则返回 getAppPath() + "/Caches"
          */
 		virtual String getCachePath() const override;
 
@@ -70,8 +74,8 @@ namespace Tiny3D
 		virtual String getAppPath() const override;
 
         /**
-         * \brief 返回可执行文件目录下的 Save 子目录
-         * \return getAppPath() 追加 "/Save"。getAppPath 为空时结果为 "/Save"
+         * \brief 返回可写存档目录路径
+         * \return 设置了 Company/AppName 或应用目录不可写时返回 ~/Library/Application Support/<Company>/<AppName>/Save；否则返回 getAppPath() + "/Save"
          */
         virtual String getWritablePath() const override;
 
@@ -84,4 +88,4 @@ namespace Tiny3D
 }
 
 
-#endif  /*__T3D_UNIX_DIR_H__*/
+#endif  /*__T3D_OSX_DIR_H__*/

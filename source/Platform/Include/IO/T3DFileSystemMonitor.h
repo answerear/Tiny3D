@@ -81,7 +81,7 @@ namespace Tiny3D
 
         /**
          * \brief 对静态表里的每个监视器调用 update
-         * \remarks 用范围 for 按值取出每一项再调用 update。映射本身没有先复制一份
+         * \remarks 先复制静态表快照再遍历，且每次调用前确认条目仍有效，允许在回调内安全调用 stopMonitor 或 startMonitor
          */
         static void poll();
 

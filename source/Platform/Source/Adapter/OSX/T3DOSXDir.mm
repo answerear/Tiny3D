@@ -18,6 +18,7 @@
  ******************************************************************************/
 
 #include "Adapter/OSX/T3DOSXDir.h"
+#include "IO/T3DDir.h"
 #include <limits.h>
 #include <mach-o/dyld.h>
 #include <string.h>
@@ -27,6 +28,60 @@
 
 namespace Tiny3D
 {
+    namespace
+    {
+        String buildUserStandardSubPath(NSSearchPathDirectory directory, const String &leafSubDir)
+        {
+            @autoreleasepool
+            {
+                NSArray<NSString *> *paths = NSSearchPathForDirectoriesInDomains(
+                    directory, NSUserDomainMask, YES);
+                if (paths == nil || paths.count == 0)
+                {
+                    return String();
+                }
+
+                const char *baseUtf8 = [paths.firstObject UTF8String];
+                if (baseUtf8 == nullptr || baseUtf8[0] == '\0')
+                {
+                    return String();
+                }
+
+                String result(baseUtf8);
+                const String &company = Dir::getCompany();
+                const String &appName = Dir::getAppName();
+
+                if (!company.empty())
+                {
+                    result += "/";
+                    result += company;
+                }
+
+                if (!appName.empty())
+                {
+                    result += "/";
+                    result += appName;
+                }
+                else if (company.empty())
+                {
+                    NSString *bundleId = [[NSBundle mainBundle] bundleIdentifier];
+                    const char *idUtf8 = (bundleId != nil) ? [bundleId UTF8String] : nullptr;
+                    result += "/";
+                    result += (idUtf8 != nullptr && idUtf8[0] != '\0') ? idUtf8 : "Tiny3D";
+                }
+
+                if (!leafSubDir.empty())
+                {
+                    result += "/";
+                    result += leafSubDir;
+                }
+
+                Dir::makeDirs(result);
+                return result;
+            }
+        }
+    }
+
     OSXDir::OSXDir()
     {
         
@@ -39,23 +94,38 @@ namespace Tiny3D
 
     long_t OSXDir::getCreationTime() const
     {
-        long_t timestamp = 0;
-        
-        do
+        if (m_pDir == nullptr || m_pDirent == nullptr)
         {
-            struct stat s;
-            String strPath = m_strRoot + String(m_pDirent->d_name);
-            int result = stat(strPath.c_str(), &s);
-            if (result != 0)
-                break;
-            timestamp = (long_t)s.st_ctime;
-        } while (0);
-        
-        return timestamp;
+            return 0;
+        }
+
+        return getCreationTime(m_strRoot + String(m_pDirent->d_name));
+    }
+
+    long_t OSXDir::getCreationTime(const String &filename) const
+    {
+        struct stat s {};
+        if (stat(filename.c_str(), &s) != 0)
+        {
+            return 0;
+        }
+
+#if defined(_DARWIN_FEATURE_64_BIT_INODE) || defined(__APPLE__)
+        return (s.st_birthtimespec.tv_sec > 0)
+            ? static_cast<long_t>(s.st_birthtimespec.tv_sec)
+            : static_cast<long_t>(s.st_ctime);
+#else
+        return static_cast<long_t>(s.st_ctime);
+#endif
     }
     
     long_t OSXDir::getLastAccessTime() const
     {
+        if (m_pDir == nullptr || m_pDirent == nullptr)
+        {
+            return 0;
+        }
+
         long_t timestamp = 0;
         
         do
@@ -74,6 +144,11 @@ namespace Tiny3D
     
     long_t OSXDir::getLastWriteTime() const
     {
+        if (m_pDir == nullptr || m_pDirent == nullptr)
+        {
+            return 0;
+        }
+
         long_t timestamp = 0;
         
         do
@@ -91,7 +166,22 @@ namespace Tiny3D
     
     String OSXDir::getCachePath() const
     {
-        return getAppPath() + "/Caches";
+        const String appPath = getAppPath();
+        const bool useUserDir = !Dir::getCompany().empty()
+            || !Dir::getAppName().empty()
+            || appPath.empty()
+            || access(appPath.c_str(), W_OK) != 0;
+
+        if (useUserDir)
+        {
+            const String standardPath = buildUserStandardSubPath(NSCachesDirectory, "");
+            if (!standardPath.empty())
+            {
+                return standardPath;
+            }
+        }
+
+        return appPath + "/Caches";
     }
     
     String OSXDir::getAppPath() const
@@ -121,7 +211,22 @@ namespace Tiny3D
     
     String OSXDir::getWritablePath() const
     {
-        return getAppPath() + "/Save";
+        const String appPath = getAppPath();
+        const bool useUserDir = !Dir::getCompany().empty()
+            || !Dir::getAppName().empty()
+            || appPath.empty()
+            || access(appPath.c_str(), W_OK) != 0;
+
+        if (useUserDir)
+        {
+            const String standardPath = buildUserStandardSubPath(NSApplicationSupportDirectory, "Save");
+            if (!standardPath.empty())
+            {
+                return standardPath;
+            }
+        }
+
+        return appPath + "/Save";
     }
     
     String OSXDir::getLibraryPath() const
