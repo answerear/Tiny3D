@@ -2,7 +2,7 @@
 
 > **登记日期**：2026-12-22
 >
-> **状态**：📋 待整改
+> **状态**：✅ 已完成（2026-12-23，Core 动态顶点门面补齐 + 路线 A 三相机架构，D3D11 + OpenGL 4 双后端 Standard-Z / Reversed-Z / 硬粒子回退全部验收通过）
 >
 > **整改优先级**：P2（需在 Core 层补齐「动态顶点网格更新门面」，随后即可通过多相机 + 既有 `RenderTarget::setDepthStencilReadOnly(kReadOnlyDepthStencil)` 彻底去 RHI 化；长期可演进至单相机 `_CameraDepthTexture` 管线阶段）
 >
