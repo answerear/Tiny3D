@@ -1,0 +1,44 @@
+<rml>
+<head>
+    <title>ClearColor MRT</title>
+    <link type="text/rcss" href="clear_color_mrt.rcss"/>
+</head>
+<body data-model="mrt">
+    <div id="hud_panel" data-if="visible">
+        <div class="header">
+            <span class="title">G-16 按附件清屏</span><span class="title" data-if="scene_ready"> · 视觉对照快捷键</span>
+        </div>
+        <div class="status" data-if="!scene_ready">场景控制不可用。ClearColor 自检仍会执行，请查看日志。</div>
+        <div class="modes" data-if="scene_ready">
+            <div class="status">
+                当前:
+                <span class="ok" data-if="mode == 0">[1] 正常 MRT 清屏</span>
+                <span class="warn" data-if="mode == 1">[2] 故障对照：Alpha=1</span>
+                <span class="warn" data-if="mode == 2">[3] 故障对照：统一清 0</span>
+                <span class="rect" data-if="mode == 3">[4] 实时 clearColorRect</span>
+                | 镜头: <span class="key" data-if="paused">已暂停</span><span class="tour" data-if="!paused">漫游中</span>
+            </div>
+            <button class="mode_btn" type="button" data-class-active_ok="mode == 0" data-event-click="mode_normal">
+                <span class="key">[1]</span> 正常 MRT 清屏 <span class="desc">— RT0(a=0) / RT1=1，彩色酒瓶通透</span>
+            </button>
+            <button class="mode_btn" type="button" data-class-active_warn="mode == 1" data-event-click="mode_alpha_one">
+                <span class="key">[2]</span> 故障对照：Alpha=1 <span class="desc">— RT0.a=1，酒瓶明显发黑</span>
+            </button>
+            <button class="mode_btn" type="button" data-class-active_warn="mode == 2" data-event-click="mode_uniform_zero">
+                <span class="key">[3]</span> 故障对照：统一清 0 <span class="desc">— RT1=0，酒吧背景全黑</span>
+            </button>
+            <button class="mode_btn" type="button" data-class-active_rect="mode == 3" data-event-click="mode_clear_rect">
+                <span class="key">[4]</span> 实时 clearColorRect <span class="desc">— 仅清除酒瓶屏幕包围矩形</span>
+            </button>
+        </div>
+        <div class="actions">
+            <button class="act_btn" type="button" data-if="scene_ready" data-event-click="cycle_mode">[G] 下一模式</button>
+            <button class="act_btn" type="button" data-if="scene_ready" data-class-paused="paused" data-event-click="toggle_pause">
+                [P] <span data-if="paused">恢复镜头</span><span data-if="!paused">暂停镜头</span>
+            </button>
+            <button class="act_btn last" type="button" data-event-click="hide_hud">[H] 隐藏提示</button>
+        </div>
+    </div>
+    <button id="hud_mini" type="button" data-if="!visible" data-event-click="show_hud">[H] 显示快捷键提示</button>
+</body>
+</rml>

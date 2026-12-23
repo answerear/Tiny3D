@@ -70,8 +70,10 @@ namespace Tiny3D
         void setSupportsClearRect(bool supported);
 
         void setBottleClearMode(BottleClearMode mode);
+        void cycleBottleClearMode();
         BottleClearMode getBottleClearMode() const { return mBottleClearMode; }
         void setPaused(bool paused) { mPaused = paused; }
+        void togglePause();
         bool isPaused() const { return mPaused; }
 
     protected:
@@ -108,6 +110,41 @@ namespace Tiny3D
     };
 
     T3D_DECLARE_SMART_PTR(ClearColorMRTBehaviour);
+
+    /// 挂在 PresentCamera 上，即使没有离屏场景，也能显示自检提示并响应 H。
+    TCLASS()
+    class ClearColorMRTHudBehaviour : public Behaviour
+    {
+        TRTTI_ENABLE(Behaviour)
+        TRTTI_FRIEND
+
+    public:
+        ~ClearColorMRTHudBehaviour() override;
+        TResult startUI(const UICanvas &canvas, const ClearColorMRTBehaviourPtr &scene, bool visible);
+        void stopUI();
+
+    protected:
+        ClearColorMRTHudBehaviour() = default;
+        explicit ClearColorMRTHudBehaviour(const UUID &uuid);
+        void onLateUpdate() override;
+        void onDestroy() override;
+
+    private:
+        bool sceneReady() const;
+        void syncSceneState();
+        void setVisible(bool visible);
+
+        ClearColorMRTBehaviourPtr mScene;
+        UICanvas mCanvas;
+        UIConnection mModes[4];
+        UIConnection mCycle, mPause, mHide, mShow;
+        int32_t mMode {0};
+        bool mPaused {false};
+        bool mVisible {true};
+        bool mReady {false};
+    };
+
+    T3D_DECLARE_SMART_PTR(ClearColorMRTHudBehaviour);
 }
 
 

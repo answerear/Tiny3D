@@ -23,17 +23,8 @@
  ******************************************************************************/
 
 #include "ClearColorMRTApp.h"
-#include "ClearColorMRTBehaviour.h"
 #include "ClearColorMRTShaders.h"
 #include "../Common/BarSceneGeometry.h"
-#include "T3DRmlCanvas.h"
-#include "UI/T3DUISystem.h"
-
-#include <RmlUi/Core/Context.h>
-#include <RmlUi/Core/Element.h>
-#include <RmlUi/Core/ElementDocument.h>
-#include <RmlUi/Core/Event.h>
-#include <RmlUi/Core/EventListener.h>
 
 #define ARCHIVE_TYPE_FS         "FileSystem"
 #define ARCHIVE_TYPE_ANDROID    "AndroidAsset"
@@ -156,27 +147,6 @@ namespace
         desc.AddressW = TextureAddressMode::kClamp;
         tex->setSamplerDesc(desc);
     }
-
-    class ClearMRTHudClickListener : public Rml::EventListener
-    {
-    public:
-        explicit ClearMRTHudClickListener(std::function<void()> callback)
-            : mCallback(std::move(callback))
-        {
-        }
-
-        void ProcessEvent(Rml::Event &event) override
-        {
-            event.StopPropagation();
-            if (mCallback)
-            {
-                mCallback();
-            }
-        }
-
-    private:
-        std::function<void()> mCallback;
-    };
 
     float halfToFloat(uint16_t h)
     {
@@ -425,19 +395,7 @@ ClearColorMRTApp::ClearColorMRTApp()
 
 ClearColorMRTApp::~ClearColorMRTApp()
 {
-    for (int i = 0; i < 4; ++i)
-    {
-        delete mModeListeners[i];
-        mModeListeners[i] = nullptr;
-    }
-    delete mCycleListener;
-    mCycleListener = nullptr;
-    delete mPauseListener;
-    mPauseListener = nullptr;
-    delete mToggleHudListener;
-    mToggleHudListener = nullptr;
-    delete mShowHudListener;
-    mShowHudListener = nullptr;
+    stopUI();
 }
 
 //------------------------------------------------------------------------------
@@ -588,6 +546,7 @@ TResult ClearColorMRTApp::applicationDidFinishLaunching(int32_t argc, char *argv
     // 解析 CLI 启动参数
     ClearColorMRTBehaviour::BottleClearMode initialMode = ClearColorMRTBehaviour::BottleClearMode::kNormalMRT;
     bool startPaused = false;
+    bool hudVisible = true;
     for (int32_t i = 1; i < argc; ++i)
     {
         if (argv[i] == nullptr)
@@ -617,7 +576,7 @@ TResult ClearColorMRTApp::applicationDidFinishLaunching(int32_t argc, char *argv
         }
         else if (arg == "--hide-hud")
         {
-            mHudVisible = false;
+            hudVisible = false;
         }
     }
 
@@ -666,7 +625,7 @@ TResult ClearColorMRTApp::applicationDidFinishLaunching(int32_t argc, char *argv
         caseLight->setAttenuationQuadratic(0.24f);
     }
 
-    // 2. 创建主窗口 PresentCamera（始终创建，保证 RmlCanvas HUD 与第 2 帧 23 项 Core 自检在任意后端都能工作）
+    // 2. 创建主窗口 PresentCamera（始终创建，保证 HUD 与第 2 帧 23 项 Core 自检在任意后端都能工作）
     RenderWindowPtr rw = T3D_AGENT.getDefaultRenderWindow();
     RenderTargetPtr windowRT = RenderTarget::create(rw);
     const uint32_t winW = rw->getDescriptor().Width;
@@ -714,7 +673,7 @@ TResult ClearColorMRTApp::applicationDidFinishLaunching(int32_t argc, char *argv
     {
         T3D_LOG_WARNING(LOG_TAG_APP,
             "ClearColorMRT : bar scene shaders unavailable on active backend; degrading gracefully (Core G-16 self-check remains active).");
-        setupUI(presentCamGO.get());
+        setupUI(hudVisible);
         return T3D_OK;
     }
 
@@ -818,16 +777,15 @@ TResult ClearColorMRTApp::applicationDidFinishLaunching(int32_t argc, char *argv
         kResolveLayerMask | kGlassLayerMask, Camera::ClearFlags::kNothing, glassCamGO);
 
     // 6. 挂载巡游与 WBOIT 清屏控制器到 WboitCamera（便于在模式 [4] 下通过 onPreRender 驱动 clearColorRect）
-    ClearColorMRTBehaviourPtr behaviour = wboitCamGO->addComponent<ClearColorMRTBehaviour>();
-    mBehaviour = behaviour.get();
-    if (behaviour != nullptr)
+    mBehaviour = wboitCamGO->addComponent<ClearColorMRTBehaviour>();
+    if (mBehaviour != nullptr)
     {
-        behaviour->setSupportsClearRect(caps.supportsClearColorRect);
-        behaviour->setBottleBounds(std::move(bottleBounds));
-        behaviour->setCaseGlassMaterial(caseGlassInstanceMat);
-        behaviour->setPaused(startPaused);
-        behaviour->setBottleClearMode(initialMode);
-        behaviour->setCameras(mOpaqueCamera, mWboitCamera, mGlassAndResolveCamera);
+        mBehaviour->setSupportsClearRect(caps.supportsClearColorRect);
+        mBehaviour->setBottleBounds(std::move(bottleBounds));
+        mBehaviour->setCaseGlassMaterial(caseGlassInstanceMat);
+        mBehaviour->setPaused(startPaused);
+        mBehaviour->setBottleClearMode(initialMode);
+        mBehaviour->setCameras(mOpaqueCamera, mWboitCamera, mGlassAndResolveCamera);
     }
 
     if (!recreateOffscreenTargets(winW, winH))
@@ -843,428 +801,51 @@ TResult ClearColorMRTApp::applicationDidFinishLaunching(int32_t argc, char *argv
         dualSource ? "yes" : "fallback",
         caps.supportsClearColorRect ? "yes" : "no");
 
-    setupUI(presentCamGO.get());
+    setupUI(hudVisible);
 
     return T3D_OK;
 }
 
 //------------------------------------------------------------------------------
 
-void ClearColorMRTApp::setupUI(GameObject *cameraObject)
+void ClearColorMRTApp::setupUI(bool visible)
 {
-    if (cameraObject == nullptr || T3D_AGENT.getUISystem() == nullptr)
+    UISystem *ui = T3D_AGENT.getUISystem();
+    if (!ui)
     {
         return;
     }
 
-    RmlCanvasPtr canvas = cameraObject->addComponent<RmlCanvas>();
-    if (canvas == nullptr || canvas->getContext() == nullptr)
+    UICanvas canvas;
+    UICanvasDesc desc;
+    desc.phase = UIRenderPhase::kOverlay;
+    TResult rc = ui->createCanvas(mMainCamera.get(), desc, canvas);
+    if (T3D_SUCCEEDED(rc))
     {
-        return;
+        mHud = mMainCamera->getGameObject()->addComponent<ClearColorMRTHudBehaviour>();
+        if (mHud == nullptr)
+        {
+            canvas.close();
+            rc = T3D_ERR_FAIL;
+        }
+        else
+        {
+            rc = mHud->startUI(canvas, mBehaviour, visible);
+        }
     }
-
-    mCanvas = canvas.get();
-    mCanvas->setDocumentsLoaded(true);
-}
-
-//------------------------------------------------------------------------------
-
-void ClearColorMRTApp::ensureHudDocument()
-{
-    if (mHudDoc != nullptr || mCanvas == nullptr || mCanvas->getContext() == nullptr)
+    if (T3D_FAILED(rc))
     {
-        return;
-    }
-
-    const char *rmlSource = R"(
-<rml>
-<head>
-    <title>ClearColorMRTApp G-16 HUD</title>
-    <style>
-        body {
-            font-family: "Noto Sans SC";
-            font-size: 14dp;
-            color: #f0f4f8;
-            width: 100%;
-            height: 100%;
-            pointer-events: none;
-        }
-        #hud_panel {
-            display: block;
-            position: absolute;
-            top: 14dp;
-            left: 14dp;
-            width: 396dp;
-            padding: 12dp 14dp;
-            background-color: #101724d8;
-            border-width: 1dp;
-            border-color: #466185;
-            border-radius: 6dp;
-            pointer-events: auto;
-        }
-        #hud_panel.hidden {
-            display: none;
-        }
-        #hud_mini {
-            display: none;
-            position: absolute;
-            top: 14dp;
-            left: 14dp;
-            padding: 6dp 12dp;
-            background-color: #101724cc;
-            border-width: 1dp;
-            border-color: #466185;
-            border-radius: 5dp;
-            color: #cfe0f5;
-            font-size: 13dp;
-            pointer-events: auto;
-        }
-        #hud_mini.visible {
-            display: block;
-        }
-        #hud_mini:hover {
-            background-color: #1d2b42e6;
-            border-color: #7ea8d9;
-        }
-        .header {
-            display: block;
-            margin-bottom: 6dp;
-            padding-bottom: 6dp;
-            border-bottom-width: 1dp;
-            border-bottom-color: #2b3d57;
-        }
-        .title {
-            font-size: 16dp;
-            color: #ffd166;
-        }
-        .status {
-            display: block;
-            margin-bottom: 8dp;
-            padding: 5dp 8dp;
-            background-color: #182336;
-            border-radius: 4dp;
-            font-size: 13dp;
-            color: #d8e6f5;
-        }
-        .mode_btn {
-            display: block;
-            width: 100%;
-            box-sizing: border-box;
-            text-align: left;
-            padding: 6dp 8dp;
-            margin-bottom: 5dp;
-            background-color: #1c293dcc;
-            color: #d4e0ed;
-            border-width: 1dp;
-            border-color: #324866;
-            border-radius: 4dp;
-            font-size: 13dp;
-        }
-        .mode_btn:hover {
-            background-color: #283b57e6;
-            border-color: #6b8eb8;
-        }
-        .mode_btn.active_ok {
-            background-color: #184a32ee;
-            border-color: #52e580;
-            color: #ffffff;
-        }
-        .mode_btn.active_warn {
-            background-color: #54222aee;
-            border-color: #ff6b6b;
-            color: #ffffff;
-        }
-        .mode_btn.active_rect {
-            background-color: #352354ee;
-            border-color: #b580ff;
-            color: #ffffff;
-        }
-        .key {
-            color: #ffd166;
-        }
-        .desc {
-            color: #9cb4cf;
-            font-size: 12dp;
-        }
-        .mode_btn.active_ok .desc,
-        .mode_btn.active_warn .desc,
-        .mode_btn.active_rect .desc {
-            color: #e6f0fa;
-        }
-        .actions {
-            display: block;
-            margin-top: 8dp;
-            padding-top: 8dp;
-            border-top-width: 1dp;
-            border-top-color: #2b3d57;
-        }
-        .act_btn {
-            display: inline-block;
-            width: 118dp;
-            height: 28dp;
-            line-height: 28dp;
-            text-align: center;
-            margin-right: 6dp;
-            background-color: #22334a;
-            color: #e8f1fa;
-            border-width: 1dp;
-            border-color: #466185;
-            border-radius: 4dp;
-            font-size: 13dp;
-        }
-        .act_btn.last {
-            margin-right: 0dp;
-        }
-        .act_btn:hover {
-            background-color: #314969;
-        }
-        .act_btn.paused {
-            background-color: #5c4319;
-            border-color: #ffd166;
-            color: #ffffff;
-        }
-    </style>
-</head>
-<body>
-    <div id="hud_panel">
-        <div class="header">
-            <span class="title">G-16 按附件清屏 · 视觉对照快捷键</span>
-        </div>
-        <div id="line_status" class="status">当前: [1] 正常 MRT 清屏 | 镜头: 漫游中</div>
-        <button id="btn_m1" class="mode_btn active_ok" type="button">
-            <span class="key">[1]</span> 正常 MRT 清屏 <span class="desc">— RT0(a=0) / RT1=1，彩色酒瓶通透</span>
-        </button>
-        <button id="btn_m2" class="mode_btn" type="button">
-            <span class="key">[2]</span> 故障对照：Alpha=1 <span class="desc">— RT0.a=1，酒瓶明显发黑</span>
-        </button>
-        <button id="btn_m3" class="mode_btn" type="button">
-            <span class="key">[3]</span> 故障对照：统一清 0 <span class="desc">— RT1=0，酒吧背景全黑</span>
-        </button>
-        <button id="btn_m4" class="mode_btn" type="button">
-            <span class="key">[4]</span> 实时 clearColorRect <span class="desc">— 仅清除酒瓶屏幕包围矩形</span>
-        </button>
-        <div class="actions">
-            <button id="btn_cycle" class="act_btn" type="button">[G] 下一模式</button>
-            <button id="btn_pause" class="act_btn" type="button">[P] 暂停镜头</button>
-            <button id="btn_hide" class="act_btn last" type="button">[H] 隐藏提示</button>
-        </div>
-    </div>
-    <button id="hud_mini" type="button">[H] 显示快捷键提示</button>
-</body>
-</rml>
-)";
-
-    mHudDoc = mCanvas->getContext()->LoadDocumentFromMemory(rmlSource);
-    if (mHudDoc != nullptr)
-    {
-        attachHudListeners();
-        mHudDoc->Show();
-        syncHudDisplay(true);
+        T3D_LOG_WARNING(LOG_TAG_APP, "ClearColorMRT HUD unavailable (%d); self-check remains active.", rc);
+        stopUI();
     }
 }
 
-//------------------------------------------------------------------------------
-
-void ClearColorMRTApp::attachHudListeners()
+void ClearColorMRTApp::stopUI()
 {
-    if (mHudDoc == nullptr)
+    if (mHud != nullptr)
     {
-        return;
-    }
-
-    const char *modeBtnIds[4] = { "btn_m1", "btn_m2", "btn_m3", "btn_m4" };
-    for (int i = 0; i < 4; ++i)
-    {
-        if (mModeListeners[i] == nullptr)
-        {
-            const auto targetMode = static_cast<ClearColorMRTBehaviour::BottleClearMode>(i);
-            mModeListeners[i] = new ClearMRTHudClickListener([this, targetMode]()
-            {
-                if (mBehaviour != nullptr)
-                {
-                    mBehaviour->setBottleClearMode(targetMode);
-                }
-            });
-        }
-        if (Rml::Element *el = mHudDoc->GetElementById(modeBtnIds[i]))
-        {
-            el->AddEventListener("click", mModeListeners[i]);
-        }
-    }
-
-    if (mCycleListener == nullptr)
-    {
-        mCycleListener = new ClearMRTHudClickListener([this]()
-        {
-            if (mBehaviour != nullptr)
-            {
-                const uint32_t next = (static_cast<uint32_t>(mBehaviour->getBottleClearMode()) + 1u)
-                    % static_cast<uint32_t>(ClearColorMRTBehaviour::BottleClearMode::kCount);
-                mBehaviour->setBottleClearMode(static_cast<ClearColorMRTBehaviour::BottleClearMode>(next));
-            }
-        });
-    }
-    if (Rml::Element *el = mHudDoc->GetElementById("btn_cycle"))
-    {
-        el->AddEventListener("click", mCycleListener);
-    }
-
-    if (mPauseListener == nullptr)
-    {
-        mPauseListener = new ClearMRTHudClickListener([this]()
-        {
-            if (mBehaviour != nullptr)
-            {
-                mBehaviour->setPaused(!mBehaviour->isPaused());
-            }
-        });
-    }
-    if (Rml::Element *el = mHudDoc->GetElementById("btn_pause"))
-    {
-        el->AddEventListener("click", mPauseListener);
-    }
-
-    if (mToggleHudListener == nullptr)
-    {
-        mToggleHudListener = new ClearMRTHudClickListener([this]()
-        {
-            mHudVisible = false;
-        });
-    }
-    if (Rml::Element *el = mHudDoc->GetElementById("btn_hide"))
-    {
-        el->AddEventListener("click", mToggleHudListener);
-    }
-
-    if (mShowHudListener == nullptr)
-    {
-        mShowHudListener = new ClearMRTHudClickListener([this]()
-        {
-            mHudVisible = true;
-        });
-    }
-    if (Rml::Element *el = mHudDoc->GetElementById("hud_mini"))
-    {
-        el->AddEventListener("click", mShowHudListener);
-    }
-}
-
-//------------------------------------------------------------------------------
-
-void ClearColorMRTApp::detachHudListeners()
-{
-    if (mHudDoc == nullptr)
-    {
-        return;
-    }
-
-    const char *modeBtnIds[4] = { "btn_m1", "btn_m2", "btn_m3", "btn_m4" };
-    for (int i = 0; i < 4; ++i)
-    {
-        if (mModeListeners[i] != nullptr)
-        {
-            if (Rml::Element *el = mHudDoc->GetElementById(modeBtnIds[i]))
-            {
-                el->RemoveEventListener("click", mModeListeners[i]);
-            }
-        }
-    }
-    if (mCycleListener != nullptr)
-    {
-        if (Rml::Element *el = mHudDoc->GetElementById("btn_cycle"))
-        {
-            el->RemoveEventListener("click", mCycleListener);
-        }
-    }
-    if (mPauseListener != nullptr)
-    {
-        if (Rml::Element *el = mHudDoc->GetElementById("btn_pause"))
-        {
-            el->RemoveEventListener("click", mPauseListener);
-        }
-    }
-    if (mToggleHudListener != nullptr)
-    {
-        if (Rml::Element *el = mHudDoc->GetElementById("btn_hide"))
-        {
-            el->RemoveEventListener("click", mToggleHudListener);
-        }
-    }
-    if (mShowHudListener != nullptr)
-    {
-        if (Rml::Element *el = mHudDoc->GetElementById("hud_mini"))
-        {
-            el->RemoveEventListener("click", mShowHudListener);
-        }
-    }
-}
-
-//------------------------------------------------------------------------------
-
-void ClearColorMRTApp::syncHudDisplay(bool force)
-{
-    if (mHudDoc == nullptr || mBehaviour == nullptr)
-    {
-        return;
-    }
-
-    const uint32_t mode = static_cast<uint32_t>(mBehaviour->getBottleClearMode());
-    const bool paused = mBehaviour->isPaused();
-    const bool visible = mHudVisible;
-    if (!force && mode == mLastHudMode && paused == mLastHudPaused && visible == mLastHudVisible)
-    {
-        return;
-    }
-
-    mLastHudMode = mode;
-    mLastHudPaused = paused;
-    mLastHudVisible = visible;
-
-    if (Rml::Element *panel = mHudDoc->GetElementById("hud_panel"))
-    {
-        panel->SetClass("hidden", !visible);
-    }
-    if (Rml::Element *mini = mHudDoc->GetElementById("hud_mini"))
-    {
-        mini->SetClass("visible", !visible);
-    }
-
-    static const char *kModeLabels[4] =
-    {
-        "<span style=\"color: #52e580;\">[1] 正常 MRT 清屏</span>",
-        "<span style=\"color: #ff6b6b;\">[2] 故障对照：Alpha=1</span>",
-        "<span style=\"color: #ff6b6b;\">[3] 故障对照：统一清 0</span>",
-        "<span style=\"color: #c299ff;\">[4] 实时 clearColorRect</span>"
-    };
-    const char *modeLabel = (mode < 4u) ? kModeLabels[mode] : "未知";
-    const char *tourLabel = paused
-        ? "<span style=\"color: #ffd166;\">已暂停</span>"
-        : "<span style=\"color: #7cc4fa;\">漫游中</span>";
-
-    if (Rml::Element *status = mHudDoc->GetElementById("line_status"))
-    {
-        status->SetInnerRML(String("当前: ") + modeLabel + "  |  镜头: " + tourLabel);
-    }
-
-    const char *modeBtnIds[4] = { "btn_m1", "btn_m2", "btn_m3", "btn_m4" };
-    const char *activeClasses[4] = { "active_ok", "active_warn", "active_warn", "active_rect" };
-    for (uint32_t i = 0; i < 4u; ++i)
-    {
-        if (Rml::Element *btn = mHudDoc->GetElementById(modeBtnIds[i]))
-        {
-            btn->SetClass(activeClasses[i], mode == i);
-        }
-    }
-
-    if (Rml::Element *btnPause = mHudDoc->GetElementById("btn_pause"))
-    {
-        btnPause->SetClass("paused", paused);
-        btnPause->SetInnerRML(paused ? "[P] 恢复镜头" : "[P] 暂停镜头");
-    }
-
-    if (mCanvas != nullptr && mCanvas->getContext() != nullptr)
-    {
-        mCanvas->getContext()->Update();
+        mHud->stopUI();
+        mHud = nullptr;
     }
 }
 
@@ -1285,14 +866,6 @@ void ClearColorMRTApp::onPreRender()
             }
         }
     }
-
-    if (Input::getInstancePtr() != nullptr && T3D_INPUT.getKeyDown(APP_SCANCODE_H))
-    {
-        mHudVisible = !mHudVisible;
-    }
-
-    ensureHudDocument();
-    syncHudDisplay(false);
 }
 
 //------------------------------------------------------------------------------
@@ -1594,9 +1167,7 @@ void ClearColorMRTApp::verifyClearColorSelfCheck()
 void ClearColorMRTApp::applicationWillTerminate()
 {
     mSceneReady = false;
-    detachHudListeners();
-    mHudDoc = nullptr;
-    mCanvas = nullptr;
+    stopUI();
     mBehaviour = nullptr;
 
     releaseOffscreenTargets();

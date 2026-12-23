@@ -27,18 +27,7 @@
 
 
 #include "../Common/SampleApp.h"
-
-namespace Rml
-{
-    class ElementDocument;
-    class EventListener;
-}
-
-namespace Tiny3D
-{
-    class ClearColorMRTBehaviour;
-    class RmlCanvas;
-}
+#include "ClearColorMRTBehaviour.h"
 
 
 /**
@@ -50,7 +39,7 @@ namespace Tiny3D
  *     模式 [1]~[3] 使用 Camera::ClearFlags::kColorOnly 原生清屏，模式 [4] 使用 onPreRender Core 门面 clearColorRect
  *   - GlassAndResolveCamera (order=30) -> mSceneTarget，先画 Geometry 队列全屏 WBOIT Resolve，
  *     再画 Transparent 队列彩色玻璃窗（DualSource/降级）与展柜玻璃（Material::BlendConstant）
- *   - PresentCamera (order=40) -> WindowRT，画全屏 Present 并挂载 RmlCanvas HUD
+ *   - PresentCamera (order=40) -> WindowRT，画全屏 Present 并挂载 Overlay HUD
  *   同时保留第 2 帧 23 项 Core 门面清屏与 GPU 读回自检。
  */
 class ClearColorMRTApp : public SampleWindowApp
@@ -114,11 +103,8 @@ private:
     bool recreateOffscreenTargets(uint32_t width, uint32_t height);
     void releaseOffscreenTargets();
 
-    void setupUI(Tiny3D::GameObject *cameraObject);
-    void ensureHudDocument();
-    void attachHudListeners();
-    void detachHudListeners();
-    void syncHudDisplay(bool force);
+    void setupUI(bool visible);
+    void stopUI();
 
     void enqueueClearColorSelfCheck();
     void verifyClearColorSelfCheck();
@@ -126,7 +112,7 @@ private:
     Tiny3D::CameraPtr        mOpaqueCamera;
     Tiny3D::CameraPtr        mWboitCamera;
     Tiny3D::CameraPtr        mGlassAndResolveCamera;
-    Tiny3D::CameraPtr        mMainCamera;   ///< PresentCamera (order=40, WindowRT + RmlCanvas)
+    Tiny3D::CameraPtr        mMainCamera;   ///< PresentCamera (order=40, WindowRT + HUD)
 
     Tiny3D::RenderTexturePtr mSceneColorTex;
     Tiny3D::RenderTexturePtr mSceneDepthTex;
@@ -149,18 +135,8 @@ private:
     Tiny3D::MeshPtr          mResolveQuadMesh;
     Tiny3D::MeshPtr          mPresentQuadMesh;
 
-    Tiny3D::ClearColorMRTBehaviour *mBehaviour {nullptr};
-    Tiny3D::RmlCanvas *mCanvas {nullptr};
-    Rml::ElementDocument *mHudDoc {nullptr};
-    Rml::EventListener *mModeListeners[4] {nullptr, nullptr, nullptr, nullptr};
-    Rml::EventListener *mCycleListener {nullptr};
-    Rml::EventListener *mPauseListener {nullptr};
-    Rml::EventListener *mToggleHudListener {nullptr};
-    Rml::EventListener *mShowHudListener {nullptr};
-    bool mHudVisible {true};
-    uint32_t mLastHudMode {UINT32_MAX};
-    bool mLastHudPaused {false};
-    bool mLastHudVisible {true};
+    Tiny3D::ClearColorMRTBehaviourPtr mBehaviour;
+    Tiny3D::ClearColorMRTHudBehaviourPtr mHud;
     ClearColorSelfCheck mClearCheck;
 };
 

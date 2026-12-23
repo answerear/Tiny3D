@@ -114,6 +114,20 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    void ClearColorMRTBehaviour::cycleBottleClearMode()
+    {
+        const uint32_t count = static_cast<uint32_t>(mSupportsClearRect
+            ? BottleClearMode::kCount : BottleClearMode::kClearRectWindow);
+        const uint32_t next = (static_cast<uint32_t>(mBottleClearMode) + 1u) % count;
+        setBottleClearMode(static_cast<BottleClearMode>(next));
+    }
+
+    void ClearColorMRTBehaviour::togglePause()
+    {
+        setPaused(!isPaused());
+        T3D_LOG_INFO(LOG_TAG_APP, "ClearColorMRT : camera tour %s", mPaused ? "PAUSED" : "RESUMED");
+    }
+
     void ClearColorMRTBehaviour::applyWboitClearMode()
     {
         if (mWboitCamera == nullptr)
@@ -210,14 +224,11 @@ namespace Tiny3D
             }
             else if (T3D_INPUT.getKeyDown(APP_SCANCODE_G))
             {
-                const uint32_t next = (static_cast<uint32_t>(mBottleClearMode) + 1u)
-                    % static_cast<uint32_t>(BottleClearMode::kCount);
-                setBottleClearMode(static_cast<BottleClearMode>(next));
+                cycleBottleClearMode();
             }
             else if (T3D_INPUT.getKeyDown(APP_SCANCODE_P))
             {
-                mPaused = !mPaused;
-                T3D_LOG_INFO(LOG_TAG_APP, "ClearColorMRT : camera tour %s", mPaused ? "PAUSED" : "RESUMED");
+                togglePause();
             }
         }
 
@@ -366,5 +377,137 @@ namespace Tiny3D
             return ClearRect{ 0, 0, 0, 0 };
         }
         return ClearRect{ x0, y0, static_cast<uint32_t>(x1 - x0), static_cast<uint32_t>(y1 - y0) };
+    }
+
+    //--------------------------------------------------------------------------
+
+    ClearColorMRTHudBehaviour::ClearColorMRTHudBehaviour(const UUID &uuid)
+        : Behaviour(uuid)
+    {
+    }
+
+    ClearColorMRTHudBehaviour::~ClearColorMRTHudBehaviour()
+    {
+        stopUI();
+    }
+
+    TResult ClearColorMRTHudBehaviour::startUI(const UICanvas &canvas,
+        const ClearColorMRTBehaviourPtr &scene, bool visible)
+    {
+        mCanvas = canvas;
+        mScene = scene;
+        mReady = sceneReady();
+        mMode = mReady ? static_cast<int32_t>(mScene->getBottleClearMode()) : 0;
+        mPaused = mReady && mScene->isPaused();
+        mVisible = visible;
+        TResult rc = mCanvas.bindModel("mrt", UIState {
+            {"mode", mMode}, {"paused", mPaused}, {"visible", mVisible}, {"scene_ready", mReady}
+        });
+
+        // 同一批次内每次点击都读取控制器实际接受的状态，包括不支持矩形清屏的情况。
+        const auto sceneAction = [this](auto change) {
+            return [this, change]() {
+                if (sceneReady())
+                {
+                    change(*mScene);
+                }
+                syncSceneState();
+            };
+        };
+        using Mode = ClearColorMRTBehaviour::BottleClearMode;
+        const char *names[] = {"mode_normal", "mode_alpha_one", "mode_uniform_zero", "mode_clear_rect"};
+        for (uint32_t i = 0; i < 4 && T3D_SUCCEEDED(rc); ++i)
+        {
+            rc = mCanvas.onAction(names[i], sceneAction([mode = static_cast<Mode>(i)](auto &controller) {
+                controller.setBottleClearMode(mode);
+            }), mModes[i]);
+        }
+        if (T3D_SUCCEEDED(rc))
+        {
+            rc = mCanvas.onAction("cycle_mode", sceneAction([](auto &c) { c.cycleBottleClearMode(); }), mCycle);
+        }
+        if (T3D_SUCCEEDED(rc))
+        {
+            rc = mCanvas.onAction("toggle_pause", sceneAction([](auto &c) { c.togglePause(); }), mPause);
+        }
+        if (T3D_SUCCEEDED(rc))
+        {
+            rc = mCanvas.onAction("hide_hud", [this]() { setVisible(false); }, mHide);
+        }
+        if (T3D_SUCCEEDED(rc))
+        {
+            rc = mCanvas.onAction("show_hud", [this]() { setVisible(true); }, mShow);
+        }
+        if (T3D_SUCCEEDED(rc))
+        {
+            rc = mCanvas.loadDocument("assets/samples/ui/clear_color_mrt.rml");
+        }
+        return rc;
+    }
+
+    void ClearColorMRTHudBehaviour::stopUI()
+    {
+        for (auto &mode : mModes)
+        {
+            mode.disconnect();
+        }
+        mCycle.disconnect();
+        mPause.disconnect();
+        mHide.disconnect();
+        mShow.disconnect();
+        mCanvas.close();
+        mScene = nullptr;
+    }
+
+    void ClearColorMRTHudBehaviour::onDestroy()
+    {
+        stopUI();
+    }
+
+    bool ClearColorMRTHudBehaviour::sceneReady() const
+    {
+        return mScene != nullptr && mScene->isActiveAndEnabled();
+    }
+
+    void ClearColorMRTHudBehaviour::syncSceneState()
+    {
+        const bool ready = sceneReady();
+        const int32_t mode = ready ? static_cast<int32_t>(mScene->getBottleClearMode()) : 0;
+        const bool paused = ready && mScene->isPaused();
+        if ((mReady != ready && T3D_FAILED(mCanvas.setValue("scene_ready", ready)))
+            || (mMode != mode && T3D_FAILED(mCanvas.setValue("mode", mode)))
+            || (mPaused != paused && T3D_FAILED(mCanvas.setValue("paused", paused))))
+        {
+            T3D_LOG_WARNING(LOG_TAG_APP, "ClearColorMRT HUD could not update scene state.");
+            stopUI();
+            return;
+        }
+        mReady = ready;
+        mMode = mode;
+        mPaused = paused;
+    }
+
+    void ClearColorMRTHudBehaviour::setVisible(bool visible)
+    {
+        if (T3D_FAILED(mCanvas.setValue("visible", visible)))
+        {
+            T3D_LOG_WARNING(LOG_TAG_APP, "ClearColorMRT HUD could not update visibility.");
+            stopUI();
+            return;
+        }
+        mVisible = visible;
+    }
+
+    void ClearColorMRTHudBehaviour::onLateUpdate()
+    {
+        if (!mCanvas.valid())
+        {
+            return;
+        }
+        syncSceneState();
+        if (mCanvas.valid() && Input::getInstancePtr() != nullptr && T3D_INPUT.getKeyDown(APP_SCANCODE_H))
+        {
+            setVisible(!mVisible);
+        }
     }
 }
