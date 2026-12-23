@@ -4259,7 +4259,7 @@ namespace Tiny3D
                 {
                     auto *t = static_cast<GLES3PixelBuffer2D *>(res);
                     tex = t->GLTexture;
-                    target = t->GLTarget;
+                    target = GL_TEXTURE_2D; // 此路径已排除多重采样，GLES3 的 2D 资源不支持数组
                     return tex != 0;
                 }
                 if (res->getResourceType() == RHIResource::ResourceType::kPixelBufferCubemap)
