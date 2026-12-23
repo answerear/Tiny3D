@@ -107,6 +107,18 @@ namespace Tiny3D
         /// 返回非索引绘制的顶点数（0 表示使用整个顶点缓冲）
         virtual uint32_t getVertexCount() const { return 0; }
 
+        /// 是否启用了动态有效顶点数覆盖
+        virtual bool hasActiveVertexCount() const { return false; }
+
+        /// 返回动态有效顶点数（仅在 hasActiveVertexCount() 为 true 时生效；为 0 时跳过绘制）
+        virtual uint32_t getActiveVertexCount() const { return 0; }
+
+        /// 是否启用了动态有效索引数覆盖
+        virtual bool hasActiveIndexCount() const { return false; }
+
+        /// 返回动态有效索引数（仅在 hasActiveIndexCount() 为 true 时生效；为 0 时跳过绘制）
+        virtual uint32_t getActiveIndexCount() const { return 0; }
+
         /**
          * \brief 返回视锥剔除使用的 Bound
          * \return 已设置的 Bound；未设置时为 nullptr

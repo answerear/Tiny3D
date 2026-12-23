@@ -103,6 +103,18 @@ namespace Tiny3D
         /// 返回 SubMesh 记录的顶点数（0 表示使用整段 VB）
         uint32_t getVertexCount() const override;
 
+        /// 返回 SubMesh 是否启用了动态有效顶点数覆盖
+        bool hasActiveVertexCount() const override;
+
+        /// 返回 SubMesh 的动态有效顶点数
+        uint32_t getActiveVertexCount() const override;
+
+        /// 返回 SubMesh 是否启用了动态有效索引数覆盖
+        bool hasActiveIndexCount() const override;
+
+        /// 返回 SubMesh 的动态有效索引数
+        uint32_t getActiveIndexCount() const override;
+
         /// 返回当前绑定的 Mesh；未绑定时为 nullptr
         Mesh *getMeshObject() const { return mMesh; }
 

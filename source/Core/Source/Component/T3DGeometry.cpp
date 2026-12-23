@@ -238,6 +238,34 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    bool Geometry::hasActiveVertexCount() const
+    {
+        return (mSubMesh != nullptr) && mSubMesh->hasActiveVertexCount();
+    }
+
+    //--------------------------------------------------------------------------
+
+    uint32_t Geometry::getActiveVertexCount() const
+    {
+        return (mSubMesh != nullptr) ? mSubMesh->getActiveVertexCount() : 0;
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool Geometry::hasActiveIndexCount() const
+    {
+        return (mSubMesh != nullptr) && mSubMesh->hasActiveIndexCount();
+    }
+
+    //--------------------------------------------------------------------------
+
+    uint32_t Geometry::getActiveIndexCount() const
+    {
+        return (mSubMesh != nullptr) ? mSubMesh->getActiveIndexCount() : 0;
+    }
+
+    //--------------------------------------------------------------------------
+
     void Geometry::setMeshObject(Mesh *mesh, SubMesh *submesh)
     {
         if (mesh == nullptr || submesh == nullptr)

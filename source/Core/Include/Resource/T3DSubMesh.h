@@ -89,6 +89,52 @@ namespace Tiny3D
         /// 返回子网格在共享顶点缓冲中的顶点数（0 表示使用完整顶点缓冲）
         uint32_t getVertexCount() const { return mVertexCount; }
 
+        /**
+         * \brief 设置动态有效绘制顶点数（非索引绘制使用；设为 0 时管线跳过本次 draw，避免空绘制）
+         * \param [in] count : 当前帧实际有效顶点数
+         */
+        void setActiveVertexCount(uint32_t count)
+        {
+            mActiveVertexCount = count;
+            mHasActiveVertexCount = true;
+        }
+
+        /// 返回当前动态有效顶点数（仅在 hasActiveVertexCount() 为 true 时参与覆盖）
+        uint32_t getActiveVertexCount() const { return mActiveVertexCount; }
+
+        /// 返回是否启用了动态有效顶点数覆盖
+        bool hasActiveVertexCount() const { return mHasActiveVertexCount; }
+
+        /// 清除动态有效顶点数覆盖，恢复为沿用默认顶点计数
+        void clearActiveVertexCount()
+        {
+            mActiveVertexCount = 0;
+            mHasActiveVertexCount = false;
+        }
+
+        /**
+         * \brief 设置动态有效绘制索引数（索引绘制使用；设为 0 时管线跳过本次 draw，避免空绘制）
+         * \param [in] count : 当前帧实际有效索引数
+         */
+        void setActiveIndexCount(uint32_t count)
+        {
+            mActiveIndexCount = count;
+            mHasActiveIndexCount = true;
+        }
+
+        /// 返回当前动态有效索引数（仅在 hasActiveIndexCount() 为 true 时参与覆盖）
+        uint32_t getActiveIndexCount() const { return mActiveIndexCount; }
+
+        /// 返回是否启用了动态有效索引数覆盖
+        bool hasActiveIndexCount() const { return mHasActiveIndexCount; }
+
+        /// 清除动态有效索引数覆盖，恢复为沿用完整索引缓冲计数
+        void clearActiveIndexCount()
+        {
+            mActiveIndexCount = 0;
+            mHasActiveIndexCount = false;
+        }
+
         /// 返回图元类型 mPriType
         TPROPERTY(RTTRFuncName="PrimitiveType", RTTRFuncType="getter")
         PrimitiveType getPrimitiveType() const { return mPriType; }
@@ -167,6 +213,12 @@ namespace Tiny3D
         /// 共享顶点缓冲时的起始顶点下标与顶点数（0 表示整段顶点缓冲）
         uint32_t mVertexStart {0};
         uint32_t mVertexCount {0};
+
+        /// 动态有效绘制顶点数/索引数覆盖（未启用时沿用全部顶点/索引；启用且为 0 时跳过绘制）
+        uint32_t mActiveVertexCount {0};
+        uint32_t mActiveIndexCount {0};
+        bool     mHasActiveVertexCount {false};
+        bool     mHasActiveIndexCount {false};
     };
 }
 

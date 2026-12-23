@@ -2937,6 +2937,14 @@ void main()
             return false;
         }
 
+        // 动态顶点网格或带动态有效计数覆盖的子网格每帧变化，跳过静态 CPU 合批
+        if (mesh->isDynamicVertices()
+            || submesh->hasActiveVertexCount()
+            || submesh->hasActiveIndexCount())
+        {
+            return false;
+        }
+
         if (renderable->getVertexBuffers().size() != 1 || renderable->getVertexDeclaration() == nullptr)
         {
             return false;
@@ -3557,6 +3565,41 @@ void main()
 
     void ForwardRenderPipeline::submitRenderable(RHIContext *ctx, Renderable *renderable, Material *material, PassInstance *pass)
     {
+        const VertexBuffers &vbs = renderable->getVertexBuffers();
+        if (vbs.empty() || vbs.front() == nullptr)
+        {
+            return;
+        }
+
+        IndexBuffer *ib = renderable->getIndexBuffer();
+        uint32_t drawCount = 0;
+        uint32_t startVertex = 0;
+        if (ib != nullptr)
+        {
+            const uint32_t fullIndexCount = ib->getIndexCount();
+            drawCount = renderable->hasActiveIndexCount()
+                ? std::min(renderable->getActiveIndexCount(), fullIndexCount)
+                : fullIndexCount;
+            if (drawCount == 0)
+            {
+                return;
+            }
+        }
+        else
+        {
+            VertexBuffer *vb = vbs.front();
+            const uint32_t rangeCount = renderable->getVertexCount();
+            startVertex = renderable->getVertexStart();
+            const uint32_t maxVertexCount = (rangeCount > 0) ? rangeCount : vb->getVertexCount();
+            drawCount = renderable->hasActiveVertexCount()
+                ? std::min(renderable->getActiveVertexCount(), maxVertexCount)
+                : maxVertexCount;
+            if (drawCount == 0)
+            {
+                return;
+            }
+        }
+
         // 设置渲染对象的世界变换
         setupWorldMatrix(ctx, renderable, material, pass);
 
@@ -3567,7 +3610,6 @@ void main()
         setCachedVertexDeclaration(ctx, renderable->getVertexDeclaration());
 
         // 设置 vertex buffer（单流走缓存 + 零堆分配单槽位路径）
-        const VertexBuffers &vbs = renderable->getVertexBuffers();
         const VertexStrides &strides = renderable->getVertexStrides();
         const VertexOffsets &offsets = renderable->getVertexOffsets();
         if (vbs.size() == 1 && strides.size() == 1 && offsets.size() == 1)
@@ -3581,23 +3623,18 @@ void main()
             ctx->setVertexBuffers(0, vbs, strides, offsets);
         }
 
-        IndexBuffer *ib = renderable->getIndexBuffer();
         if (ib != nullptr)
         {
             // 需要索引缓冲区，设置 index buffer
             ctx->setIndexBuffer(ib);
             // render
-            ctx->render(ib->getIndexCount(), 0, 0);
+            ctx->render(drawCount, 0, 0);
             mFrameStats.totalDrawCalls++;
         }
         else
         {
-            VertexBuffer *vb = renderable->getVertexBuffers().front();
-            const uint32_t vertexCount = renderable->getVertexCount();
-            const uint32_t startVertex = renderable->getVertexStart();
-
-            // 没有索引缓冲区，直接非索引 render（支持共享 VB 子范围）
-            ctx->render((vertexCount > 0) ? vertexCount : vb->getVertexCount(), startVertex);
+            // 没有索引缓冲区，直接非索引 render（支持共享 VB 子范围与动态有效顶点数）
+            ctx->render(drawCount, startVertex);
             mFrameStats.totalDrawCalls++;
         }
     }
