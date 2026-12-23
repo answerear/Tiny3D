@@ -31,22 +31,35 @@
 
 namespace Tiny3D
 {
-    enum class ClearColorMRTShader : uint32_t
-    {
-        kSceneVS = 0,
-        kScenePS,
-        kWindowPS,
-        kWindowFallbackPS,
-        kCaseGlassPS,
-        kFullscreenVS,
-        kWboitAccumPS,
-        kWboitResolvePS,
-    };
+    /**
+     * \brief 创建不透明酒吧建筑与道具着色器（ForwardBase，标准引擎光源常量）
+     */
+    ShaderPtr createClearMRTBarOpaqueShader();
 
-    extern const char *const kClearMRTSceneParamsName;
-    constexpr uint32_t kClearMRTLightCount = 4;
+    /**
+     * \brief 创建 2-RT WBOIT 彩色玻璃酒瓶累积着色器（IndependentBlendEnable=true，输出 SV_Target0 累积与 SV_Target1 透射率）
+     */
+    ShaderPtr createClearMRTWboitAccumShader();
 
-    ShaderVariantPtr createClearColorMRTShader(ClearColorMRTShader id, ShaderPtr &dummyShader);
+    /**
+     * \brief 创建全屏 WBOIT Resolve 着色器（无深度测试，采样 gWboitAccum / gWboitReveal，以 SrcAlpha/OneMinusSrcAlpha 叠加）
+     */
+    ShaderPtr createClearMRTWboitResolveShader();
+
+    /**
+     * \brief 创建彩色玻璃窗着色器（支持双源混合时使用 One/Src1Color，否则退回 Zero/SrcColor 乘法透射）
+     */
+    ShaderPtr createClearMRTStainedWindowShader(bool dualSource);
+
+    /**
+     * \brief 创建使用 Material::BlendConstant 动态淡出的展柜玻璃着色器
+     */
+    ShaderPtr createClearMRTCaseGlassShader();
+
+    /**
+     * \brief 创建全屏 Present 着色器（采样离屏 1x gSceneColor 输出到主窗口相机）
+     */
+    ShaderPtr createClearMRTPresentShader();
 }
 
 

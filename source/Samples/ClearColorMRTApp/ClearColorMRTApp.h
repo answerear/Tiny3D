@@ -44,9 +44,14 @@ namespace Tiny3D
 /**
  * \brief G-16 per-attachment RGBA clearColor & clearColorRect verification sample
  * \remarks
- *   Demonstrates 2-RT WBOIT colored glass bottles with 4 live clearColor comparison modes
- *   ([1]/[2]/[3]/[4]/[G]/[P]/[H]), RmlUI HUD, and frame-2 GPU Readback self-check across
- *   RGBA8 / RGBA16F / R32_UINT / mip1 / depth-only RenderTargets.
+ *   全标准引擎场景树与多相机 ForwardRenderPipeline 编排（零 RHIContext 直调）：
+ *   - OpaqueCamera (order=10) -> mSceneTarget(1x color + 1x shared depth)
+ *   - WboitCamera  (order=20) -> mWboitTarget({RGBA16F accum, RGBA8 reveal}, shared depth)，
+ *     模式 [1]~[3] 使用 Camera::ClearFlags::kColorOnly 原生清屏，模式 [4] 使用 onPreRender Core 门面 clearColorRect
+ *   - GlassAndResolveCamera (order=30) -> mSceneTarget，先画 Geometry 队列全屏 WBOIT Resolve，
+ *     再画 Transparent 队列彩色玻璃窗（DualSource/降级）与展柜玻璃（Material::BlendConstant）
+ *   - PresentCamera (order=40) -> WindowRT，画全屏 Present 并挂载 RmlCanvas HUD
+ *   同时保留第 2 帧 23 项 Core 门面清屏与 GPU 读回自检。
  */
 class ClearColorMRTApp : public SampleWindowApp
 {
@@ -106,6 +111,9 @@ private:
         void releaseResources();
     };
 
+    bool recreateOffscreenTargets(uint32_t width, uint32_t height);
+    void releaseOffscreenTargets();
+
     void setupUI(Tiny3D::GameObject *cameraObject);
     void ensureHudDocument();
     void attachHudListeners();
@@ -115,7 +123,32 @@ private:
     void enqueueClearColorSelfCheck();
     void verifyClearColorSelfCheck();
 
-    Tiny3D::CameraPtr mMainCamera;
+    Tiny3D::CameraPtr        mOpaqueCamera;
+    Tiny3D::CameraPtr        mWboitCamera;
+    Tiny3D::CameraPtr        mGlassAndResolveCamera;
+    Tiny3D::CameraPtr        mMainCamera;   ///< PresentCamera (order=40, WindowRT + RmlCanvas)
+
+    Tiny3D::RenderTexturePtr mSceneColorTex;
+    Tiny3D::RenderTexturePtr mSceneDepthTex;
+    Tiny3D::RenderTexturePtr mWboitAccum;
+    Tiny3D::RenderTexturePtr mWboitReveal;
+    Tiny3D::RenderTargetPtr  mSceneTarget;
+    Tiny3D::RenderTargetPtr  mWboitTarget;
+    uint32_t                 mOffscreenWidth {0};
+    uint32_t                 mOffscreenHeight {0};
+    uint32_t                 mOffscreenGen {0};
+    bool                     mSceneReady {false};
+
+    Tiny3D::MaterialPtr      mOpaqueMaterial;
+    Tiny3D::MaterialPtr      mWboitAccumMaterial;
+    Tiny3D::MaterialPtr      mWboitResolveMaterial;
+    Tiny3D::MaterialPtr      mWindowMaterial;
+    Tiny3D::MaterialPtr      mCaseGlassMaterial;
+    Tiny3D::MaterialPtr      mPresentMaterial;
+    Tiny3D::MeshPtr          mBarMesh;
+    Tiny3D::MeshPtr          mResolveQuadMesh;
+    Tiny3D::MeshPtr          mPresentQuadMesh;
+
     Tiny3D::ClearColorMRTBehaviour *mBehaviour {nullptr};
     Tiny3D::RmlCanvas *mCanvas {nullptr};
     Rml::ElementDocument *mHudDoc {nullptr};

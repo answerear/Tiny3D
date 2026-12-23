@@ -24,149 +24,146 @@
 
 
 #include "ClearColorMRTShaders.h"
-#include "Kernel/T3DAgent.h"
-#include "Material/T3DPass.h"
-#include "Material/T3DShaderKeyword.h"
-#include "Material/T3DShaderVariant.h"
-#include "Material/T3DTechnique.h"
-#include "Resource/T3DShader.h"
-#include "Resource/T3DShaderManager.h"
-#include "RHI/T3DRHIRenderer.h"
+
 
 #define LOG_TAG_APP     "APP"
 
 
 namespace Tiny3D
 {
-    const char *const kClearMRTSceneParamsName = "ClearMRTSceneParams";
-
     namespace
     {
-        const char *kCommonHLSL = R"(
-cbuffer ClearMRTSceneParams : register(b0)
+        // =====================================================================
+        // D3D11 HLSL 着色器（使用引擎标准 Tiny3DPerDraw / Tiny3DPerFrame / 光源 / 相机常量）
+        // =====================================================================
+
+        const char *kCommonVSHLSL = R"(
+cbuffer Tiny3DPerDraw : register(b0)
 {
-    row_major float4x4 gViewProj;
-    float4 gLightPos[4];    // xyz - position, w - range
-    float4 gLightColor[4];
-    float4 gAmbient;
-    float4 gEye;
-    float4 gParams;         // x - scene specular, y - stained glass scatter, z - glass specular
+    row_major float4x4 tiny3d_ObjectToWorld;
+    row_major float4x4 tiny3d_WorldToObject;
+};
+cbuffer Tiny3DPerFrame : register(b1)
+{
+    row_major float4x4 tiny3d_MatrixV;
+    row_major float4x4 tiny3d_MatrixP;
+    row_major float4x4 tiny3d_MatrixVP;
+    row_major float4x4 tiny3d_MatrixLightSpaceVP;
+};
+struct VSIn
+{
+    float3 position : POSITION;
+    float3 normal   : NORMAL;
+    float4 color    : COLOR;
 };
 struct VSOut
 {
     float4 position : SV_POSITION;
-    float3 world : TEXCOORD0;
-    float3 normal : TEXCOORD1;
-    float3 color : TEXCOORD2;
+    float3 world    : TEXCOORD0;
+    float3 normal   : TEXCOORD1;
+    float4 color    : TEXCOORD2;
+};
+VSOut main(VSIn input)
+{
+    VSOut o;
+    float4 worldPos = mul(tiny3d_ObjectToWorld, float4(input.position, 1.0f));
+    o.position = mul(tiny3d_MatrixVP, worldPos);
+    o.world = worldPos.xyz;
+    o.normal = mul((float3x3)tiny3d_ObjectToWorld, input.normal);
+    o.color = input.color;
+    return o;
+}
+)";
+
+        const char *kFullscreenVSHLSL = R"(
+struct VSIn
+{
+    float3 position : POSITION;
+    float3 normal   : NORMAL;
+    float4 color    : COLOR;
+};
+struct FullscreenVSOut
+{
+    float4 position : SV_POSITION;
+    float2 uv       : TEXCOORD0;
+};
+FullscreenVSOut main(VSIn input)
+{
+    FullscreenVSOut o;
+    o.position = float4(input.position.xy, 0.5f, 1.0f);
+    // D3D11 RT: NDC y=+1 对应纹理 v=0（顶部）
+    o.uv = float2(input.position.x * 0.5f + 0.5f, 0.5f - input.position.y * 0.5f);
+    return o;
+}
+)";
+
+        const char *kCommonPSHeaderHLSL = R"(
+cbuffer Tiny3DCameraParams : register(b0)
+{
+    float4 tiny3d_CameraWorldPos;
+};
+cbuffer Tiny3DLighting : register(b1)
+{
+    float4 tiny3d_AmbientLight;
+    float4 tiny3d_PointLightColor[4];
+    float4 tiny3d_PointLightPos[4];
+    float4 tiny3d_PointLightAttenuation[4];
+};
+struct VSOut
+{
+    float4 position : SV_POSITION;
+    float3 world    : TEXCOORD0;
+    float3 normal   : TEXCOORD1;
+    float4 color    : TEXCOORD2;
 };
 void shade(float3 world, float3 n, out float3 diffuse, out float3 specular)
 {
-    float3 v = normalize(gEye.xyz - world);
-    diffuse = gAmbient.rgb;
+    float3 v = normalize(tiny3d_CameraWorldPos.xyz - world);
+    diffuse = tiny3d_AmbientLight.rgb;
     specular = float3(0.0f, 0.0f, 0.0f);
     for (int i = 0; i < 4; ++i)
     {
-        float3 l = gLightPos[i].xyz - world;
-        float dist = length(l);
+        float3 l = tiny3d_PointLightPos[i].xyz - world;
+        float dist = max(length(l), 0.001f);
         l /= dist;
-        float atten = saturate(1.0f - dist / gLightPos[i].w);
-        atten *= atten;
+        float4 att = tiny3d_PointLightAttenuation[i];
+        float atten = 1.0f / max(att.x + att.y * dist + att.z * dist * dist, 0.001f);
         float ndl = saturate(dot(n, l));
-        diffuse += gLightColor[i].rgb * ndl * atten;
+        float3 lcol = tiny3d_PointLightColor[i].rgb * tiny3d_PointLightColor[i].a;
+        diffuse += lcol * ndl * atten;
         float ndh = saturate(dot(n, normalize(l + v)));
-        specular += gLightColor[i].rgb * pow(ndh, 48.0f) * ndl * atten;
+        specular += tiny3d_PointLightColor[i].rgb * tiny3d_PointLightPos[i].w * pow(ndh, 48.0f) * ndl * atten;
     }
 }
 float3 facing(VSOut input)
 {
     float3 n = normalize(input.normal);
-    return dot(n, gEye.xyz - input.world) < 0.0f ? -n : n;
+    return dot(n, tiny3d_CameraWorldPos.xyz - input.world) < 0.0f ? -n : n;
 }
 float3 transmittance(VSOut input)
 {
     float ripple = 0.95f + 0.05f * sin(input.world.x * 41.0f + 1.5f * sin(input.world.y * 7.0f));
-    return saturate(input.color * ripple);
+    return saturate(input.color.rgb * ripple);
 }
 float3 reflection(VSOut input, float3 n)
 {
-    float f = 1.0f - abs(dot(n, normalize(gEye.xyz - input.world)));
+    float f = 1.0f - abs(dot(n, normalize(tiny3d_CameraWorldPos.xyz - input.world)));
     return float3(0.5f, 0.4f, 0.32f) * (f * f * f);
 }
 )";
 
-        const char *kSceneVSHLSL = R"(
-struct VSIn { float3 position : POSITION; float3 normal : NORMAL; float3 color : COLOR; };
-VSOut main(VSIn input)
-{
-    VSOut o;
-    o.position = mul(gViewProj, float4(input.position, 1.0f));
-    o.world = input.position;
-    o.normal = input.normal;
-    o.color = input.color;
-    return o;
-}
-)";
-
-        const char *kScenePSHLSL = R"(
+        const char *kOpaquePSBodyHLSL = R"(
 float4 main(VSOut input) : SV_TARGET
 {
     if (dot(input.normal, input.normal) < 0.01f)
-        return float4(input.color, 1.0f);
+        return float4(input.color.rgb, 1.0f);
     float3 diffuse, specular;
     shade(input.world, normalize(input.normal), diffuse, specular);
-    return float4(input.color * diffuse + specular * gParams.x, 1.0f);
+    return float4(input.color.rgb * diffuse + specular * 0.35f, 1.0f);
 }
 )";
 
-        const char *kWindowPSHLSL = R"(
-struct PSOut
-{
-    float4 scatter : SV_Target0;
-    float4 transmit : SV_Target1;
-};
-PSOut main(VSOut input)
-{
-    float3 diffuse, specular;
-    shade(input.world, facing(input), diffuse, specular);
-    float3 t = transmittance(input);
-    PSOut o;
-    o.scatter = float4(t * diffuse * gParams.y + specular * gParams.z, 1.0f);
-    o.transmit = float4(t, 1.0f);
-    return o;
-}
-)";
-
-        const char *kWindowFallbackPSHLSL = R"(
-float4 main(VSOut input) : SV_TARGET
-{
-    return float4(transmittance(input), 1.0f);
-}
-)";
-
-        const char *kCaseGlassPSHLSL = R"(
-float4 main(VSOut input) : SV_TARGET
-{
-    float3 n = facing(input);
-    float3 diffuse, specular;
-    shade(input.world, n, diffuse, specular);
-    return float4(input.color * diffuse + specular * gParams.z + reflection(input, n), 1.0f);
-}
-)";
-
-        const char *kFullscreenVSHLSL = R"(
-struct VSIn { float3 position : POSITION; float3 normal : NORMAL; float3 color : COLOR; };
-VSOut main(VSIn input)
-{
-    VSOut o;
-    o.position = float4(input.position.xy, 0.0f, 1.0f);
-    o.world = float3(0.0f, 0.0f, 0.0f);
-    o.normal = input.normal;
-    o.color = input.color;
-    return o;
-}
-)";
-
-        const char *kWboitAccumPSHLSL = R"(
+        const char *kWboitAccumPSBodyHLSL = R"(
 struct WboitPSOut
 {
     float4 accum  : SV_Target0;
@@ -175,15 +172,15 @@ struct WboitPSOut
 WboitPSOut main(VSOut input)
 {
     float3 n = facing(input);
-    float3 v = normalize(gEye.xyz - input.world);
+    float3 v = normalize(tiny3d_CameraWorldPos.xyz - input.world);
     float3 diffuse, specular;
     shade(input.world, n, diffuse, specular);
     float f = 1.0f - abs(dot(n, v));
     float fresnel = f * f * f;
-    float3 rgb = input.color * (diffuse + float3(0.28f, 0.28f, 0.28f))
+    float3 rgb = input.color.rgb * (diffuse + float3(0.28f, 0.28f, 0.28f))
         + specular * 1.15f + float3(0.55f, 0.45f, 0.35f) * fresnel;
     float alpha = saturate(0.42f + 0.45f * fresnel);
-    float dist = length(gEye.xyz - input.world);
+    float dist = length(tiny3d_CameraWorldPos.xyz - input.world);
     float weight = alpha * clamp(0.45f / (0.15f + pow(dist / 6.0f, 2.5f)), 0.02f, 2.0f);
     WboitPSOut o;
     o.accum = float4(rgb * alpha * weight, alpha * weight);
@@ -195,7 +192,12 @@ WboitPSOut main(VSOut input)
         const char *kWboitResolvePSHLSL = R"(
 Texture2D<float4> gWboitAccum  : register(t0);
 Texture2D<float4> gWboitReveal : register(t1);
-float4 main(VSOut input) : SV_TARGET
+struct FullscreenPSIn
+{
+    float4 position : SV_POSITION;
+    float2 uv       : TEXCOORD0;
+};
+float4 main(FullscreenPSIn input) : SV_TARGET
 {
     int3 coord = int3(int2(input.position.xy), 0);
     float4 accum = gWboitAccum.Load(coord);
@@ -207,161 +209,194 @@ float4 main(VSOut input) : SV_TARGET
 }
 )";
 
-        const char *kCommonGL = R"(#version 430
-layout(std140, binding = 0) uniform ClearMRTSceneParams
+        const char *kWindowDualPSBodyHLSL = R"(
+struct PSOut
 {
-    mat4 gViewProj;
-    vec4 gLightPos[4];
-    vec4 gLightColor[4];
-    vec4 gAmbient;
-    vec4 gEye;
-    vec4 gParams;
+    float4 scatter  : SV_Target0;
+    float4 transmit : SV_Target1;
 };
+PSOut main(VSOut input)
+{
+    float3 diffuse, specular;
+    shade(input.world, facing(input), diffuse, specular);
+    float3 t = transmittance(input);
+    PSOut o;
+    o.scatter = float4(t * diffuse * 0.18f + specular * 0.9f, 1.0f);
+    o.transmit = float4(t, 1.0f);
+    return o;
+}
 )";
 
-        const char *kCommonPSGL = R"(
-in vec3 vWorld;
-in vec3 vNormal;
-in vec3 vColor;
+        const char *kWindowFallbackPSBodyHLSL = R"(
+float4 main(VSOut input) : SV_TARGET
+{
+    return float4(transmittance(input), 1.0f);
+}
+)";
+
+        const char *kCaseGlassPSBodyHLSL = R"(
+float4 main(VSOut input) : SV_TARGET
+{
+    float3 n = facing(input);
+    float3 diffuse, specular;
+    shade(input.world, n, diffuse, specular);
+    return float4(input.color.rgb * diffuse + specular * 0.9f + reflection(input, n), 1.0f);
+}
+)";
+
+        const char *kPresentPSHLSL = R"(
+Texture2D<float4> gSceneColor : register(t0);
+SamplerState samplergSceneColor : register(s0);
+struct FullscreenPSIn
+{
+    float4 position : SV_POSITION;
+    float2 uv       : TEXCOORD0;
+};
+float4 main(FullscreenPSIn input) : SV_TARGET
+{
+    float4 col = gSceneColor.SampleLevel(samplergSceneColor, input.uv, 0.0f);
+    return float4(col.rgb, 1.0f);
+}
+)";
+
+        // =====================================================================
+        // OpenGL 4.3 GLSL 着色器（矩阵行主序上传，采用 vec4 * mat4）
+        // =====================================================================
+
+        const char *kCommonVSGL = R"(#version 430
+layout(std140) uniform type_Tiny3DPerDraw
+{
+    mat4 tiny3d_ObjectToWorld;
+    mat4 tiny3d_WorldToObject;
+} Tiny3DPerDraw;
+layout(std140) uniform type_Tiny3DPerFrame
+{
+    mat4 tiny3d_MatrixV;
+    mat4 tiny3d_MatrixP;
+    mat4 tiny3d_MatrixVP;
+    mat4 tiny3d_MatrixLightSpaceVP;
+} Tiny3DPerFrame;
+layout(location = 0) in vec3 in_var_POSITION;
+layout(location = 1) in vec3 in_var_NORMAL;
+layout(location = 2) in vec4 in_var_COLOR;
+layout(location = 0) out vec3 out_var_TEXCOORD0;
+layout(location = 1) out vec3 out_var_TEXCOORD1;
+layout(location = 2) out vec4 out_var_TEXCOORD2;
+void main()
+{
+    vec4 worldPos = vec4(in_var_POSITION, 1.0) * Tiny3DPerDraw.tiny3d_ObjectToWorld;
+    gl_Position = worldPos * Tiny3DPerFrame.tiny3d_MatrixVP;
+    out_var_TEXCOORD0 = worldPos.xyz;
+    out_var_TEXCOORD1 = in_var_NORMAL * mat3(Tiny3DPerDraw.tiny3d_ObjectToWorld);
+    out_var_TEXCOORD2 = in_var_COLOR;
+}
+)";
+
+        const char *kFullscreenVSGL = R"(#version 430
+layout(location = 0) in vec3 in_var_POSITION;
+layout(location = 1) in vec3 in_var_NORMAL;
+layout(location = 2) in vec4 in_var_COLOR;
+layout(location = 0) out vec2 out_var_TEXCOORD0;
+void main()
+{
+    gl_Position = vec4(in_var_POSITION.xy, 0.5, 1.0);
+    // GL4 RT: NDC y=+1 对应纹理 v=1（顶部）
+    out_var_TEXCOORD0 = vec2(in_var_POSITION.x * 0.5 + 0.5, in_var_POSITION.y * 0.5 + 0.5);
+}
+)";
+
+        const char *kCommonPSHeaderGL = R"(#version 430
+layout(std140) uniform type_Tiny3DCameraParams
+{
+    vec4 tiny3d_CameraWorldPos;
+} Tiny3DCameraParams;
+layout(std140) uniform type_Tiny3DLighting
+{
+    vec4 tiny3d_AmbientLight;
+    vec4 tiny3d_PointLightColor[4];
+    vec4 tiny3d_PointLightPos[4];
+    vec4 tiny3d_PointLightAttenuation[4];
+} Tiny3DLighting;
+layout(location = 0) in vec3 in_var_TEXCOORD0;
+layout(location = 1) in vec3 in_var_TEXCOORD1;
+layout(location = 2) in vec4 in_var_TEXCOORD2;
 void shade(vec3 world, vec3 n, out vec3 diffuse, out vec3 specular)
 {
-    vec3 v = normalize(gEye.xyz - world);
-    diffuse = gAmbient.rgb;
+    vec3 v = normalize(Tiny3DCameraParams.tiny3d_CameraWorldPos.xyz - world);
+    diffuse = Tiny3DLighting.tiny3d_AmbientLight.rgb;
     specular = vec3(0.0);
     for (int i = 0; i < 4; ++i)
     {
-        vec3 l = gLightPos[i].xyz - world;
-        float dist = length(l);
+        vec3 l = Tiny3DLighting.tiny3d_PointLightPos[i].xyz - world;
+        float dist = max(length(l), 0.001);
         l /= dist;
-        float atten = clamp(1.0 - dist / gLightPos[i].w, 0.0, 1.0);
-        atten *= atten;
+        vec4 att = Tiny3DLighting.tiny3d_PointLightAttenuation[i];
+        float atten = 1.0 / max(att.x + att.y * dist + att.z * dist * dist, 0.001);
         float ndl = clamp(dot(n, l), 0.0, 1.0);
-        diffuse += gLightColor[i].rgb * ndl * atten;
+        vec3 lcol = Tiny3DLighting.tiny3d_PointLightColor[i].rgb * Tiny3DLighting.tiny3d_PointLightColor[i].a;
+        diffuse += lcol * ndl * atten;
         float ndh = clamp(dot(n, normalize(l + v)), 0.0, 1.0);
-        specular += gLightColor[i].rgb * pow(ndh, 48.0) * ndl * atten;
+        specular += Tiny3DLighting.tiny3d_PointLightColor[i].rgb * Tiny3DLighting.tiny3d_PointLightPos[i].w * pow(ndh, 48.0) * ndl * atten;
     }
 }
 vec3 facing()
 {
-    vec3 n = normalize(vNormal);
-    return dot(n, gEye.xyz - vWorld) < 0.0 ? -n : n;
+    vec3 n = normalize(in_var_TEXCOORD1);
+    return dot(n, Tiny3DCameraParams.tiny3d_CameraWorldPos.xyz - in_var_TEXCOORD0) < 0.0 ? -n : n;
 }
 vec3 transmittance()
 {
-    float ripple = 0.95 + 0.05 * sin(vWorld.x * 41.0 + 1.5 * sin(vWorld.y * 7.0));
-    return clamp(vColor * ripple, 0.0, 1.0);
+    float ripple = 0.95 + 0.05 * sin(in_var_TEXCOORD0.x * 41.0 + 1.5 * sin(in_var_TEXCOORD0.y * 7.0));
+    return clamp(in_var_TEXCOORD2.rgb * ripple, 0.0, 1.0);
 }
 vec3 reflection(vec3 n)
 {
-    float f = 1.0 - abs(dot(n, normalize(gEye.xyz - vWorld)));
+    float f = 1.0 - abs(dot(n, normalize(Tiny3DCameraParams.tiny3d_CameraWorldPos.xyz - in_var_TEXCOORD0)));
     return vec3(0.5, 0.4, 0.32) * (f * f * f);
 }
 )";
 
-        const char *kSceneVSGL = R"(
-layout(location = 0) in vec3 inPosition;
-layout(location = 1) in vec3 inNormal;
-layout(location = 2) in vec3 inColor;
-out vec3 vWorld;
-out vec3 vNormal;
-out vec3 vColor;
+        const char *kOpaquePSBodyGL = R"(
+layout(location = 0) out vec4 out_var_SV_Target;
 void main()
 {
-    gl_Position = gViewProj * vec4(inPosition, 1.0);
-    vWorld = inPosition;
-    vNormal = inNormal;
-    vColor = inColor;
-}
-)";
-
-        const char *kScenePSGL = R"(
-out vec4 fragColor;
-void main()
-{
-    if (dot(vNormal, vNormal) < 0.01)
+    if (dot(in_var_TEXCOORD1, in_var_TEXCOORD1) < 0.01)
     {
-        fragColor = vec4(vColor, 1.0);
+        out_var_SV_Target = vec4(in_var_TEXCOORD2.rgb, 1.0);
         return;
     }
     vec3 diffuse, specular;
-    shade(vWorld, normalize(vNormal), diffuse, specular);
-    fragColor = vec4(vColor * diffuse + specular * gParams.x, 1.0);
+    shade(in_var_TEXCOORD0, normalize(in_var_TEXCOORD1), diffuse, specular);
+    out_var_SV_Target = vec4(in_var_TEXCOORD2.rgb * diffuse + specular * 0.35, 1.0);
 }
 )";
 
-        const char *kWindowPSGL = R"(
-layout(location = 0, index = 0) out vec4 fragScatter;
-layout(location = 0, index = 1) out vec4 fragTransmit;
-void main()
-{
-    vec3 diffuse, specular;
-    shade(vWorld, facing(), diffuse, specular);
-    vec3 t = transmittance();
-    fragScatter = vec4(t * diffuse * gParams.y + specular * gParams.z, 1.0);
-    fragTransmit = vec4(t, 1.0);
-}
-)";
-
-        const char *kWindowFallbackPSGL = R"(
-out vec4 fragColor;
-void main()
-{
-    fragColor = vec4(transmittance(), 1.0);
-}
-)";
-
-        const char *kCaseGlassPSGL = R"(
-out vec4 fragColor;
-void main()
-{
-    vec3 n = facing();
-    vec3 diffuse, specular;
-    shade(vWorld, n, diffuse, specular);
-    fragColor = vec4(vColor * diffuse + specular * gParams.z + reflection(n), 1.0);
-}
-)";
-
-        const char *kFullscreenVSGL = R"(
-layout(location = 0) in vec3 inPosition;
-layout(location = 1) in vec3 inNormal;
-layout(location = 2) in vec3 inColor;
-out vec3 vWorld;
-out vec3 vNormal;
-out vec3 vColor;
-void main()
-{
-    gl_Position = vec4(inPosition.xy, 0.0, 1.0);
-    vWorld = vec3(0.0);
-    vNormal = inNormal;
-    vColor = inColor;
-}
-)";
-
-        const char *kWboitAccumPSGL = R"(
+        const char *kWboitAccumPSBodyGL = R"(
 layout(location = 0) out vec4 fragAccum;
 layout(location = 1) out vec4 fragReveal;
 void main()
 {
     vec3 n = facing();
-    vec3 v = normalize(gEye.xyz - vWorld);
+    vec3 v = normalize(Tiny3DCameraParams.tiny3d_CameraWorldPos.xyz - in_var_TEXCOORD0);
     vec3 diffuse, specular;
-    shade(vWorld, n, diffuse, specular);
+    shade(in_var_TEXCOORD0, n, diffuse, specular);
     float f = 1.0 - abs(dot(n, v));
     float fresnel = f * f * f;
-    vec3 rgb = vColor * (diffuse + vec3(0.28))
+    vec3 rgb = in_var_TEXCOORD2.rgb * (diffuse + vec3(0.28))
         + specular * 1.15 + vec3(0.55, 0.45, 0.35) * fresnel;
     float alpha = clamp(0.42 + 0.45 * fresnel, 0.0, 1.0);
-    float dist = length(gEye.xyz - vWorld);
+    float dist = length(Tiny3DCameraParams.tiny3d_CameraWorldPos.xyz - in_var_TEXCOORD0);
     float weight = alpha * clamp(0.45 / (0.15 + pow(dist / 6.0, 2.5)), 0.02, 2.0);
     fragAccum = vec4(rgb * alpha * weight, alpha * weight);
     fragReveal = vec4(alpha, alpha, alpha, alpha);
 }
 )";
 
-        const char *kWboitResolvePSGL = R"(
-layout(binding = 0) uniform sampler2D gWboitAccum;
-layout(binding = 1) uniform sampler2D gWboitReveal;
-out vec4 fragColor;
+        const char *kWboitResolvePSGL = R"(#version 430
+uniform sampler2D gWboitAccum;
+uniform sampler2D gWboitReveal;
+layout(location = 0) in vec2 in_var_TEXCOORD0;
+layout(location = 0) out vec4 out_var_SV_Target;
 void main()
 {
     ivec2 coord = ivec2(gl_FragCoord.xy);
@@ -372,105 +407,406 @@ void main()
         discard;
     }
     vec3 avgColor = accum.rgb / max(accum.a, 1e-5);
-    fragColor = vec4(avgColor, clamp(1.0 - reveal, 0.0, 1.0));
+    out_var_SV_Target = vec4(avgColor, clamp(1.0 - reveal, 0.0, 1.0));
 }
 )";
 
-        struct Source
-        {
-            const char *hlsl;
-            const char *gl;
-            SHADER_STAGE stage;
-            const char *name;
-        };
+        const char *kWindowDualPSBodyGL = R"(
+layout(location = 0, index = 0) out vec4 fragScatter;
+layout(location = 0, index = 1) out vec4 fragTransmit;
+void main()
+{
+    vec3 diffuse, specular;
+    shade(in_var_TEXCOORD0, facing(), diffuse, specular);
+    vec3 t = transmittance();
+    fragScatter = vec4(t * diffuse * 0.18 + specular * 0.9, 1.0);
+    fragTransmit = vec4(t, 1.0);
+}
+)";
 
-        const Source &lookup(ClearColorMRTShader id)
+        const char *kWindowFallbackPSBodyGL = R"(
+layout(location = 0) out vec4 out_var_SV_Target;
+void main()
+{
+    out_var_SV_Target = vec4(transmittance(), 1.0);
+}
+)";
+
+        const char *kCaseGlassPSBodyGL = R"(
+layout(location = 0) out vec4 out_var_SV_Target;
+void main()
+{
+    vec3 n = facing();
+    vec3 diffuse, specular;
+    shade(in_var_TEXCOORD0, n, diffuse, specular);
+    out_var_SV_Target = vec4(in_var_TEXCOORD2.rgb * diffuse + specular * 0.9 + reflection(n), 1.0);
+}
+)";
+
+        const char *kPresentPSGL = R"(#version 430
+uniform sampler2D gSceneColor;
+layout(location = 0) in vec2 in_var_TEXCOORD0;
+layout(location = 0) out vec4 out_var_SV_Target;
+void main()
+{
+    vec4 col = textureLod(gSceneColor, in_var_TEXCOORD0, 0.0);
+    out_var_SV_Target = vec4(col.rgb, 1.0);
+}
+)";
+
+        PassPtr buildPass(const String &passName, const String &lightMode,
+            const String &vsCode, const String &psCode, SHADER_LANGUAGE lang,
+            const BlendDesc &blendDesc, const DepthStencilDesc &depthDesc, const RasterizerDesc &rasterDesc)
         {
-            static const Source kSources[] =
+            ShaderKeyword vsKw;
+            vsKw.addKeyword("");
+            vsKw.generate();
+            ShaderVariantPtr vs = ShaderVariant::create(std::move(vsKw), vsCode.c_str(), vsCode.size());
+            if (vs == nullptr)
             {
-                { kSceneVSHLSL, kSceneVSGL, SHADER_STAGE::kVertex, "ClearMRTSceneVS" },
-                { kScenePSHLSL, kScenePSGL, SHADER_STAGE::kPixel, "ClearMRTScenePS" },
-                { kWindowPSHLSL, kWindowPSGL, SHADER_STAGE::kPixel, "ClearMRTWindowPS" },
-                { kWindowFallbackPSHLSL, kWindowFallbackPSGL, SHADER_STAGE::kPixel, "ClearMRTWindowFallbackPS" },
-                { kCaseGlassPSHLSL, kCaseGlassPSGL, SHADER_STAGE::kPixel, "ClearMRTCaseGlassPS" },
-                { kFullscreenVSHLSL, kFullscreenVSGL, SHADER_STAGE::kVertex, "ClearMRTFullscreenVS" },
-                { kWboitAccumPSHLSL, kWboitAccumPSGL, SHADER_STAGE::kPixel, "ClearMRTWboitAccumPS" },
-                { kWboitResolvePSHLSL, kWboitResolvePSGL, SHADER_STAGE::kPixel, "ClearMRTWboitResolvePS" },
-            };
-            return kSources[static_cast<uint32_t>(id)];
+                return nullptr;
+            }
+            vs->setShaderStage(SHADER_STAGE::kVertex);
+            vs->setLanguage(lang);
+
+            ShaderKeyword psKw;
+            psKw.addKeyword("");
+            psKw.generate();
+            ShaderVariantPtr ps = ShaderVariant::create(std::move(psKw), psCode.c_str(), psCode.size());
+            if (ps == nullptr)
+            {
+                return nullptr;
+            }
+            ps->setShaderStage(SHADER_STAGE::kPixel);
+            ps->setLanguage(lang);
+
+            PassPtr pass = Pass::create(passName);
+            if (pass == nullptr
+                || T3D_FAILED(pass->addShaderVariant(vs->getShaderKeyword(), vs))
+                || T3D_FAILED(pass->addShaderVariant(ps->getShaderKeyword(), ps)))
+            {
+                return nullptr;
+            }
+            pass->addTag(ShaderLab::kBuiltinTagLightMode, lightMode);
+
+            RenderStatePtr rs = RenderState::create();
+            rs->setBlendDesc(blendDesc);
+            rs->setDepthStencilDesc(depthDesc);
+            rs->setRasterizerDesc(rasterDesc);
+            pass->setRenderState(rs);
+            return pass;
         }
 
-        uint32_t nextShaderId()
+        bool resolveRendererLanguage(bool &outIsD3D11, SHADER_LANGUAGE &outLang)
         {
-            static uint32_t counter = 0;
-            return ++counter;
+            RHIRendererPtr renderer = T3D_AGENT.getActiveRHIRenderer();
+            if (renderer == nullptr)
+            {
+                return false;
+            }
+            const String &name = renderer->getName();
+            if (name == RHIRenderer::DIRECT3D11)
+            {
+                outIsD3D11 = true;
+                outLang = renderer->getShadingLanguage();
+                return true;
+            }
+            if (name == RHIRenderer::OPENGL4)
+            {
+                outIsD3D11 = false;
+                outLang = renderer->getShadingLanguage();
+                return true;
+            }
+            T3D_LOG_ERROR(LOG_TAG_APP,
+                "ClearColorMRT : unsupported renderer %s (requires Direct3D11 or OpenGL4).",
+                name.c_str());
+            return false;
         }
     }
 
     //--------------------------------------------------------------------------
 
-    ShaderVariantPtr createClearColorMRTShader(ClearColorMRTShader id, ShaderPtr &dummyShader)
+    ShaderPtr createClearMRTBarOpaqueShader()
     {
-        dummyShader = nullptr;
-
-        RHIRendererPtr renderer = T3D_AGENT.getActiveRHIRenderer();
-        if (renderer == nullptr)
+        bool isD3D11 = false;
+        SHADER_LANGUAGE lang = SHADER_LANGUAGE::kHLSL;
+        if (!resolveRendererLanguage(isD3D11, lang))
         {
             return nullptr;
         }
 
-        const Source &source = lookup(id);
-        String code;
-        const String &rendererName = renderer->getName();
-        if (rendererName == RHIRenderer::DIRECT3D11)
+        const String vsCode = isD3D11 ? kCommonVSHLSL : kCommonVSGL;
+        const String psCode = isD3D11
+            ? (String(kCommonPSHeaderHLSL) + kOpaquePSBodyHLSL)
+            : (String(kCommonPSHeaderGL) + kOpaquePSBodyGL);
+
+        BlendDesc blend;
+        DepthStencilDesc depth;
+        RasterizerDesc raster;
+        raster.CullMode = CullingMode::kNone;
+
+        PassPtr pass = buildPass("ForwardBase", ShaderLab::kBuiltinLightModeForwardBaseStr,
+            vsCode, psCode, lang, blend, depth, raster);
+        TechniquePtr tech = Technique::create("OpaqueTechnique");
+        if (pass == nullptr || tech == nullptr || !tech->addPass(pass))
         {
-            code = String(kCommonHLSL) + source.hlsl;
+            return nullptr;
         }
-        else if (rendererName == RHIRenderer::OPENGL4)
+        tech->addTag(ShaderLab::kBuiltinTagQueue, ShaderLab::kBuiltinQueueGeometryStr);
+
+        ShaderPtr shader = T3D_SHADER_MGR.createShader("ClearMRTBarOpaqueShader");
+        if (shader == nullptr || !shader->addTechnique(tech))
         {
-            code = String(kCommonGL) + (source.stage == SHADER_STAGE::kPixel ? kCommonPSGL : "") + source.gl;
+            return nullptr;
+        }
+        return shader;
+    }
+
+    //--------------------------------------------------------------------------
+
+    ShaderPtr createClearMRTWboitAccumShader()
+    {
+        bool isD3D11 = false;
+        SHADER_LANGUAGE lang = SHADER_LANGUAGE::kHLSL;
+        if (!resolveRendererLanguage(isD3D11, lang))
+        {
+            return nullptr;
+        }
+
+        const String vsCode = isD3D11 ? kCommonVSHLSL : kCommonVSGL;
+        const String psCode = isD3D11
+            ? (String(kCommonPSHeaderHLSL) + kWboitAccumPSBodyHLSL)
+            : (String(kCommonPSHeaderGL) + kWboitAccumPSBodyGL);
+
+        BlendDesc blend;
+        blend.IndependentBlendEnable = true;
+        BlendDesc::RTBlendDesc &rt0 = blend.RenderTargetStates[0];
+        rt0.BlendEnable = true;
+        rt0.SrcBlend = BlendFactor::kOne;
+        rt0.DestBlend = BlendFactor::kOne;
+        rt0.SrcBlendAlpha = BlendFactor::kOne;
+        rt0.DstBlendAlpha = BlendFactor::kOne;
+        BlendDesc::RTBlendDesc &rt1 = blend.RenderTargetStates[1];
+        rt1.BlendEnable = true;
+        rt1.SrcBlend = BlendFactor::kZero;
+        rt1.DestBlend = BlendFactor::kOneMinusSrcColor;
+        rt1.SrcBlendAlpha = BlendFactor::kZero;
+        rt1.DstBlendAlpha = BlendFactor::kOneMinusSrcAlpha;
+
+        DepthStencilDesc depth;
+        depth.DepthWriteEnable = false;
+        depth.DepthFunc = CompareFunction::kLessEqual;
+
+        RasterizerDesc raster;
+        raster.CullMode = CullingMode::kNone;
+
+        PassPtr pass = buildPass("ForwardBase", ShaderLab::kBuiltinLightModeForwardBaseStr,
+            vsCode, psCode, lang, blend, depth, raster);
+        TechniquePtr tech = Technique::create("WboitAccumTechnique");
+        if (pass == nullptr || tech == nullptr || !tech->addPass(pass))
+        {
+            return nullptr;
+        }
+        tech->addTag(ShaderLab::kBuiltinTagQueue, ShaderLab::kBuiltinQueueTransparentStr);
+
+        ShaderPtr shader = T3D_SHADER_MGR.createShader("ClearMRTWboitAccumShader");
+        if (shader == nullptr || !shader->addTechnique(tech))
+        {
+            return nullptr;
+        }
+        return shader;
+    }
+
+    //--------------------------------------------------------------------------
+
+    ShaderPtr createClearMRTWboitResolveShader()
+    {
+        bool isD3D11 = false;
+        SHADER_LANGUAGE lang = SHADER_LANGUAGE::kHLSL;
+        if (!resolveRendererLanguage(isD3D11, lang))
+        {
+            return nullptr;
+        }
+
+        const String vsCode = isD3D11 ? kFullscreenVSHLSL : kFullscreenVSGL;
+        const String psCode = isD3D11 ? kWboitResolvePSHLSL : kWboitResolvePSGL;
+
+        BlendDesc blend;
+        BlendDesc::RTBlendDesc &rt = blend.RenderTargetStates[0];
+        rt.BlendEnable = true;
+        rt.SrcBlend = BlendFactor::kSrcAlpha;
+        rt.DestBlend = BlendFactor::kOneMinusSrcAlpha;
+        rt.SrcBlendAlpha = BlendFactor::kZero;
+        rt.DstBlendAlpha = BlendFactor::kOne;
+
+        DepthStencilDesc depth;
+        depth.DepthTestEnable = false;
+        depth.DepthWriteEnable = false;
+
+        RasterizerDesc raster;
+        raster.CullMode = CullingMode::kNone;
+
+        PassPtr pass = buildPass("ForwardBase", ShaderLab::kBuiltinLightModeForwardBaseStr,
+            vsCode, psCode, lang, blend, depth, raster);
+        TechniquePtr tech = Technique::create("WboitResolveTechnique");
+        if (pass == nullptr || tech == nullptr || !tech->addPass(pass))
+        {
+            return nullptr;
+        }
+        // 使用 Geometry 队列，确保在 GlassAndResolveCamera 中先于 Transparent 队列的玻璃窗与展柜玻璃叠加
+        tech->addTag(ShaderLab::kBuiltinTagQueue, ShaderLab::kBuiltinQueueGeometryStr);
+
+        ShaderPtr shader = T3D_SHADER_MGR.createShader("ClearMRTWboitResolveShader");
+        if (shader == nullptr || !shader->addTechnique(tech))
+        {
+            return nullptr;
+        }
+        return shader;
+    }
+
+    //--------------------------------------------------------------------------
+
+    ShaderPtr createClearMRTStainedWindowShader(bool dualSource)
+    {
+        bool isD3D11 = false;
+        SHADER_LANGUAGE lang = SHADER_LANGUAGE::kHLSL;
+        if (!resolveRendererLanguage(isD3D11, lang))
+        {
+            return nullptr;
+        }
+
+        const String vsCode = isD3D11 ? kCommonVSHLSL : kCommonVSGL;
+        const char *psBody = nullptr;
+        if (isD3D11)
+        {
+            psBody = dualSource ? kWindowDualPSBodyHLSL : kWindowFallbackPSBodyHLSL;
         }
         else
         {
-            return nullptr;
+            psBody = dualSource ? kWindowDualPSBodyGL : kWindowFallbackPSBodyGL;
         }
+        const String psCode = (isD3D11 ? String(kCommonPSHeaderHLSL) : String(kCommonPSHeaderGL)) + psBody;
 
-        ShaderKeyword keyword;
-        keyword.addKeyword("");
-        keyword.generate();
+        BlendDesc blend;
+        BlendDesc::RTBlendDesc &rt = blend.RenderTargetStates[0];
+        rt.BlendEnable = true;
+        if (dualSource)
+        {
+            rt.SrcBlend = BlendFactor::kOne;
+            rt.DestBlend = BlendFactor::kSrc1Color;
+        }
+        else
+        {
+            rt.SrcBlend = BlendFactor::kZero;
+            rt.DestBlend = BlendFactor::kSrcColor;
+        }
+        rt.SrcBlendAlpha = BlendFactor::kZero;
+        rt.DstBlendAlpha = BlendFactor::kOne;
 
-        ShaderVariantPtr variant = ShaderVariant::create(std::move(keyword), code.c_str(), code.size());
-        if (variant == nullptr)
+        DepthStencilDesc depth;
+        depth.DepthWriteEnable = false;
+        RasterizerDesc raster;
+        raster.CullMode = CullingMode::kNone;
+
+        PassPtr pass = buildPass("ForwardBase", ShaderLab::kBuiltinLightModeForwardBaseStr,
+            vsCode, psCode, lang, blend, depth, raster);
+        TechniquePtr tech = Technique::create("StainedWindowTechnique");
+        if (pass == nullptr || tech == nullptr || !tech->addPass(pass))
         {
             return nullptr;
         }
-        variant->setShaderStage(source.stage);
-        variant->setLanguage(renderer->getShadingLanguage());
+        tech->addTag(ShaderLab::kBuiltinTagQueue, ShaderLab::kBuiltinQueueTransparentStr);
 
-        const String name = String(source.name) + "-" + std::to_string(nextShaderId());
-        ShaderPtr shader = T3D_SHADER_MGR.createShader("Hidden-" + name);
-        TechniquePtr tech = Technique::create(name);
-        PassPtr pass = Pass::create(name);
-        if (shader == nullptr || tech == nullptr || pass == nullptr
-            || !tech->addPass(pass) || !shader->addTechnique(tech))
+        ShaderPtr shader = T3D_SHADER_MGR.createShader(
+            dualSource ? "ClearMRTStainedWindowDualShader" : "ClearMRTStainedWindowFallbackShader");
+        if (shader == nullptr || !shader->addTechnique(tech))
         {
-            T3D_LOG_ERROR(LOG_TAG_APP, "ClearColorMRT : failed to create dummy pass for %s", name.c_str());
             return nullptr;
         }
-        variant->setPass(pass);
+        return shader;
+    }
 
-        TResult ret = variant->compile();
-        if (T3D_SUCCEEDED(ret))
+    //--------------------------------------------------------------------------
+
+    ShaderPtr createClearMRTCaseGlassShader()
+    {
+        bool isD3D11 = false;
+        SHADER_LANGUAGE lang = SHADER_LANGUAGE::kHLSL;
+        if (!resolveRendererLanguage(isD3D11, lang))
         {
-            ret = variant->reflect();
-        }
-        if (T3D_FAILED(ret))
-        {
-            T3D_LOG_ERROR(LOG_TAG_APP, "ClearColorMRT : failed to build %s ! ERROR [%d]", name.c_str(), ret);
             return nullptr;
         }
 
-        dummyShader = shader;
-        return variant;
+        const String vsCode = isD3D11 ? kCommonVSHLSL : kCommonVSGL;
+        const String psCode = isD3D11
+            ? (String(kCommonPSHeaderHLSL) + kCaseGlassPSBodyHLSL)
+            : (String(kCommonPSHeaderGL) + kCaseGlassPSBodyGL);
+
+        BlendDesc blend;
+        BlendDesc::RTBlendDesc &rt = blend.RenderTargetStates[0];
+        rt.BlendEnable = true;
+        rt.SrcBlend = BlendFactor::kBlendConstant;
+        rt.DestBlend = BlendFactor::kOneMinusBlendConstant;
+        rt.SrcBlendAlpha = BlendFactor::kZero;
+        rt.DstBlendAlpha = BlendFactor::kOne;
+
+        DepthStencilDesc depth;
+        depth.DepthWriteEnable = false;
+        RasterizerDesc raster;
+        raster.CullMode = CullingMode::kNone;
+
+        PassPtr pass = buildPass("ForwardBase", ShaderLab::kBuiltinLightModeForwardBaseStr,
+            vsCode, psCode, lang, blend, depth, raster);
+        TechniquePtr tech = Technique::create("CaseGlassTechnique");
+        if (pass == nullptr || tech == nullptr || !tech->addPass(pass))
+        {
+            return nullptr;
+        }
+        tech->addTag(ShaderLab::kBuiltinTagQueue, ShaderLab::kBuiltinQueueTransparentStr);
+
+        ShaderPtr shader = T3D_SHADER_MGR.createShader("ClearMRTCaseGlassShader");
+        if (shader == nullptr || !shader->addTechnique(tech))
+        {
+            return nullptr;
+        }
+        return shader;
+    }
+
+    //--------------------------------------------------------------------------
+
+    ShaderPtr createClearMRTPresentShader()
+    {
+        bool isD3D11 = false;
+        SHADER_LANGUAGE lang = SHADER_LANGUAGE::kHLSL;
+        if (!resolveRendererLanguage(isD3D11, lang))
+        {
+            return nullptr;
+        }
+
+        const String vsCode = isD3D11 ? kFullscreenVSHLSL : kFullscreenVSGL;
+        const String psCode = isD3D11 ? kPresentPSHLSL : kPresentPSGL;
+
+        BlendDesc blend;
+        DepthStencilDesc depth;
+        depth.DepthTestEnable = false;
+        depth.DepthWriteEnable = false;
+        RasterizerDesc raster;
+        raster.CullMode = CullingMode::kNone;
+
+        PassPtr pass = buildPass("ForwardBase", ShaderLab::kBuiltinLightModeForwardBaseStr,
+            vsCode, psCode, lang, blend, depth, raster);
+        TechniquePtr tech = Technique::create("PresentTechnique");
+        if (pass == nullptr || tech == nullptr || !tech->addPass(pass))
+        {
+            return nullptr;
+        }
+        tech->addTag(ShaderLab::kBuiltinTagQueue, ShaderLab::kBuiltinQueueGeometryStr);
+
+        ShaderPtr shader = T3D_SHADER_MGR.createShader("ClearMRTPresentShader");
+        if (shader == nullptr || !shader->addTechnique(tech))
+        {
+            return nullptr;
+        }
+        return shader;
     }
 }

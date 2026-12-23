@@ -24,7 +24,8 @@
 
 #include "ClearColorMRTApp.h"
 #include "ClearColorMRTBehaviour.h"
-
+#include "ClearColorMRTShaders.h"
+#include "../Common/BarSceneGeometry.h"
 #include "T3DRmlCanvas.h"
 #include "UI/T3DUISystem.h"
 
@@ -33,10 +34,6 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/EventListener.h>
-
-#include <cmath>
-#include <cstring>
-#include <functional>
 
 #define ARCHIVE_TYPE_FS         "FileSystem"
 #define ARCHIVE_TYPE_ANDROID    "AndroidAsset"
@@ -48,6 +45,118 @@ ClearColorMRTApp theApp;
 
 namespace
 {
+    using BarVertex = SampleBarScene::BarVertexRGBA;
+
+    constexpr uint32_t kOpaqueLayerMask      = 1u << 0;
+    constexpr uint32_t kBottleLayerMask      = 1u << 1;
+    constexpr uint32_t kResolveLayerMask     = 1u << 2;
+    constexpr uint32_t kGlassLayerMask       = 1u << 3;
+    constexpr uint32_t kPresentQuadLayerMask = 1u << 4;
+    constexpr uint32_t kAllLayerMasks        = kOpaqueLayerMask | kBottleLayerMask
+        | kResolveLayerMask | kGlassLayerMask | kPresentQuadLayerMask;
+
+    const ColorRGBA kSceneClearColor(0.02f, 0.02f, 0.025f, 0.0f);
+
+    void computeBounds(const TArray<BarVertex> &verts, Vector3 &outMin, Vector3 &outMax)
+    {
+        if (verts.empty())
+        {
+            outMin = Vector3::ZERO;
+            outMax = Vector3::ZERO;
+            return;
+        }
+        outMin = verts[0].position;
+        outMax = verts[0].position;
+        for (const BarVertex &v : verts)
+        {
+            outMin = Vector3(std::min(outMin.x(), v.position.x()), std::min(outMin.y(), v.position.y()), std::min(outMin.z(), v.position.z()));
+            outMax = Vector3(std::max(outMax.x(), v.position.x()), std::max(outMax.y(), v.position.y()), std::max(outMax.z(), v.position.z()));
+        }
+    }
+
+    MeshPtr createBarMeshFromArrays(const String &meshName, const TArray<BarVertex> &allVerts, SubMeshes &&subMeshes)
+    {
+        if (allVerts.empty() || subMeshes.empty())
+        {
+            return nullptr;
+        }
+
+        VertexAttributes attributes;
+        attributes.push_back(VertexAttribute(0, 0, VertexAttribute::Type::E_VAT_FLOAT3,
+            VertexAttribute::Semantic::E_VAS_POSITION, 0));
+        attributes.push_back(VertexAttribute(0, sizeof(Vector3), VertexAttribute::Type::E_VAT_FLOAT3,
+            VertexAttribute::Semantic::E_VAS_NORMAL, 0));
+        attributes.push_back(VertexAttribute(0, sizeof(Vector3) * 2, VertexAttribute::Type::E_VAT_FLOAT4,
+            VertexAttribute::Semantic::E_VAS_DIFFUSE, 0));
+
+        Buffer vb;
+        vb.DataSize = sizeof(BarVertex) * allVerts.size();
+        vb.Data = T3D_POD_NEW_ARRAY(uint8_t, vb.DataSize);
+        memcpy(vb.Data, allVerts.data(), vb.DataSize);
+
+        Vertices vertexBuffers(1);
+        vertexBuffers[0] = vb;
+        VertexStrides strides(1, sizeof(BarVertex));
+        VertexOffsets offsets(1, 0);
+
+        return T3D_MESH_MGR.createMesh(meshName, std::move(attributes),
+            std::move(vertexBuffers), std::move(strides), std::move(offsets), std::move(subMeshes));
+    }
+
+    MeshPtr createFullscreenTriangleMesh(const String &meshName, const String &subName, const Tiny3D::UUID &matUUID)
+    {
+        const TArray<BarVertex> verts =
+        {
+            { Vector3(-1.0f, -1.0f, 0.0f), Vector3::ZERO, { 1.0f, 1.0f, 1.0f, 1.0f } },
+            { Vector3(-1.0f,  3.0f, 0.0f), Vector3::ZERO, { 1.0f, 1.0f, 1.0f, 1.0f } },
+            { Vector3( 3.0f, -1.0f, 0.0f), Vector3::ZERO, { 1.0f, 1.0f, 1.0f, 1.0f } },
+        };
+        SubMeshes subMeshes;
+        SubMeshPtr sub = SubMesh::create(subName, matUUID, PrimitiveType::kTriangleList, Buffer(), false);
+        sub->setVertexRange(0, static_cast<uint32_t>(verts.size()));
+        subMeshes.emplace(subName, sub);
+        return createBarMeshFromArrays(meshName, verts, std::move(subMeshes));
+    }
+
+    GeometryPtr createSceneGeometryObject(const String &name, Transform3D *parent,
+        Mesh *mesh, const String &subMeshName, uint32_t cameraMask,
+        const Vector3 *minPt, const Vector3 *maxPt, bool useSharedMaterial)
+    {
+        GameObjectPtr go = GameObject::create(name);
+        go->setCameraMask(cameraMask);
+        Transform3DPtr xform = go->addComponent<Transform3D>();
+        parent->addChild(xform);
+
+        GeometryPtr geom = go->addComponent<Geometry>();
+        geom->setUseSharedMaterial(useSharedMaterial);
+        SubMeshPtr subMesh = (mesh != nullptr) ? mesh->getSubMesh(subMeshName) : nullptr;
+        geom->setMeshObject(mesh, subMesh.get());
+
+        if (minPt != nullptr && maxPt != nullptr)
+        {
+            AabbBoundPtr bound = go->addComponent<AabbBound>();
+            bound->setParams(minPt->x(), maxPt->x(), minPt->y(), maxPt->y(), minPt->z(), maxPt->z());
+            geom->setRenderBound(bound.get());
+        }
+        return geom;
+    }
+
+    void configureSingleMipClampSampler(RenderTexture *tex, FilterOptions filter)
+    {
+        if (tex == nullptr)
+        {
+            return;
+        }
+        SamplerDesc desc;
+        desc.MinFilter = filter;
+        desc.MagFilter = filter;
+        desc.MipFilter = FilterOptions::kNone;
+        desc.AddressU = TextureAddressMode::kClamp;
+        desc.AddressV = TextureAddressMode::kClamp;
+        desc.AddressW = TextureAddressMode::kClamp;
+        tex->setSamplerDesc(desc);
+    }
+
     class ClearMRTHudClickListener : public Rml::EventListener
     {
     public:
@@ -331,6 +440,138 @@ ClearColorMRTApp::~ClearColorMRTApp()
     mShowHudListener = nullptr;
 }
 
+//------------------------------------------------------------------------------
+
+bool ClearColorMRTApp::recreateOffscreenTargets(uint32_t width, uint32_t height)
+{
+    if (width == 0 || height == 0)
+    {
+        return false;
+    }
+
+    releaseOffscreenTargets();
+
+    ++mOffscreenGen;
+    const String suffix = "_" + std::to_string(mOffscreenGen);
+
+    mSceneColorTex = T3D_TEXTURE_MGR.createRenderTexture("ClearMRTSceneColor" + suffix, width, height,
+        PixelFormat::E_PF_R8G8B8A8, 1, 1, 0, true);
+    mSceneDepthTex = T3D_TEXTURE_MGR.createRenderTexture("ClearMRTSceneDepth" + suffix, width, height,
+        PixelFormat::E_PF_D24_UNORM_S8_UINT, 1, 1, 0, true);
+    mWboitAccum = T3D_TEXTURE_MGR.createRenderTexture("ClearMRTWboitAccum" + suffix, width, height,
+        PixelFormat::E_PF_R16G16B16A16_FLOAT, 1, 1, 0, true);
+    mWboitReveal = T3D_TEXTURE_MGR.createRenderTexture("ClearMRTWboitReveal" + suffix, width, height,
+        PixelFormat::E_PF_R8G8B8A8, 1, 1, 0, true);
+
+    if (mSceneColorTex == nullptr || mSceneDepthTex == nullptr
+        || mWboitAccum == nullptr || mWboitReveal == nullptr)
+    {
+        T3D_LOG_ERROR(LOG_TAG_APP,
+            "ClearColorMRT : failed to create %ux%u offscreen 1x scene/WBOIT render textures.", width, height);
+        releaseOffscreenTargets();
+        return false;
+    }
+
+    configureSingleMipClampSampler(mSceneColorTex.get(), FilterOptions::kPoint);
+    configureSingleMipClampSampler(mWboitAccum.get(), FilterOptions::kPoint);
+    configureSingleMipClampSampler(mWboitReveal.get(), FilterOptions::kPoint);
+
+    mSceneTarget = RenderTarget::create(mSceneColorTex, mSceneDepthTex);
+    RenderTextures wboitColors;
+    wboitColors.push_back(mWboitAccum);
+    wboitColors.push_back(mWboitReveal);
+    mWboitTarget = RenderTarget::create(wboitColors, mSceneDepthTex);
+
+    if (mSceneTarget == nullptr || mWboitTarget == nullptr)
+    {
+        T3D_LOG_ERROR(LOG_TAG_APP, "ClearColorMRT : failed to create scene/WBOIT RenderTargets.");
+        releaseOffscreenTargets();
+        return false;
+    }
+
+    mOffscreenWidth = width;
+    mOffscreenHeight = height;
+
+    const Real aspect = Real(width) / Real(height);
+    if (mOpaqueCamera != nullptr)
+    {
+        mOpaqueCamera->setRenderTarget(mSceneTarget);
+        mOpaqueCamera->setAspectRatio(aspect);
+    }
+    if (mWboitCamera != nullptr)
+    {
+        mWboitCamera->setRenderTarget(mWboitTarget);
+        mWboitCamera->setAspectRatio(aspect);
+    }
+    if (mGlassAndResolveCamera != nullptr)
+    {
+        mGlassAndResolveCamera->setRenderTarget(mSceneTarget);
+        mGlassAndResolveCamera->setAspectRatio(aspect);
+    }
+    if (mMainCamera != nullptr)
+    {
+        mMainCamera->setAspectRatio(aspect);
+    }
+
+    if (mWboitResolveMaterial != nullptr)
+    {
+        mWboitResolveMaterial->setTexture("gWboitAccum", mWboitAccum->getUUID());
+        mWboitResolveMaterial->setTexture("gWboitReveal", mWboitReveal->getUUID());
+    }
+    if (mPresentMaterial != nullptr)
+    {
+        mPresentMaterial->setTexture("gSceneColor", mSceneColorTex->getUUID());
+    }
+    if (mBehaviour != nullptr)
+    {
+        mBehaviour->setWboitTarget(mWboitTarget);
+    }
+
+    return true;
+}
+
+//------------------------------------------------------------------------------
+
+void ClearColorMRTApp::releaseOffscreenTargets()
+{
+    if (mOpaqueCamera != nullptr)
+    {
+        mOpaqueCamera->setRenderTarget(nullptr);
+    }
+    if (mWboitCamera != nullptr)
+    {
+        mWboitCamera->setRenderTarget(nullptr);
+    }
+    if (mGlassAndResolveCamera != nullptr)
+    {
+        mGlassAndResolveCamera->setRenderTarget(nullptr);
+    }
+    if (mBehaviour != nullptr)
+    {
+        mBehaviour->setWboitTarget(nullptr);
+    }
+
+    mWboitTarget = nullptr;
+    mSceneTarget = nullptr;
+
+    auto unloadTex = [](RenderTexturePtr &tex)
+    {
+        if (tex != nullptr)
+        {
+            T3D_TEXTURE_MGR.unload(tex);
+            tex = nullptr;
+        }
+    };
+    unloadTex(mWboitReveal);
+    unloadTex(mWboitAccum);
+    unloadTex(mSceneDepthTex);
+    unloadTex(mSceneColorTex);
+    mOffscreenWidth = 0;
+    mOffscreenHeight = 0;
+}
+
+//------------------------------------------------------------------------------
+
 TResult ClearColorMRTApp::applicationDidFinishLaunching(int32_t argc, char *argv[])
 {
 #if defined(T3D_OS_ANDROID)
@@ -344,71 +585,265 @@ TResult ClearColorMRTApp::applicationDidFinishLaunching(int32_t argc, char *argv
         T3D_ASSET_MGR.mount(archive, 0);
     }
 
+    // 解析 CLI 启动参数
+    ClearColorMRTBehaviour::BottleClearMode initialMode = ClearColorMRTBehaviour::BottleClearMode::kNormalMRT;
+    bool startPaused = false;
+    for (int32_t i = 1; i < argc; ++i)
+    {
+        if (argv[i] == nullptr)
+        {
+            continue;
+        }
+        const String arg(argv[i]);
+        if (arg == "--clear-mode=1")
+        {
+            initialMode = ClearColorMRTBehaviour::BottleClearMode::kNormalMRT;
+        }
+        else if (arg == "--clear-mode=2")
+        {
+            initialMode = ClearColorMRTBehaviour::BottleClearMode::kBugAlphaOne;
+        }
+        else if (arg == "--clear-mode=3")
+        {
+            initialMode = ClearColorMRTBehaviour::BottleClearMode::kBugUniformZero;
+        }
+        else if (arg == "--clear-mode=4")
+        {
+            initialMode = ClearColorMRTBehaviour::BottleClearMode::kClearRectWindow;
+        }
+        else if (arg == "--pause")
+        {
+            startPaused = true;
+        }
+        else if (arg == "--hide-hud")
+        {
+            mHudVisible = false;
+        }
+    }
+
     ScenePtr scene = T3D_SCENE_MGR.createScene("ClearColorMRT");
     scene->init();
     T3D_SCENE_MGR.setCurrentScene(scene);
 
+    GameObject *rootGO = scene->getRootGameObject();
+    rootGO->setCameraMask(kAllLayerMasks);
+    Transform3D *root = scene->getRootTransform();
+
+    // 1. 标准引擎光源（1 AmbientLight + 4 PointLight：3 盏吊灯 + 1 盏展柜射灯）
+    {
+        AmbientLightPtr ambient = rootGO->addComponent<AmbientLight>();
+        ambient->setColor(ColorRGB(0.14f, 0.12f, 0.10f));
+
+        for (int i = 0; i < 3; ++i)
+        {
+            GameObjectPtr lgo = GameObject::create("BarLamp_" + std::to_string(i));
+            lgo->setCameraMask(kAllLayerMasks);
+            Transform3DPtr lxform = lgo->addComponent<Transform3D>();
+            lxform->setPosition(SampleBarScene::kLampPos[i]);
+            root->addChild(lxform);
+
+            PointLightPtr light = lgo->addComponent<PointLight>();
+            light->setColor(ColorRGB(1.0f, 0.72f, 0.42f));
+            light->setDiffuseIntensity(1.85f);
+            light->setSpecularIntensity(1.2f);
+            light->setAttenuationConstant(1.0f);
+            light->setAttenuationLinear(0.22f);
+            light->setAttenuationQuadratic(0.20f);
+        }
+
+        GameObjectPtr cgo = GameObject::create("CaseLamp");
+        cgo->setCameraMask(kAllLayerMasks);
+        Transform3DPtr cxform = cgo->addComponent<Transform3D>();
+        cxform->setPosition(SampleBarScene::kCaseLightPos);
+        root->addChild(cxform);
+
+        PointLightPtr caseLight = cgo->addComponent<PointLight>();
+        caseLight->setColor(ColorRGB(0.92f, 0.96f, 1.0f));
+        caseLight->setDiffuseIntensity(1.6f);
+        caseLight->setSpecularIntensity(1.1f);
+        caseLight->setAttenuationConstant(1.0f);
+        caseLight->setAttenuationLinear(0.28f);
+        caseLight->setAttenuationQuadratic(0.24f);
+    }
+
+    // 2. 创建主窗口 PresentCamera（始终创建，保证 RmlCanvas HUD 与第 2 帧 23 项 Core 自检在任意后端都能工作）
     RenderWindowPtr rw = T3D_AGENT.getDefaultRenderWindow();
-    RenderTargetPtr rt = RenderTarget::create(rw);
+    RenderTargetPtr windowRT = RenderTarget::create(rw);
+    const uint32_t winW = rw->getDescriptor().Width;
+    const uint32_t winH = rw->getDescriptor().Height;
+    const Real winAspect = (winH > 0) ? (Real(winW) / Real(winH)) : (16.0f / 9.0f);
+    const Viewport fullVp {0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
 
-    GameObjectPtr go = GameObject::create("Camera");
-    Transform3DPtr xform = go->addComponent<Transform3D>();
-    scene->getRootTransform()->addChild(xform);
+    GameObjectPtr presentCamGO = GameObject::create("PresentCamera");
+    presentCamGO->setCameraMask(kAllLayerMasks);
+    Transform3DPtr presentCamXform = presentCamGO->addComponent<Transform3D>();
+    root->addChild(presentCamXform);
 
-    CameraPtr camera = go->addComponent<Camera>();
-    mMainCamera = camera;
-    camera->setOrder(0);
-    Viewport vp {0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
-    camera->setViewport(vp);
-    camera->setClearColor(ColorRGBA(0.02f, 0.02f, 0.025f, 0.0f));
-    camera->setRenderTarget(rt);
-    camera->setProjectionType(Camera::Projection::kPerspective);
-    camera->setFovY(Radian(Math::PI / 3.0f));
-    Real as = Real(rw->getDescriptor().Width) / Real(rw->getDescriptor().Height);
-    camera->setAspectRatio(as);
-    camera->setNearPlaneDistance(0.05f);
-    camera->setFarPlaneDistance(40.0f);
-    camera->lookAt(Vector3(-6.5f, 1.7f, -4.5f), Vector3(-1.0f, 1.6f, 3.0f), Vector3::UP);
+    CameraPtr presentCam = presentCamGO->addComponent<Camera>();
+    mMainCamera = presentCam;
+    presentCam->setOrder(40);
+    presentCam->setCullingMask(kPresentQuadLayerMask);
+    presentCam->setViewport(fullVp);
+    presentCam->setClearFlags(Camera::ClearFlags::kSolidColor);
+    presentCam->setClearColor(kSceneClearColor);
+    presentCam->setRenderTarget(windowRT);
+    presentCam->setProjectionType(Camera::Projection::kOrthographic);
+    presentCam->setAspectRatio(winAspect);
+    presentCam->setNearPlaneDistance(0.1f);
+    presentCam->setFarPlaneDistance(10.0f);
+    presentCam->lookAt(Vector3(0.0f, 0.0f, 2.0f), Vector3::ZERO, Vector3::UP);
 
-    ClearColorMRTBehaviourPtr behaviour = go->addComponent<ClearColorMRTBehaviour>();
+    // 3. 创建标准引擎 Shader 与 Material（不支持的后端返回 nullptr 并安全降级）
+    const RHICapabilities &caps = T3D_AGENT.getRenderCapabilities();
+    const bool dualSource = caps.supportsDualSourceBlend;
+    if (!dualSource)
+    {
+        T3D_LOG_WARNING(LOG_TAG_APP,
+            "ClearColorMRT : active backend lacks dual-source blending, stained glass window uses multiply fallback (Zero, SrcColor).");
+    }
+
+    ShaderPtr opaqueShader = createClearMRTBarOpaqueShader();
+    ShaderPtr wboitAccumShader = createClearMRTWboitAccumShader();
+    ShaderPtr wboitResolveShader = createClearMRTWboitResolveShader();
+    ShaderPtr windowShader = createClearMRTStainedWindowShader(dualSource);
+    ShaderPtr caseGlassShader = createClearMRTCaseGlassShader();
+    ShaderPtr presentShader = createClearMRTPresentShader();
+
+    if (opaqueShader == nullptr || wboitAccumShader == nullptr || wboitResolveShader == nullptr
+        || windowShader == nullptr || caseGlassShader == nullptr || presentShader == nullptr)
+    {
+        T3D_LOG_WARNING(LOG_TAG_APP,
+            "ClearColorMRT : bar scene shaders unavailable on active backend; degrading gracefully (Core G-16 self-check remains active).");
+        setupUI(presentCamGO.get());
+        return T3D_OK;
+    }
+
+    mOpaqueMaterial = T3D_MATERIAL_MGR.createMaterial("ClearMRTBarOpaqueMat", opaqueShader.get());
+    mWboitAccumMaterial = T3D_MATERIAL_MGR.createMaterial("ClearMRTWboitAccumMat", wboitAccumShader.get());
+    mWboitResolveMaterial = T3D_MATERIAL_MGR.createMaterial("ClearMRTWboitResolveMat", wboitResolveShader.get());
+    mWindowMaterial = T3D_MATERIAL_MGR.createMaterial("ClearMRTStainedWindowMat", windowShader.get());
+    mCaseGlassMaterial = T3D_MATERIAL_MGR.createMaterial("ClearMRTCaseGlassMat", caseGlassShader.get());
+    mPresentMaterial = T3D_MATERIAL_MGR.createMaterial("ClearMRTPresentMat", presentShader.get());
+
+    if (mOpaqueMaterial == nullptr || mWboitAccumMaterial == nullptr || mWboitResolveMaterial == nullptr
+        || mWindowMaterial == nullptr || mCaseGlassMaterial == nullptr || mPresentMaterial == nullptr)
+    {
+        T3D_LOG_ERROR(LOG_TAG_APP, "ClearColorMRT : failed to create scene materials !");
+        return T3D_ERR_RES_LOAD_FAILED;
+    }
+
+    mCaseGlassMaterial->setBlendConstant(ColorRGBA(0.5f, 0.5f, 0.5f, 0.5f));
+
+    // 4. 构建酒吧静态场景网格 + WBOIT Resolve / Present 全屏网格并挂入场景树
+    TArray<SampleBarScene::BottleBounds> bottleBounds;
+    Material *caseGlassInstanceMat = nullptr;
+    {
+        TArray<BarVertex> opaqueVerts, bottleVerts, windowVerts, caseGlassVerts;
+        SampleBarScene::buildBarScene<BarVertex>(opaqueVerts, bottleVerts, windowVerts, caseGlassVerts, &bottleBounds);
+
+        TArray<BarVertex> allBarVerts;
+        SubMeshes barSubMeshes;
+
+        auto appendSub = [&](const String &subName, const Tiny3D::UUID &matUUID, const TArray<BarVertex> &src,
+            Vector3 &outMin, Vector3 &outMax)
+        {
+            computeBounds(src, outMin, outMax);
+            const uint32_t start = static_cast<uint32_t>(allBarVerts.size());
+            const uint32_t count = static_cast<uint32_t>(src.size());
+            allBarVerts.insert(allBarVerts.end(), src.begin(), src.end());
+            SubMeshPtr sub = SubMesh::create(subName, matUUID, PrimitiveType::kTriangleList, Buffer(), false);
+            sub->setVertexRange(start, count);
+            barSubMeshes.emplace(subName, sub);
+        };
+
+        Vector3 opMin, opMax, botMin, botMax, winMin, winMax, caseMin, caseMax;
+        appendSub("BarOpaque", mOpaqueMaterial->getUUID(), opaqueVerts, opMin, opMax);
+        appendSub("BarBottles", mWboitAccumMaterial->getUUID(), bottleVerts, botMin, botMax);
+        appendSub("StainedWindow", mWindowMaterial->getUUID(), windowVerts, winMin, winMax);
+        appendSub("DisplayCaseGlass", mCaseGlassMaterial->getUUID(), caseGlassVerts, caseMin, caseMax);
+
+        mBarMesh = createBarMeshFromArrays("ClearMRTBarMesh", allBarVerts, std::move(barSubMeshes));
+        mResolveQuadMesh = createFullscreenTriangleMesh("ClearMRTResolveQuadMesh", "ResolveQuad", mWboitResolveMaterial->getUUID());
+        mPresentQuadMesh = createFullscreenTriangleMesh("ClearMRTPresentQuadMesh", "PresentQuad", mPresentMaterial->getUUID());
+        if (mBarMesh == nullptr || mResolveQuadMesh == nullptr || mPresentQuadMesh == nullptr)
+        {
+            return T3D_ERR_RES_LOAD_FAILED;
+        }
+
+        createSceneGeometryObject("BarOpaque", root, mBarMesh.get(), "BarOpaque", kOpaqueLayerMask, &opMin, &opMax, true);
+        createSceneGeometryObject("BarBottles", root, mBarMesh.get(), "BarBottles", kBottleLayerMask, &botMin, &botMax, true);
+        createSceneGeometryObject("StainedWindow", root, mBarMesh.get(), "StainedWindow", kGlassLayerMask, &winMin, &winMax, true);
+        GeometryPtr caseGeom = createSceneGeometryObject("DisplayCaseGlass", root, mBarMesh.get(), "DisplayCaseGlass",
+            kGlassLayerMask, &caseMin, &caseMax, false);
+        caseGlassInstanceMat = (caseGeom != nullptr) ? caseGeom->getMaterial() : mCaseGlassMaterial.get();
+
+        // 全屏 Resolve / Present 三角形不挂包围盒，保证任何巡游位姿下都不被视锥剔除
+        createSceneGeometryObject("WboitResolveQuad", root, mResolveQuadMesh.get(), "ResolveQuad",
+            kResolveLayerMask, nullptr, nullptr, true);
+        createSceneGeometryObject("PresentQuad", root, mPresentQuadMesh.get(), "PresentQuad",
+            kPresentQuadLayerMask, nullptr, nullptr, true);
+    }
+
+    // 5. 构建三台离屏透视相机（order 10 -> 20 -> 30）与 1x 共享深度离屏 RenderTarget
+    auto createTourCamera = [&](const String &name, uint32_t order, uint32_t cullingMask,
+        Camera::ClearFlags clearFlags, GameObjectPtr &outGO) -> CameraPtr
+    {
+        GameObjectPtr go = GameObject::create(name);
+        go->setCameraMask(kAllLayerMasks);
+        Transform3DPtr xform = go->addComponent<Transform3D>();
+        root->addChild(xform);
+
+        CameraPtr cam = go->addComponent<Camera>();
+        cam->setOrder(order);
+        cam->setCullingMask(cullingMask);
+        cam->setViewport(fullVp);
+        cam->setClearFlags(clearFlags);
+        cam->setClearColor(kSceneClearColor);
+        cam->setProjectionType(Camera::Projection::kPerspective);
+        cam->setFovY(Radian(Math::PI / 3.0f));
+        cam->setAspectRatio(winAspect);
+        cam->setNearPlaneDistance(0.05f);
+        cam->setFarPlaneDistance(40.0f);
+        cam->lookAt(Vector3(-6.5f, 1.7f, -4.5f), Vector3(-1.0f, 1.6f, 3.0f), Vector3::UP);
+        outGO = go;
+        return cam;
+    };
+
+    GameObjectPtr opaqueCamGO, wboitCamGO, glassCamGO;
+    mOpaqueCamera = createTourCamera("OpaqueCamera", 10, kOpaqueLayerMask,
+        Camera::ClearFlags::kSolidColor, opaqueCamGO);
+    mWboitCamera = createTourCamera("WboitCamera", 20, kBottleLayerMask,
+        Camera::ClearFlags::kColorOnly, wboitCamGO);
+    mGlassAndResolveCamera = createTourCamera("GlassAndResolveCamera", 30,
+        kResolveLayerMask | kGlassLayerMask, Camera::ClearFlags::kNothing, glassCamGO);
+
+    // 6. 挂载巡游与 WBOIT 清屏控制器到 WboitCamera（便于在模式 [4] 下通过 onPreRender 驱动 clearColorRect）
+    ClearColorMRTBehaviourPtr behaviour = wboitCamGO->addComponent<ClearColorMRTBehaviour>();
     mBehaviour = behaviour.get();
     if (behaviour != nullptr)
     {
-        for (int32_t i = 1; i < argc; ++i)
-        {
-            if (argv[i] == nullptr)
-            {
-                continue;
-            }
-            const String arg(argv[i]);
-            if (arg == "--clear-mode=1")
-            {
-                behaviour->setBottleClearMode(ClearColorMRTBehaviour::BottleClearMode::kNormalMRT);
-            }
-            else if (arg == "--clear-mode=2")
-            {
-                behaviour->setBottleClearMode(ClearColorMRTBehaviour::BottleClearMode::kBugAlphaOne);
-            }
-            else if (arg == "--clear-mode=3")
-            {
-                behaviour->setBottleClearMode(ClearColorMRTBehaviour::BottleClearMode::kBugUniformZero);
-            }
-            else if (arg == "--clear-mode=4")
-            {
-                behaviour->setBottleClearMode(ClearColorMRTBehaviour::BottleClearMode::kClearRectWindow);
-            }
-            else if (arg == "--pause")
-            {
-                behaviour->setPaused(true);
-            }
-            else if (arg == "--hide-hud")
-            {
-                mHudVisible = false;
-            }
-        }
+        behaviour->setSupportsClearRect(caps.supportsClearColorRect);
+        behaviour->setBottleBounds(std::move(bottleBounds));
+        behaviour->setCaseGlassMaterial(caseGlassInstanceMat);
+        behaviour->setPaused(startPaused);
+        behaviour->setBottleClearMode(initialMode);
+        behaviour->setCameras(mOpaqueCamera, mWboitCamera, mGlassAndResolveCamera);
     }
 
-    setupUI(go.get());
+    if (!recreateOffscreenTargets(winW, winH))
+    {
+        return T3D_ERR_RES_LOAD_FAILED;
+    }
+    mSceneReady = true;
+
+    T3D_LOG_INFO(LOG_TAG_APP,
+        "ClearColorMRT : native ForwardRenderPipeline 4-camera 2-RT WBOIT ready (%ux%u, bottles=51, dualSource=%s, clearRect=%s). "
+        "Keys: [1] Normal G-16 MRT clear, [2] Bug: alpha=1, [3] Bug: uniform clear(0), [4] Live clearColorRect, [G] Cycle, [P] Pause, [H] HUD.",
+        winW, winH,
+        dualSource ? "yes" : "fallback",
+        caps.supportsClearColorRect ? "yes" : "no");
+
+    setupUI(presentCamGO.get());
 
     return T3D_OK;
 }
@@ -837,6 +1272,20 @@ void ClearColorMRTApp::syncHudDisplay(bool force)
 
 void ClearColorMRTApp::onPreRender()
 {
+    if (mSceneReady)
+    {
+        RenderWindowPtr rw = T3D_AGENT.getDefaultRenderWindow();
+        if (rw != nullptr)
+        {
+            const uint32_t curW = rw->getDescriptor().Width;
+            const uint32_t curH = rw->getDescriptor().Height;
+            if (curW > 0 && curH > 0 && (curW != mOffscreenWidth || curH != mOffscreenHeight))
+            {
+                recreateOffscreenTargets(curW, curH);
+            }
+        }
+    }
+
     if (Input::getInstancePtr() != nullptr && T3D_INPUT.getKeyDown(APP_SCANCODE_H))
     {
         mHudVisible = !mHudVisible;
@@ -1144,10 +1593,28 @@ void ClearColorMRTApp::verifyClearColorSelfCheck()
 
 void ClearColorMRTApp::applicationWillTerminate()
 {
+    mSceneReady = false;
     detachHudListeners();
     mHudDoc = nullptr;
     mCanvas = nullptr;
     mBehaviour = nullptr;
+
+    releaseOffscreenTargets();
     mClearCheck.releaseResources();
+
+    mOpaqueCamera = nullptr;
+    mWboitCamera = nullptr;
+    mGlassAndResolveCamera = nullptr;
     mMainCamera = nullptr;
+
+    mPresentQuadMesh = nullptr;
+    mResolveQuadMesh = nullptr;
+    mBarMesh = nullptr;
+
+    mPresentMaterial = nullptr;
+    mCaseGlassMaterial = nullptr;
+    mWindowMaterial = nullptr;
+    mWboitResolveMaterial = nullptr;
+    mWboitAccumMaterial = nullptr;
+    mOpaqueMaterial = nullptr;
 }

@@ -26,15 +26,22 @@
 #define __CLEAR_COLOR_MRT_BEHAVIOUR_H__
 
 
-#include "Behaviour/T3DCameraBehaviour.h"
-#include "Component/T3DCamera.h"
+#include <Tiny3D.h>
 #include "../Common/BarSceneGeometry.h"
 
 
 namespace Tiny3D
 {
     /**
-     * \brief Bar scene with 2-RT WBOIT colored glass bottles demonstrating G-16 per-attachment clearColor & clearColorRect
+     * \brief G-16 双附件 MRT WBOIT 酒吧场景巡游与清屏模式控制器（零 RHIContext 直调）
+     * \remarks
+     *   挂载在 WboitCamera 所属 GameObject 上：
+     *   - onUpdate() 驱动 Catmull-Rom 巡游、三台离屏相机位姿同步、展柜玻璃 Material::setBlendConstant()
+     *     动态淡出以及快捷键 [1]/[2]/[3]/[4]/[G]/[P]；
+     *   - 模式 [1]~[3] 直接配置 WboitCamera::setClearFlags(kColorOnly) + setAttachmentClearColors() / setClearColor()，
+     *     由 ForwardRenderPipeline 原生热路径驱动清屏且保留共享深度；
+     *   - 模式 [4] 将 WboitCamera 设为 ClearFlags::kNothing，并在 onPreRender() 中通过 Core 门面
+     *     RenderTarget::clearColor() / clearColorRect() 清除 51 只酒瓶的屏幕包围矩形。
      */
     TCLASS()
     class ClearColorMRTBehaviour : public CameraBehaviour
@@ -52,7 +59,15 @@ namespace Tiny3D
             kCount
         };
 
-        ~ClearColorMRTBehaviour() override;
+        ~ClearColorMRTBehaviour() override = default;
+
+        void setCameras(const CameraPtr &opaqueCamera,
+            const CameraPtr &wboitCamera,
+            const CameraPtr &glassAndResolveCamera);
+        void setWboitTarget(const RenderTargetPtr &wboitTarget) { mWboitTarget = wboitTarget; }
+        void setCaseGlassMaterial(Material *material) { mCaseGlassMaterial = material; }
+        void setBottleBounds(TArray<SampleBarScene::BottleBounds> bounds) { mBottleBounds = std::move(bounds); }
+        void setSupportsClearRect(bool supported);
 
         void setBottleClearMode(BottleClearMode mode);
         BottleClearMode getBottleClearMode() const { return mBottleClearMode; }
@@ -66,81 +81,28 @@ namespace Tiny3D
         void onAwake() override;
         void onUpdate() override;
         void onDestroy() override;
-        void onPostRender(RHIContext *ctx) override;
+        void onPreRender(RHIContext *ctx) override;
 
     private:
-        using SceneVertex = SampleBarScene::BarVertexRGB;
         using BottleBounds = SampleBarScene::BottleBounds;
 
-        bool setup(RHIContext *ctx);
-        bool setupWboit(RHIContext *ctx, uint32_t width, uint32_t height);
-        void teardown();
-        template <typename V>
-        VertexBufferPtr createVB(const TArray<V> &vertices) const;
-        Real caseGlassOpacity() const;
-        ClearRect computeBottlesScreenRect(const Matrix4 &viewProj) const;
-        TResult uploadCb(ConstantBuffer *cb, const void *data, size_t bytes);
-        void packMatrix(float *dst, const Matrix4 &m) const;
-        void drawVB(RHIContext *ctx, const VertexBufferPtr &vb, uint32_t stride, uint32_t vertexCount);
-        void render(RHIContext *ctx);
-        void renderBottlesWboit(RHIContext *ctx, const Matrix4 &viewProj, const ConstantBuffers &cbs);
+        void applyWboitClearMode();
+        void syncCameraPose();
+        ClearRect computeBottlesScreenRect(const Matrix4 &viewProj, uint32_t width, uint32_t height) const;
 
-        CameraPtr mCamera {nullptr};
-
-        ShaderVariantPtr mSceneVS {nullptr};
-        ShaderVariantPtr mScenePS {nullptr};
-        ShaderVariantPtr mWindowPS {nullptr};
-        ShaderVariantPtr mCaseGlassPS {nullptr};
-        ShaderVariantPtr mFullscreenVS {nullptr};
-        ShaderVariantPtr mWboitAccumPS {nullptr};
-        ShaderVariantPtr mWboitResolvePS {nullptr};
-        TArray<ShaderPtr> mDummyShaders;
-
-        VertexDeclarationPtr mSceneDecl {nullptr};
-        VertexDeclarationPtr mFullscreenDecl {nullptr};
-        VertexBufferPtr mOpaqueVB {nullptr};
-        VertexBufferPtr mBottleVB {nullptr};
-        VertexBufferPtr mWindowVB {nullptr};
-        VertexBufferPtr mCaseGlassVB {nullptr};
-        VertexBufferPtr mFullscreenVB {nullptr};
-        uint32_t mOpaqueVertexCount {0};
-        uint32_t mBottleVertexCount {0};
-        uint32_t mWindowVertexCount {0};
-        uint32_t mCaseGlassVertexCount {0};
+        CameraPtr       mOpaqueCamera {nullptr};
+        CameraPtr       mWboitCamera {nullptr};
+        CameraPtr       mGlassAndResolveCamera {nullptr};
+        RenderTargetPtr mWboitTarget {nullptr};
+        Material        *mCaseGlassMaterial {nullptr};
         TArray<BottleBounds> mBottleBounds;
 
-        ConstantBufferPtr mSceneCB {nullptr};
-
-        RasterizerStatePtr mRasterizer {nullptr};
-        DepthStencilStatePtr mOpaqueDepth {nullptr};
-        DepthStencilStatePtr mGlassDepth {nullptr};
-        DepthStencilStatePtr mNoDepth {nullptr};
-        BlendStatePtr mOpaqueBlend {nullptr};
-        BlendStatePtr mWindowBlend {nullptr};
-        BlendStatePtr mCaseGlassBlend {nullptr};
-        BlendStatePtr mWboitAccumBlend {nullptr};
-        BlendStatePtr mWboitResolveBlend {nullptr};
-
-        RenderTexturePtr mColorTex {nullptr};
-        RenderTexturePtr mDepthTex {nullptr};
-        RenderTargetPtr mTarget {nullptr};
-        RenderTexturePtr mWboitAccum {nullptr};
-        RenderTexturePtr mWboitReveal {nullptr};
-        RenderTargetPtr mWboitTarget {nullptr};
-        uint32_t mTargetWidth {0};
-        uint32_t mTargetHeight {0};
-
-        bool mInitialized {false};
-        bool mReady {false};
-        bool mGLFamily {false};
-        bool mDualSource {false};
-        bool mWboit {false};
-        bool mSupportsClearRect {false};
+        bool            mSupportsClearRect {false};
         BottleClearMode mBottleClearMode {BottleClearMode::kNormalMRT};
-        bool mPaused {false};
+        bool            mPaused {false};
 
-        Real mElapsed {0.0f};
-        Real mNextLog {0.0f};
+        Real    mElapsed {0.0f};
+        Real    mNextLog {0.0f};
         Vector3 mEye {-6.5f, 1.7f, -4.5f};
         Vector3 mLookAt {-1.0f, 1.6f, 3.0f};
     };

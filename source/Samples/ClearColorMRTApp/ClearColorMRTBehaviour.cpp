@@ -24,17 +24,6 @@
 
 
 #include "ClearColorMRTBehaviour.h"
-#include "ClearColorMRTShaders.h"
-#include "Input/T3DInput.h"
-#include "Kernel/T3DAgent.h"
-#include "Kernel/T3DTime.h"
-#include "RHI/T3DRHIContext.h"
-#include "RHI/T3DRHICapabilities.h"
-#include "RHI/T3DRHIRenderer.h"
-#include "Render/T3DRenderBufferDesc.h"
-
-#include <algorithm>
-#include <cmath>
 
 #define LOG_TAG_APP     "APP"
 
@@ -43,31 +32,6 @@ namespace Tiny3D
 {
     namespace
     {
-        Buffer wrapBytes(void *data, size_t bytes)
-        {
-            Buffer buf;
-            buf.Data = static_cast<uint8_t *>(data);
-            buf.DataSize = bytes;
-            return buf;
-        }
-
-        Buffer allocBytes(size_t bytes)
-        {
-            Buffer buf;
-            buf.DataSize = bytes;
-            buf.Data = T3D_POD_NEW_ARRAY(uint8_t, bytes);
-            memset(buf.Data, 0, bytes);
-            return buf;
-        }
-
-        const ColorRGBA kClearColor(0.02f, 0.02f, 0.025f, 0.0f);
-        const Vector3 kAmbient(0.12f, 0.1f, 0.09f);
-
-        const Vector3 kLampColor(1.8f, 1.3f, 0.75f);
-        const Real kLampRange = 5.5f;
-        const Vector3 kCaseLightColor(1.4f, 1.45f, 1.6f);
-        const Real kCaseLightRange = 4.5f;
-
         const SampleBarScene::TourWaypoint kPath[] =
         {
             { { -6.5f, 1.7f, -4.5f }, { -1.0f, 1.6f, 3.0f } },
@@ -109,16 +73,34 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    ClearColorMRTBehaviour::~ClearColorMRTBehaviour()
+    void ClearColorMRTBehaviour::setCameras(const CameraPtr &opaqueCamera,
+        const CameraPtr &wboitCamera,
+        const CameraPtr &glassAndResolveCamera)
     {
-        teardown();
+        mOpaqueCamera = opaqueCamera;
+        mWboitCamera = wboitCamera;
+        mGlassAndResolveCamera = glassAndResolveCamera;
+        applyWboitClearMode();
+        syncCameraPose();
+    }
+
+    //--------------------------------------------------------------------------
+
+    void ClearColorMRTBehaviour::setSupportsClearRect(bool supported)
+    {
+        mSupportsClearRect = supported;
+        if (mBottleClearMode == BottleClearMode::kClearRectWindow && !mSupportsClearRect)
+        {
+            mBottleClearMode = BottleClearMode::kNormalMRT;
+            applyWboitClearMode();
+        }
     }
 
     //--------------------------------------------------------------------------
 
     void ClearColorMRTBehaviour::setBottleClearMode(BottleClearMode mode)
     {
-        if (mode == BottleClearMode::kClearRectWindow && mInitialized && !mSupportsClearRect)
+        if (mode == BottleClearMode::kClearRectWindow && !mSupportsClearRect)
         {
             T3D_LOG_WARNING(LOG_TAG_APP,
                 "ClearColorMRT : supportsClearColorRect is false on this backend, keeping mode %s.",
@@ -126,14 +108,82 @@ namespace Tiny3D
             return;
         }
         mBottleClearMode = mode;
+        applyWboitClearMode();
         T3D_LOG_INFO(LOG_TAG_APP, "ClearColorMRT : G-16 bottle WBOIT mode -> %s", bottleClearModeName(mBottleClearMode));
+    }
+
+    //--------------------------------------------------------------------------
+
+    void ClearColorMRTBehaviour::applyWboitClearMode()
+    {
+        if (mWboitCamera == nullptr)
+        {
+            return;
+        }
+
+        switch (mBottleClearMode)
+        {
+        case BottleClearMode::kNormalMRT:
+            mWboitCamera->setClearFlags(Camera::ClearFlags::kColorOnly);
+            mWboitCamera->setAttachmentClearColors({
+                ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f),
+                ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f),
+            });
+            break;
+
+        case BottleClearMode::kBugAlphaOne:
+            mWboitCamera->setClearFlags(Camera::ClearFlags::kColorOnly);
+            mWboitCamera->setAttachmentClearColors({
+                ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f),
+                ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f),
+            });
+            break;
+
+        case BottleClearMode::kBugUniformZero:
+            // 必须先清空按附件清屏数组，确保 ForwardRenderPipeline 走整目标统一 ClearColor(0) 分支
+            mWboitCamera->setClearFlags(Camera::ClearFlags::kColorOnly);
+            mWboitCamera->clearAttachmentClearColors();
+            mWboitCamera->setClearColor(ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f));
+            break;
+
+        case BottleClearMode::kClearRectWindow:
+            // 交由 WboitCamera 的 onPreRender() 回调在 beginPass() 前调用 RenderTarget::clearColor + clearColorRect
+            mWboitCamera->setClearFlags(Camera::ClearFlags::kNothing);
+            mWboitCamera->clearAttachmentClearColors();
+            break;
+
+        default:
+            break;
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void ClearColorMRTBehaviour::syncCameraPose()
+    {
+        if (mOpaqueCamera != nullptr)
+        {
+            mOpaqueCamera->lookAt(mEye, mLookAt, Vector3::UP);
+        }
+        if (mWboitCamera != nullptr)
+        {
+            mWboitCamera->lookAt(mEye, mLookAt, Vector3::UP);
+        }
+        if (mGlassAndResolveCamera != nullptr)
+        {
+            mGlassAndResolveCamera->lookAt(mEye, mLookAt, Vector3::UP);
+        }
     }
 
     //--------------------------------------------------------------------------
 
     void ClearColorMRTBehaviour::onAwake()
     {
-        mCamera = getGameObject()->getComponent<Camera>();
+        if (mWboitCamera == nullptr && getGameObject() != nullptr)
+        {
+            mWboitCamera = getGameObject()->getComponent<Camera>();
+        }
+        applyWboitClearMode();
     }
 
     //--------------------------------------------------------------------------
@@ -178,9 +228,19 @@ namespace Tiny3D
         }
 
         SampleBarScene::evaluateTour(kPath, kPathCount, kSegmentTime, mElapsed, mEye, mLookAt);
-        if (mCamera != nullptr)
+        syncCameraPose();
+
+        const Real opacity = SampleBarScene::computeCaseGlassOpacity(mEye);
+        if (mCaseGlassMaterial != nullptr)
         {
-            mCamera->lookAt(mEye, mLookAt, Vector3::UP);
+            mCaseGlassMaterial->setBlendConstant(ColorRGBA(opacity, opacity, opacity, opacity));
+        }
+
+        if (mElapsed >= mNextLog)
+        {
+            mNextLog = mElapsed + 2.0f;
+            T3D_LOG_INFO(LOG_TAG_APP, "ClearColorMRT : t = %.1f s, mode = %u, case glass blend constant %.3f",
+                mElapsed, static_cast<uint32_t>(mBottleClearMode) + 1u, opacity);
         }
     }
 
@@ -188,324 +248,62 @@ namespace Tiny3D
 
     void ClearColorMRTBehaviour::onDestroy()
     {
-        teardown();
-    }
-
-    //--------------------------------------------------------------------------
-
-    bool ClearColorMRTBehaviour::setup(RHIContext *ctx)
-    {
-        const RHICapabilities &caps = ctx->getCapabilities();
-        const String &rendererName = T3D_AGENT.getActiveRHIRenderer()->getName();
-        mGLFamily = (rendererName == RHIRenderer::OPENGL4);
-        mDualSource = caps.supportsDualSourceBlend;
-
-        ShaderPtr dummy;
-        mSceneVS = createClearColorMRTShader(ClearColorMRTShader::kSceneVS, dummy);
-        mDummyShaders.push_back(dummy);
-        mScenePS = createClearColorMRTShader(ClearColorMRTShader::kScenePS, dummy);
-        mDummyShaders.push_back(dummy);
-        mWindowPS = createClearColorMRTShader(mDualSource ? ClearColorMRTShader::kWindowPS : ClearColorMRTShader::kWindowFallbackPS, dummy);
-        mDummyShaders.push_back(dummy);
-        mCaseGlassPS = createClearColorMRTShader(ClearColorMRTShader::kCaseGlassPS, dummy);
-        mDummyShaders.push_back(dummy);
-        mFullscreenVS = createClearColorMRTShader(ClearColorMRTShader::kFullscreenVS, dummy);
-        mDummyShaders.push_back(dummy);
-        if (mSceneVS == nullptr || mScenePS == nullptr || mWindowPS == nullptr || mCaseGlassPS == nullptr || mFullscreenVS == nullptr)
-        {
-            T3D_LOG_ERROR(LOG_TAG_APP, "ClearColorMRT : shaders unavailable on %s, only Direct3D11 and OpenGL 4 are supported.",
-                rendererName.c_str());
-            return false;
-        }
-
-        RenderTarget *dst = mCamera->getSrcRenderTarget();
-        if (dst == nullptr)
-        {
-            dst = mCamera->getRenderTarget();
-        }
-        uint32_t width = 0;
-        uint32_t height = 0;
-        PixelFormat colorFormat = PixelFormat::E_PF_R8G8B8A8;
-        if (dst != nullptr && dst->getType() == RenderTarget::Type::E_RT_TEXTURE && dst->getRenderTexture() != nullptr)
-        {
-            width = dst->getRenderTexture()->getWidth();
-            height = dst->getRenderTexture()->getHeight();
-            colorFormat = dst->getRenderTexture()->getPixelFormat();
-        }
-        else
-        {
-            const auto &desc = T3D_AGENT.getDefaultRenderWindow()->getDescriptor();
-            width = desc.Width;
-            height = desc.Height;
-        }
-
-        mTargetWidth = width;
-        mTargetHeight = height;
-        mSupportsClearRect = caps.supportsClearColorRect;
-        if (mBottleClearMode == BottleClearMode::kClearRectWindow && !mSupportsClearRect)
-        {
-            mBottleClearMode = BottleClearMode::kNormalMRT;
-        }
-
-        mColorTex = T3D_TEXTURE_MGR.createRenderTexture("ClearMRTColor", width, height, colorFormat, 1, 1, 0, true);
-        mDepthTex = T3D_TEXTURE_MGR.createRenderTexture("ClearMRTDepth", width, height, PixelFormat::E_PF_D24_UNORM_S8_UINT, 1, 1, 0, true);
-        if (mColorTex == nullptr || mDepthTex == nullptr)
-        {
-            T3D_LOG_ERROR(LOG_TAG_APP, "ClearColorMRT : failed to create %ux%u color/depth render textures.", width, height);
-            return false;
-        }
-        mTarget = RenderTarget::create(mColorTex, mDepthTex);
-        if (mTarget == nullptr)
-        {
-            return false;
-        }
-
-        VertexAttributes attribs;
-        attribs.push_back(VertexAttribute(0, 0, VertexAttribute::Type::E_VAT_FLOAT3,
-            VertexAttribute::Semantic::E_VAS_POSITION, 0));
-        attribs.push_back(VertexAttribute(0, sizeof(Vector3), VertexAttribute::Type::E_VAT_FLOAT3,
-            VertexAttribute::Semantic::E_VAS_NORMAL, 0));
-        attribs.push_back(VertexAttribute(0, sizeof(Vector3) * 2, VertexAttribute::Type::E_VAT_FLOAT3,
-            VertexAttribute::Semantic::E_VAS_DIFFUSE, 0));
-        mSceneDecl = T3D_RENDER_BUFFER_MGR.addVertexDeclaration(attribs, mSceneVS.get());
-        mFullscreenDecl = T3D_RENDER_BUFFER_MGR.addVertexDeclaration(attribs, mFullscreenVS.get());
-
-        TArray<SceneVertex> opaque;
-        TArray<SceneVertex> bottles;
-        TArray<SceneVertex> window;
-        TArray<SceneVertex> caseGlass;
+        mCaseGlassMaterial = nullptr;
+        mWboitTarget = nullptr;
+        mGlassAndResolveCamera = nullptr;
+        mWboitCamera = nullptr;
+        mOpaqueCamera = nullptr;
         mBottleBounds.clear();
-        SampleBarScene::buildBarScene<SceneVertex>(opaque, bottles, window, caseGlass, &mBottleBounds);
-        mOpaqueVertexCount = static_cast<uint32_t>(opaque.size());
-        mBottleVertexCount = static_cast<uint32_t>(bottles.size());
-        mWindowVertexCount = static_cast<uint32_t>(window.size());
-        mCaseGlassVertexCount = static_cast<uint32_t>(caseGlass.size());
-        mOpaqueVB = createVB(opaque);
-        mBottleVB = createVB(bottles);
-        mWindowVB = createVB(window);
-        mCaseGlassVB = createVB(caseGlass);
-
-        const TArray<SceneVertex> fullscreen =
-        {
-            { { -1.0f, -1.0f, 0.0f }, Vector3::ZERO, Vector3::ZERO },
-            { { -1.0f, 3.0f, 0.0f }, Vector3::ZERO, Vector3::ZERO },
-            { { 3.0f, -1.0f, 0.0f }, Vector3::ZERO, Vector3::ZERO },
-        };
-        mFullscreenVB = createVB(fullscreen);
-
-        Buffer cb = allocBytes(sizeof(float) * 60);
-        mSceneCB = T3D_RENDER_BUFFER_MGR.loadConstantBuffer(kClearMRTSceneParamsName, 0, cb, MemoryType::kBoth, Usage::kDynamic, kCPUWrite);
-        cb.release();
-
-        RasterizerDesc raster;
-        raster.CullMode = CullingMode::kNone;
-        mRasterizer = T3D_RENDER_STATE_MGR.loadRasterizerState(raster);
-
-        DepthStencilDesc opaqueDepth;
-        mOpaqueDepth = T3D_RENDER_STATE_MGR.loadDepthStencilState(opaqueDepth);
-        DepthStencilDesc glassDepth;
-        glassDepth.DepthWriteEnable = false;
-        mGlassDepth = T3D_RENDER_STATE_MGR.loadDepthStencilState(glassDepth);
-        DepthStencilDesc noDepth;
-        noDepth.DepthTestEnable = false;
-        noDepth.DepthWriteEnable = false;
-        mNoDepth = T3D_RENDER_STATE_MGR.loadDepthStencilState(noDepth);
-
-        BlendDesc opaqueBlend;
-        mOpaqueBlend = T3D_RENDER_STATE_MGR.loadBlendState(opaqueBlend);
-
-        BlendDesc windowBlend;
-        BlendDesc::RTBlendDesc &win = windowBlend.RenderTargetStates[0];
-        win.BlendEnable = true;
-        if (mDualSource)
-        {
-            win.SrcBlend = BlendFactor::kOne;
-            win.DestBlend = BlendFactor::kSrc1Color;
-        }
-        else
-        {
-            win.SrcBlend = BlendFactor::kZero;
-            win.DestBlend = BlendFactor::kSrcColor;
-        }
-        win.SrcBlendAlpha = BlendFactor::kZero;
-        win.DstBlendAlpha = BlendFactor::kOne;
-        mWindowBlend = T3D_RENDER_STATE_MGR.loadBlendState(windowBlend);
-
-        BlendDesc caseBlend;
-        BlendDesc::RTBlendDesc &glass = caseBlend.RenderTargetStates[0];
-        glass.BlendEnable = true;
-        glass.SrcBlend = BlendFactor::kBlendConstant;
-        glass.DestBlend = BlendFactor::kOneMinusBlendConstant;
-        glass.SrcBlendAlpha = BlendFactor::kZero;
-        glass.DstBlendAlpha = BlendFactor::kOne;
-        mCaseGlassBlend = T3D_RENDER_STATE_MGR.loadBlendState(caseBlend);
-
-        const bool ok = (mSceneDecl != nullptr && mFullscreenDecl != nullptr
-            && mOpaqueVB != nullptr && mBottleVB != nullptr && mWindowVB != nullptr && mCaseGlassVB != nullptr && mFullscreenVB != nullptr
-            && mSceneCB != nullptr && mRasterizer != nullptr && mOpaqueDepth != nullptr && mGlassDepth != nullptr && mNoDepth != nullptr
-            && mOpaqueBlend != nullptr && mWindowBlend != nullptr && mCaseGlassBlend != nullptr);
-        if (!ok)
-        {
-            T3D_LOG_ERROR(LOG_TAG_APP, "ClearColorMRT : failed to create buffers or render states.");
-        }
-        return ok && setupWboit(ctx, width, height);
     }
 
     //--------------------------------------------------------------------------
 
-    bool ClearColorMRTBehaviour::setupWboit(RHIContext *ctx, uint32_t width, uint32_t height)
+    void ClearColorMRTBehaviour::onPreRender(RHIContext *ctx)
     {
         (void)ctx;
 
-        ShaderPtr dummy;
-        mWboitAccumPS = createClearColorMRTShader(ClearColorMRTShader::kWboitAccumPS, dummy);
-        mDummyShaders.push_back(dummy);
-        mWboitResolvePS = createClearColorMRTShader(ClearColorMRTShader::kWboitResolvePS, dummy);
-        mDummyShaders.push_back(dummy);
-
-        mWboitAccum = T3D_TEXTURE_MGR.createRenderTexture("ClearMRTWboitAccum", width, height,
-            PixelFormat::E_PF_R16G16B16A16_FLOAT, 1, 1, 0, true);
-        mWboitReveal = T3D_TEXTURE_MGR.createRenderTexture("ClearMRTWboitReveal", width, height,
-            PixelFormat::E_PF_R8G8B8A8, 1, 1, 0, true);
-        if (mWboitAccum != nullptr && mWboitReveal != nullptr)
+        if (mBottleClearMode != BottleClearMode::kClearRectWindow
+            || mWboitTarget == nullptr
+            || mWboitCamera == nullptr)
         {
-            RenderTextures wboitColors;
-            wboitColors.push_back(mWboitAccum);
-            wboitColors.push_back(mWboitReveal);
-            mWboitTarget = RenderTarget::create(wboitColors, mDepthTex);
+            return;
         }
 
-        BlendDesc accumDesc;
-        accumDesc.IndependentBlendEnable = true;
-        BlendDesc::RTBlendDesc &rt0 = accumDesc.RenderTargetStates[0];
-        rt0.BlendEnable = true;
-        rt0.SrcBlend = BlendFactor::kOne;
-        rt0.DestBlend = BlendFactor::kOne;
-        rt0.SrcBlendAlpha = BlendFactor::kOne;
-        rt0.DstBlendAlpha = BlendFactor::kOne;
-        BlendDesc::RTBlendDesc &rt1 = accumDesc.RenderTargetStates[1];
-        rt1.BlendEnable = true;
-        rt1.SrcBlend = BlendFactor::kZero;
-        rt1.DestBlend = BlendFactor::kOneMinusSrcColor;
-        rt1.SrcBlendAlpha = BlendFactor::kZero;
-        rt1.DstBlendAlpha = BlendFactor::kOneMinusSrcAlpha;
-        mWboitAccumBlend = T3D_RENDER_STATE_MGR.loadBlendState(accumDesc);
-
-        BlendDesc resolveDesc;
-        BlendDesc::RTBlendDesc &res = resolveDesc.RenderTargetStates[0];
-        res.BlendEnable = true;
-        res.SrcBlend = BlendFactor::kSrcAlpha;
-        res.DestBlend = BlendFactor::kOneMinusSrcAlpha;
-        res.SrcBlendAlpha = BlendFactor::kZero;
-        res.DstBlendAlpha = BlendFactor::kOne;
-        mWboitResolveBlend = T3D_RENDER_STATE_MGR.loadBlendState(resolveDesc);
-
-        mWboit = (mWboitAccumPS != nullptr && mWboitResolvePS != nullptr
-            && mWboitAccum != nullptr && mWboitReveal != nullptr && mWboitTarget != nullptr
-            && mWboitAccumBlend != nullptr && mWboitResolveBlend != nullptr);
-        if (mWboit)
+        uint32_t width = 0;
+        uint32_t height = 0;
+        if (!mWboitTarget->getAttachmentSize(width, height) || width == 0 || height == 0)
         {
-            T3D_LOG_INFO(LOG_TAG_APP,
-                "ClearColorMRT : %zu colored bottles use 2-RT WBOIT (RT0=RGBA16F accum, RT1=RGBA8 reveal, shared depth). "
-                "Keys: [1] Normal G-16 MRT clear, [2] Bug: alpha=1, [3] Bug: uniform clear(0), [4] Live clearColorRect, [G] Cycle, [P] Pause.",
-                mBottleBounds.size());
-            T3D_LOG_INFO(LOG_TAG_APP, "ClearColorMRT : active G-16 bottle WBOIT mode -> %s",
-                bottleClearModeName(mBottleClearMode));
+            return;
         }
-        else
+
+        const ColorArray haze =
         {
-            T3D_LOG_ERROR(LOG_TAG_APP, "ClearColorMRT : failed to initialize 2-RT WBOIT resources for bottles.");
+            ColorRGBA(0.32f, 0.08f, 0.42f, 0.85f),
+            ColorRGBA(0.58f, 0.58f, 0.58f, 1.0f),
+        };
+        mWboitTarget->clearColor(haze);
+
+        const Matrix4 viewProj = mWboitCamera->getProjectionMatrix() * mWboitCamera->getViewMatrix();
+        const ClearRect rect = computeBottlesScreenRect(viewProj, width, height);
+        if (!rect.isEmpty())
+        {
+            mWboitTarget->clearColorRect(0, ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f), rect);
+            mWboitTarget->clearColorRect(1, ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f), rect);
         }
-        return true;
     }
 
     //--------------------------------------------------------------------------
 
-    void ClearColorMRTBehaviour::teardown()
+    ClearRect ClearColorMRTBehaviour::computeBottlesScreenRect(const Matrix4 &viewProj,
+        uint32_t width, uint32_t height) const
     {
-        mReady = false;
-        mWboit = false;
-        mWboitTarget = nullptr;
-        if (mWboitAccum != nullptr)
-        {
-            T3D_TEXTURE_MGR.unload(mWboitAccum);
-            mWboitAccum = nullptr;
-        }
-        if (mWboitReveal != nullptr)
-        {
-            T3D_TEXTURE_MGR.unload(mWboitReveal);
-            mWboitReveal = nullptr;
-        }
-        mWboitResolveBlend = nullptr;
-        mWboitAccumBlend = nullptr;
-        mWboitResolvePS = nullptr;
-        mWboitAccumPS = nullptr;
-        mBottleVB = nullptr;
-        mBottleBounds.clear();
-
-        mTarget = nullptr;
-        if (mColorTex != nullptr)
-        {
-            T3D_TEXTURE_MGR.unload(mColorTex);
-            mColorTex = nullptr;
-        }
-        if (mDepthTex != nullptr)
-        {
-            T3D_TEXTURE_MGR.unload(mDepthTex);
-            mDepthTex = nullptr;
-        }
-        mCaseGlassBlend = nullptr;
-        mWindowBlend = nullptr;
-        mOpaqueBlend = nullptr;
-        mNoDepth = nullptr;
-        mGlassDepth = nullptr;
-        mOpaqueDepth = nullptr;
-        mRasterizer = nullptr;
-        mSceneCB = nullptr;
-        mFullscreenVB = nullptr;
-        mCaseGlassVB = nullptr;
-        mWindowVB = nullptr;
-        mOpaqueVB = nullptr;
-        mFullscreenDecl = nullptr;
-        mSceneDecl = nullptr;
-        mFullscreenVS = nullptr;
-        mCaseGlassPS = nullptr;
-        mWindowPS = nullptr;
-        mScenePS = nullptr;
-        mSceneVS = nullptr;
-        mDummyShaders.clear();
-    }
-
-    //--------------------------------------------------------------------------
-
-    template <typename V>
-    VertexBufferPtr ClearColorMRTBehaviour::createVB(const TArray<V> &vertices) const
-    {
-        Buffer data = wrapBytes(const_cast<V *>(vertices.data()), sizeof(V) * vertices.size());
-        VertexBufferPtr vb = T3D_RENDER_BUFFER_MGR.loadVertexBuffer(sizeof(V), static_cast<uint32_t>(vertices.size()),
-            data, MemoryType::kBoth, Usage::kImmutable, kCPUNone);
-        data.Data = nullptr;
-        return vb;
-    }
-
-    //--------------------------------------------------------------------------
-
-    Real ClearColorMRTBehaviour::caseGlassOpacity() const
-    {
-        return SampleBarScene::computeCaseGlassOpacity(mEye);
-    }
-
-    //--------------------------------------------------------------------------
-
-    ClearRect ClearColorMRTBehaviour::computeBottlesScreenRect(const Matrix4 &viewProj) const
-    {
-        if (mTargetWidth == 0 || mTargetHeight == 0 || mBottleBounds.empty())
+        if (width == 0 || height == 0 || mBottleBounds.empty())
         {
             return ClearRect{ 0, 0, 0, 0 };
         }
 
-        const float w = static_cast<float>(mTargetWidth);
-        const float h = static_cast<float>(mTargetHeight);
+        const float w = static_cast<float>(width);
+        const float h = static_cast<float>(height);
         float minX = w;
         float minY = h;
         float maxX = 0.0f;
@@ -561,253 +359,12 @@ namespace Tiny3D
         constexpr float kPad = 14.0f;
         const int32_t x0 = std::max(0, static_cast<int32_t>(std::floor(minX - kPad)));
         const int32_t y0 = std::max(0, static_cast<int32_t>(std::floor(minY - kPad)));
-        const int32_t x1 = std::min(static_cast<int32_t>(mTargetWidth), static_cast<int32_t>(std::ceil(maxX + kPad)));
-        const int32_t y1 = std::min(static_cast<int32_t>(mTargetHeight), static_cast<int32_t>(std::ceil(maxY + kPad)));
+        const int32_t x1 = std::min(static_cast<int32_t>(width), static_cast<int32_t>(std::ceil(maxX + kPad)));
+        const int32_t y1 = std::min(static_cast<int32_t>(height), static_cast<int32_t>(std::ceil(maxY + kPad)));
         if (x1 <= x0 || y1 <= y0)
         {
             return ClearRect{ 0, 0, 0, 0 };
         }
         return ClearRect{ x0, y0, static_cast<uint32_t>(x1 - x0), static_cast<uint32_t>(y1 - y0) };
-    }
-
-    //--------------------------------------------------------------------------
-
-    TResult ClearColorMRTBehaviour::uploadCb(ConstantBuffer *cb, const void *data, size_t bytes)
-    {
-        Buffer buf = wrapBytes(const_cast<void *>(data), bytes);
-        const size_t written = cb->writeData(0, buf, true);
-        buf.Data = nullptr;
-        return (written == bytes) ? T3D_OK : T3D_ERR_FAIL;
-    }
-
-    //--------------------------------------------------------------------------
-
-    void ClearColorMRTBehaviour::packMatrix(float *dst, const Matrix4 &m) const
-    {
-        const Matrix4 packed = mGLFamily ? m.transpose() : m;
-        for (int r = 0; r < 4; ++r)
-        {
-            for (int c = 0; c < 4; ++c)
-            {
-                dst[r * 4 + c] = packed[r][c];
-            }
-        }
-    }
-
-    //--------------------------------------------------------------------------
-
-    void ClearColorMRTBehaviour::drawVB(RHIContext *ctx, const VertexBufferPtr &vb, uint32_t stride, uint32_t vertexCount)
-    {
-        VertexBuffers vbs;
-        vbs.push_back(vb);
-        VertexStrides strides;
-        strides.push_back(stride);
-        VertexOffsets offsets;
-        offsets.push_back(0);
-        ctx->setVertexBuffers(0, vbs, strides, offsets);
-        ctx->render(vertexCount, 0);
-    }
-
-    //--------------------------------------------------------------------------
-
-    void ClearColorMRTBehaviour::render(RHIContext *ctx)
-    {
-        ctx->setRenderTarget(mTarget.get());
-        ctx->setViewport(Viewport {0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f});
-        ctx->setViewProjectionTransform(mCamera->getViewMatrix(), mCamera->getProjectionMatrix());
-        const Matrix4 logicalViewProj = mCamera->getProjectionMatrix() * mCamera->getViewMatrix();
-
-        alignas(16) float data[60];
-        packMatrix(data, ctx->getProjViewMatrix());
-        float *lightPos = data + 16;
-        float *lightColor = data + 16 + kClearMRTLightCount * 4;
-        for (uint32_t i = 0; i < kClearMRTLightCount; ++i)
-        {
-            const bool lamp = (i < 3);
-            const Vector3 &p = lamp ? SampleBarScene::kLampPos[i] : SampleBarScene::kCaseLightPos;
-            const Vector3 &c = lamp ? kLampColor : kCaseLightColor;
-            const float pos[4] = { p.x(), p.y(), p.z(), lamp ? kLampRange : kCaseLightRange };
-            const float color[4] = { c.x(), c.y(), c.z(), 0.0f };
-            memcpy(lightPos + i * 4, pos, sizeof(pos));
-            memcpy(lightColor + i * 4, color, sizeof(color));
-        }
-        const float tail[3][4] =
-        {
-            { kAmbient.x(), kAmbient.y(), kAmbient.z(), 0.0f },
-            { mEye.x(), mEye.y(), mEye.z(), 0.0f },
-            { 0.35f, 0.18f, 0.9f, 0.0f },
-        };
-        memcpy(data + 48, tail, sizeof(tail));
-        uploadCb(mSceneCB.get(), data, sizeof(data));
-
-        ctx->clearColor(0, kClearColor);
-        ctx->clearDepthStencil(1.0f, 0);
-        ctx->beginPass();
-
-        ctx->setRasterizerState(mRasterizer.get());
-        ctx->setPrimitiveType(PrimitiveType::kTriangleList);
-        ConstantBuffers cbs;
-        cbs.push_back(mSceneCB);
-        ctx->setVSConstantBuffers(0, cbs);
-        ctx->setPSConstantBuffers(0, cbs);
-        ctx->setVertexShader(mSceneVS.get());
-        ctx->setVertexDeclaration(mSceneDecl.get());
-
-        ctx->setDepthStencilState(mOpaqueDepth.get());
-        ctx->setBlendState(mOpaqueBlend.get());
-        ctx->setPixelShader(mScenePS.get());
-        drawVB(ctx, mOpaqueVB, sizeof(SceneVertex), mOpaqueVertexCount);
-
-        if (mWboit && mBottleVertexCount > 0)
-        {
-            ctx->endPass();
-            ctx->reset();
-
-            renderBottlesWboit(ctx, logicalViewProj, cbs);
-
-            ctx->setRenderTarget(mTarget.get());
-            ctx->setViewport(Viewport {0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f});
-            ctx->beginPass();
-            ctx->setRasterizerState(mRasterizer.get());
-            ctx->setPrimitiveType(PrimitiveType::kTriangleList);
-            ctx->setVSConstantBuffers(0, cbs);
-            ctx->setPSConstantBuffers(0, cbs);
-
-            ctx->setVertexShader(mFullscreenVS.get());
-            ctx->setVertexDeclaration(mFullscreenDecl.get());
-            ctx->setDepthStencilState(mNoDepth.get());
-            ctx->setBlendState(mWboitResolveBlend.get());
-            ctx->setPixelShader(mWboitResolvePS.get());
-            PixelBuffers wboitSRVs;
-            wboitSRVs.push_back(mWboitAccum->getPixelBuffer());
-            wboitSRVs.push_back(mWboitReveal->getPixelBuffer());
-            ctx->setPSPixelBuffers(0, wboitSRVs);
-            drawVB(ctx, mFullscreenVB, sizeof(SceneVertex), 3);
-            PixelBuffers nullSRVs(2, nullptr);
-            ctx->setPSPixelBuffers(0, nullSRVs);
-        }
-
-        ctx->setVertexShader(mSceneVS.get());
-        ctx->setVertexDeclaration(mSceneDecl.get());
-        ctx->setDepthStencilState(mGlassDepth.get());
-        ctx->setBlendState(mWindowBlend.get());
-        ctx->setPixelShader(mWindowPS.get());
-        drawVB(ctx, mWindowVB, sizeof(SceneVertex), mWindowVertexCount);
-
-        const Real opacity = caseGlassOpacity();
-        ctx->setBlendConstant(ColorRGBA(opacity, opacity, opacity, opacity));
-        ctx->setBlendState(mCaseGlassBlend.get());
-        ctx->setPixelShader(mCaseGlassPS.get());
-        drawVB(ctx, mCaseGlassVB, sizeof(SceneVertex), mCaseGlassVertexCount);
-
-        ctx->endPass();
-        ctx->reset();
-
-        if (mElapsed >= mNextLog)
-        {
-            mNextLog = mElapsed + 2.0f;
-            T3D_LOG_INFO(LOG_TAG_APP, "ClearColorMRT : t = %.1f s, mode = %u, case glass blend constant %.3f",
-                mElapsed, static_cast<uint32_t>(mBottleClearMode) + 1u, opacity);
-        }
-    }
-
-    //--------------------------------------------------------------------------
-
-    void ClearColorMRTBehaviour::renderBottlesWboit(RHIContext *ctx, const Matrix4 &viewProj, const ConstantBuffers &cbs)
-    {
-        switch (mBottleClearMode)
-        {
-        case BottleClearMode::kNormalMRT:
-            {
-                const ColorArray clearColors =
-                {
-                    ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f),
-                    ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f),
-                };
-                mWboitTarget->clearColor(clearColors);
-            }
-            break;
-
-        case BottleClearMode::kBugAlphaOne:
-            {
-                const ColorArray clearColors =
-                {
-                    ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f),
-                    ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f),
-                };
-                mWboitTarget->clearColor(clearColors);
-            }
-            break;
-
-        case BottleClearMode::kBugUniformZero:
-            {
-                mWboitTarget->clearColor(ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f));
-            }
-            break;
-
-        case BottleClearMode::kClearRectWindow:
-            {
-                const ColorArray haze =
-                {
-                    ColorRGBA(0.32f, 0.08f, 0.42f, 0.85f),
-                    ColorRGBA(0.58f, 0.58f, 0.58f, 1.0f),
-                };
-                mWboitTarget->clearColor(haze);
-                const ClearRect rect = computeBottlesScreenRect(viewProj);
-                if (!rect.isEmpty())
-                {
-                    mWboitTarget->clearColorRect(0, ColorRGBA(0.0f, 0.0f, 0.0f, 0.0f), rect);
-                    mWboitTarget->clearColorRect(1, ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f), rect);
-                }
-            }
-            break;
-
-        default:
-            break;
-        }
-
-        ctx->setRenderTarget(mWboitTarget.get());
-        ctx->setViewport(Viewport {0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f});
-        ctx->beginPass();
-        ctx->setRasterizerState(mRasterizer.get());
-        ctx->setPrimitiveType(PrimitiveType::kTriangleList);
-        ctx->setVSConstantBuffers(0, cbs);
-        ctx->setPSConstantBuffers(0, cbs);
-        ctx->setVertexShader(mSceneVS.get());
-        ctx->setVertexDeclaration(mSceneDecl.get());
-        ctx->setDepthStencilState(mGlassDepth.get());
-        ctx->setBlendState(mWboitAccumBlend.get());
-        ctx->setPixelShader(mWboitAccumPS.get());
-        drawVB(ctx, mBottleVB, sizeof(SceneVertex), mBottleVertexCount);
-        ctx->endPass();
-        ctx->reset();
-    }
-
-    //--------------------------------------------------------------------------
-
-    void ClearColorMRTBehaviour::onPostRender(RHIContext *ctx)
-    {
-        if (!mInitialized)
-        {
-            mInitialized = true;
-            mReady = (mCamera != nullptr) && setup(ctx);
-            if (!mReady)
-            {
-                teardown();
-            }
-        }
-        if (!mReady)
-        {
-            return;
-        }
-
-        render(ctx);
-
-        RenderTarget *dst = mCamera->getSrcRenderTarget();
-        if (dst == nullptr)
-        {
-            dst = mCamera->getRenderTarget();
-        }
-        ctx->blit(mTarget.get(), dst);
     }
 }
