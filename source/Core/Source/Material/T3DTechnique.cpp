@@ -27,6 +27,8 @@
 #include "Material/T3DPass.h"
 #include "Render/T3DRenderState.h"
 
+#include <cstdlib>
+
 
 namespace Tiny3D
 {
@@ -229,25 +231,53 @@ namespace Tiny3D
     {
         if (key == ShaderLab::kBuiltinTagQueue)
         {
-            if (ShaderLab::kBuiltinQueueBkgndStr == value)
+            // 支持内置队列名及可选 +/- 整数偏移（如 "Transparent+1"、"Geometry-10"）
+            const size_t signPos = value.find_first_of("+-");
+            const String baseName = (signPos == String::npos) ? value : value.substr(0, signPos);
+
+            int32_t baseQueue = -1;
+            if (ShaderLab::kBuiltinQueueBkgndStr == baseName)
             {
-                mRenderQueue = ShaderLab::kBuiltinQueueBkgnd;
+                baseQueue = static_cast<int32_t>(ShaderLab::kBuiltinQueueBkgnd);
             }
-            else if (ShaderLab::kBuiltinQueueGeometryStr == value)
+            else if (ShaderLab::kBuiltinQueueGeometryStr == baseName)
             {
-                mRenderQueue = ShaderLab::kBuiltinQueueGeometry;
+                baseQueue = static_cast<int32_t>(ShaderLab::kBuiltinQueueGeometry);
             }
-            else if (ShaderLab::kBuiltinQueueAlphaTestStr == value)
+            else if (ShaderLab::kBuiltinQueueAlphaTestStr == baseName)
             {
-                mRenderQueue = ShaderLab::kBuiltinQueueAlphaTest;
+                baseQueue = static_cast<int32_t>(ShaderLab::kBuiltinQueueAlphaTest);
             }
-            else if (ShaderLab::kBuiltinQueueTransparentStr == value)
+            else if (ShaderLab::kBuiltinQueueTransparentStr == baseName)
             {
-                mRenderQueue = ShaderLab::kBuiltinQueueTransparent;
+                baseQueue = static_cast<int32_t>(ShaderLab::kBuiltinQueueTransparent);
             }
-            else if (ShaderLab::kBuiltinQueueOverlayStr == value)
+            else if (ShaderLab::kBuiltinQueueOverlayStr == baseName)
             {
-                mRenderQueue = ShaderLab::kBuiltinQueueOverlay;
+                baseQueue = static_cast<int32_t>(ShaderLab::kBuiltinQueueOverlay);
+            }
+
+            if (baseQueue >= 0)
+            {
+                int32_t offset = 0;
+                if (signPos != String::npos && signPos + 1 < value.size())
+                {
+                    char *endPtr = nullptr;
+                    const long parsed = std::strtol(value.c_str() + signPos, &endPtr, 10);
+                    if (endPtr != nullptr && *endPtr == '\0')
+                    {
+                        offset = static_cast<int32_t>(parsed);
+                    }
+                    else
+                    {
+                        return;
+                    }
+                }
+                const int32_t resolved = baseQueue + offset;
+                if (resolved >= 0)
+                {
+                    mRenderQueue = static_cast<uint32_t>(resolved);
+                }
             }
         }
     }
