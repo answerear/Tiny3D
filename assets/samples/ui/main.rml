@@ -3,7 +3,7 @@
 	<title>RmlUi Phase 1</title>
 	<link type="text/rcss" href="main.rcss"/>
 </head>
-<body>
+<body data-model="hud">
 	<div id="panel">
 		<h1>Hello 你好 Tiny3D</h1>
 		<img class="badge" src="badge.ttex"/>
@@ -32,13 +32,13 @@
 	</div>
 	<div id="phase3">
 		<h1>Input</h1>
-		<button id="ping" type="button">点我 Click</button>
-		<p id="clicks">点击次数 0</p>
+		<button id="ping" type="button" data-event-click="ping">点我 Click</button>
+		<p id="clicks">点击次数 {{ clicks }}</p>
 		<input type="text" id="name" value=""/>
 	</div>
-	<div id="hud" data-model="hud">
+	<div id="hud">
 		<h1>HUD</h1>
-		<p>HP {{ hp }}</p>
+		<p data-class-low="30 > hp">HP {{ hp }}</p>
 		<p>Score {{ score }}</p>
 		<button type="button" data-event-click="hit">Hit -10</button>
 		<button type="button" data-event-click="add_score">Score +25</button>

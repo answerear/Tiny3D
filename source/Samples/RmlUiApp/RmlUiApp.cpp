@@ -24,15 +24,7 @@
 
 #include "RmlUiApp.h"
 
-#include "T3DRmlCanvas.h"
-#include "UI/T3DUISystem.h"
-
-#include <RmlUi/Core/Context.h>
-#include <RmlUi/Core/Element.h>
-#include <RmlUi/Core/ElementDocument.h>
-#include <RmlUi/Core/Event.h>
-#include <RmlUi/Core/EventListener.h>
-#include <RmlUi/Core/DataModelHandle.h>
+#include <cstdlib>
 
 #define ARCHIVE_TYPE_FS         "FileSystem"
 #define ARCHIVE_TYPE_ANDROID    "AndroidAsset"
@@ -41,149 +33,12 @@
 using namespace Tiny3D;
 
 
-namespace
-{
-    struct HudItem
-    {
-        Rml::String name;
-        int count {1};
-    };
-
-    struct HudState
-    {
-        int hp {86};
-        int score {120};
-        Rml::Vector<HudItem> items;
-    };
-
-    HudState gHud;
-
-    void dirty(Rml::DataModelHandle handle, const char *name)
-    {
-        handle.DirtyVariable(name);
-    }
-
-    bool bindHud(Rml::Context *context)
-    {
-        if (context == nullptr)
-        {
-            return false;
-        }
-
-        HudItem potion;
-        potion.name = "Potion";
-        potion.count = 2;
-        HudItem arrow;
-        arrow.name = "Arrow";
-        arrow.count = 15;
-        gHud.items.clear();
-        gHud.items.push_back(potion);
-        gHud.items.push_back(arrow);
-
-        Rml::DataModelConstructor constructor = context->CreateDataModel("hud");
-        if (!constructor)
-        {
-            T3D_LOG_ERROR("RmlUiApp", "CreateDataModel(\"hud\") failed.");
-            return false;
-        }
-
-        Rml::StructHandle<HudItem> item = constructor.RegisterStruct<HudItem>();
-        if (!item)
-        {
-            T3D_LOG_ERROR("RmlUiApp", "RegisterStruct<HudItem> failed.");
-            return false;
-        }
-        item.RegisterMember("name", &HudItem::name);
-        item.RegisterMember("count", &HudItem::count);
-        if (!constructor.RegisterArray<Rml::Vector<HudItem>>())
-        {
-            T3D_LOG_ERROR("RmlUiApp", "RegisterArray items failed.");
-            return false;
-        }
-
-        constructor.Bind("hp", &gHud.hp);
-        constructor.Bind("score", &gHud.score);
-        constructor.Bind("items", &gHud.items);
-        constructor.BindEventCallback("hit", [](Rml::DataModelHandle handle, Rml::Event &event, const Rml::VariantList &arguments)
-        {
-            (void)event;
-            (void)arguments;
-            gHud.hp = (gHud.hp > 10) ? (gHud.hp - 10) : 0;
-            dirty(handle, "hp");
-        });
-        constructor.BindEventCallback("add_score", [](Rml::DataModelHandle handle, Rml::Event &event, const Rml::VariantList &arguments)
-        {
-            (void)event;
-            (void)arguments;
-            gHud.score += 25;
-            dirty(handle, "score");
-        });
-        constructor.BindEventCallback("add_item", [](Rml::DataModelHandle handle, Rml::Event &event, const Rml::VariantList &arguments)
-        {
-            (void)event;
-            (void)arguments;
-            HudItem added;
-            added.name = "Item " + std::to_string(gHud.items.size() + 1);
-            added.count = 1;
-            gHud.items.push_back(added);
-            dirty(handle, "items");
-        });
-        constructor.BindEventCallback("remove_item", [](Rml::DataModelHandle handle, Rml::Event &event, const Rml::VariantList &arguments)
-        {
-            (void)event;
-            (void)arguments;
-            if (!gHud.items.empty())
-            {
-                gHud.items.pop_back();
-            }
-            dirty(handle, "items");
-        });
-
-        T3D_LOG_INFO("RmlUiApp", "HUD data model is ready before LoadDocument.");
-        return true;
-    }
-
-    class ClickListener : public Rml::EventListener
-    {
-    public:
-        void ProcessEvent(Rml::Event &event) override
-        {
-            ++mCount;
-            Rml::Element *target = event.GetTargetElement();
-            Rml::ElementDocument *document = (target != nullptr) ? target->GetOwnerDocument() : nullptr;
-            if (document != nullptr)
-            {
-                Rml::Element *label = document->GetElementById("clicks");
-                if (label != nullptr)
-                {
-                    // UTF-8「点击次数」，避免源文件按系统代码页编译时写坏中文。
-                    label->SetInnerRML(std::string("\xE7\x82\xB9\xE5\x87\xBB\xE6\xAC\xA1\xE6\x95\xB0 ") + std::to_string(mCount));
-                }
-            }
-
-            UISystem *uiSystem = T3D_AGENT.getUISystem();
-            const bool overUI = (uiSystem != nullptr && uiSystem->isPointerOverUI());
-            T3D_LOG_INFO("RmlUiApp", "button click %d, isPointerOverUI=%s", mCount, overUI ? "true" : "false");
-        }
-
-    private:
-        int mCount {0};
-    };
-}
-
-
 RmlUiApp theApp;
 
 
-RmlUiApp::RmlUiApp()
-    : mClickListener(new ClickListener())
-{
-}
-
 RmlUiApp::~RmlUiApp()
 {
-    delete mClickListener;
-    mClickListener = nullptr;
+    stopUI();
 }
 
 TResult RmlUiApp::applicationDidFinishLaunching(int32_t argc, char *argv[])
@@ -195,7 +50,7 @@ TResult RmlUiApp::applicationDidFinishLaunching(int32_t argc, char *argv[])
     if (uiSystem == nullptr)
     {
         T3D_LOG_ERROR("RmlUiApp", "UISystem is not registered.");
-        return T3D_ERR_FAIL;
+        return T3D_ERR_NOT_FOUND;
     }
 
     T3D_LOG_INFO("RmlUiApp", "UISystem [%s] is ready.", uiSystem->getName().c_str());
@@ -244,59 +99,122 @@ TResult RmlUiApp::applicationDidFinishLaunching(int32_t argc, char *argv[])
     camera->setFarPlaneDistance(1000.0f);
     camera->lookAt(Vector3(0.0f, 0.0f, 8.0f), Vector3::ZERO, Vector3::UP);
 
-    RmlCanvasPtr canvas = cameraObject->addComponent<RmlCanvas>();
-    if (canvas == nullptr)
+    TResult rc = uiSystem->createCanvas(camera.get(), UICanvasDesc{}, mCanvas);
+    if (T3D_SUCCEEDED(rc))
     {
-        T3D_LOG_ERROR("RmlUiApp", "Failed to add RmlCanvas.");
-        return T3D_ERR_FAIL;
+        rc = bindHud();
     }
-
-    if (canvas->getContext() == nullptr || !bindHud(canvas->getContext()))
+    if (T3D_SUCCEEDED(rc))
     {
-        T3D_LOG_ERROR("RmlUiApp", "HUD data model must exist before LoadDocument.");
-        return T3D_ERR_FAIL;
+        rc = mCanvas.loadDocument("assets/samples/ui/main.rml");
     }
-
-    TArray<String> documents;
-    documents.push_back("assets/samples/ui/main.rml");
-    canvas->setDocuments(documents);
-    mCanvas = canvas.get();
-    return T3D_OK;
+    if (T3D_FAILED(rc))
+    {
+        T3D_LOG_ERROR("RmlUiApp", "HUD setup failed (%d).", rc);
+        stopUI();
+    }
+    return rc;
 }
 
-void RmlUiApp::attachClickListener()
+TResult RmlUiApp::bindHud()
 {
-    if (mCanvas == nullptr || mCanvas->getContext() == nullptr || mClickListener == nullptr)
+    mHud = HudState{};
+    mHud.items.columns = {{"name", UIScalarKind::kString}, {"count", UIScalarKind::kInt32}};
+    mHud.items.rows = {
+        {{"name", String("Potion")}, {"count", int32_t{2}}},
+        {{"name", String("Arrow")}, {"count", int32_t{15}}}
+    };
+    TResult rc = mCanvas.bindModel("hud", UIState {
+        {"clicks", mHud.clicks}, {"hp", mHud.hp}, {"score", mHud.score}, {"items", mHud.items}
+    });
+    if (T3D_FAILED(rc))
     {
-        return;
+        return rc;
     }
 
-    Rml::Context *context = mCanvas->getContext();
-    if (context->GetNumDocuments() <= 0)
+    rc = mCanvas.onAction("ping", [this]() {
+        if (mHud.clicks < INT32_MAX)
+        {
+            ++mHud.clicks;
+            publish("clicks", mHud.clicks);
+        }
+        UISystem *ui = T3D_AGENT.getUISystem();
+        T3D_LOG_INFO("RmlUiApp", "button click %d, isPointerOverUI=%s", mHud.clicks,
+            ui && ui->isPointerOverUI() ? "true" : "false");
+    }, mPing);
+    if (T3D_FAILED(rc))
     {
-        return;
+        return rc;
     }
 
-    Rml::ElementDocument *document = context->GetDocument(0);
-    if (document == nullptr)
+    rc = mCanvas.onAction("hit", [this]() {
+        mHud.hp = mHud.hp > 10 ? mHud.hp - 10 : 0;
+        publish("hp", mHud.hp);
+    }, mHit);
+    if (T3D_FAILED(rc))
     {
-        return;
+        return rc;
     }
 
-    Rml::Element *button = document->GetElementById("ping");
-    if (button == nullptr || button->GetAttribute("t3d-click") != nullptr)
+    rc = mCanvas.onAction("add_score", [this]() {
+        if (mHud.score <= INT32_MAX - 25)
+        {
+            mHud.score += 25;
+            publish("score", mHud.score);
+        }
+    }, mAddScore);
+    if (T3D_FAILED(rc))
     {
-        return;
+        return rc;
     }
 
-    button->AddEventListener("click", mClickListener);
-    button->SetAttribute("t3d-click", 1);
+    rc = mCanvas.onAction("add_item", [this]() {
+        const String name = "Item " + std::to_string(mHud.items.rows.size() + 1);
+        mHud.items.rows.push_back({{"name", name}, {"count", int32_t{1}}});
+        publish("items", mHud.items);
+    }, mAddItem);
+    if (T3D_FAILED(rc))
+    {
+        return rc;
+    }
+
+    return mCanvas.onAction("remove_item", [this]() {
+        if (!mHud.items.rows.empty())
+        {
+            mHud.items.rows.pop_back();
+            publish("items", mHud.items);
+        }
+    }, mRemoveItem);
+}
+
+void RmlUiApp::publish(const String &key, const UIValue &value)
+{
+    const TResult rc = mCanvas.setValue(key, value);
+    if (T3D_FAILED(rc))
+    {
+        T3D_LOG_ERROR("RmlUiApp", "HUD field %s update failed (%d).", key.c_str(), rc);
+        stopUI();
+    }
+}
+
+void RmlUiApp::stopUI()
+{
+    mPing.disconnect();
+    mHit.disconnect();
+    mAddScore.disconnect();
+    mAddItem.disconnect();
+    mRemoveItem.disconnect();
+    mCanvas.close();
+}
+
+void RmlUiApp::applicationWillTerminate()
+{
+    stopUI();
+    SampleWindowApp::applicationWillTerminate();
 }
 
 bool RmlUiApp::pollEvents()
 {
-    attachClickListener();
-
     // Phase 0 验收要观察退出顺序。设置 T3D_RMLUI_SMOKE=1 时启动后立即退出。
     const char *smoke = std::getenv("T3D_RMLUI_SMOKE");
     if (smoke != nullptr && smoke[0] == '1')

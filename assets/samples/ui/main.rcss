@@ -229,3 +229,8 @@ scrollbarhorizontal sliderbar
 	display: block;
 	margin-bottom: 6dp;
 }
+
+#hud .low
+{
+	color: #ff6b6b;
+}

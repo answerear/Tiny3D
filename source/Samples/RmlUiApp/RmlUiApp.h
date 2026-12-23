@@ -29,32 +29,34 @@
 #include "../Common/SampleApp.h"
 
 
-namespace Rml
-{
-    class EventListener;
-}
-
-namespace Tiny3D
-{
-    class RmlCanvas;
-}
-
 class RmlUiApp : public SampleWindowApp
 {
 public:
-    RmlUiApp();
+    RmlUiApp() = default;
     ~RmlUiApp() override;
 
     bool pollEvents() override;
 
 protected:
     TResult applicationDidFinishLaunching(int32_t argc, char *argv[]) override;
+    void applicationWillTerminate() override;
 
 private:
-    void attachClickListener();
+    struct HudState
+    {
+        int32_t clicks {0};
+        int32_t hp {86};
+        int32_t score {120};
+        Tiny3D::UIList items;
+    };
 
-    Tiny3D::RmlCanvas *mCanvas {nullptr};
-    Rml::EventListener *mClickListener {nullptr};
+    TResult bindHud();
+    void publish(const String &key, const Tiny3D::UIValue &value);
+    void stopUI();
+
+    HudState mHud;
+    Tiny3D::UICanvas mCanvas;
+    Tiny3D::UIConnection mPing, mHit, mAddScore, mAddItem, mRemoveItem;
 };
 
 
