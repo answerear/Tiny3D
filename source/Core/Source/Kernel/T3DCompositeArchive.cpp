@@ -154,15 +154,21 @@ namespace Tiny3D
 
     bool CompositeArchive::exists(const String &name) const
     {
+        return findSource(name) != nullptr;
+    }
+
+    const Archive *CompositeArchive::findSource(const String &name) const
+    {
         for (const auto &entry : mEntries)
         {
-            if (entry.archive != nullptr && entry.archive->exists(name))
+            const Archive *archive = entry.archive.get();
+            if (archive && archive->exists(name))
             {
-                return true;
+                return archive;
             }
         }
 
-        return false;
+        return nullptr;
     }
 
     //--------------------------------------------------------------------------

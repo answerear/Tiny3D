@@ -744,8 +744,9 @@ void main()
             Camera * const sceneCamera = item.second;
             GameObject * const owner = sceneCamera->getGameObject();
 
-            if (!sceneCamera->isEnabled()
-                || (owner != nullptr && !owner->isActiveInHierarchy()))
+            // 动作回调销毁宿主时 Transform 已被移除，Camera 要到帧末 onDestroy 才从场景注销。
+            if (!sceneCamera->isEnabled() || !owner || !owner->getTransformNode()
+                || !owner->isActiveInHierarchy())
             {
                 continue;
             }
@@ -756,13 +757,10 @@ void main()
             uint32_t cameraMask = go->getCameraMask();
             if (cullingMask & cameraMask)
             {
-                if (owner != nullptr)
+                FrustumBound *frustum = owner->getComponent<FrustumBound>();
+                if (frustum != nullptr && frustum->isEnabled())
                 {
-                    FrustumBound *frustum = owner->getComponent<FrustumBound>();
-                    if (frustum != nullptr && frustum->isEnabled())
-                    {
-                        frustum->syncFromCamera();
-                    }
+                    frustum->syncFromCamera();
                 }
                 go->frustumCulling(sceneCamera, this);
             }

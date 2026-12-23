@@ -106,6 +106,9 @@ namespace Tiny3D
          */
         bool exists(const String &name) const override;
 
+        /// 返回第一个报告条目存在的子档案。未命中返回空；卸载后不可继续使用该指针。
+        const Archive *findSource(const String &name) const;
+
         /**
          * \brief 按列表顺序把 name 交给子档案 read，跳过空指针，得到 T3D_OK 即返回
          * \param [in] name : 传给子档案的条目名
