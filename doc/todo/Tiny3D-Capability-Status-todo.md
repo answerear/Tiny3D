@@ -178,7 +178,7 @@ flowchart TB
 |----------|--------------------------|--------------|-------------------|-----------------------|----------------|
 | **Windows (x64)** | ✅ 完整（14+ Adapter） | D3D11 / GL4 / Vulkan | ✅ 全套可用 | ✅ 完整可用 | 无（主力开发与回归平台） |
 | **Android (arm64)** | ✅ 完整（JNI + `ZipAssetManager`） | GLES3 / Vulkan | —（仅主机运行） | —（仅桌面） | 部分低端设备 GLES 3.1 不支持 VS 侧 SSBO（`ComputeApp` 已加 CPU 降级） |
-| **macOS** | ✅ 完整（Cocoa + `UnixSharedLibrary`） | Metal（待修）/ GL4 | ⚠️ 仅 x86_64 | ⚠️ 受限于渲染后端 | 1) `FreeImage`、`FBX SDK`、`DXC (libdxcompiler)`、`SDL2` 预编译库仅 `x86_64`，主工程被迫锁 Intel 架构（见 T2）；<br/>2) Metal 后端存在 P0 阻塞缺陷（含 ARC 必崩 Bug）及大量现代能力缺口，详见 `doc/todo/Metal/Metal-Renderer-Backend-todo.md` |
+| **macOS** | ✅ 完整（Cocoa + `UnixSharedLibrary` + `OSXDebugMemManager`；详见 `doc/todo/osx/Platform-OSX-Completion-And-Fixes-todo.md`） | Metal（待修）/ GL4 | ✅ Universal（`x86_64;arm64`） | ⚠️ 受限于渲染后端 | 1) `x86_64` / `arm64` / Universal 构建已收口（见 `doc/todo/osx/Apple-Universal-Support-Plan-todo.md`）；<br/>2) Metal 后端存在 P0 阻塞缺陷（含 ARC 必崩 Bug）及大量现代能力缺口，详见 `doc/todo/Metal/Metal-Renderer-Backend-todo.md` |
 | **iOS** | ⚠️ 缺 `ZipAssetManager` / Thread 等 | Metal（CMake 已注释） | — | — | 缺 SDL2 iOS 预编译库、缺 `MetalWindow` UIKit 分支、缺 `assets/config/iOS` |
 | **Linux (x64/arm64)** | ❌ 无法编译 | GL4 / Vulkan（CMake 已注释） | ⚠️ 仅 `HLSLCross` 就绪 | ❌ 未打通 | `LinuxFactory` 缺 `createPlatform` / `Thread` / `SyncObject` / `Process` / `Locale` 等十余个纯虚实现 |
 
@@ -274,7 +274,7 @@ flowchart LR
 
 ### 6.4 T2 批次：macOS ARM64（Apple Silicon）工具链与第三方依赖库原生适配（各 0.5～2.5 天）
 
-目前 `source/CMakeLists.txt:16-20` 与 `source/Projects/generate-xcode-osx.sh:19` 被迫把 macOS 构建架构硬编码锁死在 `x86_64`（依赖 Rosetta 2 转译运行）。全面盘点仓库内所有 `dependencies/` 预编译库、`tools/` 离线工具及 `source/Tools/` 构建链路，**阻塞 macOS ARM64 原生编译与运行的第三方依赖库与工具共计 7 项**（注：`rttr`、`protobuf`、`freetype`、`imgui`、`spirv-cross`、`spirv-reflect`、`glad`、`rapidjson` 为源码编译已原生支持 arm64；`rpp` 已支持优先链接本机 Xcode `libclang.dylib`）：
+> **进展更新（2026-12-22）**：`FreeImage`、`FBX SDK`、`DXC`、`LLVM`、`SDL2` 五项 macOS 预编译库已全部更新为 `x86_64 + arm64` Universal，且主工程 CMake、Xcode 生成脚本、`rpp`、`T3DMath` SIMD 与 `Tiny3DSDK` 的 Universal 改造（T1-1～T1-8）已全部落地验收，详见 `doc/todo/osx/Apple-Universal-Support-Plan-todo.md`；`T3DPlatform` OSX 侧缺陷与语义对齐清单见 `doc/todo/osx/Platform-OSX-Completion-And-Fixes-todo.md`。以下保留历史依赖清单供 `glslang` / `scc` / `bgen` 后续尾项参考：
 
 #### 6.4.1 第三方源码仓库、对应分支与目标产物总表
 

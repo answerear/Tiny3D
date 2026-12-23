@@ -51,10 +51,13 @@
 ![平台抽象层](images/04-platform.png)
 
 **Platform 子系统：**
+- **Application / Window**：SDL2 窗口与消息循环、键鼠/IME/剪贴板/光标
 - **IO**：DataStream / FileDataStream / MemoryDataStream / Dir / FileSystemMonitor
-- **Thread**：RunnableThread / SyncObject / QueuedJobPool
-- **Memory**：MemoryManager（Win32 下支持调试内存跟踪）
-- **Network**：TCP Socket 封装
+- **Thread / Process**：RunnableThread / SyncObject / QueuedJobPool / Process
+- **SharedLibrary / Environment**：跨平台动态库加载（`LoadLibrary`/`dlopen`）、模块地址反查与环境变量
+- **Memory**：MemoryManager（Win32 / Android / macOS 均支持 Debug 内存泄漏跟踪）
+- **Locale / Device / Console / Asset**：编码转换、设备信息查询、控制台输出、`ZipAssetManager`
+- **Network**：TCP/UDP Socket 封装
 - **Time**：DateTime / TimerManager
 
 ### 3.3 引擎入口：Agent (`Core/Kernel/`)
