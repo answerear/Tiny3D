@@ -24,12 +24,6 @@
 
 
 #include "SoftParticleBehaviour.h"
-#include "SoftParticleShaders.h"
-#include "Kernel/T3DAgent.h"
-#include "Kernel/T3DTime.h"
-#include "RHI/T3DRHIContext.h"
-#include "RHI/T3DRHICapabilities.h"
-#include "RHI/T3DRHIRenderer.h"
 
 #include <algorithm>
 #include <cmath>
@@ -40,25 +34,19 @@
 
 namespace Tiny3D
 {
+    const ColorRGBA SoftParticleBehaviour::kSkyColor(0.03f, 0.04f, 0.08f, 1.0f);
+    const Vector3 SoftParticleBehaviour::kFireLightPos(0.0f, 0.7f, 0.0f);
+    const Vector3 SoftParticleBehaviour::kMoonDir = []()
+    {
+        Vector3 dir(-0.35f, 0.8f, -0.5f);
+        dir.normalize();
+        return dir;
+    }();
+    const Vector3 SoftParticleBehaviour::kMoonColor(0.18f, 0.22f, 0.36f);
+    const Vector3 SoftParticleBehaviour::kAmbientColor(0.06f, 0.065f, 0.09f);
+
     namespace
     {
-        Buffer wrapBytes(void *data, size_t bytes)
-        {
-            Buffer buf;
-            buf.Data = static_cast<uint8_t *>(data);
-            buf.DataSize = bytes;
-            return buf;
-        }
-
-        Buffer allocBytes(size_t bytes)
-        {
-            Buffer buf;
-            buf.DataSize = bytes;
-            buf.Data = T3D_POD_NEW_ARRAY(uint8_t, bytes);
-            memset(buf.Data, 0, bytes);
-            return buf;
-        }
-
         Real saturate(Real v)
         {
             return std::min(std::max(v, 0.0f), 1.0f);
@@ -76,45 +64,86 @@ namespace Tiny3D
             return static_cast<Real>((h ^ (h >> 16)) & 0xFFFFu) / 65535.0f;
         }
 
-        const ColorRGB kSkyColor(0.03f, 0.04f, 0.08f);
         const Vector3 kFirePos(0.0f, 0.0f, 0.0f);
-        const Vector3 kFireLightPos(0.0f, 0.7f, 0.0f);
-        const Real kFireLightRange = 12.0f;
         const Vector3 kFireBaseColor(1.0f, 0.5f, 0.18f);
         const Real kFireIntensity = 3.2f;
-        const Vector3 kAmbient(0.06f, 0.065f, 0.09f);
-        const Vector3 kMoonColor(0.18f, 0.22f, 0.36f);
 
         const Vector3 kTentCenter(2.8f, 0.0f, 1.1f);
         const Real kTentYaw = 0.375f + Math::PI * 0.5f;
 
         const Real kSmokeSoftRange = 0.9f;
         const Real kFireSoftRange = 0.3f;
+        const Real kNearFadeDistance = 0.4f;
     }
 
     //--------------------------------------------------------------------------
 
     SoftParticleBehaviour::SoftParticleBehaviour(const UUID &uuid)
-        : CameraBehaviour(uuid)
+        : Behaviour(uuid)
     {
     }
 
     //--------------------------------------------------------------------------
 
-    SoftParticleBehaviour::~SoftParticleBehaviour()
+    void SoftParticleBehaviour::setCameras(CameraPtr opaqueCamera, CameraPtr particleCamera)
     {
-        teardown();
+        mOpaqueCamera = opaqueCamera;
+        mParticleCamera = particleCamera;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void SoftParticleBehaviour::setCampMaterial(MaterialPtr campMaterial)
+    {
+        mCampMaterial = campMaterial;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void SoftParticleBehaviour::setSmokeObjects(MeshPtr smokeMesh, SubMesh *smokeSubMesh, MaterialPtr smokeMaterial)
+    {
+        mSmokeMesh = smokeMesh;
+        mSmokeSubMesh = smokeSubMesh;
+        mSmokeMaterial = smokeMaterial;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void SoftParticleBehaviour::setFireObjects(MeshPtr fireMesh, SubMesh *fireSubMesh, MaterialPtr fireMaterial)
+    {
+        mFireMesh = fireMesh;
+        mFireSubMesh = fireSubMesh;
+        mFireMaterial = fireMaterial;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void SoftParticleBehaviour::setSoftParticlesSupported(bool supported)
+    {
+        mSoftParticlesSupported = supported;
+        if (!mSoftParticlesSupported)
+        {
+            mSoftParticlesEnabled = false;
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void SoftParticleBehaviour::setSoftParticlesEnabled(bool enabled)
+    {
+        mSoftParticlesEnabled = mSoftParticlesSupported && enabled;
     }
 
     //--------------------------------------------------------------------------
 
     void SoftParticleBehaviour::onAwake()
     {
-        mCamera = getGameObject()->getComponent<Camera>();
-
-        // Start with a plume already standing instead of an empty fire pit
+        // 启动前预热 300 步，使首帧即呈现完整升腾的篝火烟柱
         mSmoke.resize(kSmokeCount);
         mFire.resize(kFireCount);
+        mSmokeVertices.reserve(kSmokeVertexCount);
+        mFireVertices.reserve(kFireVertexCount);
+
         for (Particle &p : mSmoke)
         {
             respawnSmoke(p);
@@ -135,251 +164,107 @@ namespace Tiny3D
 
     void SoftParticleBehaviour::onUpdate()
     {
-        // Time::deltaTime() is milliseconds; a long hitch must not throw the particles away
-        const Real dt = std::min(static_cast<Real>(Time::deltaTime()) / 1000.0f, 0.1f);
-        mElapsed += dt;
-        const Real t = mElapsed;
-
-        // Orbit the camp; around t = 6 s and every lap after it the tent stands between
-        // the camera and the fire
-        const Real angle = -0.6f + t * 0.17f;
-        const Real radius = 8.5f + 1.2f * std::sin(t * 0.29f);
-        const Real height = 2.0f + 0.6f * std::sin(t * 0.21f + 0.8f);
-        mEye = Vector3(radius * std::cos(angle), height, radius * std::sin(angle));
-        mTarget = Vector3(0.6f + 0.5f * std::sin(t * 0.13f), 1.3f + 0.3f * std::sin(t * 0.19f), 0.5f + 0.5f * std::cos(t * 0.11f));
-        if (mCamera != nullptr)
+        // 支持便捷运行时快捷键切换：Z 切换 Standard-Z/Reversed-Z，S 切换软/硬粒子，P 暂停/恢复
+        if (Input::getInstancePtr() != nullptr)
         {
-            mCamera->lookAt(mEye, mTarget, Vector3::UP);
+            if (T3D_INPUT.getKeyDown(APP_SCANCODE_P))
+            {
+                mPaused = !mPaused;
+                T3D_LOG_INFO(LOG_TAG_APP, "SoftParticle : simulation %s.", mPaused ? "paused" : "resumed");
+            }
+            if (T3D_INPUT.getKeyDown(APP_SCANCODE_Z) && mOpaqueCamera != nullptr && mParticleCamera != nullptr)
+            {
+                const bool nextReversedZ = !mOpaqueCamera->getUseReversedZ();
+                mOpaqueCamera->setUseReversedZ(nextReversedZ);
+                mParticleCamera->setUseReversedZ(nextReversedZ);
+                T3D_LOG_INFO(LOG_TAG_APP, "SoftParticle : depth mode switched to %s (active=%d).",
+                    nextReversedZ ? "Reversed-Z" : "Standard-Z",
+                    mOpaqueCamera->isReversedZActive() ? 1 : 0);
+            }
+            if (T3D_INPUT.getKeyDown(APP_SCANCODE_S))
+            {
+                if (mSoftParticlesSupported)
+                {
+                    mSoftParticlesEnabled = !mSoftParticlesEnabled;
+                    T3D_LOG_INFO(LOG_TAG_APP, "SoftParticle : particle edges switched to %s.",
+                        mSoftParticlesEnabled ? "soft (read-only depth fade)" : "hard (depth fade off)");
+                }
+                else
+                {
+                    T3D_LOG_WARNING(LOG_TAG_APP, "SoftParticle : read-only depth stencil unavailable, cannot enable soft particles.");
+                }
+            }
         }
 
-        // Wind swings slowly between the tent and the trees on either side of it
-        const Real windAngle = 0.45f + 1.2f * std::sin(t * 0.08f) + 0.25f * std::sin(t * 0.21f + 1.0f);
-        const Real windSpeed = 0.8f + 0.25f * std::sin(t * 0.15f);
-        mWind = Vector3(std::cos(windAngle), 0.0f, std::sin(windAngle)) * windSpeed;
+        if (!mPaused)
+        {
+            // Time::deltaTime() 单位为毫秒；钳位上限避免帧卡顿把粒子吹飞
+            const Real dt = std::min(static_cast<Real>(Time::deltaTime()) / 1000.0f, 0.1f);
+            mElapsed += dt;
+            const Real t = mElapsed;
 
-        mFlicker = 1.0f + 0.12f * std::sin(t * 11.0f) + 0.08f * std::sin(t * 23.0f + 1.7f) + 0.05f * std::sin(t * 37.0f + 0.3f);
+            // 风向在帐篷与两侧松树之间缓慢摆动
+            const Real windAngle = 0.45f + 1.2f * std::sin(t * 0.08f) + 0.25f * std::sin(t * 0.21f + 1.0f);
+            const Real windSpeed = 0.8f + 0.25f * std::sin(t * 0.15f);
+            mWind = Vector3(std::cos(windAngle), 0.0f, std::sin(windAngle)) * windSpeed;
 
-        simulate(dt);
+            mFlicker = 1.0f + 0.12f * std::sin(t * 11.0f) + 0.08f * std::sin(t * 23.0f + 1.7f) + 0.05f * std::sin(t * 37.0f + 0.3f);
+
+            simulate(dt);
+        }
+
+        syncFrameState();
     }
 
     //--------------------------------------------------------------------------
 
     void SoftParticleBehaviour::onDestroy()
     {
-        teardown();
+        mOpaqueCamera = nullptr;
+        mParticleCamera = nullptr;
+        mCampMaterial = nullptr;
+        mSmokeMesh = nullptr;
+        mSmokeSubMesh = nullptr;
+        mSmokeMaterial = nullptr;
+        mFireMesh = nullptr;
+        mFireSubMesh = nullptr;
+        mFireMaterial = nullptr;
     }
 
     //--------------------------------------------------------------------------
 
-    bool SoftParticleBehaviour::setup(RHIContext *ctx)
+    void SoftParticleBehaviour::syncFrameState()
     {
-        const RHICapabilities &caps = ctx->getCapabilities();
-        const String &rendererName = T3D_AGENT.getActiveRHIRenderer()->getName();
-        mGLFamily = (rendererName == RHIRenderer::OPENGL4);
-
-        ShaderPtr dummy;
-        mSceneVS = createSPShader(SPShader::kSceneVS, dummy);
-        mDummyShaders.push_back(dummy);
-        mScenePS = createSPShader(SPShader::kScenePS, dummy);
-        mDummyShaders.push_back(dummy);
-        mParticleVS = createSPShader(SPShader::kParticleVS, dummy);
-        mDummyShaders.push_back(dummy);
-        mParticlePS = createSPShader(SPShader::kParticlePS, dummy);
-        mDummyShaders.push_back(dummy);
-        if (mSceneVS == nullptr || mScenePS == nullptr || mParticleVS == nullptr || mParticlePS == nullptr)
-        {
-            T3D_LOG_ERROR(LOG_TAG_APP, "SoftParticle : shaders unavailable on %s, only Direct3D11 and OpenGL 4 are supported.",
-                rendererName.c_str());
-            return false;
-        }
-
-        // The copy into the camera target needs matching size and format
-        RenderTarget *dst = mCamera->getSrcRenderTarget();
-        if (dst == nullptr)
-        {
-            dst = mCamera->getRenderTarget();
-        }
-        uint32_t width = 0;
-        uint32_t height = 0;
-        PixelFormat colorFormat = PixelFormat::E_PF_R8G8B8A8;
-        if (dst != nullptr && dst->getType() == RenderTarget::Type::E_RT_TEXTURE && dst->getRenderTexture() != nullptr)
-        {
-            width = dst->getRenderTexture()->getWidth();
-            height = dst->getRenderTexture()->getHeight();
-            colorFormat = dst->getRenderTexture()->getPixelFormat();
-        }
-        else
-        {
-            const auto &desc = T3D_AGENT.getDefaultRenderWindow()->getDescriptor();
-            width = desc.Width;
-            height = desc.Height;
-        }
-
-        mSoftParticles = caps.supportsReadOnlyDepthStencil;
-        if (!mSoftParticles)
-        {
-            T3D_LOG_WARNING(LOG_TAG_APP, "SoftParticle : %s has no read-only depth stencil views, the particles are drawn without soft edges.",
-                rendererName.c_str());
-        }
-
-        mColorTex = T3D_TEXTURE_MGR.createRenderTexture("SPColor", width, height, colorFormat, 1, 1, 0, true);
-        mDepthTex = T3D_TEXTURE_MGR.createRenderTexture("SPDepth", width, height, PixelFormat::E_PF_D24_UNORM_S8_UINT, 1, 1, 0, true);
-        if (mColorTex == nullptr || mDepthTex == nullptr)
-        {
-            T3D_LOG_ERROR(LOG_TAG_APP, "SoftParticle : failed to create the %ux%u color and depth render textures.", width, height);
-            return false;
-        }
-        mOpaqueTarget = RenderTarget::create(mColorTex, mDepthTex);
-        mParticleTarget = RenderTarget::create(mColorTex, mDepthTex);
-        if (mOpaqueTarget == nullptr || mParticleTarget == nullptr)
-        {
-            T3D_LOG_ERROR(LOG_TAG_APP, "SoftParticle : failed to create the render targets.");
-            return false;
-        }
-        if (mSoftParticles)
-        {
-            mParticleTarget->setDepthStencilReadOnly(kReadOnlyDepthStencil);
-        }
-        VertexAttributes sceneAttribs;
-        sceneAttribs.push_back(VertexAttribute(0, 0, VertexAttribute::Type::E_VAT_FLOAT3,
-            VertexAttribute::Semantic::E_VAS_POSITION, 0));
-        sceneAttribs.push_back(VertexAttribute(0, sizeof(Vector3), VertexAttribute::Type::E_VAT_FLOAT3,
-            VertexAttribute::Semantic::E_VAS_NORMAL, 0));
-        sceneAttribs.push_back(VertexAttribute(0, sizeof(Vector3) * 2, VertexAttribute::Type::E_VAT_FLOAT3,
-            VertexAttribute::Semantic::E_VAS_DIFFUSE, 0));
-        // D3D11 input layouts are validated against the bytecode they were created for
-        mSceneDecl = T3D_RENDER_BUFFER_MGR.addVertexDeclaration(sceneAttribs, mSceneVS.get());
-
-        VertexAttributes particleAttribs;
-        particleAttribs.push_back(VertexAttribute(0, 0, VertexAttribute::Type::E_VAT_FLOAT3,
-            VertexAttribute::Semantic::E_VAS_POSITION, 0));
-        particleAttribs.push_back(VertexAttribute(0, sizeof(Vector3), VertexAttribute::Type::E_VAT_FLOAT4,
-            VertexAttribute::Semantic::E_VAS_DIFFUSE, 0));
-        particleAttribs.push_back(VertexAttribute(0, sizeof(Vector3) + sizeof(float) * 4, VertexAttribute::Type::E_VAT_FLOAT3,
-            VertexAttribute::Semantic::E_VAS_TEXCOORD, 0));
-        mParticleDecl = T3D_RENDER_BUFFER_MGR.addVertexDeclaration(particleAttribs, mParticleVS.get());
-
-        TArray<SceneVertex> camp;
-        buildCamp(camp);
-        mCampVertexCount = static_cast<uint32_t>(camp.size());
-        Buffer campData = wrapBytes(camp.data(), sizeof(SceneVertex) * camp.size());
-        mCampVB = T3D_RENDER_BUFFER_MGR.loadVertexBuffer(sizeof(SceneVertex), mCampVertexCount, campData,
-            MemoryType::kBoth, Usage::kImmutable, kCPUNone);
-        campData.Data = nullptr;
-
-        Buffer particleData = allocBytes(sizeof(ParticleVertex) * kParticleVertexCount);
-        mParticleVB = T3D_RENDER_BUFFER_MGR.loadVertexBuffer(sizeof(ParticleVertex), kParticleVertexCount, particleData,
-            MemoryType::kBoth, Usage::kDynamic, kCPUWrite);
-        particleData.release();
-
-        auto makeCB = [](const char *name, size_t bytes) -> ConstantBufferPtr
-        {
-            Buffer cb = allocBytes(bytes);
-            ConstantBufferPtr ptr = T3D_RENDER_BUFFER_MGR.loadConstantBuffer(
-                name, 0, cb, MemoryType::kBoth, Usage::kDynamic, kCPUWrite);
-            cb.release();
-            return ptr;
-        };
-        mSceneCB = makeCB(kSPSceneParamsName, sizeof(float) * 44);
-        mParticleCB = makeCB(kSPParticleParamsName, sizeof(float) * 20);
-
-        // Billboards and the tent ends are seen from both sides
-        RasterizerDesc raster;
-        raster.CullMode = CullingMode::kNone;
-        mRasterizer = T3D_RENDER_STATE_MGR.loadRasterizerState(raster);
-
-        const bool reversedZ = (mCamera != nullptr && mCamera->isReversedZActive());
-
-        DepthStencilDesc opaqueDepth;
-        if (reversedZ)
-        {
-            opaqueDepth.DepthFunc = reverseCompareFunction(opaqueDepth.DepthFunc);
-        }
-        mOpaqueDepth = T3D_RENDER_STATE_MGR.loadDepthStencilState(opaqueDepth);
-        // Particles still test against the camp so the tent hides the smoke behind it
-        DepthStencilDesc particleDepth;
-        particleDepth.DepthWriteEnable = false;
-        if (reversedZ)
-        {
-            particleDepth.DepthFunc = reverseCompareFunction(particleDepth.DepthFunc);
-        }
-        mParticleDepth = T3D_RENDER_STATE_MGR.loadDepthStencilState(particleDepth);
-
-        BlendDesc opaqueBlend;
-        mOpaqueBlend = T3D_RENDER_STATE_MGR.loadBlendState(opaqueBlend);
-        BlendDesc smokeBlend;
-        smokeBlend.RenderTargetStates[0].BlendEnable = true;
-        smokeBlend.RenderTargetStates[0].SrcBlend = BlendFactor::kSrcAlpha;
-        smokeBlend.RenderTargetStates[0].DestBlend = BlendFactor::kOneMinusSrcAlpha;
-        smokeBlend.RenderTargetStates[0].SrcBlendAlpha = BlendFactor::kZero;
-        smokeBlend.RenderTargetStates[0].DstBlendAlpha = BlendFactor::kOne;
-        mSmokeBlend = T3D_RENDER_STATE_MGR.loadBlendState(smokeBlend);
-        BlendDesc fireBlend = smokeBlend;
-        fireBlend.RenderTargetStates[0].DestBlend = BlendFactor::kOne;
-        mFireBlend = T3D_RENDER_STATE_MGR.loadBlendState(fireBlend);
-
-        SamplerDesc sampler;
-        sampler.MinFilter = FilterOptions::kPoint;
-        sampler.MagFilter = FilterOptions::kPoint;
-        sampler.MipFilter = FilterOptions::kPoint;
-        sampler.AddressU = TextureAddressMode::kClamp;
-        sampler.AddressV = TextureAddressMode::kClamp;
-        sampler.AddressW = TextureAddressMode::kClamp;
-        mPointSampler = T3D_RENDER_STATE_MGR.loadSamplerState(sampler);
-
-        const bool ok = (mSceneDecl != nullptr && mParticleDecl != nullptr && mCampVB != nullptr && mParticleVB != nullptr
-            && mSceneCB != nullptr && mParticleCB != nullptr && mRasterizer != nullptr && mOpaqueDepth != nullptr
-            && mParticleDepth != nullptr && mOpaqueBlend != nullptr && mSmokeBlend != nullptr && mFireBlend != nullptr
-            && mPointSampler != nullptr);
-        if (ok)
-        {
-            T3D_LOG_INFO(LOG_TAG_APP, "SoftParticle : %ux%u %s color, D24S8 depth, %s.", width, height,
-                PixelFormatUtil::getName(colorFormat),
-                mSoftParticles ? "particle pass samples the depth through a read-only depth stencil view" : "hard particles");
-        }
-        return ok;
+        updateCameraOrbit();
+        uploadDynamicParticles();
+        updateMaterialParams();
     }
 
     //--------------------------------------------------------------------------
 
-    void SoftParticleBehaviour::teardown()
+    void SoftParticleBehaviour::updateCameraOrbit()
     {
-        mReady = false;
-        mParticleTarget = nullptr;
-        mOpaqueTarget = nullptr;
-        if (mColorTex != nullptr)
+        const Real t = mElapsed;
+        // 环绕营地轨道巡游；约 t = 6s 及此后每圈帐篷都会位于相机与篝火之间，检验只读深度遮挡
+        const Real angle = -0.6f + t * 0.17f;
+        const Real radius = 8.5f + 1.2f * std::sin(t * 0.29f);
+        const Real height = 2.0f + 0.6f * std::sin(t * 0.21f + 0.8f);
+        mEye = Vector3(radius * std::cos(angle), height, radius * std::sin(angle));
+        mTarget = Vector3(0.6f + 0.5f * std::sin(t * 0.13f), 1.3f + 0.3f * std::sin(t * 0.19f), 0.5f + 0.5f * std::cos(t * 0.11f));
+
+        if (mOpaqueCamera != nullptr)
         {
-            T3D_TEXTURE_MGR.unload(mColorTex);
-            mColorTex = nullptr;
+            mOpaqueCamera->lookAt(mEye, mTarget, Vector3::UP);
         }
-        if (mDepthTex != nullptr)
+        if (mParticleCamera != nullptr)
         {
-            T3D_TEXTURE_MGR.unload(mDepthTex);
-            mDepthTex = nullptr;
+            mParticleCamera->lookAt(mEye, mTarget, Vector3::UP);
         }
-        mPointSampler = nullptr;
-        mFireBlend = nullptr;
-        mSmokeBlend = nullptr;
-        mOpaqueBlend = nullptr;
-        mParticleDepth = nullptr;
-        mOpaqueDepth = nullptr;
-        mRasterizer = nullptr;
-        mParticleCB = nullptr;
-        mSceneCB = nullptr;
-        mParticleVB = nullptr;
-        mCampVB = nullptr;
-        mParticleDecl = nullptr;
-        mSceneDecl = nullptr;
-        mParticlePS = nullptr;
-        mParticleVS = nullptr;
-        mScenePS = nullptr;
-        mSceneVS = nullptr;
-        mDummyShaders.clear();
     }
 
     //--------------------------------------------------------------------------
 
-    void SoftParticleBehaviour::buildCamp(TArray<SceneVertex> &vertices) const
+    void SoftParticleBehaviour::buildCamp(TArray<SceneVertex> &vertices)
     {
         // Normals face away from 'inside', which is enough for the convex pieces built here
         auto addTri = [&vertices](const Vector3 &a, const Vector3 &b, const Vector3 &c, const Vector3 &color, const Vector3 &inside)
@@ -653,7 +538,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void SoftParticleBehaviour::buildParticles(TArray<ParticleVertex> &vertices, uint32_t &smokeVertexCount) const
+    void SoftParticleBehaviour::uploadDynamicParticles()
     {
         Vector3 forward = mTarget - mEye;
         forward.normalize();
@@ -662,7 +547,8 @@ namespace Tiny3D
         Vector3 up = forward.cross(right);
         up.normalize();
 
-        auto addQuad = [&](const Vector3 &center, Real halfSize, const Vector3 &color, Real alpha, Real softRange)
+        auto appendQuad = [&](TArray<ParticleVertex> &dst, const Vector3 &center, Real halfSize,
+            const Vector3 &color, Real alpha, Real softRange)
         {
             const Vector3 r = right * halfSize;
             const Vector3 u = up * halfSize;
@@ -678,43 +564,52 @@ namespace Tiny3D
                 v.color[2] = color.z();
                 v.color[3] = alpha;
                 v.params = Vector3(uvs[idx][0], uvs[idx][1], softRange);
-                vertices.push_back(v);
+                dst.push_back(v);
             }
         };
 
-        // Alpha blended smoke back to front
-        TArray<const Particle *> order;
-        order.reserve(mSmoke.size());
+        // 1. Alpha 混合烟雾：按相机视线从远到近排序后写入 SmokeMesh
+        mSmokeVertices.clear();
+        TArray<const Particle *> smokeOrder;
+        smokeOrder.reserve(mSmoke.size());
         for (const Particle &p : mSmoke)
         {
             if (p.age > 0.0f)
             {
-                order.push_back(&p);
+                smokeOrder.push_back(&p);
             }
         }
-        std::sort(order.begin(), order.end(), [&](const Particle *a, const Particle *b)
+        std::sort(smokeOrder.begin(), smokeOrder.end(), [&](const Particle *a, const Particle *b)
         {
             return (a->position - mEye).dot(forward) > (b->position - mEye).dot(forward);
         });
 
-        Vector3 moonDir(-0.35f, 0.8f, -0.5f);
-        moonDir.normalize();
         const Vector3 fireColor = fireLightColor();
         const Vector3 smokeBase(0.6f, 0.6f, 0.62f);
-        for (const Particle *p : order)
+        for (const Particle *p : smokeOrder)
         {
             const Real x = p->age / p->life;
             const Real dist = (p->position - kFireLightPos).length();
             Real atten = saturate(1.0f - dist / kFireLightRange);
             atten *= atten * atten;
-            const Vector3 light = kAmbient + kMoonColor * 1.4f + fireColor * (atten * 0.35f);
+            const Vector3 light = kAmbientColor + kMoonColor * 1.4f + fireColor * (atten * 0.35f);
             const Vector3 color(smokeBase.x() * light.x(), smokeBase.y() * light.y(), smokeBase.z() * light.z());
             const Real alpha = 0.38f * saturate(p->age / 0.8f) * std::pow(1.0f - x, 1.3f);
-            addQuad(p->position, 0.3f + 1.2f * std::sqrt(x), color, alpha, kSmokeSoftRange);
+            appendQuad(mSmokeVertices, p->position, 0.3f + 1.2f * std::sqrt(x), color, alpha, kSmokeSoftRange);
         }
-        smokeVertexCount = static_cast<uint32_t>(vertices.size());
 
-        // Additive flames, order free
+        if (mSmokeMesh != nullptr && !mSmokeVertices.empty())
+        {
+            mSmokeMesh->updateVertexData(0, mSmokeVertices.data(),
+                sizeof(ParticleVertex) * mSmokeVertices.size(), 0, true);
+        }
+        if (mSmokeSubMesh != nullptr)
+        {
+            mSmokeSubMesh->setActiveVertexCount(static_cast<uint32_t>(mSmokeVertices.size()));
+        }
+
+        // 2. Additive 混合火焰：无序写入 FireMesh
+        mFireVertices.clear();
         const Vector3 yellow(1.0f, 0.82f, 0.42f);
         const Vector3 orange(1.0f, 0.42f, 0.08f);
         const Vector3 red(0.55f, 0.08f, 0.02f);
@@ -727,204 +622,49 @@ namespace Tiny3D
             const Real x = p.age / p.life;
             const Vector3 color = (x < 0.5f ? lerp(yellow, orange, x * 2.0f) : lerp(orange, red, x * 2.0f - 1.0f)) * (1.6f * mFlicker);
             const Real alpha = saturate(p.age / 0.08f) * (1.0f - x) * 0.85f;
-            addQuad(p.position, 0.32f * (1.0f - 0.65f * x), color, alpha, kFireSoftRange);
+            appendQuad(mFireVertices, p.position, 0.32f * (1.0f - 0.65f * x), color, alpha, kFireSoftRange);
+        }
+
+        if (mFireMesh != nullptr && !mFireVertices.empty())
+        {
+            mFireMesh->updateVertexData(0, mFireVertices.data(),
+                sizeof(ParticleVertex) * mFireVertices.size(), 0, true);
+        }
+        if (mFireSubMesh != nullptr)
+        {
+            mFireSubMesh->setActiveVertexCount(static_cast<uint32_t>(mFireVertices.size()));
         }
     }
 
     //--------------------------------------------------------------------------
 
-    TResult SoftParticleBehaviour::uploadCb(ConstantBuffer *cb, const void *data, size_t bytes)
+    void SoftParticleBehaviour::updateMaterialParams()
     {
-        Buffer buf = wrapBytes(const_cast<void *>(data), bytes);
-        const size_t written = cb->writeData(0, buf, true);
-        buf.Data = nullptr;        return (written == bytes) ? T3D_OK : T3D_ERR_FAIL;
-    }
-
-    //--------------------------------------------------------------------------
-
-    void SoftParticleBehaviour::packMatrix(float *dst, const Matrix4 &m) const
-    {
-        // HLSL reads row_major with mul(M, v), GLSL reads column-major with M * v
-        const Matrix4 packed = mGLFamily ? m.transpose() : m;
-        for (int r = 0; r < 4; ++r)
+        if (mCampMaterial != nullptr)
         {
-            for (int c = 0; c < 4; ++c)
+            const Vector3 fc = fireLightColor();
+            mCampMaterial->setVector("gFireColor", Vector4(fc.x(), fc.y(), fc.z(), 0.0f));
+            mCampMaterial->setVector("gEyeFog", Vector4(mEye.x(), mEye.y(), mEye.z(), kFogDensity));
+        }
+
+        if (mOpaqueCamera != nullptr)
+        {
+            const Real nearDist = mOpaqueCamera->getNearPlaneDistance();
+            const Real farDist = mOpaqueCamera->getFarPlaneDistance();
+            // z: 0 = hard, +1 = soft Standard-Z, -1 = soft Reversed-Z
+            const Real softMode = mSoftParticlesEnabled
+                ? (mOpaqueCamera->isReversedZActive() ? -1.0f : 1.0f)
+                : 0.0f;
+            const Vector4 softParams(nearDist, farDist, softMode, kNearFadeDistance);
+
+            if (mSmokeMaterial != nullptr)
             {
-                dst[r * 4 + c] = packed[r][c];
+                mSmokeMaterial->setVector("gSoftParams", softParams);
+            }
+            if (mFireMaterial != nullptr)
+            {
+                mFireMaterial->setVector("gSoftParams", softParams);
             }
         }
-    }
-
-    //--------------------------------------------------------------------------
-
-    void SoftParticleBehaviour::renderOpaque(RHIContext *ctx)
-    {
-        ctx->setRenderTarget(mOpaqueTarget.get());
-        ctx->setViewport(Viewport {0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f});
-        ctx->setViewProjectionTransform(mCamera->getViewMatrix(), mCamera->getProjectionMatrix(),
-            mCamera->isProjectionDepthZeroToOne());
-
-        Vector3 moonDir(-0.35f, 0.8f, -0.5f);
-        moonDir.normalize();
-        const Vector3 fireColor = fireLightColor();
-        alignas(16) float data[44];
-        packMatrix(data, ctx->getProjViewMatrix());
-        const float vectors[7][4] =
-        {
-            { kFireLightPos.x(), kFireLightPos.y(), kFireLightPos.z(), kFireLightRange },
-            { fireColor.x(), fireColor.y(), fireColor.z(), 0.0f },
-            { moonDir.x(), moonDir.y(), moonDir.z(), 0.0f },
-            { kMoonColor.x(), kMoonColor.y(), kMoonColor.z(), 0.0f },
-            { kAmbient.x(), kAmbient.y(), kAmbient.z(), 0.0f },
-            { mEye.x(), mEye.y(), mEye.z(), 0.035f },
-            { kSkyColor.red(), kSkyColor.green(), kSkyColor.blue(), 0.0f },
-        };
-        memcpy(data + 16, vectors, sizeof(vectors));
-        uploadCb(mSceneCB.get(), data, sizeof(data));
-
-        ctx->clearColor(kSkyColor);
-        ctx->clearDepthStencil(mCamera->getEffectiveClearDepth(), 0);
-        ctx->beginPass();
-
-        ctx->setRasterizerState(mRasterizer.get());
-        ctx->setDepthStencilState(mOpaqueDepth.get());
-        ctx->setBlendState(mOpaqueBlend.get());
-        ctx->setPrimitiveType(PrimitiveType::kTriangleList);
-
-        ConstantBuffers cbs;
-        cbs.push_back(mSceneCB);
-        ctx->setVSConstantBuffers(0, cbs);
-        ctx->setPSConstantBuffers(0, cbs);
-        ctx->setVertexShader(mSceneVS.get());
-        ctx->setPixelShader(mScenePS.get());
-
-        ctx->setVertexDeclaration(mSceneDecl.get());
-        VertexBuffers vbs;
-        vbs.push_back(mCampVB);
-        VertexStrides strides;
-        strides.push_back(sizeof(SceneVertex));
-        VertexOffsets offsets;
-        offsets.push_back(0);
-        ctx->setVertexBuffers(0, vbs, strides, offsets);
-        ctx->render(mCampVertexCount, 0);
-
-        ctx->endPass();
-        ctx->reset();
-    }
-
-    //--------------------------------------------------------------------------
-
-    void SoftParticleBehaviour::renderParticles(RHIContext *ctx)
-    {
-        TArray<ParticleVertex> vertices;
-        vertices.reserve(kParticleVertexCount);
-        uint32_t smokeVertexCount = 0;
-        buildParticles(vertices, smokeVertexCount);
-        const uint32_t vertexCount = static_cast<uint32_t>(vertices.size());
-        if (vertexCount == 0)
-        {
-            return;
-        }
-        Buffer particleData = wrapBytes(vertices.data(), sizeof(ParticleVertex) * vertices.size());
-        mParticleVB->writeData(0, particleData, true);
-        particleData.Data = nullptr;
-
-        // Same textures as the opaque pass; with soft particles the depth stencil is read-only,
-        // which is what lets the depth texture be sampled while it is still depth tested against
-        ctx->setRenderTarget(mParticleTarget.get());
-        ctx->setViewport(Viewport {0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f});
-        ctx->setViewProjectionTransform(mCamera->getViewMatrix(), mCamera->getProjectionMatrix(),
-            mCamera->isProjectionDepthZeroToOne());
-
-        alignas(16) float data[20];
-        packMatrix(data, ctx->getProjViewMatrix());
-        data[16] = mCamera->getNearPlaneDistance();
-        data[17] = mCamera->getFarPlaneDistance();
-        // z: 0 = hard, +1 = soft Standard-Z, -1 = soft Reversed-Z
-        data[18] = mSoftParticles ? (mCamera->isReversedZActive() ? -1.0f : 1.0f) : 0.0f;
-        data[19] = 0.4f;
-        uploadCb(mParticleCB.get(), data, sizeof(data));
-
-        ctx->beginPass();
-
-        ctx->setRasterizerState(mRasterizer.get());
-        ctx->setDepthStencilState(mParticleDepth.get());
-        ctx->setBlendState(mSmokeBlend.get());
-        ctx->setPrimitiveType(PrimitiveType::kTriangleList);
-
-        ConstantBuffers cbs;
-        cbs.push_back(mParticleCB);
-        ctx->setVSConstantBuffers(0, cbs);
-        ctx->setPSConstantBuffers(0, cbs);
-        ctx->setVertexShader(mParticleVS.get());
-        ctx->setPixelShader(mParticlePS.get());
-
-        if (mSoftParticles)
-        {
-            PixelBuffers srvs;
-            srvs.push_back(mDepthTex->getPixelBuffer());
-            ctx->setPSPixelBuffers(0, srvs);
-            Samplers samplers;
-            samplers.push_back(mPointSampler);
-            ctx->setPSSamplers(0, samplers);
-        }
-
-        ctx->setVertexDeclaration(mParticleDecl.get());
-        VertexBuffers vbs;
-        vbs.push_back(mParticleVB);
-        VertexStrides strides;
-        strides.push_back(sizeof(ParticleVertex));
-        VertexOffsets offsets;
-        offsets.push_back(0);
-        ctx->setVertexBuffers(0, vbs, strides, offsets);
-        if (smokeVertexCount > 0)
-        {
-            ctx->render(smokeVertexCount, 0);
-        }
-        if (vertexCount > smokeVertexCount)
-        {
-            ctx->setBlendState(mFireBlend.get());
-            ctx->render(vertexCount - smokeVertexCount, smokeVertexCount);
-        }
-
-        // Next frame's opaque pass writes this depth again, it must not stay bound for sampling
-        if (mSoftParticles)
-        {
-            PixelBuffers none;
-            none.push_back(nullptr);
-            ctx->setPSPixelBuffers(0, none);
-        }
-
-        ctx->endPass();
-        ctx->reset();
-    }
-
-    //--------------------------------------------------------------------------
-
-    void SoftParticleBehaviour::onPostRender(RHIContext *ctx)
-    {
-        if (!mInitialized)
-        {
-            mInitialized = true;
-            mReady = (mCamera != nullptr) && setup(ctx);
-            if (!mReady)
-            {
-                teardown();
-            }
-        }
-        if (!mReady)
-        {
-            return;
-        }
-
-        renderOpaque(ctx);
-        renderParticles(ctx);
-
-        RenderTarget *dst = mCamera->getSrcRenderTarget();
-        if (dst == nullptr)
-        {
-            dst = mCamera->getRenderTarget();
-        }
-        ctx->blit(mOpaqueTarget.get(), dst);
     }
 }

@@ -26,41 +26,25 @@
 #define __SOFT_PARTICLE_BEHAVIOUR_H__
 
 
-#include "Behaviour/T3DCameraBehaviour.h"
-#include "Component/T3DCamera.h"
+#include <Tiny3D.h>
 
 
 namespace Tiny3D
 {
     /**
-     * \brief Campfire smoke and flames drawn as soft particles with raw RHI calls
+     * \brief 篝火夜间营地轨道相机与软粒子模拟控制器（纯引擎 Behaviour，无任何 RHI 直调）
      * \remarks
-     *   The opaque camp goes into a color texture plus a sampleable D24S8 depth texture.
-     *   The particle pass binds a second RenderTarget over the same two textures with the
-     *   depth stencil marked read-only, so depth testing still hides smoke behind the tent
-     *   while the pixel shader reads the same depth to fade particles where they meet the
-     *   ground, the tent and the trunks. The result is copied into the camera target.
-     *   Without read-only depth support the particles are drawn hard, without sampling depth.
+     *   在 onUpdate() 中完成烟雾/火焰物理模拟、烟雾按相机距离从远到近排序、通过 Mesh::updateVertexData
+     *   与 SubMesh::setActiveVertexCount 更新两份动态粒子网格，并同步 OpaqueCamera / ParticleCamera
+     *   位姿与材质动态参数（火光闪烁、雾效相机位置、Standard-Z / Reversed-Z 软粒子深度线性化参数）。
      */
     TCLASS()
-    class SoftParticleBehaviour : public CameraBehaviour
+    class SoftParticleBehaviour : public Behaviour
     {
-        TRTTI_ENABLE(CameraBehaviour)
+        TRTTI_ENABLE(Behaviour)
         TRTTI_FRIEND
 
     public:
-        ~SoftParticleBehaviour() override;
-
-    protected:
-        SoftParticleBehaviour() = default;
-        explicit SoftParticleBehaviour(const UUID &uuid);
-
-        void onAwake() override;
-        void onUpdate() override;
-        void onDestroy() override;
-        void onPostRender(RHIContext *ctx) override;
-
-    private:
         struct SceneVertex
         {
             Vector3 position;
@@ -76,6 +60,44 @@ namespace Tiny3D
             Vector3 params;
         };
 
+        static constexpr uint32_t kSmokeCount = 150;
+        static constexpr uint32_t kFireCount = 80;
+        static constexpr uint32_t kSmokeVertexCount = kSmokeCount * 6;
+        static constexpr uint32_t kFireVertexCount = kFireCount * 6;
+
+        static const ColorRGBA kSkyColor;
+        static const Vector3 kFireLightPos;
+        static constexpr Real kFireLightRange = 12.0f;
+        static const Vector3 kMoonDir;
+        static const Vector3 kMoonColor;
+        static const Vector3 kAmbientColor;
+        static constexpr Real kFogDensity = 0.035f;
+
+        /// 生成静态夜间营地（地面、帐篷、近远松树、石圈木柴、余烬、木凳）的三角形顶点数组
+        static void buildCamp(TArray<SceneVertex> &vertices);
+
+        ~SoftParticleBehaviour() override = default;
+
+        void setCameras(CameraPtr opaqueCamera, CameraPtr particleCamera);
+        void setCampMaterial(MaterialPtr campMaterial);
+        void setSmokeObjects(MeshPtr smokeMesh, SubMesh *smokeSubMesh, MaterialPtr smokeMaterial);
+        void setFireObjects(MeshPtr fireMesh, SubMesh *fireSubMesh, MaterialPtr fireMaterial);
+        void setSoftParticlesSupported(bool supported);
+        void setSoftParticlesEnabled(bool enabled);
+        bool isSoftParticlesEnabled() const { return mSoftParticlesEnabled; }
+
+        /// 立即同步当前相机位姿、动态粒子顶点与材质参数（用于初始化完成后立刻填充首帧数据）
+        void syncFrameState();
+
+    protected:
+        SoftParticleBehaviour() = default;
+        explicit SoftParticleBehaviour(const UUID &uuid);
+
+        void onAwake() override;
+        void onUpdate() override;
+        void onDestroy() override;
+
+    private:
         struct Particle
         {
             Vector3 position;
@@ -85,63 +107,34 @@ namespace Tiny3D
             Real seed {0.0f};
         };
 
-        static constexpr uint32_t kSmokeCount = 150;
-        static constexpr uint32_t kFireCount = 80;
-        static constexpr uint32_t kParticleVertexCount = (kSmokeCount + kFireCount) * 6;
-
-        bool setup(RHIContext *ctx);
-        void teardown();
-        void buildCamp(TArray<SceneVertex> &vertices) const;
         Real random();
         void respawnSmoke(Particle &p);
         void respawnFire(Particle &p);
         void simulate(Real dt);
         Vector3 fireLightColor() const;
-        void buildParticles(TArray<ParticleVertex> &vertices, uint32_t &smokeVertexCount) const;
-        TResult uploadCb(ConstantBuffer *cb, const void *data, size_t bytes);
-        void packMatrix(float *dst, const Matrix4 &m) const;
-        void renderOpaque(RHIContext *ctx);
-        void renderParticles(RHIContext *ctx);
+        void updateCameraOrbit();
+        void uploadDynamicParticles();
+        void updateMaterialParams();
 
-        CameraPtr mCamera {nullptr};
+        CameraPtr mOpaqueCamera {nullptr};
+        CameraPtr mParticleCamera {nullptr};
 
-        ShaderVariantPtr mSceneVS {nullptr};
-        ShaderVariantPtr mScenePS {nullptr};
-        ShaderVariantPtr mParticleVS {nullptr};
-        ShaderVariantPtr mParticlePS {nullptr};
-        TArray<ShaderPtr> mDummyShaders;
-
-        VertexDeclarationPtr mSceneDecl {nullptr};
-        VertexDeclarationPtr mParticleDecl {nullptr};
-        VertexBufferPtr mCampVB {nullptr};
-        VertexBufferPtr mParticleVB {nullptr};
-        uint32_t mCampVertexCount {0};
-
-        ConstantBufferPtr mSceneCB {nullptr};
-        ConstantBufferPtr mParticleCB {nullptr};
-
-        RasterizerStatePtr mRasterizer {nullptr};
-        DepthStencilStatePtr mOpaqueDepth {nullptr};
-        DepthStencilStatePtr mParticleDepth {nullptr};
-        BlendStatePtr mOpaqueBlend {nullptr};
-        BlendStatePtr mSmokeBlend {nullptr};
-        BlendStatePtr mFireBlend {nullptr};
-        SamplerStatePtr mPointSampler {nullptr};
-
-        RenderTexturePtr mColorTex {nullptr};
-        /// Written by the opaque pass, sampled by the particle pass
-        RenderTexturePtr mDepthTex {nullptr};
-        RenderTargetPtr mOpaqueTarget {nullptr};
-        /// Same textures as mOpaqueTarget, depth stencil read-only when soft particles are on
-        RenderTargetPtr mParticleTarget {nullptr};
+        MaterialPtr mCampMaterial {nullptr};
+        MeshPtr mSmokeMesh {nullptr};
+        SubMesh *mSmokeSubMesh {nullptr};
+        MaterialPtr mSmokeMaterial {nullptr};
+        MeshPtr mFireMesh {nullptr};
+        SubMesh *mFireSubMesh {nullptr};
+        MaterialPtr mFireMaterial {nullptr};
 
         TArray<Particle> mSmoke;
         TArray<Particle> mFire;
+        TArray<ParticleVertex> mSmokeVertices;
+        TArray<ParticleVertex> mFireVertices;
 
-        bool mInitialized {false};
-        bool mReady {false};
-        bool mGLFamily {false};
-        bool mSoftParticles {false};
+        bool mSoftParticlesSupported {false};
+        bool mSoftParticlesEnabled {false};
+        bool mPaused {false};
 
         Real mElapsed {0.0f};
         Real mSimTime {0.0f};
@@ -151,6 +144,8 @@ namespace Tiny3D
         Vector3 mWind {0.7f, 0.0f, 0.3f};
         Real mFlicker {1.0f};
     };
+
+    T3D_DECLARE_SMART_PTR(SoftParticleBehaviour);
 }
 
 

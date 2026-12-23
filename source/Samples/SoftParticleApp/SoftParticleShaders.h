@@ -31,28 +31,24 @@
 
 namespace Tiny3D
 {
-    enum class SPShader : uint32_t
-    {
-        /// Opaque camp lit by the flickering fire and a dim moon
-        kSceneVS = 0,
-        kScenePS,
-        /// Camera facing particles, faded by the distance to the opaque depth when soft
-        kParticleVS,
-        kParticlePS,
-    };
-
-    /// Name of the constant buffer the scene shaders read; GL matches uniform blocks by this name
-    extern const char *const kSPSceneParamsName;
-    /// Name of the constant buffer the particle shaders read
-    extern const char *const kSPParticleParamsName;
+    /**
+     * \brief 创建夜间营地不透明几何标准引擎 Shader（Direct3D11 HLSL / OpenGL 4.3 GLSL）
+     * \return 不支持的后端或编译失败时返回 nullptr
+     */
+    ShaderPtr createSPCampShader();
 
     /**
-     * \brief Compile and reflect one of the sample's shaders for the active renderer (D3D11 HLSL / GL 4.3 GLSL)
-     * \param [in] id : which shader
-     * \param [out] dummyShader : owner of the dummy pass the variant hangs on, keep it alive with the variant
-     * \return nullptr when the renderer has no source or compilation fails
+     * \brief 创建软粒子公告板标准引擎 Shader（烟雾 Alpha 混合 / 火焰 Additive 混合）
+     * \param [in] additive : false 为烟雾（Queue=Transparent, Alpha Blend），true 为火焰（Queue=Transparent+1, Additive Blend）
+     * \return 不支持的后端或编译失败时返回 nullptr
      */
-    ShaderVariantPtr createSPShader(SPShader id, ShaderPtr &dummyShader);
+    ShaderPtr createSPParticleShader(bool additive);
+
+    /**
+     * \brief 创建离屏颜色纹理全屏显示标准引擎 Shader
+     * \return 不支持的后端或编译失败时返回 nullptr
+     */
+    ShaderPtr createSPPresentShader();
 }
 
 
