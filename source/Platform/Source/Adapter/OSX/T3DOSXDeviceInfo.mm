@@ -24,7 +24,9 @@
 #include <mach/machine.h>
 #include <sstream>
 
-#import <AppKit/AppKit.h>
+#include <CoreGraphics/CoreGraphics.h>
+#import <Foundation/Foundation.h>
+#import <IOKit/IOKitLib.h>
 
 namespace Tiny3D
 {
@@ -62,30 +64,40 @@ namespace Tiny3D
     
     void OSXDeviceInfo::collectOSInfo()
     {
-        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-        
-        if (mSWVersion.empty())
+        @autoreleasepool
         {
-            NSBundle *bundle = [NSBundle mainBundle];
-            if (bundle != nil)
+            if (mSWVersion.empty())
             {
-                NSString *str = [[bundle infoDictionary]
-                                 objectForKey:@"CFBundleVersion"];
-                if (str != nil)
+                NSBundle *bundle = [NSBundle mainBundle];
+                if (bundle != nil)
                 {
-                    mSWVersion = [str UTF8String];
+                    NSString *str = [[bundle infoDictionary]
+                                     objectForKey:@"CFBundleVersion"];
+                    if (str != nil)
+                    {
+                        const char *utf8 = [str UTF8String];
+                        if (utf8 != nullptr)
+                        {
+                            mSWVersion = utf8;
+                        }
+                    }
+                }
+            }
+
+            if (mOSVersion.empty())
+            {
+                NSString *ver = [[NSProcessInfo processInfo]
+                                 operatingSystemVersionString];
+                if (ver != nil)
+                {
+                    const char *utf8 = [ver UTF8String];
+                    if (utf8 != nullptr)
+                    {
+                        mOSVersion = utf8;
+                    }
                 }
             }
         }
-        
-        if (mOSVersion.empty())
-        {
-            NSString *ver = [[NSProcessInfo processInfo]
-                             operatingSystemVersionString];
-            mOSVersion = [ver UTF8String];
-        }
-        
-        [pool release];
     }
     
     void OSXDeviceInfo::collectCPUInfo()
@@ -93,12 +105,11 @@ namespace Tiny3D
         // CPU Type
         if (mCPUType.empty())
         {
-            char buf[64];
-            size_t buflen = 64;
-            sysctlbyname("machdep.cpu.brand_string", &buf, &buflen, nullptr, 0);
-            
-            if (buflen != 0)
+            char buf[128] = {0};
+            size_t buflen = sizeof(buf);
+            if (sysctlbyname("machdep.cpu.brand_string", buf, &buflen, nullptr, 0) == 0 && buflen > 0)
             {
+                buf[sizeof(buf) - 1] = '\0';
                 mCPUType = buf;
             }
         }
@@ -106,146 +117,120 @@ namespace Tiny3D
         // CPU Architecture
         if (mCPUArchitecture.empty())
         {
-            cpu_type_t type;
+            cpu_type_t type = 0;
             size_t size = sizeof(type);
-            sysctlbyname("hw.cputype", &type, &size, nullptr, 0);
-            cpu_subtype_t subtype;
+            const bool hasType = (sysctlbyname("hw.cputype", &type, &size, nullptr, 0) == 0);
+            cpu_subtype_t subtype = 0;
             size = sizeof(subtype);
-            sysctlbyname("hw.cpusubtype", &subtype, &size, nullptr, 0);
+            const bool hasSubtype = (sysctlbyname("hw.cpusubtype", &subtype, &size, nullptr, 0) == 0);
             std::stringstream ss;
-            
-            if (CPU_TYPE_X86 == type)
+
+            if (!hasType)
             {
-                ss<<"x86";
-            }
-            else if (CPU_TYPE_X86_64 == type)
-            {
-                ss<<"x86_64";
-            }
-            else if (CPU_TYPE_ARM == type)
-            {
-                ss<<"ARM";
+                ss << "Unknown";
             }
             else if (CPU_TYPE_ARM64 == type)
             {
-                ss<<"ARM64";
+                ss << "ARM64";
+                if (hasSubtype)
+                {
+                    switch (subtype)
+                    {
+                    case CPU_SUBTYPE_ARM64_ALL:
+                        ss << " (all)";
+                        break;
+                    case CPU_SUBTYPE_ARM64_V8:
+                        ss << "v8";
+                        break;
+#ifdef CPU_SUBTYPE_ARM64E
+                    case CPU_SUBTYPE_ARM64E:
+                        ss << "e";
+                        break;
+#endif
+                    default:
+                        ss << "(" << subtype << ")";
+                        break;
+                    }
+                }
+            }
+            else if (CPU_TYPE_X86_64 == type)
+            {
+                ss << "x86_64";
+                if (hasSubtype)
+                {
+                    switch (subtype)
+                    {
+                    case CPU_SUBTYPE_X86_64_ALL:
+                        break;
+#ifdef CPU_SUBTYPE_X86_64_H
+                    case CPU_SUBTYPE_X86_64_H:
+                        ss << "h";
+                        break;
+#endif
+                    default:
+                        ss << "(" << subtype << ")";
+                        break;
+                    }
+                }
+            }
+            else if (CPU_TYPE_X86 == type)
+            {
+                ss << "x86";
+                if (hasSubtype)
+                {
+                    switch (subtype)
+                    {
+                    case CPU_SUBTYPE_386:            ss << "(386)"; break;
+                    case CPU_SUBTYPE_486:            ss << "(486)"; break;
+                    case CPU_SUBTYPE_586:            ss << "(586)"; break;
+                    case CPU_SUBTYPE_PENTPRO:        ss << "(Pentium Pro)"; break;
+                    case CPU_SUBTYPE_PENTII_M3:      ss << "(Pentium M3)"; break;
+                    case CPU_SUBTYPE_PENTII_M5:      ss << "(Pentium M5)"; break;
+                    case CPU_SUBTYPE_CELERON:        ss << "(Celeron)"; break;
+                    case CPU_SUBTYPE_CELERON_MOBILE: ss << "(Celeron Mobile)"; break;
+                    case CPU_SUBTYPE_PENTIUM_3:      ss << "(Pentium 3)"; break;
+                    case CPU_SUBTYPE_PENTIUM_3_M:    ss << "(Pentium 3 M)"; break;
+                    case CPU_SUBTYPE_PENTIUM_3_XEON: ss << "(Pentium 3 XEON)"; break;
+                    case CPU_SUBTYPE_PENTIUM_M:      ss << "(Pentium M)"; break;
+                    case CPU_SUBTYPE_PENTIUM_4:      ss << "(Pentium 4)"; break;
+                    case CPU_SUBTYPE_PENTIUM_4_M:    ss << "(Pentium 4 M)"; break;
+                    case CPU_SUBTYPE_ITANIUM:        ss << "(Itanium)"; break;
+                    case CPU_SUBTYPE_ITANIUM_2:      ss << "(Itanium 2)"; break;
+                    case CPU_SUBTYPE_XEON:           ss << "(XEON)"; break;
+                    case CPU_SUBTYPE_XEON_MP:        ss << "(XEON MP)"; break;
+                    default:                         ss << "(" << subtype << ")"; break;
+                    }
+                }
+            }
+            else if (CPU_TYPE_ARM == type)
+            {
+                ss << "ARM";
+                if (hasSubtype)
+                {
+                    switch (subtype)
+                    {
+                    case CPU_SUBTYPE_ARM_V6: ss << "v6"; break;
+                    case CPU_SUBTYPE_ARM_V7: ss << "v7"; break;
+                    case CPU_SUBTYPE_ARM_V8: ss << "v8"; break;
+                    default:                 ss << "(" << subtype << ")"; break;
+                    }
+                }
             }
             else if (CPU_TYPE_POWERPC == type)
             {
-                ss<<"PowerPC";
+                ss << "PowerPC";
             }
             else if (CPU_TYPE_POWERPC64 == type)
             {
-                ss<<"PowerPC 64";
+                ss << "PowerPC 64";
             }
             else if (CPU_TYPE_SPARC == type)
             {
-                ss<<"Sparc";
+                ss << "Sparc";
             }
             else
             {
-                ss<<"Unknown : "<<type;
-            }
-            
-            if (CPU_SUBTYPE_386 == subtype)
-            {
-                ss<<"(386)";
-            }
-            else if (CPU_SUBTYPE_486 == subtype)
-            {
-                ss<<"(486)";
-            }
-            else if (CPU_SUBTYPE_586 == subtype)
-            {
-                ss<<"(586)";
-            }
-            else if (CPU_SUBTYPE_ARM_V6 == subtype)
-            {
-                ss<<"v6";
-            }
-            else if (CPU_SUBTYPE_ARM_V7 == subtype)
-            {
-                ss<<"v7";
-            }
-            else if (CPU_SUBTYPE_PENT == subtype)
-            {
-                ss<<"(Pentium)";
-            }
-            else if (CPU_SUBTYPE_PENTPRO == subtype)
-            {
-                ss<<"(Pentium Pro)";
-            }
-            else if (CPU_SUBTYPE_PENTII_M3 == subtype)
-            {
-                ss<<"(Pentium M3)";
-            }
-            else if (CPU_SUBTYPE_PENTII_M5 == subtype)
-            {
-                ss<<"(Pentium M5)";
-            }
-            else if (CPU_SUBTYPE_CELERON == subtype)
-            {
-                ss<<"(Celeron)";
-            }
-            else if (CPU_SUBTYPE_CELERON_MOBILE == subtype)
-            {
-                ss<<"(Celeron Mobile)";
-            }
-            else if (CPU_SUBTYPE_PENTIUM_3 == subtype)
-            {
-                ss<<"(Pentium 3)";
-            }
-            else if (CPU_SUBTYPE_PENTIUM_3_M == subtype)
-            {
-                ss<<"(Pentium 3 M)";
-            }
-            else if (CPU_SUBTYPE_PENTIUM_3_XEON == subtype)
-            {
-                ss<<"(Pentium 3 XEON)";
-            }
-            else if (CPU_SUBTYPE_PENTIUM_M == subtype)
-            {
-                ss<<"(Pentium M)";
-            }
-            else if (CPU_SUBTYPE_PENTIUM_4 == subtype)
-            {
-                ss<<"(Pentium 4)";
-            }
-            else if (CPU_SUBTYPE_PENTIUM_4_M == subtype)
-            {
-                ss<<"(Pentium 4 M)";
-            }
-            else if (CPU_SUBTYPE_ITANIUM == subtype)
-            {
-                ss<<"(Itanium)";
-            }
-            else if (CPU_SUBTYPE_ITANIUM_2 == subtype)
-            {
-                ss<<"(Itanium 2)";
-            }
-            else if (CPU_SUBTYPE_XEON == subtype)
-            {
-                ss<<"(XEON)";
-            }
-            else if (CPU_SUBTYPE_XEON_MP == subtype)
-            {
-                ss<<"(XEON MP)";
-            }
-            else if (CPU_SUBTYPE_ARM_V8 == subtype)
-            {
-                ss<<"v8";
-            }
-            else if (CPU_SUBTYPE_ARM64_V8 == subtype)
-            {
-                ss<<"v8";
-            }
-            else if (CPU_SUBTYPE_ARM64_ALL == subtype)
-            {
-                ss<<"64";
-            }
-            else
-            {
-                ss<<"("<<subtype<<")";
+                ss << "Unknown : " << type;
             }
             
             mCPUArchitecture = ss.str();
@@ -256,8 +241,32 @@ namespace Tiny3D
         {
             int cores = 0;
             size_t size = sizeof(cores);
-            sysctlbyname("hw.physicalcpu", &cores, &size, nullptr, 0);
-            mCPUCores = cores;
+            if (sysctlbyname("hw.physicalcpu", &cores, &size, nullptr, 0) == 0 && cores > 0)
+            {
+                mCPUCores = cores;
+            }
+            else
+            {
+                size = sizeof(cores);
+                if (sysctlbyname("hw.ncpu", &cores, &size, nullptr, 0) == 0 && cores > 0)
+                {
+                    mCPUCores = cores;
+                }
+                else
+                {
+                    long onln = sysconf(_SC_NPROCESSORS_ONLN);
+                    if (onln > 0)
+                    {
+                        mCPUCores = static_cast<int32_t>(onln);
+                    }
+                }
+            }
+        }
+
+        // 在受限沙盒环境下 machdep.cpu.brand_string 可能不可读，回退到已识别的架构名
+        if (mCPUType.empty() && !mCPUArchitecture.empty())
+        {
+            mCPUType = mCPUArchitecture;
         }
     }
     
@@ -270,74 +279,106 @@ namespace Tiny3D
             mib[1] = HW_MEMSIZE;
             uint64_t totalMemory = 0;
             size_t size = sizeof(totalMemory);
-            sysctl(mib, 2, &totalMemory, &size, nullptr, 0);
-            mSystemRAM = (uint32_t)(totalMemory / (1024 * 1024));
+            if (sysctl(mib, 2, &totalMemory, &size, nullptr, 0) == 0)
+            {
+                mSystemRAM = totalMemory / (1024ULL * 1024ULL);
+            }
         }
     }
     
     void OSXDeviceInfo::collectDeviceInfo()
     {
-        // Device Version
-        if (mHWVersion.empty())
+        @autoreleasepool
         {
-            char buf[64];
-            size_t buflen = 64;
-            
-            int mib[2];
-            mib[0] = CTL_HW;
-            mib[1] = HW_MODEL;
-            sysctl(mib, 2, buf, &buflen, nullptr, 0);
-            if (buflen != 0)
-                mHWVersion = mHWVersion + " " + String(buf);
-        }
-        
-        // Device ID
-        if (mDeviceID.empty())
-        {
-            NSString *ret = nil;
-            io_service_t platformExpert ;
-#if defined(__MAC_OS_X_VERSION_MAX_ALLOWED) && __MAC_OS_X_VERSION_MAX_ALLOWED >= 120000
-            mach_port_t mainPort = kIOMainPortDefault;
-#else
-            mach_port_t mainPort = kIOMasterPortDefault;
-#endif
-            platformExpert = IOServiceGetMatchingService(mainPort, IOServiceMatching("IOPlatformExpertDevice")) ;
-            
-            if (platformExpert)
+            // Device Version
+            if (mHWVersion.empty())
             {
-                CFTypeRef serialNumberAsCFString ;
-                serialNumberAsCFString = IORegistryEntryCreateCFProperty(platformExpert, CFSTR("IOPlatformUUID"), kCFAllocatorDefault, 0) ;
-                if (serialNumberAsCFString)
-                {
-                    ret = [(NSString *)(CFStringRef)serialNumberAsCFString copy];
-                    CFRelease(serialNumberAsCFString); serialNumberAsCFString = NULL;
-                }
+                char buf[64] = {0};
+                size_t buflen = sizeof(buf);
                 
-                IOObjectRelease(platformExpert); platformExpert = 0;
+                int mib[2];
+                mib[0] = CTL_HW;
+                mib[1] = HW_MODEL;
+                if (sysctl(mib, 2, buf, &buflen, nullptr, 0) == 0 && buflen > 0)
+                {
+                    buf[sizeof(buf) - 1] = '\0';
+                    mHWVersion = String(buf);
+                }
             }
             
-            mDeviceID = [ret UTF8String];
-            [ret release];
+            // Device ID
+            if (mDeviceID.empty())
+            {
+                io_service_t platformExpert = 0;
+#if defined(__MAC_OS_X_VERSION_MAX_ALLOWED) && __MAC_OS_X_VERSION_MAX_ALLOWED >= 120000
+                mach_port_t mainPort = kIOMainPortDefault;
+#else
+                mach_port_t mainPort = kIOMasterPortDefault;
+#endif
+                platformExpert = IOServiceGetMatchingService(mainPort, IOServiceMatching("IOPlatformExpertDevice"));
+                
+                if (platformExpert != 0)
+                {
+                    CFTypeRef serialNumberAsCFString = IORegistryEntryCreateCFProperty(
+                        platformExpert, CFSTR("IOPlatformUUID"), kCFAllocatorDefault, 0);
+                    if (serialNumberAsCFString != nullptr)
+                    {
+                        if (CFGetTypeID(serialNumberAsCFString) == CFStringGetTypeID())
+                        {
+#if __has_feature(objc_arc)
+                            NSString *uuidStr = (__bridge NSString *)serialNumberAsCFString;
+#else
+                            NSString *uuidStr = (NSString *)serialNumberAsCFString;
+#endif
+                            const char *utf8 = [uuidStr UTF8String];
+                            if (utf8 != nullptr)
+                            {
+                                mDeviceID = utf8;
+                            }
+                        }
+                        CFRelease(serialNumberAsCFString);
+                    }
+                    
+                    IOObjectRelease(platformExpert);
+                }
+            }
         }
     }
     
     void OSXDeviceInfo::collectScreenInfo()
     {
-        NSRect screenRect = [NSScreen mainScreen].frame;
-        CGFloat scale = 1.0f;
-        
-        if ([[NSScreen mainScreen] respondsToSelector:@selector(backingScaleFactor)])
+        // 使用 CoreGraphics 查询主显示器信息，避免在 CLI/无头/沙盒环境下
+        // 调用 AppKit [NSScreen mainScreen] 触发 HIServices _RegisterApplication abort。
+        CGDirectDisplayID displayID = CGMainDisplayID();
+        if (displayID == kCGNullDirectDisplay)
         {
-            scale = [[NSScreen mainScreen] backingScaleFactor];
+            mScreenWidth = 0;
+            mScreenHeight = 0;
+            mScreenDPI = 72.0f;
+            return;
         }
-        
-        NSValue *value = [[NSScreen mainScreen].deviceDescription objectForKey:NSDeviceResolution];
-        NSSize size;
-        [value getValue:&size size:sizeof(size)];
-        mScreenDPI = size.width;
-        
-        mScreenWidth = scale * screenRect.size.width;
-        mScreenHeight = scale * screenRect.size.height;
+
+        CGDisplayModeRef mode = CGDisplayCopyDisplayMode(displayID);
+        if (mode != nullptr)
+        {
+            const size_t pixelWidth = CGDisplayModeGetPixelWidth(mode);
+            const size_t pixelHeight = CGDisplayModeGetPixelHeight(mode);
+            const size_t logicalWidth = CGDisplayModeGetWidth(mode);
+            CGDisplayModeRelease(mode);
+
+            mScreenWidth = static_cast<int32_t>(pixelWidth);
+            mScreenHeight = static_cast<int32_t>(pixelHeight);
+            const float scale = (logicalWidth > 0 && pixelWidth > 0)
+                ? (static_cast<float>(pixelWidth) / static_cast<float>(logicalWidth))
+                : 1.0f;
+            mScreenDPI = 72.0f * scale;
+        }
+        else
+        {
+            mScreenWidth = static_cast<int32_t>(CGDisplayPixelsWide(displayID));
+            mScreenHeight = static_cast<int32_t>(CGDisplayPixelsHigh(displayID));
+            mScreenDPI = 72.0f;
+        }
     }
 
     uint32_t OSXDeviceInfo::getPlatform() const
@@ -352,7 +393,7 @@ namespace Tiny3D
 
     void OSXDeviceInfo::setSoftwareVersion(const char *version)
     {
-        
+        mSWVersion = (version != nullptr) ? version : "";
     }
 
     const String &OSXDeviceInfo::getOSVersion() const

@@ -51,15 +51,15 @@ namespace Tiny3D
         virtual const String &getSoftwareVersion() const override;
 
         /**
-         * \brief 空实现，不修改已收集的软件版本
-         * \param [in] version : 未使用
+         * \brief 设置软件版本号
+         * \param [in] version : 软件版本字符串；为 nullptr 时置为空串
          */
 		virtual void setSoftwareVersion(const char *version) override;
 
         /// 返回构造时收集的 operatingSystemVersionString
         virtual const String &getOSVersion() const override;
 
-        /// 返回构造时收集的 HW_MODEL 字符串；成功时带一个前导空格
+        /// 返回构造时收集的 HW_MODEL 字符串
         virtual const String &getDeviceVersion() const override;
 
         /// 返回主屏点数乘 backingScaleFactor 后的宽度
@@ -129,7 +129,7 @@ namespace Tiny3D
         String  mDeviceID;
 
         int32_t     mCPUCores;
-        uint32_t    mSystemRAM;
+        uint64_t    mSystemRAM;
 
         int32_t mScreenWidth;
         int32_t mScreenHeight;
