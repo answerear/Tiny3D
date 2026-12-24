@@ -136,6 +136,10 @@ TResult MetalRHIProbeApp::go(int32_t argc, char *argv[])
     {
         mCase = createBlitCopyProbeCase();
     }
+    else if (mCaseName == "texture-upload")
+    {
+        mCase = createTextureUploadProbeCase();
+    }
     else
     {
         fprintf(stderr, "MetalRHIProbe: unknown case '%s'\n", mCaseName.c_str());
