@@ -27,11 +27,7 @@
 #define __T3D_METAL_PREREQUISITES_H__
 
 
-#include <Tiny3D.h>
-
-
-#include <algorithm>
-#undef min
+#include "T3DMetalBasePrerequisites.h"
 
 
 #if defined METALRENDERER_EXPORT
@@ -43,45 +39,32 @@
 
 namespace Tiny3D
 {
-    #define LOG_TAG_METALRENDERER        "MetalRenderer"
-
-    /// Metal 图形管线槽位上限与布局约定：
-    /// - 缓冲区共 31 槽：低位 0..22 留给 CB 等资源，逻辑 VB 0..7 映射到 23..30
-    static constexpr uint32_t kMetalMaxBufferSlots          = 31;
-    static constexpr uint32_t kMetalMaxVertexBufferSlots    = 8;
-    static constexpr uint32_t kMetalVertexBufferIndexBase   = 23;
-    static constexpr uint32_t kMetalMaxConstantBufferSlots  = kMetalVertexBufferIndexBase;
-    static constexpr uint32_t kMetalMaxTextureSlots         = 31;
-    static constexpr uint32_t kMetalMaxSamplerSlots         = 16;
-    static constexpr uint32_t kMetalMaxVertexAttributes     = 31;
-    static constexpr uint32_t kMetalMaxFramesInFlight       = 3;
-    static constexpr size_t   kMetalBufferAllocationAlign   = 256;
-
-    static_assert(kMetalVertexBufferIndexBase + kMetalMaxVertexBufferSlots == kMetalMaxBufferSlots,
-        "Metal vertex buffer slot range must fit within kMetalMaxBufferSlots");
-
     /// Metal 渲染后端诊断计数（供 Metal 探针验证缓存命中、绘制、清屏、同步与拒绝路径，不改 Core）
     struct MetalDiagnostics
     {
-        uint64_t psoCacheHits             {0};
-        uint64_t psoCacheMisses           {0};
-        uint64_t psoCacheSize             {0};
-        uint64_t libraryCacheHits         {0};
-        uint64_t libraryCacheMisses       {0};
-        uint64_t drawCalls                {0};
-        uint64_t rejectedDraws            {0};
-        uint64_t encoderCreations         {0};
-        uint64_t beginPassCalls           {0};
-        uint64_t clearPasses              {0};
-        uint64_t clearOnlyPasses          {0};
-        uint64_t skippedScissorDraws      {0};
-        uint64_t frameTicketAcquires      {0};
-        uint64_t frameTicketReleases      {0};
-        uint64_t completedCallbacks       {0};
-        uint64_t completedErrorCallbacks  {0};
-        uint32_t availableFrameSlots      {kMetalMaxFramesInFlight};
-        uint64_t bufferVersionAllocations {0};
-        uint64_t bufferPartialCopies      {0};
+        uint64_t psoCacheHits                  {0};
+        uint64_t psoCacheMisses                {0};
+        uint64_t psoCacheSize                  {0};
+        uint64_t psoReflectionChecks           {0};
+        uint64_t psoReflectionMatchedResources {0};
+        uint64_t psoReflectionMatchedMembers   {0};
+        uint64_t psoReflectionMismatches       {0};
+        uint64_t libraryCacheHits              {0};
+        uint64_t libraryCacheMisses            {0};
+        uint64_t drawCalls                     {0};
+        uint64_t rejectedDraws                 {0};
+        uint64_t encoderCreations              {0};
+        uint64_t beginPassCalls                {0};
+        uint64_t clearPasses                   {0};
+        uint64_t clearOnlyPasses               {0};
+        uint64_t skippedScissorDraws           {0};
+        uint64_t frameTicketAcquires           {0};
+        uint64_t frameTicketReleases           {0};
+        uint64_t completedCallbacks            {0};
+        uint64_t completedErrorCallbacks       {0};
+        uint32_t availableFrameSlots           {kMetalMaxFramesInFlight};
+        uint64_t bufferVersionAllocations      {0};
+        uint64_t bufferPartialCopies           {0};
     };
 
     /// Metal 测试用一次性故障注入配置（仅限 Metal 插件与 Metal 探针使用）
@@ -91,6 +74,7 @@ namespace Tiny3D
         bool failCommandBuffer              {false};
         bool failRenderEncoder              {false};
         bool simulateCompletedHandlerError  {false};
+        bool forceNullPsoReflection         {false};
     };
 
     /// Metal 测试用 present 前采集回调（参数为 (__bridge void *)id<MTLCommandBuffer> 与 id<MTLTexture>）

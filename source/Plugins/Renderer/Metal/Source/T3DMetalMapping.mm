@@ -203,6 +203,19 @@ namespace Tiny3D
         }
     }
 
+    MTLSamplerBorderColor MetalMapBorderColor(const ColorRGBA &color)
+    {
+        if (color.red() >= 0.5f || color.green() >= 0.5f || color.blue() >= 0.5f)
+        {
+            return MTLSamplerBorderColorOpaqueWhite;
+        }
+        if (color.alpha() >= 0.5f)
+        {
+            return MTLSamplerBorderColorOpaqueBlack;
+        }
+        return MTLSamplerBorderColorTransparentBlack;
+    }
+
     MTLBlendFactor MetalMapBlendFactor(BlendFactor factor)
     {
         switch (factor)

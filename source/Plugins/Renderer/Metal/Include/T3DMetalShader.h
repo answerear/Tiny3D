@@ -43,13 +43,33 @@ namespace Tiny3D
 
         void setFunctionId(uint64_t id) { mFunctionId = id; }
 
+        const String &getSourceCode() const { return mSourceCode; }
+
+        void setSourceCode(const char *code, size_t length)
+        {
+            if (code != nullptr && length > 0)
+            {
+                mSourceCode.assign(code, length);
+            }
+            else
+            {
+                mSourceCode.clear();
+            }
+        }
+
+        SHADER_STAGE getShaderStage() const { return mStage; }
+
+        void setShaderStage(SHADER_STAGE stage) { mStage = stage; }
+
     protected:
         MetalShader() = default;
 
         ~MetalShader() override;
 
-        void       *mNative {nullptr};
-        uint64_t    mFunctionId {0};
+        void        *mNative {nullptr};
+        uint64_t     mFunctionId {0};
+        String       mSourceCode;
+        SHADER_STAGE mStage {SHADER_STAGE::kUnknown};
     };
 
     class MetalVertexShader : public MetalShader

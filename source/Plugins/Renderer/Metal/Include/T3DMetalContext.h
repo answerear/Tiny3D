@@ -28,11 +28,12 @@
 
 
 #include "T3DMetalPrerequisites.h"
+#include "T3DMetalContextBase.h"
 
 
 namespace Tiny3D
 {
-    class MetalContext : public RHIContext
+    class MetalContext : public MetalContextBase
     {
     public:
         static MetalContextPtr create();
@@ -42,14 +43,6 @@ namespace Tiny3D
         TResult init();
 
         void *getNativeDevice() const;
-
-        /**
-         * \brief 设置视图变换矩阵和投影变换矩阵
-         * \param [in] viewMat : 视图变换矩阵
-         * \param [in] projMat : 投影变换矩阵
-         * \return 调用成功返回 T3D_OK
-         */
-        TResult setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat, bool projDepthZeroToOne = false) override;
         
         /**
          * \brief 创建 RHI 渲染窗口
@@ -490,17 +483,6 @@ namespace Tiny3D
          * \return 调用成功返回 T3D_OK
          */
         TResult compileShader(ShaderVariant *shader) override;
-
-        /**
-         * \brief 反射着色器常量绑定信息、纹理绑定信息和纹理采样器绑定信息
-         * \param [in] shader : 要反射的着色器
-         * \param [out] constantParams : 绑定的常量缓冲区信息
-         * \param [out] samplerParams : 绑定的纹理采样信息
-         * \return 调用成功返回 T3D_OK
-         */
-        TResult reflectShaderAllBindings(ShaderVariant *shader, ShaderConstantParams &constantParams, ShaderSamplerParams &samplerParams) override;
-
-        TResult reflectSamplerBindings(ShaderVariant *shader, ShaderSamplerParams &samplerParams) override;
 
 
         /**

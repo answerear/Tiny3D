@@ -1410,22 +1410,6 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult MetalContext::setViewProjectionTransform(const Matrix4 &viewMat, const Matrix4 &projMat, bool projDepthZeroToOne)
-    {
-        static Matrix4 conversionMat(
-            1.0f, 0.0f, 0.0f, 0.0f,
-            0.0f, 1.0f, 0.0f, 0.0f,
-            0.0f, 0.0f, 0.5f, 0.5f,
-            0.0f, 0.0f, 0.0f, 1.0f);
-
-        mViewMatrix = viewMat;
-        mProjMatrix = projDepthZeroToOne ? projMat : (conversionMat * projMat);
-        mProjViewMatrix = mProjMatrix * mViewMatrix;
-        return T3D_OK;
-    }
-
-    //--------------------------------------------------------------------------
-
     RHIRenderTargetPtr MetalContext::createRenderWindow(RenderWindow *renderWindow)
     {
         MetalWindowPtr window = MetalWindow::create(renderWindow, getNativeDevice());
@@ -2004,11 +1988,33 @@ namespace Tiny3D
             return T3D_ERR_INVALID_POINTER;
         }
 
-        if (mImpl->vs == nullptr || mImpl->vs->getNativeObject() == nullptr
-            || mImpl->ps == nullptr || mImpl->ps->getNativeObject() == nullptr)
+        if (mImpl->vs == nullptr || mImpl->vs->getNativeObject() == nullptr)
         {
-            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "draw rejected: vertex or pixel shader is not bound !");
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "draw rejected: vertex shader is not bound !");
             return T3D_ERR_INVALID_POINTER;
+        }
+
+        bool hasValidColor = false;
+        const uint32_t colorCount = std::min<uint32_t>(mImpl->activeColorAttachmentCount, T3D_MAX_RENDER_TARGET);
+        for (uint32_t i = 0; i < colorCount; ++i)
+        {
+            if (mImpl->colorFormats[i] != MTLPixelFormatInvalid)
+            {
+                hasValidColor = true;
+                break;
+            }
+        }
+        const bool hasDepthOrStencil = (mImpl->depthFormat != MTLPixelFormatInvalid)
+            || (mImpl->stencilFormat != MTLPixelFormatInvalid);
+
+        if (mImpl->ps == nullptr || mImpl->ps->getNativeObject() == nullptr)
+        {
+            // 仅允许无颜色附件的纯深度/模板 Pass（如 ShadowCaster）省略 PS
+            if (hasValidColor || !hasDepthOrStencil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "draw rejected: vertex or pixel shader is not bound !");
+                return T3D_ERR_INVALID_POINTER;
+            }
         }
 
         if (indexed && (mImpl->ib == nullptr || mImpl->ib->getNativeObject() == nullptr))
@@ -2285,17 +2291,562 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+#if defined(T3D_DEBUG) || defined(_DEBUG) || !defined(NDEBUG)
+    namespace
+    {
+        bool MapMTLTextureType(MTLTextureType mtlType, TEXTURE_TYPE &outType)
+        {
+            switch (mtlType)
+            {
+            case MTLTextureType1D:
+                outType = TEXTURE_TYPE::TT_1D;
+                return true;
+            case MTLTextureType2D:
+            case MTLTextureType2DMultisample:
+                outType = TEXTURE_TYPE::TT_2D;
+                return true;
+            case MTLTextureType2DArray:
+            case MTLTextureType2DMultisampleArray:
+                outType = TEXTURE_TYPE::TT_2D_ARRAY;
+                return true;
+            case MTLTextureType3D:
+                outType = TEXTURE_TYPE::TT_3D;
+                return true;
+            case MTLTextureTypeCube:
+                outType = TEXTURE_TYPE::TT_CUBE;
+                return true;
+            case MTLTextureTypeCubeArray:
+                outType = TEXTURE_TYPE::TT_CUBE_ARRAY;
+                return true;
+            default:
+                return false;
+            }
+        }
+
+        bool VerifyMTLStructType(
+            MTLStructType *mtlStruct,
+            const std::vector<MetalMSLMemberLayout> &expectedMembers,
+            const char *stageLabel,
+            const String &path,
+            uint64_t &outMatchedMembers,
+            String &outDiff);
+
+        bool VerifyMTLArrayType(
+            MTLArrayType *mtlArr,
+            const MetalMSLMemberLayout &expectedMember,
+            size_t dimIdx,
+            const char *stageLabel,
+            const String &path,
+            uint64_t &outMatchedMembers,
+            String &outDiff)
+        {
+            if (mtlArr == nil || dimIdx >= expectedMember.arrayDims.size())
+            {
+                outDiff = String(stageLabel) + " " + path + ": array dimension count mismatch";
+                return false;
+            }
+
+            // Metal 对多维原生 C 数组（如 float4 grid[2][2]）的反射可能将其展平为单维 MTLArrayType
+            // （arrayLength = D0 * D1 * ...，stride = 最内层步长），此时校验展平后的总长度与最内层步长
+            MTLArrayType *innerArr = [mtlArr elementArrayType];
+            if (innerArr == nil)
+            {
+                MTLStructType *innerStruct = [mtlArr elementStructType];
+                if (innerStruct != nil && innerStruct.members.count == 1 &&
+                    [innerStruct.members[0].name isEqualToString:@"elements"])
+                {
+                    innerArr = [innerStruct.members[0] arrayType];
+                }
+            }
+
+            if (dimIdx + 1 < expectedMember.arrayDims.size() && innerArr == nil)
+            {
+                uint64_t flatLen = 1;
+                for (size_t d = dimIdx; d < expectedMember.arrayDims.size(); ++d)
+                {
+                    flatLen *= expectedMember.arrayDims[d];
+                }
+                const NSUInteger innerStride = expectedMember.arrayStrides.back();
+                if (mtlArr.arrayLength != flatLen)
+                {
+                    outDiff = String(stageLabel) + " " + path + ": flattened arrayLength mismatch (Metal=" +
+                        std::to_string(static_cast<unsigned long long>(mtlArr.arrayLength)) +
+                        ", MSLReflect=" + std::to_string(static_cast<unsigned long long>(flatLen)) + ")";
+                    return false;
+                }
+                if (mtlArr.stride != innerStride)
+                {
+                    outDiff = String(stageLabel) + " " + path + ": flattened arrayStride mismatch (Metal=" +
+                        std::to_string(static_cast<unsigned long long>(mtlArr.stride)) +
+                        ", MSLReflect=" + std::to_string(static_cast<unsigned long long>(innerStride)) + ")";
+                    return false;
+                }
+
+                MTLStructType *elemStruct = [mtlArr elementStructType];
+                if (elemStruct != nil)
+                {
+                    if (!expectedMember.isStruct)
+                    {
+                        outDiff = String(stageLabel) + " " + path + ": Metal array element is struct, MSLReflect is not";
+                        return false;
+                    }
+                    return VerifyMTLStructType(elemStruct, expectedMember.structMembers,
+                        stageLabel, path + "[]", outMatchedMembers, outDiff);
+                }
+                if (expectedMember.isStruct)
+                {
+                    outDiff = String(stageLabel) + " " + path + ": MSLReflect expects struct array element, Metal is non-struct";
+                    return false;
+                }
+                return true;
+            }
+
+            const NSUInteger expectedLen = expectedMember.arrayDims[dimIdx];
+            const NSUInteger expectedStride = expectedMember.arrayStrides[dimIdx];
+            if (mtlArr.arrayLength != expectedLen)
+            {
+                outDiff = String(stageLabel) + " " + path + ": arrayLength mismatch (Metal=" +
+                    std::to_string(static_cast<unsigned long long>(mtlArr.arrayLength)) +
+                    ", MSLReflect=" + std::to_string(static_cast<unsigned long long>(expectedLen)) + ")";
+                return false;
+            }
+            if (mtlArr.stride != expectedStride)
+            {
+                outDiff = String(stageLabel) + " " + path + ": arrayStride mismatch (Metal=" +
+                    std::to_string(static_cast<unsigned long long>(mtlArr.stride)) +
+                    ", MSLReflect=" + std::to_string(static_cast<unsigned long long>(expectedStride)) + ")";
+                return false;
+            }
+
+            if (dimIdx + 1 < expectedMember.arrayDims.size())
+            {
+                return VerifyMTLArrayType(innerArr, expectedMember, dimIdx + 1,
+                    stageLabel, path + "[]", outMatchedMembers, outDiff);
+            }
+
+            MTLArrayType *extraInnerArr = [mtlArr elementArrayType];
+            if (extraInnerArr != nil)
+            {
+                outDiff = String(stageLabel) + " " + path + ": Metal has extra nested array dimension";
+                return false;
+            }
+
+            MTLStructType *elemStruct = [mtlArr elementStructType];
+            if (elemStruct != nil)
+            {
+                if (!expectedMember.isStruct)
+                {
+                    outDiff = String(stageLabel) + " " + path + ": Metal array element is struct, MSLReflect is not";
+                    return false;
+                }
+                return VerifyMTLStructType(elemStruct, expectedMember.structMembers,
+                    stageLabel, path + "[]", outMatchedMembers, outDiff);
+            }
+
+            if (expectedMember.isStruct)
+            {
+                outDiff = String(stageLabel) + " " + path + ": MSLReflect expects struct array element, Metal is non-struct";
+                return false;
+            }
+
+            return true;
+        }
+
+        bool VerifyMTLStructType(
+            MTLStructType *mtlStruct,
+            const std::vector<MetalMSLMemberLayout> &expectedMembers,
+            const char *stageLabel,
+            const String &path,
+            uint64_t &outMatchedMembers,
+            String &outDiff)
+        {
+            if (mtlStruct == nil)
+            {
+                outDiff = String(stageLabel) + " " + path + ": Metal MTLStructType is nil";
+                return false;
+            }
+
+            for (MTLStructMember *m in mtlStruct.members)
+            {
+                const String memberName = (m.name != nil) ? String([m.name UTF8String]) : String();
+                const MetalMSLMemberLayout *expected = nullptr;
+                for (const auto &em : expectedMembers)
+                {
+                    if (em.name == memberName)
+                    {
+                        expected = &em;
+                        break;
+                    }
+                }
+                if (expected == nullptr)
+                {
+                    outDiff = String(stageLabel) + " " + path + "." + memberName +
+                        ": active Metal struct member missing in MSLReflect";
+                    return false;
+                }
+
+                const String memberPath = path + "." + memberName;
+                if (m.offset != expected->offset)
+                {
+                    outDiff = String(stageLabel) + " " + memberPath + ": offset mismatch (Metal=" +
+                        std::to_string(static_cast<unsigned long long>(m.offset)) +
+                        ", MSLReflect=" + std::to_string(expected->offset) + ")";
+                    return false;
+                }
+
+                MTLArrayType *arrType = [m arrayType];
+                MTLStructType *subStruct = [m structType];
+                if (arrType != nil)
+                {
+                    if (!VerifyMTLArrayType(arrType, *expected, 0, stageLabel, memberPath, outMatchedMembers, outDiff))
+                    {
+                        return false;
+                    }
+                }
+                else if (subStruct != nil)
+                {
+                    // 兼容 SPIRV-Cross 的 spvUnsafeArray<T, N> 包装结构
+                    if (!expected->arrayDims.empty() && subStruct.members.count == 1 &&
+                        [subStruct.members[0].name isEqualToString:@"elements"] &&
+                        [subStruct.members[0] arrayType] != nil)
+                    {
+                        if (!VerifyMTLArrayType([subStruct.members[0] arrayType], *expected, 0,
+                            stageLabel, memberPath, outMatchedMembers, outDiff))
+                        {
+                            return false;
+                        }
+                    }
+                    else
+                    {
+                        if (!expected->isStruct || !expected->arrayDims.empty())
+                        {
+                            outDiff = String(stageLabel) + " " + memberPath +
+                                ": Metal member is struct but MSLReflect disagrees";
+                            return false;
+                        }
+                        if (!VerifyMTLStructType(subStruct, expected->structMembers,
+                            stageLabel, memberPath, outMatchedMembers, outDiff))
+                        {
+                            return false;
+                        }
+                    }
+                }
+                else
+                {
+                    if (!expected->arrayDims.empty() || expected->isStruct)
+                    {
+                        outDiff = String(stageLabel) + " " + memberPath +
+                            ": MSLReflect expects array/struct but Metal member is scalar/vector/matrix";
+                        return false;
+                    }
+                }
+
+                ++outMatchedMembers;
+            }
+
+            return true;
+        }
+
+        bool VerifyOneBufferBinding(
+            const char *stageLabel,
+            NSUInteger index,
+            NSUInteger bufferDataSize,
+            MTLStructType *structType,
+            const MetalMSLReflectionDetail &expected,
+            uint64_t &outMatchedResources,
+            uint64_t &outMatchedMembers,
+            String &outDiff)
+        {
+            if (expected.stage == SHADER_STAGE::kVertex && index >= kMetalVertexBufferIndexBase)
+            {
+                // 23..30 为 stage_in 顶点缓冲区保留槽，不属于常量缓冲反射
+                return true;
+            }
+
+            const MetalMSLBufferReflection *expBuf = nullptr;
+            for (const auto &b : expected.buffers)
+            {
+                if (b.slot == index)
+                {
+                    expBuf = &b;
+                    break;
+                }
+            }
+            if (expBuf == nullptr)
+            {
+                outDiff = String(stageLabel) + " buffer(" +
+                    std::to_string(static_cast<unsigned long long>(index)) +
+                    "): active in Metal PSO reflection but missing in MSLReflect";
+                return false;
+            }
+
+            if (bufferDataSize != expBuf->bufferDataSize)
+            {
+                outDiff = String(stageLabel) + " buffer(" +
+                    std::to_string(static_cast<unsigned long long>(index)) + ") '" + expBuf->structName +
+                    "': bufferDataSize mismatch (Metal=" +
+                    std::to_string(static_cast<unsigned long long>(bufferDataSize)) +
+                    ", MSLReflect=" + std::to_string(expBuf->bufferDataSize) + ")";
+                return false;
+            }
+
+            if (structType == nil)
+            {
+                outDiff = String(stageLabel) + " buffer(" +
+                    std::to_string(static_cast<unsigned long long>(index)) + ") '" + expBuf->structName +
+                    "': Metal bufferStructType is nil";
+                return false;
+            }
+
+            if (!VerifyMTLStructType(structType, expBuf->members, stageLabel,
+                "buffer(" + std::to_string(static_cast<unsigned long long>(index)) + "):" + expBuf->structName,
+                outMatchedMembers, outDiff))
+            {
+                return false;
+            }
+
+            ++outMatchedResources;
+            return true;
+        }
+
+        bool VerifyOneTextureBinding(
+            const char *stageLabel,
+            NSUInteger index,
+            const String &name,
+            MTLTextureType mtlTexType,
+            const MetalMSLReflectionDetail &expected,
+            uint64_t &outMatchedResources,
+            String &outDiff)
+        {
+            const MetalMSLTextureReflection *expTex = nullptr;
+            for (const auto &t : expected.textures)
+            {
+                if (t.slot == index)
+                {
+                    expTex = &t;
+                    break;
+                }
+            }
+            if (expTex == nullptr)
+            {
+                outDiff = String(stageLabel) + " texture(" +
+                    std::to_string(static_cast<unsigned long long>(index)) + ") '" + name +
+                    "': active in Metal PSO reflection but missing in MSLReflect";
+                return false;
+            }
+            if (!name.empty() && expTex->name != name)
+            {
+                outDiff = String(stageLabel) + " texture(" +
+                    std::to_string(static_cast<unsigned long long>(index)) +
+                    "): name mismatch (Metal='" + name + "', MSLReflect='" + expTex->name + "')";
+                return false;
+            }
+            TEXTURE_TYPE mappedType = TEXTURE_TYPE::TT_2D;
+            if (!MapMTLTextureType(mtlTexType, mappedType) || mappedType != expTex->texType)
+            {
+                outDiff = String(stageLabel) + " texture(" +
+                    std::to_string(static_cast<unsigned long long>(index)) + ") '" + expTex->name +
+                    "': textureType mismatch (Metal=" + std::to_string(static_cast<int>(mtlTexType)) +
+                    ", MSLReflect=" + std::to_string(static_cast<int>(expTex->texType)) + ")";
+                return false;
+            }
+
+            ++outMatchedResources;
+            return true;
+        }
+
+        bool VerifyOneSamplerBinding(
+            const char *stageLabel,
+            NSUInteger index,
+            const String &name,
+            const MetalMSLReflectionDetail &expected,
+            uint64_t &outMatchedResources,
+            String &outDiff)
+        {
+            const MetalMSLSamplerReflection *expSamp = nullptr;
+            for (const auto &s : expected.samplers)
+            {
+                if (s.slot == index)
+                {
+                    expSamp = &s;
+                    break;
+                }
+            }
+            if (expSamp == nullptr)
+            {
+                outDiff = String(stageLabel) + " sampler(" +
+                    std::to_string(static_cast<unsigned long long>(index)) + ") '" + name +
+                    "': active in Metal PSO reflection but missing in MSLReflect";
+                return false;
+            }
+            if (!name.empty() && expSamp->rawName != name)
+            {
+                outDiff = String(stageLabel) + " sampler(" +
+                    std::to_string(static_cast<unsigned long long>(index)) +
+                    "): name mismatch (Metal='" + name + "', MSLReflect='" + expSamp->rawName + "')";
+                return false;
+            }
+
+            ++outMatchedResources;
+            return true;
+        }
+
+        bool VerifyStagePSOReflection(
+            const MetalShader *shader,
+            MTLRenderPipelineReflection *reflection,
+            bool isVertexStage,
+            uint64_t &outMatchedResources,
+            uint64_t &outMatchedMembers,
+            String &outDiff)
+        {
+            const char *stageLabel = isVertexStage ? "VS" : "PS";
+            const SHADER_STAGE stage = isVertexStage ? SHADER_STAGE::kVertex : SHADER_STAGE::kPixel;
+
+            if (shader == nullptr || shader->getSourceCode().empty())
+            {
+                outDiff = String(stageLabel) + ": MetalShader has no cached MSL source for PSO reflection verification";
+                return false;
+            }
+
+            MetalMSLReflectionDetail expected;
+            const TResult refRet = reflectMetalMSLDetail(
+                shader->getSourceCode().c_str(),
+                shader->getSourceCode().size(),
+                stage,
+                expected);
+            if (T3D_FAILED(refRet))
+            {
+                outDiff = String(stageLabel) + ": reflectMetalMSLDetail failed during PSO verification (err=" +
+                    std::to_string(static_cast<int>(refRet)) + ")";
+                return false;
+            }
+
+            if (@available(macOS 13.0, *))
+            {
+                NSArray<id<MTLBinding>> *bindings = isVertexStage
+                    ? reflection.vertexBindings
+                    : reflection.fragmentBindings;
+
+                for (id<MTLBinding> b in bindings)
+                {
+                    if (!b.used)
+                    {
+                        // 编译器优化裁掉的声明，不视为不一致
+                        continue;
+                    }
+
+                    const String bName = (b.name != nil) ? String([b.name UTF8String]) : String();
+                    if (b.type == MTLBindingTypeBuffer)
+                    {
+                        id<MTLBufferBinding> bufBinding = (id<MTLBufferBinding>)b;
+                        if (!VerifyOneBufferBinding(stageLabel, b.index, bufBinding.bufferDataSize,
+                            bufBinding.bufferStructType, expected,
+                            outMatchedResources, outMatchedMembers, outDiff))
+                        {
+                            return false;
+                        }
+                    }
+                    else if (b.type == MTLBindingTypeTexture)
+                    {
+                        id<MTLTextureBinding> texBinding = (id<MTLTextureBinding>)b;
+                        if (!VerifyOneTextureBinding(stageLabel, b.index, bName, texBinding.textureType,
+                            expected, outMatchedResources, outDiff))
+                        {
+                            return false;
+                        }
+                    }
+                    else if (b.type == MTLBindingTypeSampler)
+                    {
+                        if (!VerifyOneSamplerBinding(stageLabel, b.index, bName,
+                            expected, outMatchedResources, outDiff))
+                        {
+                            return false;
+                        }
+                    }
+                }
+            }
+            else
+            {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+                NSArray<MTLArgument *> *args = isVertexStage
+                    ? reflection.vertexArguments
+                    : reflection.fragmentArguments;
+
+                for (MTLArgument *arg in args)
+                {
+                    if (!arg.active)
+                    {
+                        continue;
+                    }
+
+                    const String argName = (arg.name != nil) ? String([arg.name UTF8String]) : String();
+                    if (arg.type == MTLArgumentTypeBuffer)
+                    {
+                        if (!VerifyOneBufferBinding(stageLabel, arg.index, arg.bufferDataSize,
+                            arg.bufferStructType, expected,
+                            outMatchedResources, outMatchedMembers, outDiff))
+                        {
+                            return false;
+                        }
+                    }
+                    else if (arg.type == MTLArgumentTypeTexture)
+                    {
+                        if (!VerifyOneTextureBinding(stageLabel, arg.index, argName, arg.textureType,
+                            expected, outMatchedResources, outDiff))
+                        {
+                            return false;
+                        }
+                    }
+                    else if (arg.type == MTLArgumentTypeSampler)
+                    {
+                        if (!VerifyOneSamplerBinding(stageLabel, arg.index, argName,
+                            expected, outMatchedResources, outDiff))
+                        {
+                            return false;
+                        }
+                    }
+                }
+#pragma clang diagnostic pop
+            }
+
+            return true;
+        }
+    }
+#endif
+
+    //--------------------------------------------------------------------------
+
     TResult MetalContext::bindCurrentPipeline()
     {
-        if (mImpl->vs == nullptr || mImpl->vs->getNativeObject() == nullptr
-            || mImpl->ps == nullptr || mImpl->ps->getNativeObject() == nullptr)
+        if (mImpl->vs == nullptr || mImpl->vs->getNativeObject() == nullptr)
         {
             return T3D_ERR_INVALID_POINTER;
         }
 
         id<MTLFunction> vsFn = (__bridge id<MTLFunction>)mImpl->vs->getNativeObject();
-        id<MTLFunction> psFn = (__bridge id<MTLFunction>)mImpl->ps->getNativeObject();
-        if (vsFn == nil || psFn == nil)
+        if (vsFn == nil)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        bool hasValidColor = false;
+        const uint32_t colorCount = std::min<uint32_t>(mImpl->activeColorAttachmentCount, T3D_MAX_RENDER_TARGET);
+        for (uint32_t i = 0; i < colorCount; ++i)
+        {
+            if (mImpl->colorFormats[i] != MTLPixelFormatInvalid)
+            {
+                hasValidColor = true;
+                break;
+            }
+        }
+
+        id<MTLFunction> psFn = nil;
+        if (mImpl->ps != nullptr && mImpl->ps->getNativeObject() != nullptr)
+        {
+            psFn = (__bridge id<MTLFunction>)mImpl->ps->getNativeObject();
+        }
+        if (psFn == nil && hasValidColor)
         {
             return T3D_ERR_INVALID_POINTER;
         }
@@ -2305,9 +2856,11 @@ namespace Tiny3D
         key.vsFuncId = (mImpl->vs->getFunctionId() != 0)
             ? mImpl->vs->getFunctionId()
             : static_cast<uint64_t>(reinterpret_cast<uintptr_t>(mImpl->vs->getNativeObject()));
-        key.psFuncId = (mImpl->ps->getFunctionId() != 0)
-            ? mImpl->ps->getFunctionId()
-            : static_cast<uint64_t>(reinterpret_cast<uintptr_t>(mImpl->ps->getNativeObject()));
+        key.psFuncId = (psFn != nil)
+            ? ((mImpl->ps->getFunctionId() != 0)
+                ? mImpl->ps->getFunctionId()
+                : static_cast<uint64_t>(reinterpret_cast<uintptr_t>(mImpl->ps->getNativeObject())))
+            : 0;
         key.colorAttachmentCount = std::min<uint32_t>(mImpl->activeColorAttachmentCount, T3D_MAX_RENDER_TARGET);
         for (uint32_t i = 0; i < key.colorAttachmentCount; ++i)
         {
@@ -2519,6 +3072,52 @@ namespace Tiny3D
             }
 
             NSError *error = nil;
+#if defined(T3D_DEBUG) || defined(_DEBUG) || !defined(NDEBUG)
+            MTLRenderPipelineReflection *reflection = nil;
+            const MTLPipelineOption refOptions = MTLPipelineOptionArgumentInfo | MTLPipelineOptionBufferTypeInfo;
+            pso = [mImpl->device newRenderPipelineStateWithDescriptor:desc
+                                                              options:refOptions
+                                                           reflection:&reflection
+                                                                error:&error];
+            if (mImpl->faultInject.forceNullPsoReflection)
+            {
+                mImpl->faultInject.forceNullPsoReflection = false;
+                reflection = nil;
+            }
+            if (pso == nil || reflection == nil)
+            {
+                mImpl->diagnostics.psoReflectionMismatches++;
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "Failed to create PSO or obtain Debug pipeline reflection (vs=%llu ps=%llu pso=%s reflection=%s): %s",
+                    (unsigned long long)key.vsFuncId, (unsigned long long)key.psFuncId,
+                    pso != nil ? "ok" : "nil",
+                    reflection != nil ? "ok" : "nil",
+                    error != nil ? [[error localizedDescription] UTF8String] : "none");
+                return T3D_ERR_METAL_PSO;
+            }
+
+            uint64_t matchedResources = 0;
+            uint64_t matchedMembers = 0;
+            String diffMsg;
+            const bool vsOk = VerifyStagePSOReflection(
+                mImpl->vs, reflection, true, matchedResources, matchedMembers, diffMsg);
+            const bool psOk = vsOk && (psFn == nil
+                || VerifyStagePSOReflection(
+                    mImpl->ps, reflection, false, matchedResources, matchedMembers, diffMsg));
+            if (!psOk)
+            {
+                mImpl->diagnostics.psoReflectionMismatches++;
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "Debug PSO reflection verification mismatch (vs=%llu ps=%llu): %s (PSO not cached)",
+                    (unsigned long long)key.vsFuncId, (unsigned long long)key.psFuncId,
+                    diffMsg.c_str());
+                return T3D_ERR_METAL_PSO;
+            }
+
+            mImpl->diagnostics.psoReflectionChecks++;
+            mImpl->diagnostics.psoReflectionMatchedResources += matchedResources;
+            mImpl->diagnostics.psoReflectionMatchedMembers += matchedMembers;
+#else
             pso = [mImpl->device newRenderPipelineStateWithDescriptor:desc error:&error];
             if (pso == nil)
             {
@@ -2530,6 +3129,7 @@ namespace Tiny3D
                     error != nil ? [[error localizedDescription] UTF8String] : "unknown");
                 return T3D_ERR_METAL_PSO;
             }
+#endif
 
             MetalPSOEntry entry;
             entry.pso = pso;
@@ -3169,6 +3769,7 @@ namespace Tiny3D
         sd.sAddressMode = MetalMapAddress(desc.AddressU);
         sd.tAddressMode = MetalMapAddress(desc.AddressV);
         sd.rAddressMode = MetalMapAddress(desc.AddressW);
+        sd.borderColor = MetalMapBorderColor(desc.BorderColor);
         sd.lodMinClamp = desc.MinLOD;
         sd.lodMaxClamp = desc.MaxLOD;
         sd.maxAnisotropy = std::max(1u, desc.MaxAnisotropy);
@@ -3601,6 +4202,10 @@ namespace Tiny3D
         MetalVertexShaderPtr metalShader = MetalVertexShader::create();
         metalShader->setNativeObject((__bridge void *)fn);
         metalShader->setFunctionId(fnId);
+        size_t codeLen = 0;
+        const char *code = shader->getBytesCode(codeLen);
+        metalShader->setSourceCode(code, codeLen);
+        metalShader->setShaderStage(SHADER_STAGE::kVertex);
         return metalShader;
     }
 
@@ -3794,6 +4399,10 @@ namespace Tiny3D
         MetalPixelShaderPtr metalShader = MetalPixelShader::create();
         metalShader->setNativeObject((__bridge void *)fn);
         metalShader->setFunctionId(fnId);
+        size_t codeLen = 0;
+        const char *code = shader->getBytesCode(codeLen);
+        metalShader->setSourceCode(code, codeLen);
+        metalShader->setShaderStage(SHADER_STAGE::kPixel);
         return metalShader;
     }
 
@@ -4001,30 +4610,6 @@ namespace Tiny3D
             shader->setBytesCode(code, length);
         }
         return T3D_OK;
-    }
-
-    TResult MetalContext::reflectShaderAllBindings(ShaderVariant *shader,
-        ShaderConstantParams &constantParams, ShaderSamplerParams &samplerParams)
-    {
-        if (shader == nullptr)
-        {
-            return T3D_ERR_INVALID_POINTER;
-        }
-        size_t length = 0;
-        const char *code = shader->getBytesCode(length);
-        return reflectMetalMSLAllBindings(code, length, shader->getShaderStage(), constantParams, samplerParams);
-    }
-
-    TResult MetalContext::reflectSamplerBindings(ShaderVariant *shader,
-        ShaderSamplerParams &samplerParams)
-    {
-        if (shader == nullptr)
-        {
-            return T3D_ERR_INVALID_POINTER;
-        }
-        size_t length = 0;
-        const char *code = shader->getBytesCode(length);
-        return reflectMetalMSLSamplerBindings(code, length, shader->getShaderStage(), samplerParams);
     }
 
     //--------------------------------------------------------------------------

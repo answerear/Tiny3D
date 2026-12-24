@@ -27,22 +27,7 @@
 #define __T3D_METAL_ERROR_H__
 
 
-#include "T3DMetalPrerequisites.h"
-
-
-namespace Tiny3D
-{
-    enum MetalErrorCode : int32_t
-    {
-        T3D_ERR_METAL_DEVICE = T3D_ERR_METAL_RENDERER + 0x0001,
-        T3D_ERR_METAL_LAYER,
-        T3D_ERR_METAL_BUFFER,
-        T3D_ERR_METAL_TEXTURE,
-        T3D_ERR_METAL_SHADER,
-        T3D_ERR_METAL_PSO,
-        T3D_ERR_METAL_DRAWABLE,
-    };
-}
+#include "T3DMetalBasePrerequisites.h"
 
 
 #endif  /*__T3D_METAL_ERROR_H__*/
