@@ -69,6 +69,17 @@ extern const unsigned char HDR_BLOOM_UPSAMPLE_PIXEL_SHADER_VK[];
 extern const size_t HDR_BLOOM_UPSAMPLE_PIXEL_SHADER_VK_SIZE;
 extern const unsigned char HDR_TONEMAP_PIXEL_SHADER_VK[];
 extern const size_t HDR_TONEMAP_PIXEL_SHADER_VK_SIZE;
+#elif defined(T3D_OS_OSX) || defined(T3D_OS_IOS)
+extern const char *FORWARD_VERTEX_SHADER_MSL;
+extern const char *FORWARD_PIXEL_SHADER_MSL;
+extern const char *SHADOW_VERTEX_SHADER_MSL;
+extern const char *POSTPROCESS_VERTEX_SHADER_MSL;
+extern const char *HDR_EMISSIVE_VERTEX_SHADER_MSL;
+extern const char *HDR_EMISSIVE_PIXEL_SHADER_MSL;
+extern const char *HDR_BLOOM_PREFILTER_PIXEL_SHADER_MSL;
+extern const char *HDR_BLOOM_DOWNSAMPLE_PIXEL_SHADER_MSL;
+extern const char *HDR_BLOOM_UPSAMPLE_PIXEL_SHADER_MSL;
+extern const char *HDR_TONEMAP_PIXEL_SHADER_MSL;
 #endif
 
 
@@ -134,6 +145,25 @@ namespace Tiny3D
         else
         {
             code = shader.hlsl;
+            size = (code != nullptr) ? strlen(code) : 0;
+        }
+#elif defined(T3D_OS_OSX) || defined(T3D_OS_IOS)
+        if (renderer->getName() == RHIRenderer::METAL)
+        {
+            static const char *const kMetalShaders[] =
+            {
+                FORWARD_VERTEX_SHADER_MSL,
+                FORWARD_PIXEL_SHADER_MSL,
+                SHADOW_VERTEX_SHADER_MSL,
+                HDR_EMISSIVE_VERTEX_SHADER_MSL,
+                HDR_EMISSIVE_PIXEL_SHADER_MSL,
+                POSTPROCESS_VERTEX_SHADER_MSL,
+                HDR_BLOOM_PREFILTER_PIXEL_SHADER_MSL,
+                HDR_BLOOM_DOWNSAMPLE_PIXEL_SHADER_MSL,
+                HDR_BLOOM_UPSAMPLE_PIXEL_SHADER_MSL,
+                HDR_TONEMAP_PIXEL_SHADER_MSL,
+            };
+            code = kMetalShaders[static_cast<uint32_t>(id)];
             size = (code != nullptr) ? strlen(code) : 0;
         }
 #else

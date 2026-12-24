@@ -56,6 +56,12 @@ extern const char *GRAYSCALE_PIXEL_SHADER_GLES;
 extern const char *INVERT_PIXEL_SHADER_GLES;
 extern const char *TINT_PIXEL_SHADER_GLES;
 #endif
+#if defined(T3D_OS_OSX) || defined(T3D_OS_IOS)
+extern const char *POSTPROCESS_VERTEX_SHADER_MSL;
+extern const char *GRAYSCALE_PIXEL_SHADER_MSL;
+extern const char *INVERT_PIXEL_SHADER_MSL;
+extern const char *TINT_PIXEL_SHADER_MSL;
+#endif
 
 
 namespace Tiny3D
@@ -101,6 +107,15 @@ namespace Tiny3D
                 code = gles;
                 size = (gles != nullptr) ? strlen(gles) : 0;
             }
+#elif defined(T3D_OS_OSX) || defined(T3D_OS_IOS)
+            (void)hlsl;
+            (void)gl;
+            (void)gles;
+            (void)vk;
+            (void)vkSize;
+            (void)rendererName;
+            code = nullptr;
+            size = 0;
 #else
             (void)hlsl;
             (void)gl;
@@ -124,6 +139,28 @@ namespace Tiny3D
             return pickEmbeddedShader(vsHLSL, vsGL, vsGLES, vsVK, vsVKSize, vsCode, vsSize)
                 && pickEmbeddedShader(psHLSL, psGL, psGLES, psVK, psVKSize, psCode, psSize);
         }
+
+#if defined(T3D_OS_OSX) || defined(T3D_OS_IOS)
+        bool pickMetalPair(const char *vsMSL, const char *psMSL,
+                           const char *&vsCode, size_t &vsSize,
+                           const char *&psCode, size_t &psSize)
+        {
+            RHIRendererPtr renderer = T3D_AGENT.getActiveRHIRenderer();
+            if (renderer == nullptr || renderer->getName() != RHIRenderer::METAL)
+            {
+                vsCode = nullptr;
+                vsSize = 0;
+                psCode = nullptr;
+                psSize = 0;
+                return false;
+            }
+            vsCode = vsMSL;
+            vsSize = (vsMSL != nullptr) ? strlen(vsMSL) : 0;
+            psCode = psMSL;
+            psSize = (psMSL != nullptr) ? strlen(psMSL) : 0;
+            return (vsCode != nullptr && vsSize > 0 && psCode != nullptr && psSize > 0);
+        }
+#endif
     }
 
     //--------------------------------------------------------------------------
@@ -143,6 +180,9 @@ namespace Tiny3D
                         nullptr, nullptr, GRAYSCALE_PIXEL_SHADER_GLES,
                         GRAYSCALE_PIXEL_SHADER_VK, GRAYSCALE_PIXEL_SHADER_VK_SIZE,
                         vsCode, vsSize, psCode, psSize);
+#elif defined(T3D_OS_OSX) || defined(T3D_OS_IOS)
+        return pickMetalPair(POSTPROCESS_VERTEX_SHADER_MSL, GRAYSCALE_PIXEL_SHADER_MSL,
+                             vsCode, vsSize, psCode, psSize);
 #else
         vsCode = nullptr;
         vsSize = 0;
@@ -169,6 +209,9 @@ namespace Tiny3D
                         nullptr, nullptr, INVERT_PIXEL_SHADER_GLES,
                         INVERT_PIXEL_SHADER_VK, INVERT_PIXEL_SHADER_VK_SIZE,
                         vsCode, vsSize, psCode, psSize);
+#elif defined(T3D_OS_OSX) || defined(T3D_OS_IOS)
+        return pickMetalPair(POSTPROCESS_VERTEX_SHADER_MSL, INVERT_PIXEL_SHADER_MSL,
+                             vsCode, vsSize, psCode, psSize);
 #else
         vsCode = nullptr;
         vsSize = 0;
@@ -195,6 +238,9 @@ namespace Tiny3D
                         nullptr, nullptr, TINT_PIXEL_SHADER_GLES,
                         TINT_PIXEL_SHADER_VK, TINT_PIXEL_SHADER_VK_SIZE,
                         vsCode, vsSize, psCode, psSize);
+#elif defined(T3D_OS_OSX) || defined(T3D_OS_IOS)
+        return pickMetalPair(POSTPROCESS_VERTEX_SHADER_MSL, TINT_PIXEL_SHADER_MSL,
+                             vsCode, vsSize, psCode, psSize);
 #else
         vsCode = nullptr;
         vsSize = 0;

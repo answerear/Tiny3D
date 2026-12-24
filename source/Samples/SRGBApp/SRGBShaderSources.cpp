@@ -41,6 +41,10 @@ extern const unsigned char SRGB_PATTERN_PIXEL_SHADER_VK[];
 extern const size_t SRGB_PATTERN_PIXEL_SHADER_VK_SIZE;
 extern const unsigned char SRGB_COMPOSITE_PIXEL_SHADER_VK[];
 extern const size_t SRGB_COMPOSITE_PIXEL_SHADER_VK_SIZE;
+#elif defined(T3D_OS_OSX) || defined(T3D_OS_IOS)
+extern const char *POSTPROCESS_VERTEX_SHADER_MSL;
+extern const char *SRGB_PATTERN_PIXEL_SHADER_MSL;
+extern const char *SRGB_COMPOSITE_PIXEL_SHADER_MSL;
 #endif
 
 
@@ -90,6 +94,18 @@ namespace Tiny3D
             else
             {
                 code = shader.hlsl;
+                size = (code != nullptr) ? strlen(code) : 0;
+            }
+#elif defined(T3D_OS_OSX) || defined(T3D_OS_IOS)
+            if (renderer->getName() == RHIRenderer::METAL)
+            {
+                static const char *const kMetalShaders[] =
+                {
+                    POSTPROCESS_VERTEX_SHADER_MSL,
+                    SRGB_PATTERN_PIXEL_SHADER_MSL,
+                    SRGB_COMPOSITE_PIXEL_SHADER_MSL,
+                };
+                code = kMetalShaders[static_cast<uint32_t>(id)];
                 size = (code != nullptr) ? strlen(code) : 0;
             }
 #else

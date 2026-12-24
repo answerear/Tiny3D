@@ -67,6 +67,11 @@ extern const char *SHADOW_VERTEX_SHADER_GLES;
 extern const char *FORWARD_VERTEX_SHADER_GLES;
 extern const char *FORWARD_PIXEL_SHADER_GLES;
 #endif
+#if defined(T3D_OS_OSX) || defined(T3D_OS_IOS)
+extern const char *SHADOW_VERTEX_SHADER_MSL;
+extern const char *FORWARD_VERTEX_SHADER_MSL;
+extern const char *FORWARD_PIXEL_SHADER_MSL;
+#endif
 
 PostProcessingApp::PostProcessingApp()
 {
@@ -356,10 +361,12 @@ PassPtr PostProcessingApp::buildShadowPass()
         vsCode = SHADOW_VERTEX_SHADER_GLES;
         vsSize = strlen(SHADOW_VERTEX_SHADER_GLES);
     }
-#elif defined(T3D_OS_IOS)
-    // TODO: Metal or GLES
-#elif defined(T3D_OS_OSX)
-    // TODO: Metal or OpenGL4
+#elif defined(T3D_OS_IOS) || defined(T3D_OS_OSX)
+    if (rendererName == RHIRenderer::METAL)
+    {
+        vsCode = SHADOW_VERTEX_SHADER_MSL;
+        vsSize = strlen(SHADOW_VERTEX_SHADER_MSL);
+    }
 #elif defined(T3D_OS_LINUX)
     if (rendererName == RHIRenderer::VULKAN)
     {
@@ -446,10 +453,12 @@ PassPtr PostProcessingApp::buildForwardPass()
         vsCode = FORWARD_VERTEX_SHADER_GLES;
         vsSize = strlen(FORWARD_VERTEX_SHADER_GLES);
     }
-#elif defined(T3D_OS_IOS)
-    // TODO: Metal or GLES
-#elif defined(T3D_OS_OSX)
-    // TODO: Metal or OpenGL4
+#elif defined(T3D_OS_IOS) || defined(T3D_OS_OSX)
+    if (rendererName == RHIRenderer::METAL)
+    {
+        vsCode = FORWARD_VERTEX_SHADER_MSL;
+        vsSize = strlen(FORWARD_VERTEX_SHADER_MSL);
+    }
 #elif defined(T3D_OS_LINUX)
     if (rendererName == RHIRenderer::VULKAN)
     {
@@ -498,10 +507,12 @@ PassPtr PostProcessingApp::buildForwardPass()
         psCode = FORWARD_PIXEL_SHADER_GLES;
         psSize = strlen(FORWARD_PIXEL_SHADER_GLES);
     }
-#elif defined(T3D_OS_IOS)
-    // TODO: Metal or GLES
-#elif defined(T3D_OS_OSX)
-    // TODO: Metal or OpenGL4
+#elif defined(T3D_OS_IOS) || defined(T3D_OS_OSX)
+    if (rendererName == RHIRenderer::METAL)
+    {
+        psCode = FORWARD_PIXEL_SHADER_MSL;
+        psSize = strlen(FORWARD_PIXEL_SHADER_MSL);
+    }
 #elif defined(T3D_OS_LINUX)
     if (rendererName == RHIRenderer::VULKAN)
     {
