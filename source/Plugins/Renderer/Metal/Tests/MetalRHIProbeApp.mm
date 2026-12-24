@@ -128,6 +128,10 @@ TResult MetalRHIProbeApp::go(int32_t argc, char *argv[])
     {
         mCase = createReflectionProbeCase();
     }
+    else if (mCaseName == "depth-msaa")
+    {
+        mCase = createDepthMsaaProbeCase();
+    }
     else
     {
         fprintf(stderr, "MetalRHIProbe: unknown case '%s'\n", mCaseName.c_str());
