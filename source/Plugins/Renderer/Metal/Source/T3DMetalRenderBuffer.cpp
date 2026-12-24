@@ -47,6 +47,79 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    MetalBufferVersionState::~MetalBufferVersionState()
+    {
+        releasePoolToken();
+        MetalRelease(mNative);
+        mNativeOffset = 0;
+        mLogicalSize = 0;
+        clearUsedSlots();
+    }
+
+    void MetalBufferVersionState::releasePoolToken()
+    {
+        if (mPoolToken != nullptr && mReleaseTokenFn != nullptr)
+        {
+            void *token = mPoolToken;
+            ReleaseTokenFn fn = mReleaseTokenFn;
+            mPoolToken = nullptr;
+            mReleaseTokenFn = nullptr;
+            fn(token);
+        }
+        else
+        {
+            mPoolToken = nullptr;
+            mReleaseTokenFn = nullptr;
+        }
+    }
+
+    void MetalBufferVersionState::switchVersion(void *nativeBuffer, size_t nativeOffset,
+        void *poolToken, ReleaseTokenFn releaseFn)
+    {
+        // 先保留新原生缓冲再释放旧缓冲与旧池令牌，确保切换原子性且不出现悬空指针
+        void *oldToken = mPoolToken;
+        ReleaseTokenFn oldReleaseFn = mReleaseTokenFn;
+
+        MetalAssign(mNative, nativeBuffer);
+        mNativeOffset = nativeOffset;
+        mPoolToken = poolToken;
+        mReleaseTokenFn = releaseFn;
+        ++mVersion;
+        clearUsedSlots();
+
+        if (oldToken != nullptr && oldReleaseFn != nullptr)
+        {
+            oldReleaseFn(oldToken);
+        }
+    }
+
+    void MetalBufferVersionState::markUsedInSlot(uint32_t slotIndex, uint64_t slotGeneration)
+    {
+        if (slotIndex < kMetalMaxFramesInFlight)
+        {
+            mUsedSlotGen[slotIndex] = slotGeneration;
+        }
+    }
+
+    uint64_t MetalBufferVersionState::getUsedSlotGeneration(uint32_t slotIndex) const
+    {
+        if (slotIndex < kMetalMaxFramesInFlight)
+        {
+            return mUsedSlotGen[slotIndex];
+        }
+        return 0;
+    }
+
+    void MetalBufferVersionState::clearUsedSlots()
+    {
+        for (uint32_t i = 0; i < kMetalMaxFramesInFlight; ++i)
+        {
+            mUsedSlotGen[i] = 0;
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
     MetalVertexBufferPtr MetalVertexBuffer::create()
     {
         return T3D_NEW MetalVertexBuffer();
@@ -54,17 +127,16 @@ namespace Tiny3D
 
     MetalVertexBuffer::~MetalVertexBuffer()
     {
-        MetalRelease(mNative);
     }
 
     void *MetalVertexBuffer::getNativeObject() const
     {
-        return mNative;
+        return mVersionState.getNativeObject();
     }
 
     void MetalVertexBuffer::setNativeObject(void *buffer)
     {
-        MetalAssign(mNative, buffer);
+        mVersionState.switchVersion(buffer, 0, nullptr, nullptr);
     }
 
     //--------------------------------------------------------------------------
@@ -76,17 +148,16 @@ namespace Tiny3D
 
     MetalIndexBuffer::~MetalIndexBuffer()
     {
-        MetalRelease(mNative);
     }
 
     void *MetalIndexBuffer::getNativeObject() const
     {
-        return mNative;
+        return mVersionState.getNativeObject();
     }
 
     void MetalIndexBuffer::setNativeObject(void *buffer)
     {
-        MetalAssign(mNative, buffer);
+        mVersionState.switchVersion(buffer, 0, nullptr, nullptr);
     }
 
     //--------------------------------------------------------------------------
@@ -98,17 +169,16 @@ namespace Tiny3D
 
     MetalConstantBuffer::~MetalConstantBuffer()
     {
-        MetalRelease(mNative);
     }
 
     void *MetalConstantBuffer::getNativeObject() const
     {
-        return mNative;
+        return mVersionState.getNativeObject();
     }
 
     void MetalConstantBuffer::setNativeObject(void *buffer)
     {
-        MetalAssign(mNative, buffer);
+        mVersionState.switchVersion(buffer, 0, nullptr, nullptr);
     }
 
     //--------------------------------------------------------------------------

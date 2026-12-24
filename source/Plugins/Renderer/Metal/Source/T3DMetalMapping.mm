@@ -106,7 +106,9 @@ namespace Tiny3D
         case PixelFormat::E_PF_D32_FLOAT_S8X24_UINT:
             return MTLPixelFormatDepth32Float_Stencil8;
         default:
-            return MTLPixelFormatBGRA8Unorm;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "MetalMapPixelFormat: unsupported pixel format (%d) !", static_cast<int>(format));
+            return MTLPixelFormatInvalid;
         }
     }
 

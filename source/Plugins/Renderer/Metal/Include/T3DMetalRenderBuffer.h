@@ -51,6 +51,53 @@ namespace Tiny3D
         VertexAttributes mAttributes;
     };
 
+    /// 纯 C++ 线性缓冲版本管理状态（供 VB / IB / CB 共用；ObjC 对象通过 MetalAssign/MetalRelease 持有）
+    class MetalBufferVersionState
+    {
+    public:
+        using ReleaseTokenFn = void (*)(void *token);
+
+        MetalBufferVersionState() = default;
+        ~MetalBufferVersionState();
+
+        MetalBufferVersionState(const MetalBufferVersionState &) = delete;
+        MetalBufferVersionState &operator=(const MetalBufferVersionState &) = delete;
+
+        void *getNativeObject() const { return mNative; }
+        size_t getNativeOffset() const { return mNativeOffset; }
+        size_t getLogicalSize() const { return mLogicalSize; }
+        uint64_t getVersion() const { return mVersion; }
+        void *getPoolToken() const { return mPoolToken; }
+
+        void setLogicalSize(size_t size) { mLogicalSize = size; }
+
+        /// 原子式切换至新版本（沿用 MetalAssign / MetalRelease 管理原生缓冲并更新偏移、代次与池令牌）
+        void switchVersion(void *nativeBuffer, size_t nativeOffset, void *poolToken, ReleaseTokenFn releaseFn);
+
+        /// 原地写入时递增代次（仅在当前版本未被任何本帧或在途帧引用时调用）
+        void bumpVersion() { ++mVersion; }
+
+        /// 标记当前版本已被指定帧槽与代次使用
+        void markUsedInSlot(uint32_t slotIndex, uint64_t slotGeneration);
+
+        /// 查询指定帧槽记录的使用代次（0 表示未使用）
+        uint64_t getUsedSlotGeneration(uint32_t slotIndex) const;
+
+        /// 清空全部帧槽使用标记
+        void clearUsedSlots();
+
+    private:
+        void releasePoolToken();
+
+        void            *mNative {nullptr};
+        size_t          mNativeOffset {0};
+        size_t          mLogicalSize {0};
+        uint64_t        mVersion {0};
+        void            *mPoolToken {nullptr};
+        ReleaseTokenFn  mReleaseTokenFn {nullptr};
+        uint64_t        mUsedSlotGen[kMetalMaxFramesInFlight] {0};
+    };
+
     class MetalVertexBuffer : public RHIVertexBuffer
     {
     public:
@@ -62,10 +109,17 @@ namespace Tiny3D
 
         void setNativeObject(void *buffer);
 
+        size_t getNativeOffset() const { return mVersionState.getNativeOffset(); }
+        size_t getLogicalSize() const { return mVersionState.getLogicalSize(); }
+        void setLogicalSize(size_t size) { mVersionState.setLogicalSize(size); }
+        uint64_t getVersion() const { return mVersionState.getVersion(); }
+        MetalBufferVersionState &getVersionState() { return mVersionState; }
+        const MetalBufferVersionState &getVersionState() const { return mVersionState; }
+
     protected:
         MetalVertexBuffer() = default;
 
-        void *mNative {nullptr};
+        MetalBufferVersionState mVersionState;
     };
 
     class MetalIndexBuffer : public RHIIndexBuffer
@@ -79,6 +133,13 @@ namespace Tiny3D
 
         void setNativeObject(void *buffer);
 
+        size_t getNativeOffset() const { return mVersionState.getNativeOffset(); }
+        size_t getLogicalSize() const { return mVersionState.getLogicalSize(); }
+        void setLogicalSize(size_t size) { mVersionState.setLogicalSize(size); }
+        uint64_t getVersion() const { return mVersionState.getVersion(); }
+        MetalBufferVersionState &getVersionState() { return mVersionState; }
+        const MetalBufferVersionState &getVersionState() const { return mVersionState; }
+
         void setIndexType(IndexType type) { mIndexType = type; }
 
         IndexType getIndexType() const { return mIndexType; }
@@ -86,8 +147,8 @@ namespace Tiny3D
     protected:
         MetalIndexBuffer() = default;
 
-        void        *mNative {nullptr};
-        IndexType   mIndexType {IndexType::E_IT_16BITS};
+        MetalBufferVersionState mVersionState;
+        IndexType               mIndexType {IndexType::E_IT_16BITS};
     };
 
     class MetalConstantBuffer : public RHIConstantBuffer
@@ -101,10 +162,17 @@ namespace Tiny3D
 
         void setNativeObject(void *buffer);
 
+        size_t getNativeOffset() const { return mVersionState.getNativeOffset(); }
+        size_t getLogicalSize() const { return mVersionState.getLogicalSize(); }
+        void setLogicalSize(size_t size) { mVersionState.setLogicalSize(size); }
+        uint64_t getVersion() const { return mVersionState.getVersion(); }
+        MetalBufferVersionState &getVersionState() { return mVersionState; }
+        const MetalBufferVersionState &getVersionState() const { return mVersionState; }
+
     protected:
         MetalConstantBuffer() = default;
 
-        void *mNative {nullptr};
+        MetalBufferVersionState mVersionState;
     };
 
     class MetalPixelBuffer1D : public RHIPixelBuffer1D
