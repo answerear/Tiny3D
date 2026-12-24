@@ -700,22 +700,63 @@ namespace Tiny3D
             return false;
         }
 
-        bool lookupTextureType(const String &rawType, TEXTURE_TYPE &outType)
+        bool lookupTextureType(const String &rawType, TEXTURE_TYPE &outType,
+            bool &outIsMultisample, bool &outIsDepth)
         {
             const String t = stripMetalNamespace(rawType);
+            outIsMultisample = false;
+            outIsDepth = false;
             if (t == "texture1d")
             {
                 outType = TEXTURE_TYPE::TT_1D;
                 return true;
             }
-            if (t == "texture2d" || t == "texture2d_ms" || t == "depth2d" || t == "depth2d_ms")
+            if (t == "texture2d")
             {
                 outType = TEXTURE_TYPE::TT_2D;
                 return true;
             }
-            if (t == "texture2d_array" || t == "texture2d_ms_array" || t == "depth2d_array" || t == "depth2d_ms_array")
+            if (t == "texture2d_ms")
+            {
+                outType = TEXTURE_TYPE::TT_2D;
+                outIsMultisample = true;
+                return true;
+            }
+            if (t == "depth2d")
+            {
+                outType = TEXTURE_TYPE::TT_2D;
+                outIsDepth = true;
+                return true;
+            }
+            if (t == "depth2d_ms")
+            {
+                outType = TEXTURE_TYPE::TT_2D;
+                outIsMultisample = true;
+                outIsDepth = true;
+                return true;
+            }
+            if (t == "texture2d_array")
             {
                 outType = TEXTURE_TYPE::TT_2D_ARRAY;
+                return true;
+            }
+            if (t == "texture2d_ms_array")
+            {
+                outType = TEXTURE_TYPE::TT_2D_ARRAY;
+                outIsMultisample = true;
+                return true;
+            }
+            if (t == "depth2d_array")
+            {
+                outType = TEXTURE_TYPE::TT_2D_ARRAY;
+                outIsDepth = true;
+                return true;
+            }
+            if (t == "depth2d_ms_array")
+            {
+                outType = TEXTURE_TYPE::TT_2D_ARRAY;
+                outIsMultisample = true;
+                outIsDepth = true;
                 return true;
             }
             if (t == "texture3d")
@@ -723,14 +764,26 @@ namespace Tiny3D
                 outType = TEXTURE_TYPE::TT_3D;
                 return true;
             }
-            if (t == "texturecube" || t == "depthcube")
+            if (t == "texturecube")
             {
                 outType = TEXTURE_TYPE::TT_CUBE;
                 return true;
             }
-            if (t == "texturecube_array" || t == "depthcube_array")
+            if (t == "depthcube")
+            {
+                outType = TEXTURE_TYPE::TT_CUBE;
+                outIsDepth = true;
+                return true;
+            }
+            if (t == "texturecube_array")
             {
                 outType = TEXTURE_TYPE::TT_CUBE_ARRAY;
+                return true;
+            }
+            if (t == "depthcube_array")
+            {
+                outType = TEXTURE_TYPE::TT_CUBE_ARRAY;
+                outIsDepth = true;
                 return true;
             }
             return false;
@@ -2323,7 +2376,9 @@ namespace Tiny3D
                     }
 
                     TEXTURE_TYPE texType = TEXTURE_TYPE::TT_2D;
-                    if (!lookupTextureType(baseType, texType))
+                    bool isMultisample = false;
+                    bool isDepth = false;
+                    if (!lookupTextureType(baseType, texType, isMultisample, isDepth))
                     {
                         logReflectError(stage, varName, varLine, varCol,
                             "Unsupported texture type '" + baseType + "'");
@@ -2336,7 +2391,8 @@ namespace Tiny3D
                         return T3D_ERR_METAL_SHADER;
                     }
 
-                    parsed.detail.textures.push_back(MetalMSLTextureReflection{varName, slot, texType});
+                    parsed.detail.textures.push_back(
+                        MetalMSLTextureReflection{varName, slot, texType, isMultisample, isDepth});
                 }
                 else if (samplerAttr != nullptr)
                 {

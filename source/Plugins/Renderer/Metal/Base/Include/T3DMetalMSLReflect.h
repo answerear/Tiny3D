@@ -64,6 +64,8 @@ namespace Tiny3D
         String       name;
         uint32_t     slot {0};
         TEXTURE_TYPE texType {TEXTURE_TYPE::TT_2D};
+        bool         isMultisample {false};
+        bool         isDepth {false};
     };
 
     /// 单个 [[sampler(N)]] 绑定描述

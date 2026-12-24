@@ -32,6 +32,15 @@
 
 namespace Tiny3D
 {
+    /// 单个着色器纹理槽位的 MSL 反射类型信息（供 SRV 绑定按单采样/多采样与深度类型选资源）
+    struct MetalShaderTextureSlotInfo
+    {
+        bool         bound {false};
+        TEXTURE_TYPE texType {TEXTURE_TYPE::TT_2D};
+        bool         isMultisample {false};
+        bool         isDepth {false};
+    };
+
     class MetalShader : public RHIShader
     {
     public:
@@ -61,15 +70,41 @@ namespace Tiny3D
 
         void setShaderStage(SHADER_STAGE stage) { mStage = stage; }
 
+        void clearTextureSlotInfos()
+        {
+            for (uint32_t i = 0; i < kMetalMaxTextureSlots; ++i)
+            {
+                mTextureSlots[i] = MetalShaderTextureSlotInfo{};
+            }
+        }
+
+        void setTextureSlotInfo(uint32_t slot, TEXTURE_TYPE texType, bool isMultisample, bool isDepth)
+        {
+            if (slot < kMetalMaxTextureSlots)
+            {
+                mTextureSlots[slot].bound = true;
+                mTextureSlots[slot].texType = texType;
+                mTextureSlots[slot].isMultisample = isMultisample;
+                mTextureSlots[slot].isDepth = isDepth;
+            }
+        }
+
+        const MetalShaderTextureSlotInfo &getTextureSlotInfo(uint32_t slot) const
+        {
+            static const MetalShaderTextureSlotInfo kEmpty {};
+            return (slot < kMetalMaxTextureSlots) ? mTextureSlots[slot] : kEmpty;
+        }
+
     protected:
         MetalShader() = default;
 
         ~MetalShader() override;
 
-        void        *mNative {nullptr};
-        uint64_t     mFunctionId {0};
-        String       mSourceCode;
-        SHADER_STAGE mStage {SHADER_STAGE::kUnknown};
+        void                       *mNative {nullptr};
+        uint64_t                    mFunctionId {0};
+        String                      mSourceCode;
+        SHADER_STAGE                mStage {SHADER_STAGE::kUnknown};
+        MetalShaderTextureSlotInfo  mTextureSlots[kMetalMaxTextureSlots] {};
     };
 
     class MetalVertexShader : public MetalShader

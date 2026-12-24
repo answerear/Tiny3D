@@ -65,6 +65,15 @@ namespace Tiny3D
         uint32_t availableFrameSlots           {kMetalMaxFramesInFlight};
         uint64_t bufferVersionAllocations      {0};
         uint64_t bufferPartialCopies           {0};
+        uint64_t depthOnlyPsoCreations         {0};
+        uint64_t colorNoPsPsoCreations         {0};
+        uint64_t msaaPsoCreations              {0};
+        uint64_t storeAndResolvePasses         {0};
+        uint64_t fallbackResolves              {0};
+        uint64_t rejectedAttachments           {0};
+        uint64_t rejectedSrvBindings           {0};
+        uint32_t lastPassSampleCount           {0};
+        uint32_t lastPsoSampleCount            {0};
     };
 
     /// Metal 测试用一次性故障注入配置（仅限 Metal 插件与 Metal 探针使用）
@@ -75,6 +84,7 @@ namespace Tiny3D
         bool failRenderEncoder              {false};
         bool simulateCompletedHandlerError  {false};
         bool forceNullPsoReflection         {false};
+        bool forceDisableStoreAndResolve    {false};
     };
 
     /// Metal 测试用 present 前采集回调（参数为 (__bridge void *)id<MTLCommandBuffer> 与 id<MTLTexture>）

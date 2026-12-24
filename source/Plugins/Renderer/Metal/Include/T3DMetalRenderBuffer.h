@@ -207,11 +207,37 @@ namespace Tiny3D
 
         void setResolveNative(void *texture);
 
+        void setSampleCount(uint32_t sampleCount) { mSampleCount = (sampleCount > 0) ? sampleCount : 1u; }
+        uint32_t getSampleCount() const { return mSampleCount; }
+
+        void setIsDepth(bool isDepth) { mIsDepth = isDepth; }
+        bool isDepth() const { return mIsDepth; }
+
+        void setShaderReadable(bool readable) { mShaderReadable = readable; }
+        bool isShaderReadable() const { return mShaderReadable; }
+
+        /// 每次向原纹理写入（渲染、清屏、拷贝等）时递增原版本，立即使旧 Resolve 失效
+        void markNativeModified() { ++mNativeVersion; }
+
+        /// Resolve 与当前原版本同步完成（StoreAndMultisampleResolve Pass 结束或独立 Resolve 完成）
+        void markResolveSynced() { mResolveVersion = mNativeVersion; }
+
+        /// 当前存在 Resolve 纹理且其版本落后于原多采样纹理时返回 true
+        bool isResolveDirty() const { return mResolveNative != nullptr && mResolveVersion != mNativeVersion; }
+
+        uint64_t getNativeVersion() const { return mNativeVersion; }
+        uint64_t getResolveVersion() const { return mResolveVersion; }
+
     protected:
         MetalPixelBuffer2D() = default;
 
-        void *mNative {nullptr};
-        void *mResolveNative {nullptr};
+        void        *mNative {nullptr};
+        void        *mResolveNative {nullptr};
+        uint32_t     mSampleCount {1};
+        bool         mIsDepth {false};
+        bool         mShaderReadable {true};
+        uint64_t     mNativeVersion {0};
+        uint64_t     mResolveVersion {0};
     };
 
     class MetalPixelBuffer3D : public RHIPixelBuffer3D

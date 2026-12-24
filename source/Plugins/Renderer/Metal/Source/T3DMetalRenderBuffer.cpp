@@ -224,11 +224,14 @@ namespace Tiny3D
     void MetalPixelBuffer2D::setNativeObject(void *texture)
     {
         MetalAssign(mNative, texture);
+        mNativeVersion = 0;
+        mResolveVersion = 0;
     }
 
     void MetalPixelBuffer2D::setResolveNative(void *texture)
     {
         MetalAssign(mResolveNative, texture);
+        mResolveVersion = 0;
     }
 
     //--------------------------------------------------------------------------
