@@ -1,159 +1,67 @@
-# ED-11 设计与实现计划：外部资产导入（Import）与 Reimport 后台管线
+# ED-11 设计与实现计划：外部资产导入与重导
 
-> **对应任务**：`ED-11`（`T5` 未覆盖的 P1 核心内容管线缺口）  
-> **前置依赖**：
-> - `ED-00`（`doc/todo/platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md`：`T3D_FILE_DIALOG.openFiles()` 与 `Dir::getAppExecutablePath()`，编辑器层零平台宏）
-> - `ED-04`（`MetaFSMonitor` → 内存 `Resource::reload()` 热重载）
-> - `ED-05`（`UIConsoleWindow` 实时查看导入错误日志）  
-> **覆盖缺失菜单项**：
-> - `Assets -> Import New Asset...`（`ID_MENU_ITEM_IMPORT_NEW_ASSET`）
-> - `Assets -> Reimport`（`ID_MENU_ITEM_REIMPORT`）
-> - `Assets -> Reimport All`（`ID_MENU_ITEM_REIMPORT_ALL`）
-> - 顺带支持：**从操作系统文件管理器直接拖拽外部文件到编辑器窗口触发导入**（通过 SDL `SDL_DROPFILE` 事件透传）  
-> **涉及模块**：`source/Editor/TinyEditor/`（复用现有 `source/Tools/Common/ImgconvIPC/` 与 `ImProgressDialog`）  
-> **预估工作量**：3.5 人日  
-> **文档状态**：待实施
+> 状态：待实施。一次导入以“一个源及其全部产物”为提交单位，包含资产、旁路元数据和持久化清单。工具退出成功不等于可以覆盖工程文件。
+> 入口：`Assets → Import New Asset...`、`Reimport`、`Reimport All`、系统文件拖入和 [ED-10 Inspector](ED-10-Editor-Asset-Creation-And-Asset-Inspector-Design-todo.md) 的 Apply & Reimport。
 
----
+## 1. 现有工具与限制
 
-## 1. 现状分析与引擎离线工具链核验
+- `source/Tools/Common/ImgconvIPC/Include/T3DImgconvArgs.h` 支持单张输出、`--uuid` 和 `fromImportSettings`。`MetaTexture` 有 `SourceHash` 和 `TextureImportSettings`，哈希不能反推出源文件位置。不同类型的默认值以及工具可表达的采样参数需要逐项核对。
+- `source/Tools/MeshConverter/Source/T3DConverterCommand.cpp` 和 `T3DFBXImporterNew.cpp::lookupReusableUUID` 表明：**`mconv -u reuse` 只尝试复用输出目录中同名已有 `.meta` 记录的 UUID**。没有有效记录时可能新建 UUID。它不保留旧材质参数、纹理内容或手工修改，也不证明同名文件属于本次导入。FBX 导入还会经 `ImgconvClient` 生成伴生纹理。
+- `ProjectManager::compileShader` 已调用 `scc`，但按当前编辑器后端选择语言并拼接参数。`T3DShaderCross.cpp` 支持 `-t <csv>`，按输入基名写 `.tshader`；不同文件夹中的同名源可能冲突。编译和重导须校验实际文件，不能只看退出码。
+- `source/Platform/Include/Process/T3DProcess.h` 当前是 `start(exePath, cmdLine)`。以下 argv、工作目录、管道捕获和可取消执行均依赖 [ED-00 平台扩展](../platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md)，不假设旧接口已支持。
 
-Tiny3D 在 `source/Tools/` 下已经建成三套完整、成熟的离线资产编译工具，但在 `TinyEditor` 中目前只有 `scc` 在打开工程时被悄悄调用一次，其余完全没有菜单入口：
+## 2. 入口与调度
 
-| 资产类别 | 外部源格式 | 对应工具（通过 `Dir::getAppExecutablePath(...)` 跨平台解析） | 核验后的真实 CLI / 协议 |
-|----------|-----------|--------------------------------------------------------------|--------------------------|
-| **图片 / 纹理** | `.png` / `.jpg` / `.jpeg` / `.tga` / `.bmp` / `.hdr` / `.dds` | **`imgconv`**（`source/Tools/ImageConverter`） | 仓库已内置强类型构造库 **`source/Tools/Common/ImgconvIPC/Include/T3DImgconvArgs.h`**（`ImgconvArgs::input/outputDir/type(TextureImportType)/meta(true)/uuid(...)`），输出 `.ttex` + `.ttex.meta`！ |
-| **3D 模型 / 骨骼 / 动画** | `.fbx` / `.mesh` (OGRE) | **`mconv`**（`source/Tools/MeshConverter`） | `mconv -i fbx -o tiny3d -b aabb -a -u reuse -d <defaultMat> -r <builtinResDir> -s <compiledShaderDir> <inputPath> <outputDir>`，输出 `.tmesh` / `.tskel` / `.tani` / `.tmat` / `.ttex` + `.meta`（`-u reuse` 自动复用既有 UUID 不断链！） |
-| **ShaderLab 着色器** | `.shader` | **`scc`**（`source/Tools/ShaderCrossCompiler`） | `scc <inputPath> -t <hlsl\|glsl\|...> -o <Temp/Shaders> -u <shaderUUID>`（`ProjectManager::compileShader` 已有现成调用） |
-| **纯拷贝文本/UI/数据资产** | `.rml` / `.rcss` / `.ttf` / `.otf` / `.txt` / `.json` | 直接拷贝进目标 `Assets/` 目录 | `Dir::copy` + 生成 `.meta` |
+`source/Editor/TinyEditor/Import/AssetImportManager` 拟负责分类、导入计划、清单和提交，不自建第二套全局线程池或进度队列。`UIMainWindow`、`UIProjectWindow` 与 Inspector 经 ED-01 `ImShortcutManager` 共享命令，工程关闭、播放中、目标只读或 ED-20 报告有冲突任务时禁用。所有入口都复核工程会话和目标目录。
 
----
+1. **Import New Asset**（`ID_MENU_ITEM_IMPORT_NEW_ASSET`）：通过 ED-00 文件对话框多选，按实际可用的图片编解码器、FBX/OGRE 转换器、Shader、文本/UI/字体等生成过滤器。记录当前可写 Project 文件夹，未选时取 `Assets/`；解析真实路径，拒绝越界、源目标相同、内置目录和单独导入 `.meta`。未知格式须确认是否仅复制。
+2. **系统拖入**：`T3DAppEvents.h` 已定义 `APP_DROPFILE` 和 `event.drop.file`。在 `EditorApp::processEvents(const AppEvent &event)` 中校验窗口、类型和非空路径，回调返回前复制成自有 UTF-8 `String`，按批次交给与菜单相同的入口。保留原有 ImGui、窗口与 Agent 分发。`T3DSDLApplication.cpp` 目前复制事件后通知监听者并分发，须由 **Platform** 在所有同步消费者返回后统一释放原生路径一次，覆盖拒绝导入、提前退出及同样持有字符串的拖放事件；开始/完成事件可为空。编辑器不保存借用指针、不自行释放、不另开事件循环。平台生命周期补齐后才启用。
+3. **Reimport**（`ID_MENU_ITEM_REIMPORT`）：由选中产物反查所属记录。选择模型的材质、骨骼、动画或纹理时展示整个受影响组，不能只重做其中一个文件。递归文件夹按记录 ID 去重，列出组内位于目录外的产物。无记录的普通材质、场景和 Prefab 不伪装成可重导资源；允许另行校验或明确绑定来源。
+4. **Reimport All**（`ID_MENU_ITEM_REIMPORT_ALL`）：按持久化记录及工程内 `.shader` 源去重，显示源缺失、冲突、只读及预计受影响数量，确认后执行。不遍历所有 `.meta` 强制重建 UUID，不把派生产物作为新源反复转换。
 
-## 2. 核心架构：`AssetImportManager`（后台非阻塞导入队列）
+调度统一交给 ED-20 `EditorTaskManager`：提交不可变计划（工程代次、记录版本、路径、选项、输入摘要、输出范围），协调发布、播放、文件操作和同目标写锁。后台只做文件与工具工作；主线程处理对话框、ED-19 文档、资源对象、`ImProgressDialog` 及完成通知。通过 ED-00 拟新增的 `Process::start(ProcessStartInfo)` 传可执行文件、独立 argv、显式工作目录、stdout/stderr 捕获与取消控制，持续排空两路输出并汇入 ED-05 Console。区分启动失败、非零退出、超时、取消与产物验证失败。
 
-文件：`source/Editor/TinyEditor/Import/AssetImportManager.h` / `.cpp`
+## 3. 持久化清单与归属
 
-遵循编辑器单例规范（`Allocator` + `Singleton<AssetImportManager>`，由 `EditorApp::startup()` / `shutdown()` 管理启停，**无 `static` 成员变量**）：
+拟新增工程级 `ProjectSettings/ImportManifest.json`，随工程保存和版本管理，不放在 `Temp/`、`Library/` 或发布包中。以版本化记录保存一对多关系；临时反向索引可从清单重建。
 
-### 2.1 数据结构与异步状态机
+- **来源**：`schemaVersion`、稳定 `importId`、记录版本、导入类型、源路径及基准、源内容摘要、关联输入（如 FBX 贴图、Shader 包含文件）及摘要、工具版本和完整生效参数。优先工程相对路径；外部源可使用可迁移源根及相对路径，绝对路径需提示可移植性。缺源时提供重新定位、跳过或取消，换源须确认，成功提交后才改清单。
+- **产物列表**：逐项记录逻辑子项标识、角色（主资源/材质/纹理/骨骼/动画/编译产物等）、相对路径、类型、UUID、对应 `.meta` 路径、上次生成的内容及元数据摘要、归属与保护状态。Shader 同时记录源 UUID 和 `shaderUUID`。`Temp/shaders` 的结果可删除重建，身份仍取自源 `.meta`。`MetaTexture::SourceHash` 不能代替产物摘要。
+- **索引和移动**：按规范化路径和 UUID 双向查找唯一写入者；共享依赖只登记引用，不把其他来源的文件纳入可覆盖集。ED-06 移动/改名时同步清单并保留原逻辑子项，丢失映射时要求核对；复制产生新身份，不继承原组写权限。清单缺失、版本不支持或记录冲突时停止自动覆盖，允许重新绑定并预览差异。
+- **用户修改**：ED-10 保存伴生材质时标记为受保护，不把人工版本当作上次工具输出。即使文档已保存，也要比较磁盘摘要和上次生成基线。ED-19 `EditorDocumentManager` 先处理未保存修改；保存后仍要重新判断覆盖冲突。取消或未解决的脏文档阻止该组提交。
 
-```cpp
-enum class ImportKind : uint8_t
-{
-    kTexture,      ///< imgconv
-    kModel,        ///< mconv
-    kShader,       ///< scc
-    kDirectCopy,   ///< .rml / .rcss / .ttf / 普通数据
-};
+## 4. 隔离执行与产物核验
 
-struct AssetImportTask
-{
-    ImportKind        kind          {ImportKind::kDirectCopy};
-    String            sourcePath    {}; ///< 外部源文件路径（UTF-8）
-    String            destAssetDir  {}; ///< 工程 Assets/ 下的目标物理目录
-    UUID              reuseUUID     {}; ///< Reimport 时强制复用原 UUID，保持场景引用不断链
-    TextureImportType texType       {TextureImportType::kDefault};
-    bool              texGenMips    {true};
-    bool              texPremulAlpha{false};
-    bool              isReimport    {false};
-};
+每个源在工程同卷、监控根之外使用独立 `Temp/import/<任务ID>/<记录ID>/`，区分输入快照、工具输出和备份。暂存目录只用于本次操作，不以旧文件存在作为已生成的证据。保留输入相对布局与依赖，工具不得向正式 `Assets/` 或已挂载的 `Temp/shaders` 直接写入。
 
-struct ImportProgressSnapshot
-{
-    bool     running        {false};
-    uint32_t completedCount {0};
-    uint32_t totalCount     {0};
-    uint32_t failedCount    {0};
-    String   currentItem    {};
-};
-```
+### 4.1 各类转换
 
-### 2.2 后台执行与 `ImProgressDialog` 联动（绝不卡死主线程）
-1. **后台线程执行**：通过 `T3DPlatform` 现有线程池/工作线程顺序执行 `TArray<AssetImportTask>`，调用 `Process` 运行 `imgconv` / `mconv` / `scc`，并将子进程退出码与标准输出日志经 `EDITOR_LOG_INFO` / `EDITOR_LOG_ERROR` 实时流向 `ED-05` `Console` 面板；
-2. **进度弹窗**：导入进行期间复用 `TinyImGui` 已有的 `ImProgressDialog`，主线程每帧从线程安全的 `ImportProgressSnapshot` 读取 `(completedCount / totalCount, currentItem)` 刷新进度条，支持 `[Cancel]` 取消剩余队列任务；
-3. **帧末安全收尾**：全部任务完成后，投递一次 `T3D_AGENT.postFrameEndTask`：
-   - 调用 `PROJECT_MGR.refreshAssets()` 与广播 `kEvtRefreshAssets`；
-   - 对所有 `isReimport == true` 或覆盖了已有资产的 `UUID`，若在内存中已加载（`kLoaded`），调用 `res->reload()` 立刻刷新 Scene / Game 视口画面！
+- **独立纹理**：用 `ImgconvArgs::fromImportSettings(src, stagedDst, settings, true, true)` 构造单文件 argv，重导显式 `.uuid(原UUID)`，按实际支持传 `TextureType`、mip、预乘、翻转、尺寸、压缩、颜色空间和采样选项。重读 `.ttex`、`.ttex.meta` 并比较 UUID、设置与源摘要；参数无法表达时禁用或报错。不得先把 Inspector 草稿写进正式 `.meta`。
+- **模型**：先把本记录拥有且校验通过的旧 `.meta` 按工具预期的输出相对文件名复制进隔离输出目录，必要的配套文件也只复制副本；记录种子清单，排除未被工具实际生成的残留。缺失或损坏的既有元数据先恢复可信备份或中止，不能在空暂存目录指望 `reuse` 保号。调用参数示意：`mconv -i fbx -o tiny3d -b aabb -a -u reuse -d <默认材质> -r <Temp/builtin> -s <Temp/shaders> <源> <隔离输出>`。OGRE 使用 `-i ogre`，按需提供 `-m`，仅对已验证的转换组合开放。默认材质及已编译 Shader 作为只读依赖。收集实际产生的 `.tmesh`、`.tskel`、`.tani`、`.tmat`、`.ttex` 和配对 `.meta`，验证内部引用；单组中多个输入映射到同一输出时必须在转换前或工具报告中识别，不能仅靠扫描最终目录。
+- **Shader**：外部导入先暂存 `.shader` 源与 `.shader.meta`；之后以工程内源为准。按 ED-10 区分源 UUID 和编译 UUID。监控创建的 `MetaShaderLab` 可能带 `UUID::INVALID`，须先核对归属、分配并持久化 `shaderUUID`、回读再传 `-u`；已有有效值始终复用。`scc <源> -t <csv> -o <隔离输出> -u <shaderUUID>` 一次生成所需语言。隔离输出不在 MetaFS 监控范围内，若工具只写 `.tshader`，先读出并核对其 UUID，再据此创建 `.tshader.meta`，回读一致才更新 `Temp/shaders`。编辑预览覆盖当前后端，发布采用 [ED-12](ED-12-Editor-Project-Settings-And-Build-Run-Design-todo.md) 的目标后端集合并逐语言验收。
+- **直接复制**：`.rml`、`.rcss`、字体、文本等保留必要相对路径，创建或复用相应元数据，核查布局与样式依赖。没有外部权威源的本地创作文件只校验，不用旧副本覆盖。
 
----
+### 4.2 提交前差异与冲突
 
-## 3. 源文件路径记录（打通真正的 `Reimport`）
+以工具报告、实际产物和上次记录做三方核对。检查所有输出均位于隔离根内，名称大小写和相对路径在目标平台无冲突；检查每对文件的类型、反序列化、有效 UUID、依赖和旧子项身份。已存在的同一逻辑子项若意外换号即失败。
 
-为了支持对已导入的 `.ttex` / `.tmesh` 执行真正的 `Reimport`（例如美术在源 `.fbx` / `.png` 上做了修改，或在 `ED-10` 纹理 Inspector 里把 `TextureImportType` 从 `Default` 改成了 `Normal` 点 `Apply & Reimport`）：
+- 同组、原 UUID、内容和 `.meta` 均未被改动的输出可替换。新增项只允许写到未被占用的位置；不同来源同名、无归属旧文件、共享纹理、UUID 重复、人工修改或意外删除均须提示，默认保留原件并阻止该组覆盖。
+- 提供跳过整组、选择独立目标重新转换、对本组人工修改明确确认并备份后覆盖。若要保留手改材质并更新网格，必须验证旧材质 UUID、依赖和新网格引用兼容，保留其保护状态；无法验证则整组停止。不得通过改一个文件名或 UUID 破坏组内引用。
+- 上版有、本次没有的子项列为待处理，不自动删除。先确认无外部引用、无用户改动且仍属本组，获明确同意后才纳入同一事务移除；否则保留并标记脱离自动覆盖。
 
-- **源路径追溯策略**：
-  1. 在 `MetaTexture` / `MetaMesh`（或在工程隐藏缓存 `Temp/ImportRecords.json`，若暂不改动 `T3DCore` 的 Meta Schema）记录 `assetUUID -> sourceFilePath`（优先存相对于工程父目录的路径，兼容跨机器，回退绝对路径）；
-  2. 执行 `Reimport` 时：
-     - **纹理 `.ttex`**：若 `sourceFilePath` 仍存在，按当前 `MetaTexture` 的 `importType / generateMipmaps / premultiplyAlpha` 重新组装 `ImgconvArgs` 并传入 `.uuid(meta->getUUID())` 调 `imgconv` 重新导出，**100% 保留原 UUID**；若源图已被移走，弹出文件对话框让用户重新指定源文件或取消；
-     - **模型 `.tmesh`**：若源 `.fbx` 存在，携带 `-u reuse` 调 `mconv` 重导，自动复用目录下全部已有 `.meta` UUID；
-     - **Shader `.shader`**：直接重跑 `scc` 编译到 `Temp/Shaders/` 并重载对应 `Shader` 资源（无需外部源文件，`.shader` 本身就在 `Assets/` 内！）；
-     - **其他资产（`.tmat` / `.tprefab` / `.tscene`）**：重新校验并刷新 `.meta` 与内存 `reload()`。
+## 5. 提交、回滚和取消
 
----
+1. **提交前**：主线程复核工程代次、ED-19 脏状态、输入与目标摘要。ED-20 串行化清单更新，基于最新版本合并无冲突记录，防止并发丢写。ED-04 暂缓本组监控通知，先写事务日志，备份被替换/移除的资源、`.meta` 和旧清单，列出本次新增路径。
+2. **提交中**：按同卷替换逐项安装并回读，最后替换清单并记录提交完成。多文件替换不是单一原子操作；任一步失败都按日志逆序恢复旧组及清单，删除本次新文件。回滚失败保留备份、阻止继续写入并提示恢复路径。异常退出后，下次打开工程先检查未完成日志再扫描资产。
+3. **取消**：立即停止派发新组。转换中请求取消并等待工具及其子进程（包括模型转换派生的图片转换）退出、排空输出，再丢弃暂存；不能保证进程已停止时隔离目录并禁止提交。已进入替换区则延迟取消至当前组完整提交或回滚，不能中途拆组。已完成组保留，报告成功、跳过、失败、取消和未执行数量。切换工程或退出时先收尾，旧会话回调不得写入新工程。
+4. **提交后**：仅对成功组在主线程帧末合并监控与自写事件，刷新资产树并通知选择者。由 ED-04 筛选已加载、来源明确且受支持的 Texture、Shader、Mesh、Material，按依赖组调用 [Core 热重载计划](../core/Core-Resource-Hot-Reload-todo.md) 拟新增的 `ResourceManager::reloadResource(uuid)`；Shader 同时考虑逻辑引用和编译产物。其他类型、接口未就绪或刷新失败时区分“磁盘已提交、内存待刷新”，保留可恢复状态并提示重新加载；失败或取消的未提交组不触发热重载。
 
-## 4. 逐个缺失菜单项实现指导
+## 6. 接线与验收
 
-所有导入菜单统一启用条件：`PROJECT_MGR.isProjectOpened() && !PLAY_MODE_CTRL.isPlaying() && !ASSET_IMPORT_MGR.isRunning()`。
+在 `TinyEditor/Import/` 拆分计划、清单读写、工具适配与事务提交；`EditorApp` 接入事件和工程生命周期，`UIMainWindow`、`UIProjectWindow`、Inspector 注册命令，`CMakeLists.txt` 接入 `ImgconvIPC`。平台负责路径释放和进程能力，编辑器层不增加平台分支。
 
-### 4.1 `Assets -> Import New Asset...`（`ID_MENU_ITEM_IMPORT_NEW_ASSET`）
-1. 构造 `FileDialogOptions`（使用 `ED-00` 平台无关 `T3D_FILE_DIALOG.openFiles(opts)` 支持一次多选批量导入）：
-   ```cpp
-   FileDialogOptions opts;
-   opts.title   = STR(TXT_IMPORT_NEW_ASSET);
-   opts.filters = {
-       { "All Supported Assets", "*.fbx;*.mesh;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr;*.shader;*.rml;*.rcss;*.ttf;*.otf" },
-       { "3D Models",            "*.fbx;*.mesh" },
-       { "Images / Textures",    "*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr" },
-       { "Shaders",              "*.shader" },
-       { "UI & Fonts",           "*.rml;*.rcss;*.ttf;*.otf" },
-       { "All Files",            "*.*" }
-   };
-   TArray<String> files = T3D_FILE_DIALOG.openFiles(opts);
-   ```
-2. 目标导入目录：取 `UIProjectWindow` 当前选中的文件夹物理路径（若当前在 Favorites 或无选中，回落到 `PROJECT_MGR.getAssetsPath()`）；
-3. 根据文件扩展名自动分类为 `ImportKind` 并入队 `ASSET_IMPORT_MGR.enqueueImport(tasks)`：
-   - 贴图类：默认 `TextureImportType::kDefault`（若文件名含 `_n` / `_normal` / `normal` 可智能默认 `kNormal`，贴心小优化！）；
-   - 模型类：调用 `mconv` 自动带出网格/材质/贴图与 `.meta`；
-   - Shader 类：先拷入目标目录、生成 `MetaShaderLab`，再调 `scc` 编译；
-   - 其他：直接拷贝并补齐 `.meta`。
-
-### 4.2 `Assets -> Reimport`（`ID_MENU_ITEM_REIMPORT`）
-- **启用条件**：Project 面板已选中一个有效资产节点（文件或文件夹），且非内置只读资产。
-- **行为**：
-  - 若选中单个文件：按 §3 策略对该资产执行单文件 Reimport；
-  - 若选中文件夹：递归收集该文件夹下所有可重导资产批量加入导入队列。
-
-### 4.3 `Assets -> Reimport All`（`ID_MENU_ITEM_REIMPORT_ALL`）
-- **行为**：
-  1. 弹出 `ImMessageBox` 二次确认（提示大工程耗时可能较长）；
-  2. 全量扫描工程 `Assets/`：
-     - 重新编译所有 `.shader`（`scc`）至 `Temp/Shaders/`；
-     - 对所有存在有效源路径记录的 `.ttex` / `.tmesh` 重新执行 `imgconv` / `mconv`；
-     - 补全缺失 `.meta`、重建资产树并重载当前场景已加载资源。
-
-### 4.4 OS 文件拖入窗口自动导入（可选加分项）
-- 在 `EditorApp::pollEvents()` 中监听 SDL 已原生支持的 `SDL_DROPFILE` 事件：将拖入的外部文件路径直接交给 `ASSET_IMPORT_MGR.enqueueFilesToCurrentFolder(...)`，零平台代码即可实现从 Explorer / Finder 直接把 `.fbx` / `.png` 拖进编辑器自动导入！
-
----
-
-## 5. 涉及文件清单
-
-| 文件路径 | 改动性质 | 说明 |
-|----------|----------|------|
-| `source/Editor/TinyEditor/Import/AssetImportManager.h` / `.cpp` | 新增 | 后台导入队列、工具参数装配（复用 `ImgconvArgs` 与 `Dir::getAppExecutablePath`）、源路径记录与帧末热重载 |
-| `source/Editor/TinyEditor/UIMainWindow.cpp` | 修改 | 接通 `Import New Asset...` / `Reimport` / `Reimport All` |
-| `source/Editor/TinyEditor/UIProjectWindow.cpp` | 修改 | 右键菜单同步挂接 `Import New Asset...` 与 `Reimport` |
-| `source/Editor/TinyEditor/EditorApp.h` / `.cpp` | 修改 | 管理 `AssetImportManager` 生命周期、绘制 `ImProgressDialog`、监听 `SDL_DROPFILE` |
-| `source/Editor/TinyEditor/CMakeLists.txt` | 修改 | 链接 `ImgconvIPC` 头文件/库，加入 `Import/*.cpp` |
-
----
-
-## 6. 验收测试清单
-
-| 编号 | 验收场景 | 预期结果 |
-|------|----------|----------|
-| **V1** | 点击 `Assets -> Import New Asset...` 多选 3 张 `.png` + 1 个 `.fbx` | 弹出进度框流畅后台导入不卡界面；目标目录生成 `.ttex` / `.tmesh` / `.tmat` 与 `.meta`，Project 面板自动刷新，拖拽进场景立即可渲染 |
-| **V2** | 选中已导入纹理，在 `ED-10` Inspector 将类型改为 `Normal` 并点击 `Apply & Reimport`（或右键 `Reimport`） | `imgconv` 复用原 UUID 重新生成法线贴图，场景中所有引用该纹理的材质无需重绑、画面立刻刷新 |
-| **V3** | 选中 `.shader` 文件执行 `Reimport` | `scc` 重新编译到 `Temp/Shaders/`，场景着色效果自动热更新；若 Shader 有语法错误，红字日志清晰输出到 Console |
-| **V4** | 执行 `Assets -> Reimport All` 期间点击进度框 `Cancel` | 安全取消剩余任务，已完成部分资产与 `.meta` 完整不损坏 |
-| **V5** | 从系统资源管理器直接拖一张 `.png` 到 `TinyEditor` 窗口 | 自动导入到当前选中的 Project 目录并显示在资产列表中 |
+1. 多选中文及带空格路径的图片和 FBX，再从系统拖入文件。验证 UI 可响应、路径复制有效、拒绝/退出分支无泄漏或重复释放。
+2. 删除可再生缓存并重开工程，按清单定位来源。纹理调整为 `kNormalMap` 后重导，检查设置、源摘要、UUID、材质引用；移动源后取消或重定位，失败不得改旧记录。
+3. 模型含多个材质与贴图，验证暂存带旧 `.meta` 后重导保号。手改并保存一个材质，另一个模型生成同名纹理，再测缺 `.meta`、子项更名/移除，均不静默覆盖或断链。
+4. 重导带无效 `shaderUUID` 的源并重启复查；注入重复基名、编译失败或缺语言，旧编译结果仍可用且不会误触发重载。
+5. 批量任务在转换中取消、提交中取消，模拟写到一半磁盘失败、清单写失败和异常退出。核对恢复后每组资源、元数据和清单属于同一版本，已提交组保留，进程停止且无跨工程回调。

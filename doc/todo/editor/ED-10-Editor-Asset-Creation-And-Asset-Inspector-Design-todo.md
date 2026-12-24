@@ -1,149 +1,62 @@
-# ED-10 设计与实现计划：核心资产创建与资产 Inspector（Material / Texture / Shader / Mesh / UI Document）
+# ED-10 设计与实现计划：核心资产创建与资产 Inspector
 
-> **对应任务**：`ED-10`（`T5` 未覆盖的 P1 核心内容生产缺口）  
-> **前置协同**：`ED-06`（Project 面板选中资产、`+` 按钮与右键菜单）、`ED-04`（保存资产后自动驱动内存热重载）  
-> **覆盖缺失菜单项**：
-> - `Assets -> Create -> Material`（`ID_MENU_ITEM_MATERIAL`）
-> - `Assets -> Create -> Shader`（`ID_MENU_ITEM_SHADER`）
-> - `Assets -> Create -> Render Texture`（`ID_MENU_ITEM_RENDER_TEXTURE`，可选或按引擎能力支持）
-> - `Assets -> Create -> UI Document`（新增 `ID_MENU_ITEM_UI_DOCUMENT`，首个模板为 RML + RCSS）
-> - `Assets -> Properties`（`ID_MENU_ITEM_PROPERTIES`：在 Inspector 聚焦选中资产的属性）
-> - **Inspector 资产编辑模式**（打破当前 Inspector 仅支持 `GameObject` 的限制！）  
-> **涉及模块**：`source/Editor/TinyEditor/`（主体）、`source/Core/`（仅核查 `Material` 保存写回 API，按需最小补齐）  
-> **预估工作量**：4.5 人日  
-> **文档状态**：待实施
+> 状态：待实施。首期交付 Material、Shader、UI Document 创建，以及材质编辑、纹理导入设置、网格和文本预览。Render Texture 尚无本任务验证过的读写方案，保留禁用并说明原因。
+> 协同：ED-01 命令、ED-06 资产选择与文件操作、ED-19 脏文档、ED-20 后台任务；[ED-11](ED-11-Editor-Asset-Import-And-Reimport-Pipeline-Design-todo.md) 负责导入、编译与产物提交。
 
----
+## 1. 现有能力和改动边界
 
-## 1. 现状分析与源码核验
+- `source/Editor/TinyEditor/UIMainWindow.cpp` 中 Material、Render Texture、Properties 仍是禁用项，`ID_MENU_ITEM_SHADER` 是子菜单容器。`UIInspectorWindow.cpp` 监听 `kEvtGameObjectSelected`，没有资产编辑会话。需要接线和文档生命周期管理，不能只加绘制控件。
+- `source/Core/Source/Resource/T3DMaterialManager.cpp` 已有 `createMaterial`、`loadMaterial` 和 `saveMaterial`。`T3DMaterial.h` 的 Shader、ConstantValues、SamplerValues、BlendConstant 有反射访问器，但切换关键字、改变运行时参数并不代表这些值会完整写回。先做第 4 节的保存验证，再开放对应编辑项。
+- `source/Plugins/Archive/MetaFileSystem/Source/T3DMetaFSMonitor.cpp` 自动创建 `.shader.meta` 时调用 `MetaShaderLab::create(UUID::generate(), UUID::INVALID)`。第一项是源资产 UUID，第二项是编译产物 `shaderUUID`，监控器不会为后者分配有效值。
 
-1. **当前内容生产的最大断点**：
-   - 在 `TinyEditor` 中用户目前**无法新建任何材质 `.tmat`、着色器 `.shader` 或 RmlUi 界面文档 `.rml`**；
-   - 点击 Project 面板中的 `.tmat`、`.ttex`、`.tmesh`、`.tshader`、`.tprefab` 时，Inspector **毫无反应**（`UIInspectorWindow` 仅订阅了 `kEvtGameObjectSelected`），导致想调一个材质颜色、换一张贴图或改渲染队列都只能手改 JSON 文件！
-2. **引擎资产底座已完备**：
-   - `T3DMaterial.h` 完整支持 ShaderLab `Properties` 声明（`Integer`、`Float`、`Range(min, max)`、`Color`、`Vector`、`2D`/`Cube` 纹理采样器），且已有 `ShaderConstantParam`、`ShaderSamplerParam` 与 `T3D_SERIALIZER_MGR` 序列化；
-   - `T3DMetaTexture.h`（`TextureImportType::kDefault / kUI / kNormal`、`generateMipmaps`、`premultiplyAlpha`）、`T3DMetaMaterial.h`、`T3DMetaShaderLab.h`、`T3DMetaShader.h` 的 `.meta` 反射结构全部就绪。
+## 2. 入口、选择和文档
 
----
+在 `UIMainWindow`、`UIProjectWindow` 和 Inspector 复用 ED-01 `ImShortcutManager` 的命令与启用条件，不为右键菜单、工具栏 `+` 或快捷键另写业务回调：
 
-## 2. 逐个缺失 `Assets -> Create` 菜单项实现指导
+- `Assets → Create → Material`（`ID_MENU_ITEM_MATERIAL`）、`Shader`（`ID_MENU_ITEM_SHADER`，按 ED-13 将空子菜单改为普通命令）、`UI Document`（新增 `ID_MENU_ITEM_UI_DOCUMENT`）：工程打开、处于编辑态、目标是可写 `Assets/` 文件夹且没有冲突任务时启用。按 ED-06 规则为整组资源及 `.meta` 去重，禁止覆盖已有文件。模板不可用时禁用相应命令。
+- `Assets → Properties`（`ID_MENU_ITEM_PROPERTIES`，`Alt+P`）聚焦当前资产。Project 单击和创建成功后的自动选择使用同一选择事件。只读内置资源允许查看，禁止原地修改。
+- 复用 ED-15 `SelectionManager` 与 ED-06 的资产选择，`UIInspectorWindow` 订阅其变更，不另建选集。若需在 `EditorEventDefine.h` 增加 `kEvtAssetSelected`，仅作通知，传工程代次、资产 UUID 和工程相对路径；文件夹按路径处理。Inspector 的目标为无、GameObject 或资产，按最新选择切换。资产树重建后重新解析引用，删除或切换工程时清理失效选择，不跨帧或跨线程保留 `AssetNode*`。
+- `AssetInspectors/IAssetInspector` 按 Meta 类型分派；通用文件可再按扩展名选择预览器。编辑中的材质、纹理设置草稿交给 ED-19 `EditorDocumentManager`，以工程和资产 UUID 区分，切换选择不丢修改。`Save`、`Revert`、保存当前文档、关闭工程及外部覆盖都走同一脏文档检查；不在 Inspector 截获 `Ctrl+S`，也不在失焦时自动覆盖磁盘。
 
-所有创建入口同时挂载在 **主菜单 `Assets -> Create`**、**Project 工具栏 `+` 按钮** 与 **Project 面板右键菜单**（共用同一套业务函数，目标目录取当前选中文件夹，名称通过 `generateUniqueChildName` 自动递增不重名）：
+## 3. 创建与 Shader 标识
 
-### 2.1 `Assets -> Create -> Material`（`ID_MENU_ITEM_MATERIAL`）
-- **生成文件**：`<targetDir>/New Material.tmat` + 自动生成 `.tmat.meta`；
-- **默认模板内容**：
-  - 构造一份默认 `Material` 对象（默认绑定引擎内置标准 Lit/PBR 或 Unlit Shader UUID，取自 `PROJECT_MGR.getBuiltinAssetRoot()` 中默认内置 Shader，预设白色主色与默认 RenderQueue）；
-  - 经 `T3D_SERIALIZER_MGR` 写出标准 `.tmat` 文件；
-  - 刷新资产树（`PROJECT_MGR.refreshAssets()` + `kEvtRefreshAssets`），**自动在 Project 中选中该新材质并在 Inspector 中立即打开材质编辑界面**！
+### 3.1 Material
 
-### 2.2 `Assets -> Create -> Shader`（`ID_MENU_ITEM_SHADER`）
-- **生成文件**：`<targetDir>/New Shader.shader` + `.shader.meta`（`MetaShaderLab`，自动分配 `shaderUUID`）；
-- **默认模板内容**：写入一份符合 Tiny3D ShaderLab 语法（见 `T3DMaterial.h:37-70`）的最小可编译模板（含 `Properties`（`_BaseColor`、`_MainTex`）+ `SubShader` + HLSL 顶点/片元入口）；
-- **自动触发编译**：创建完成后立即调用 `PROJECT_MGR` 单文件编译逻辑（`scc` 编译至 `Temp/Shaders/`），使新 Shader 立刻可被材质下拉选择使用！
+`ProjectManager` 拟新增创建入口。解析 `Temp/builtin` 中有效的默认 ShaderLab 及其 `Temp/shaders` 编译结果，确认当前后端可加载，再通过 `T3D_MATERIAL_MGR.createMaterial` 创建独立材质。使用不与缓存冲突的名称和新 UUID，按 Shader 声明初始化实际可保存的默认值，不硬编码不存在的属性。按第 4 节写出 `New Material.tmat` 和 UUID 一致的 `.tmat.meta`；缺少默认 Shader、保存或校验失败时不留下半成品。
 
-### 2.3 `Assets -> Create -> UI Document`（新增 `ID_MENU_ITEM_UI_DOCUMENT`）
+### 3.2 Shader
 
-- **创建资产**：菜单按可用模板生成文件，不实例化运行时画布。首个模板采用 RmlUi 的 `.rml` 布局和 `.rcss` 样式资源，模板放在资源文件中。两者及其 `.meta` 共用去重后的基名，布局以相对路径引用实际生成的样式文件。无模板时置灰；已有文件仍可按普通文本预览和编辑。
-- **场景配置**：通过 [ED-08](ED-08-Editor-GameObject-Create-Menu-Design-todo.md) 给相机添加场景画布，在 Inspector 通过反射属性指定文档路径。资产创建器不查找后端组件、不写死组件属性名、不操作 DOM。
-- **运行时加载**：业务通过 `UISystem::createCanvas` 在没有场景画布的相机上创建受管画布，按需绑定模型、订阅动作，再调用 `UICanvas::loadDocument`。模板格式由后端决定，Core 不解析 RML/RCSS。详见 [UI 接口约定](../UI-System-Interface-Design-todo.md)。
+创建、外部导入、监控发现新源、打开旧工程补齐和手动重编译共用一条准备路径。模板至少包含 Properties、SubShader、Pass 和可编译的顶点/片元入口。
 
-### 2.4 `Assets -> Properties`（`ID_MENU_ITEM_PROPERTIES`）
-- 启用条件：Project 面板选中任意有效 `AssetNode`；
-- 回调：派发 `kEvtAssetSelected(assetNode)` 并自动展开聚焦 `UIInspectorWindow`。
+1. 以规范化源路径串行处理，读回已有 `.shader.meta`。新源分配独立的源 UUID 和 `shaderUUID`；已有合法值原样复用。若只有 `shaderUUID` 为 `UUID::INVALID`，先查已登记的产物归属，无歧义时恢复原值，否则仅对确认为未分配的源调用 `setShaderUUID(UUID::generate())`。元数据损坏、历史映射不明或重复 UUID 均报冲突，不静默换号。
+2. **先持久化并回读 `.shader.meta`，再编译。** 新建事务先在隔离目录写入，随源文件一起提交；已落盘的源补齐后再触发编译。监控事件与显式操作按同一源合并，避免二次分配。重命名时随源移动 `.meta`，重编译不改变任一 UUID。
+3. `ProjectManager::compileShader` 当前按编辑器后端拼命令行。改由 ED-11 共享编译任务执行 `scc <源> -t <csv> -o <暂存目录> -u <shaderUUID>`，交给 ED-20 `EditorTaskManager` 和 ED-00 拟新增的 `Process::start(ProcessStartInfo)`（argv、工作目录、输出捕获、取消）。编辑预览至少覆盖当前后端；发布由 [ED-12](ED-12-Editor-Project-Settings-And-Build-Run-Design-todo.md) 按发布后端重新校验语言。
+4. 检查 `.tshader` 和 `.tshader.meta` 的 UUID 均为 `shaderUUID`，检查变体与输出归属，再发布到 `Temp/shaders`。失败保留上次可用产物，未编译成功的新源不得作为可用 Shader。选择 `.shader` 时保留其逻辑引用，解析到编译 UUID 验证加载；已有直接引用 `.tshader` 的材质不得因打开和保存被重写。验证 MetaFS 重定向及 BundleBuilder 写出的别名均能解析。
 
----
+### 3.3 UI Document
 
-## 3. Inspector 资产编辑模式架构设计（核心交付）
+用同一去重基名生成 `.rml`、`.rcss` 及各自的 `.meta`，布局相对引用实际生成的样式文件。整组验证成功才刷新和选中布局。创建不改场景，不依赖运行时后端；参见 [ED-08](ED-08-Editor-GameObject-Create-Menu-Design-todo.md) 与 [UI 接口约定](../UI-System-Interface-Design-todo.md)。场景画布经反射配置；业务使用 `UISystem::createCanvas` 和 `UICanvas::loadDocument`，创建器不操作 DOM。
 
-### 3.1 `UIInspectorWindow` 双目标状态机
+## 4. 材质编辑与保存验证（首期门槛）
 
-在 `EditorEventDefine.h` 中新增事件：
-```cpp
-/// 选中 Project 中的资产节点，参数：EventParamAssetSelected (AssetNode*)
-kEvtAssetSelected,
-```
+`MaterialAssetInspector` 通过有效 Archive 和 UUID 加载材质，显示名称、路径、UUID、Shader 及保存状态。按实际 Properties 绘制 Integer、Float、Range、Color、Vector 和纹理槽，限制采样器维度和允许拖入的资源类型。切换 Shader 时重新初始化技术实例，按名称和类型迁移兼容参数，提示将丢失的值。不能只写 `setShaderUUID`。RenderQueue、Keywords 等未验证可持久化的项先只读。
 
-在 `UIInspectorWindow` 中抽象当前检视目标（与 Hierarchy/Project 选择互斥，支持 `Lock` 扩展）：
-```cpp
-enum class InspectTargetType : uint8_t
-{
-    kNone,
-    kGameObject,
-    kAsset,
-};
-```
-- 收到 `kEvtGameObjectSelected(go)`（非空）→ 切换至 `kGameObject` 模式（保留全部现有逻辑）；
-- 收到 `kEvtAssetSelected(assetNode)`（非空）→ 切换至 `kAsset` 模式，按 `assetNode->getMeta()->getType()` 分发给对应专用资产绘制器 `IAssetInspector`（置于 `source/Editor/TinyEditor/AssetInspectors/`）。
+1. **建立基线。** 记录最近一次成功保存的深拷贝和文件版本。预览可修改活动实例，但不得污染基线；`Revert` 应恢复材质参数、纹理绑定和所有引用处的显示。`Material` 部分 setter 只更新已存在的值表项，需验证新覆盖值也进入可序列化表，不能以视口变化判成功。
+2. **验证写入。** 新建使用 `saveMaterial(archive, filename, material)`，已有资源验证 `saveMaterial(archive, material)` 所需的 UUID 映射及 Archive 写权限。`ResourceManager::save` 的文件名重载会改资源文件名和查找表；暂存写入应隔离映射与活动对象，不能把活动实例重定向到临时文件。若当前 API 无法隔离，先补最小写出路径并验证，不直接截断原文件。
+3. **独立回读。** 检查返回码、文件及 `.meta`，绕开缓存反序列化并用新加载上下文验证。对比材质 UUID、Shader 引用、常量名称/类型/值、采样器纹理 UUID、混合常量和未编辑字段；实际绑定纹理、加载 Shader 并渲染。任何字段未能往返都阻止提交或禁用对应编辑，不能清脏。
+4. **提交与刷新。** 复核磁盘版本；ED-11 管理的伴生材质保存后应标记为用户修改，不能被下次重导无提示覆盖。按组替换文件并保留回滚副本，失败恢复原件并保留草稿。成功才更新基线与 ED-19 状态。由 ED-04 合并自写事件，帧末刷新资产索引；确需刷新已加载资源时走 [Core 热重载计划](../core/Core-Resource-Hot-Reload-todo.md) 拟新增的 `ResourceManager::reloadResource(uuid)`。接口未落地或刷新失败时明确提示需重新加载，不把磁盘保存与内存刷新混为一项结果。
 
-### 3.2 四类核心资产 Inspector 绘制器设计
+## 5. 其余 Inspector 与接线
 
-#### 1) `MaterialAssetInspector`（`.tmat` —— 最高价值！）
-- **加载方式**：按 `meta->getUUID()` 通过 `T3D_MATERIAL_MGR` 加载/获取活动 `MaterialPtr`（编辑实时生效于场景中所有引用该材质的物体！）；
-- **UI 布局**：
-  - **Header**：材质名称、UUID、资产路径、`[Apply / Save]` 与 `[Revert]` 按钮（支持勾选 `Auto Save` 或编辑失焦后一键落盘保存）；
-  - **Shader 选择器**：复用 `ImPropertyDrawer` 的资产槽选择器（支持从 Project 拖拽 `.tshader` / `.shader` 或弹窗筛选），切换 Shader 后重新对齐该 Shader 声明的 `Properties` 参数列表；
-  - **Shader Properties 动态面板**：遍历 `Material` 当前 `Shader` 的所有声明属性，按类型渲染对应 ImGui 控件：
-    - `Color` → `ImGui::ColorEdit4`
-    - `Float` → `ImGui::DragFloat`
-    - `Range(min, max)` → `ImGui::SliderFloat`
-    - `Integer` → `ImGui::DragInt`
-    - `Vector` → `ImGui::DragFloat4`
-    - `2D / Cube` 采样器 → 纹理缩略图预览 + 资产槽（**支持从 Project 直接拖拽 `.ttex` 贴图进入！**）
-  - **Render State & Keywords**：
-    - `RenderQueue` 下拉/数值（Background 1000 / Geometry 2000 / AlphaTest 2450 / Transparent 3000 / Overlay 4000）；
-    - Shader Keyword 勾选框（如 `_ALPHATEST_ON`、`_NORMALMAP` 等）。
-- **实时预览与保存**：
-  - 拖动滑块/拾色器时直接更新内存 `Material` 的 Uniform/Sampler，**Scene 与 Game 视口实时所见即所得**；
-  - 点击 `Save`（或 `Ctrl+S` 时连带保存脏材质）通过 `T3D_SERIALIZER_MGR` 序列化写回原 `.tmat` 文件。
+- `TextureAssetInspector`：显示通道、尺寸、格式、mip 层数。编辑 `MetaTexture::getImportSettings()` 的副本，按 `TextureImportType::kDefault / kUI / kNormalMap` 和 `GenerateMipmaps`、`PremultipliedAlpha`、`FlipY`、`MaxSize`、`Compression`、`sRGB`、`Sampler` 映射工具实际支持的设置。`Apply & Reimport` 把草稿交给 ED-11，源缺失时重新定位或取消，不能先改正式 `.meta`。模型伴生纹理按归属处理，不冒充独立源图。
+- `MeshAssetInspector`：只读展示 SubMesh、顶点布局、三角形、包围盒及能解析的骨骼/动画；重导跳到所属导入记录，实例化走场景命令。
+- `ShaderAndTextAssetInspector`：展示源和产物 UUID、实际语言、LOD、属性及诊断，编译按钮定位源文件。`.rml`、`.rcss`、`.h`、`.cpp` 限量预览并经 ED-00 打开外部编辑器；`.tprefab` 显示摘要，实例化与打开交 ED-15。
+- 在 `source/Editor/TinyEditor/` 接入上述 `AssetInspectors/`、`UIInspectorWindow`、`UIProjectWindow`、`UIMainWindow`、`EditorEventDefine.h`、`ProjectManager` 和 `CMakeLists.txt`。所有选择、预览及结果应用在主线程执行。
 
-#### 2) `TextureAssetInspector`（`.ttex` + `.ttex.meta`）
-- **导入设置区（编辑 `MetaTexture`）**：
-  - `Texture Type` 下拉框：`Default` / `UI (2D & Sprite)` / `Normal Map`（对应 `T3DMetaTexture.h` 的 `TextureImportType`）；
-  - `Generate Mipmaps` 复选框；
-  - `Premultiply Alpha` 复选框；
-  - `sRGB` / 过滤模式 / 寻址模式（按 `MetaTexture` 已有字段映射）；
-  - `[Revert]` 与 `[Apply & Reimport]` 按钮（保存 `.meta` 并调用 `ED-11` 的 `imgconv` 重新导入，若源图丢失则提示并仅保存采样参数）。
-- **预览区**：
-  - 在底部绘制带棋盘格透明背景的 `ImGui::Image` 纹理缩略图 + 通道切换按钮（`RGBA / R / G / B / A`）；
-  - 展示元信息：`Width × Height`、`PixelFormat`、`MipLevels`、预估显存占用（KB/MB）。
+## 6. 验收
 
-#### 3) `MeshAssetInspector`（`.tmesh`）
-- **只读信息面板**：
-  - 展示 `SubMesh` 数量与各 SubMesh 名称、顶点数、三角形数、顶点属性布局（Position / Normal / Tangent / UV0 / SkinWeights）、包围盒 `AABB` 尺寸范围；
-  - 列出关联的 Skeleton / Animation 资产（若是蒙皮网格）；
-  - 提供 `[Reimport]` 按钮（协同 `ED-11`）及“一键实例化到当前场景”快捷按钮。
-
-#### 4) `ShaderAndTextAssetInspector`（`.shader` / `.tshader` / `.rml` / `.rcss` / `.h` / `.cpp` / `.tprefab`）
-- **`.shader` / `.tshader`**：展示 `ShaderUUID`、包含的后端变体列表（HLSL / GLSL / SPIR-V / MSL / ESSL）、`MaxLOD`、`Properties` 清单、只读源码预览与 `[Compile Shader]` / `[Open in IDE]` 按钮；
-- **`.rml` / `.rcss` / `.h` / `.cpp`**：只读文本前 200 行代码预览 + `[Open in External Editor]` 按钮（调用 `ExternalIDELauncher` / `T3D_DESKTOP_SHELL.openFile`）；
-- **`.tprefab`**：展示 Prefab 根结构摘要、节点数、组件清单与 `[Instantiate into Scene]` / `[Open Prefab]`（预留给 `ED-15`）按钮。
-
----
-
-## 4. 涉及文件清单
-
-| 文件路径 | 改动性质 | 说明 |
-|----------|----------|------|
-| `source/Editor/TinyEditor/AssetInspectors/IAssetInspector.h` | 新增 | 资产 Inspector 绘制器基接口 |
-| `source/Editor/TinyEditor/AssetInspectors/MaterialAssetInspector.h` / `.cpp` | 新增 | `.tmat` 材质实时可视化编辑与保存 |
-| `source/Editor/TinyEditor/AssetInspectors/TextureAssetInspector.h` / `.cpp` | 新增 | `.ttex` 缩略图预览与 `MetaTexture` 编辑 |
-| `source/Editor/TinyEditor/AssetInspectors/MeshAssetInspector.h` / `.cpp` | 新增 | `.tmesh` 几何与 SubMesh 详情面板 |
-| `source/Editor/TinyEditor/AssetInspectors/ShaderAndTextAssetInspector.h` / `.cpp` | 新增 | `.shader` / `.rml` / 源码 / `.tprefab` 预览与快捷操作 |
-| `source/Editor/TinyEditor/UIInspectorWindow.h` / `.cpp` | 修改 | 增加 `kAsset` 模式与 `kEvtAssetSelected` 订阅 |
-| `source/Editor/TinyEditor/UIProjectWindow.cpp` & `ProjectManager.h/.cpp` | 修改 | 单击资产派发 `kEvtAssetSelected`；实现 `createMaterialAsset` / `createShaderAsset` / `createUIDocumentAsset` |
-| `source/Editor/TinyEditor/UIMainWindow.cpp` & `EditorEventDefine.h` | 修改 | 接通 `Assets -> Create -> Material / Shader / UI Document` 与 `Assets -> Properties` |
-| `source/Editor/TinyEditor/CMakeLists.txt` | 修改 | 加入 `AssetInspectors/*.cpp` |
-
----
-
-## 5. 验收测试清单
-
-| 编号 | 验收场景 | 预期结果 |
-|------|----------|----------|
-| **V1** | 右键 Project 文件夹 → `Create -> Material`，将其拖拽到场景 Cube 的 `Geometry` 材质槽 | 自动生成 `.tmat` + `.meta`，选中后 Inspector 展示全部 Shader 参数；拖动颜色/纹理槽时 Scene 中 Cube 实时变色/换贴图 |
-| **V2** | 点击材质 Inspector 的 `Save`，关闭并重新打开场景 | 材质修改完整落盘保留，无丢失 |
-| **V3** | 执行 `Assets -> Create -> Shader` | 生成可编译的默认 `.shader` 模板并自动调用 `scc` 编译出 `.tshader`，可立即被新材质选用 |
-| **V4** | 在 Project 中点击 `.ttex` / `.tmesh` / `.rml` / `.tprefab` | Inspector 自动切换到对应资产视图：纹理有预览图与尺寸格式、网格有 SubMesh 与三角面统计、文本资产可预览并一键打开外部编辑器 |
-| **V5** | 在 Hierarchy 选中物体 与 在 Project 选中资产 之间来回切换 | Inspector 无缝切换模式，无悬空指针、无状态串扰 |
-| **V6** | 连续创建两份 UI Document，分别用于场景预览及独立运行 | 文件不互相覆盖，各自引用正确的样式；创建资产不改场景，无运行时后端时仍能查看源文件 |
+1. 从菜单、右键、`+` 连续创建同名资产，检查整组去重、自动选中和只读限制；切换 Hierarchy/Project、刷新树、删除目标后无悬空引用，脏草稿可找回。
+2. 两个物体引用同一材质，修改颜色、数值、纹理和 Shader，分别测试 Revert、保存、清空缓存后重开工程和独立包加载。验证 UUID、值表、引用及画面；注入只读目录、回读不一致、外部修改，原件可恢复且文档仍脏。
+3. 新建、外部拷入和已有 `INVALID` 的 Shader 均能持久化两种 UUID；重启、改名、重编译不换号。模拟同名输出、编译失败和缺失语言，不能覆盖其他 Shader 或上次正确产物。
+4. 纹理改 Normal Map 后重导，检查 `.ttex`、`.meta`、清单和材质引用一致；取消或源丢失不改变任何正式文件。网格、文本和 Prefab 按类型展示。
+5. 连建两组 UI Document，检查样式引用、无后端时的文本预览和场景未被修改。

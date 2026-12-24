@@ -1,7 +1,7 @@
 # ED-08 设计与实现计划：GameObject 创建菜单补全（Camera / 4 类 Light / Skybox / UI Canvas / Empty Child）
 
 > **对应任务**：`ED-08`（覆盖并大幅扩展原 `T5-4`）  
-> **协同任务**：`ED-03`（所有新建节点均纳入 `UndoManager`）、`ED-13`（已先期清理 3D 几何体公共创建函数）  
+> **协同任务**：`ED-03`（节点与组件撤销）、`ED-09`（组件目录与宿主校验）、`ED-13`（收敛几何体创建）
 > **覆盖缺失菜单项**：
 > - `GameObject -> Create Empty Child`（`ID_MENU_ITEM_CREATE_EMPTY_CHILD`，`Alt+Shift+N`）
 > - `GameObject -> Create Empty Parent`（`ID_MENU_ITEM_CREATE_EMPTY_PARENT`）
@@ -28,14 +28,14 @@
    - 此菜单添加可保存、可撤销的场景组件。`UISystem::createCanvas` 创建的是业务持有的运行时画布，不能用来保存场景，也不会接管已有组件。详见 [Core UI 契约 §2.2](../UI-System-Interface-Design-todo.md)。
    - 菜单只向 [ED-09 组件目录](ED-09-Editor-Component-Dynamic-RTTR-Menu-Design-todo.md) 查询画布候选。不得包含或链接后端、拼接类型名、按固定名称查询 RTTR 或访问原生 Context。
 3. **`UIHierarchyWindow.cpp` 样板代码收敛**：
-   - 现有 `Create Empty` 与 6 种几何体创建有大量重复代码，统一收敛到两个标准工厂助手：
-     - `createGameObjectUnder(TransformNode *parent, const String &baseName, const SetupFunc &setup)`：负责自动生成同级不重名名称（如 `Point Light`、`Point Light (1)`）、挂入父节点、录制 `ED-03` `GameObjectLifecycleOp(kCreate)`、重建 Hierarchy 树项并自动展开/选中、通知 Inspector 与场景脏标记。
+   - 现有 `Create Empty` 与几何体创建统一收敛到 `createGameObjectUnder(TransformNode *parent, const String &baseName, const SetupFunc &setup)`：负责生成同级不重名名称、挂入父节点、录制 ED-03 `GameObjectLifecycleOp(kCreate)`，更新 Hierarchy、选择与 Inspector。
+   - Skybox、Canvas 都是为已有宿主添加组件，复用 ED-09 添加命令，不能走新建节点工厂。成功后才经 ED-19 `EditorDocumentManager` 标记当前场景文档已修改。
 
 ---
 
 ## 2. 逐个缺失菜单项实现指导
 
-所有创建类菜单项的通用启用条件：`PROJECT_MGR.isProjectOpened() && !PLAY_MODE_CTRL.isPlaying() && EDITOR_SCENE.getRootGameObject() != nullptr`。
+顶栏、Hierarchy 右键、`+` 与快捷键通过 ED-01 唯一的 `ImShortcutManager` 执行同一命令。通用条件：工程与可写场景已打开、`EDITOR_SCENE.getRootGameObject()` 有效、非 Play（含暂停）且不在模式切换中。执行前重新解析目标 UUID 并检查文档是否仍匹配。
 
 ### 2.1 `Create Empty` / `Create Empty Child` / `Create Empty Parent`
 
@@ -60,12 +60,12 @@
 - 创建 `"Camera"` + `Transform3D`（默认位置 `(0, 1, -5)` 朝向原点）+ `Camera` + `FrustumBound`；
 - 继承 `T3D_AGENT.getSettings().renderSettings` 中的默认 `defaultTransparentMode` 与 `useReversedZ`；
 - 设置默认透视参数：`fovY = 60°`, `near = 0.1f`, `far = 1000.0f`；
-- **关键绑定**：调用 `EDITOR_SCENE.bindGameRenderTarget()`，并同步 `aspectRatio` 为当前 Game RT 宽高比，确保新建相机立即可在 Game 视口渲染不崩溃！
+- **关键绑定**：使用 ED-07 的 Game RT 绑定流程。当前 `bindGameRenderTarget()` 在目标为空时直接返回，且只设 RT；需先在安全点 `ensureGameRenderTarget()`，再绑定并按实际尺寸同步宽高比。重做时同样补绑，RT 不入序列化。
 
 ### 2.4 `GameObject -> Skybox`（新增 `ID_MENU_ITEM_CREATE_SKYBOX`）
-- 依据 `source/Core/Include/Component/T3DSkybox.h:35` 的引擎语义（场景根节点或相机上启用的 `Skybox` 生效）：
-  - 若当前选中节点带有 `Camera` 组件，询问或直接为其挂载 `Skybox`；
-  - 否则创建一个 `"Skybox"` 节点（或挂载到场景根节点），添加 `Skybox` 组件并默认尝试绑定内置天空盒材质（按 `ProjectManager::BUILTIN_SKYBOX_MATERIAL_NAME` 从 `PROJECT_MGR.getBuiltinAssetRoot()` 查找 UUID 并调用 `onLoadResource`），让用户一点即见蓝天白云效果！
+1. **确定唯一宿主**：选中带 `Camera` 的运行场景节点时添加至相机本身；否则（含无选择、选中普通节点）明确显示“添加至场景根”，目标为 `EDITOR_SCENE.getRootGameObject()`。不新建独立 Skybox 节点，也不挂在普通节点、相机子节点或编辑器辅助根上。若执行时原目标失效则取消，不静默改挂其他宿主。
+2. **添加与初始化**：复用 ED-09 校验；已有 `Skybox`（包括禁用、空材质）时定位已有组件，不覆盖、不重复添加。按 `ProjectManager` 默认场景的做法先 `T3D_ASSET_MGR.loadMaterial(ProjectManager::BUILTIN_SKYBOX_MATERIAL_NAME)`，成功后添加组件并调用 `Skybox::setMaterial()` 同步缓存和 UUID。`onLoadResource` 是受保护的生命周期回调。加载或添加失败时提示原因，不留半成品、不标脏。成功后对初始化完成的组件记录一次 `ComponentLifecycleOp(kAdd)`，重做恢复材质。
+3. **显示条件**：`ForwardRenderPipeline::resolveSkyboxMaterial` 优先取相机上启用且有材质的组件，其次取根节点的有效组件。仅 `Camera::ClearFlags::kSkybox` 请求绘制天空盒；无有效材质时回退纯色。对其他清屏模式提示用户，不擅改相机或承诺所有视口同步显示。ED-16 Lighting 共用上述规则。
 
 ### 2.5 `GameObject -> UI -> Canvas`（新增 `ID_MENU_ITEM_CREATE_UI_CANVAS`）
 
@@ -81,7 +81,7 @@
   3. 在 1 个 `ScopedUndoTransaction("Center On Children")` 内：将父节点移至 `avgWorldPos`，同时将每个直接子节点的世界位置保持原位（反算各自新局部 `Position`），这样视觉上子物体纹丝不动，而父节点枢轴精准归中！
 
 ### 2.7 `GameObject -> Make Parent`（`ID_MENU_ITEM_MAKE_PARENT`）
-- 配合后续多选（`ED-15`）：当前单选阶段置灰（或当多选 2+ 节点时启用，将第一个选中节点设为其余节点的父节点，保持世界变换并写入 `HierarchyReparentOp`）。
+- ED-15 `SelectionManager` 接入前置灰；接入后至少选中两个有效节点，以活动对象为父节点，拒绝根节点重挂及祖先环。保持世界变换，在同一事务写入 `HierarchyReparentOp`。
 
 ---
 
@@ -91,6 +91,7 @@
 |----------|----------|------|
 | `source/Editor/TinyEditor/UIEditorWidgetID.h` | 修改 | 新增 4 种 Light、`Skybox`、`UI Canvas` 的菜单 ID |
 | `source/Editor/TinyEditor/UIMainWindow.cpp` | 修改 | 注册并装配 `GameObject` 菜单下的新项与子菜单 |
+| `source/Editor/TinyEditor/ComponentCatalog.*` 与共享添加命令 | 配合 ED-09 | 校验 Skybox / Canvas 宿主，统一初始化和撤销 |
 | `source/Editor/TinyEditor/UIHierarchyWindow.h` / `.cpp` | 修改 | 抽出统一 `createGameObjectUnder` 工厂；实现全部创建与 `Center On Children` / `Create Empty Parent`；同步挂入 Hierarchy 右键与 `+` 菜单 |
 | `source/Editor/TinyEditor/Language/Language.h` 及语言文件 | 修改 | 补充光源/Skybox/UI Canvas 多语言文本及置灰原因 |
 
@@ -102,6 +103,8 @@
 |------|----------|----------|
 | **V1** | 依次点击 `GameObject -> Light -> Directional / Point / Spot / Ambient Light` | 4 种光源均正常创建、自动命名去重、Inspector 显示完整 RTTR 参数、Scene 画面光照实时生效且可 `Ctrl+Z` 撤销 |
 | **V2** | 点击 `GameObject -> Camera` | 创建带 `Camera` + `FrustumBound` 的节点，已自动绑定 Game RT，Game 视口正常出图不崩溃 |
-| **V3** | 点击 `GameObject -> Skybox`；选中相机并执行 `GameObject -> UI -> Canvas` | Skybox 自动绑定默认材质；画布与相机同节点，可撤销、重做；配置文档后保存重开，Game 视口能预览 |
-| **V3a** | 无后端、缺少用途元数据、选中普通节点或相机已有画布 | 菜单置灰，不新增节点、不覆盖已有文档、不产生撤销记录 |
+| **V3** | 无选择或选普通物体时添加 Skybox，再选相机添加不同材质的 Skybox | 仅场景根与相机各有一个组件，节点数不变；`kSkybox` 下相机优先，禁用后回退根；撤销、重做、保存重开后宿主与材质正确 |
+| **V3a** | 重复添加、加载默认材质失败、切换清屏模式 | 不覆盖旧配置、不产生失败操作的 Undo 或脏标记；非 `kSkybox` 不强制显示，两处材质均不可用时回退纯色 |
+| **V3b** | 选中相机并执行 `GameObject -> UI -> Canvas` | 画布与相机同节点，可撤销、重做；配置文档后保存重开，Game 视口能预览 |
+| **V3c** | 无后端、缺少用途元数据、选中普通节点或相机已有画布 | 画布菜单置灰，不新增节点、不覆盖已有文档、不产生撤销记录 |
 | **V4** | 选中含 2 个子节点的父物体点击 `Center On Children`；选中普通物体点击 `Create Empty Parent` | 父节点枢轴精确居中而子物体世界位置不变；整组变换可一步 `Ctrl+Z` 完美还原 |

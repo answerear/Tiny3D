@@ -1,7 +1,7 @@
 # ED-13 设计与实现计划：主菜单瘦身清理、已有菜单缺陷修复与 Help 菜单实现
 
 > **对应任务**：`ED-13`（阶段 A 快速止血，建议作为整批编辑器改造的首个提交）  
-> **前置依赖**：`ED-00`（`doc/todo/platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md`，`T3D_DESKTOP_SHELL` 跨平台打开文件与 URL 能力）  
+> **前置依赖**：[ED-00 平台接口](../platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md)、[ED-01 统一命令与快捷键](ED-01-Editor-Shortcut-System-Design-todo.md)。
 > **覆盖缺失菜单项**：
 > - `Help -> About`（`ID_MENU_ITEM_ABOUT`）
 > - `Help -> User Manual`（`ID_MENU_ITEM_USER_MANUAL`）
@@ -33,6 +33,12 @@
 ---
 
 ## 2. 逐项功能实现指导
+
+### 2.0 清理菜单时的命令迁移规则
+
+- 三个 Help 叶子项都向 `ImShortcutManager` 登记，稳定键分别为 `Help.About`、`Help.UserManual`、`Help.ApiDocument`，默认 `ImGuiKey_None`。菜单与 ED-17 命令搜索调用同一 `canExecute/execute`；下文业务回调是适配目标，不能在命令执行后再次派发菜单事件。
+- 删除菜单时同步移除不再使用的命令和快捷键注册，保留仍由右键或工具栏使用的行为。隐藏功能不得从搜索或旧键位绕过。移除的是 `Window → Search` 空 Popup，保留 `Edit → Find` 和 `Edit → Search All...` 给 ED-17。
+- 修正枚举拼写不改变持久化 `commandKey`，统一更新宏、路由、菜单和面板引用；不为旧拼写再登记第二条命令。`ID_MENU_ITEM_PREV_WINDOW`、`ID_MENU_ITEM_DELETE_ASSET`、`ID_MENU_ITEM_RENAME_ASSET` 已是实际枚举，直接沿用。所有执行回调先复核业务状态，不能假定总有 `ImWidget*`。
 
 ### 2.1 缺失菜单项：`Help -> About`（`ID_MENU_ITEM_ABOUT`）
 
@@ -194,3 +200,4 @@
 | **V4** | 选中普通 Cube（非 Prefab）时打开 `Assets -> Create` / `Edit` | `Prefab` 可点；`Prefab Variant`、`Select Prefab Root`、`Extract From Prefab` 均置灰 |
 | **V5** | 在 Project 左侧点击 `Favorites`，右键菜单或主菜单 `Assets -> Create -> Folder` | `Folder` 正确置灰；切回 `Assets` 连续点 3 次 `Create -> Folder` 依次生成不重名文件夹 |
 | **V6** | 取消选中 Hierarchy 中任何节点后点击 `GameObject -> Create Empty` 和 `3D Object -> Cube` | 正常可用并挂在场景根节点下 |
+| **V7** | 解绑 About、切换语言、重启后从 ED-17 搜索打开；查询已裁剪或隐藏项 | Help 只触发一次；已裁剪或隐藏项不能从搜索或旧键位执行 |

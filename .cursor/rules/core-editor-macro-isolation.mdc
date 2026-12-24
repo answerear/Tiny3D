@@ -1,0 +1,62 @@
+---
+description: 编写引擎内核 Core 代码时，使用 T3D_EDITOR 宏隔离编辑器独有或与 Runtime 有差异的代码，减小 T3DCore 与 T3DCoreEditor 产物体积
+globs: source/Core/**/*.{h,hpp,inl,cpp,mm}
+alwaysApply: false
+---
+
+# Core 代码使用 `T3D_EDITOR` 隔离编辑器与 Runtime 差异
+
+`source/Core` 同一份源码会分别编译出两个产物：
+- `T3DCore`（`source/Core/Runtime`，**不定义** `T3D_EDITOR`）：面向游戏运行时、Player 与 Sample。
+- `T3DCoreEditor`（`source/Core/Editor`，**定义** `-DT3D_EDITOR`）：面向 TinyEditor 与开发工具。
+
+编写 Core 代码时，凡是**编辑器独有**或**编辑器与 Runtime 存在行为差异**的代码，必须使用 `#if defined(T3D_EDITOR)` 在编译期隔离，尽量从各自产物中剔除不需要的代码、成员与导出符号。
+
+## 规则要点
+
+1. **编辑器独有代码必须用 `#if defined(T3D_EDITOR)` 包裹**：包括仅编辑器使用的类、枚举、成员函数、成员变量、工具函数、仅编辑器依赖的 `#include` 与辅助宏，且 `.h`/`.inl` 声明与 `.cpp` 实现必须成对隔离。
+2. **编辑器与 Runtime 行为有差异时使用编译期分支**：通过 `#if defined(T3D_EDITOR)` / `#else` / `#endif` 分流，避免在 Runtime 产物中残留不可达分支或死代码。
+3. **纯编辑器源文件优先独立存放**：若整个文件仅服务于编辑器，除在文件内使用 `#if defined(T3D_EDITOR)` 守卫外，可直接放到 `source/Core/Include/Editor/` 与 `source/Core/Source/Editor/`（仅被 `Core/Editor/CMakeLists.txt` 收录，Runtime 构建不编译）。
+4. **保证双构建均干净通过**：改动后需同时兼顾定义与未定义 `T3D_EDITOR` 两种编译路径，避免 Runtime 构建下出现未使用变量/参数警告、头文件缺失、虚函数签名不匹配或未定义符号。
+5. **谨慎对待反射与公共基类**：若类带有反射标记（如 `TRTTI_ENABLE`）或被游戏插件广泛继承，确认 `#if defined(T3D_EDITOR)` 隔离后的成员/方法在 Runtime 与 Editor 各自的反射生成与调用方中一致。
+
+## 示例
+
+```cpp
+// ❌ BAD：未隔离编辑器独有成员与逻辑，导致 Runtime 产物 T3DCore 编入冗余代码与字段
+class T3D_ENGINE_API ExampleSystem
+{
+public:
+    void update();
+    void saveAssetInEditor(const String &path); // 仅编辑器调用，却暴露并编译进了 Runtime
+
+private:
+    Camera *mEditorCamera {nullptr};            // Runtime 不需要该字段
+};
+
+// ✅ GOOD：使用 T3D_EDITOR 编译期隔离，Runtime 产物彻底剔除无关代码与成员
+class T3D_ENGINE_API ExampleSystem
+{
+public:
+    void update();
+
+#if defined(T3D_EDITOR)
+    void saveAssetInEditor(const String &path);
+#endif
+
+private:
+#if defined(T3D_EDITOR)
+    Camera *mEditorCamera {nullptr};
+#endif
+};
+
+// ✅ GOOD：Editor 与 Runtime 行为有差异时编译期分流
+void ExampleSystem::update()
+{
+#if defined(T3D_EDITOR)
+    updateEditorPreview();
+#else
+    updateRuntimeOnly();
+#endif
+}
+```
