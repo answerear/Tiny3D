@@ -644,7 +644,10 @@ namespace Tiny3D
         TResult flushPendingClears();
         void abortCurrentFrame();
         TResult bindCurrentPipeline();
+        TResult prepareAndValidateGraphicsSRVs();
+        TResult ensureResolveUpToDate(MetalPixelBuffer2D *pb);
         TResult flushGraphicsBindings();
+        bool hasValidCandidateTarget() const;
         TResult validateDrawPreconditions(bool indexed) const;
         void endEncoder();
         void applyEncoderState();
