@@ -50,6 +50,10 @@ extern const size_t SAMPLE_PIXEL_SHADER_VK_SIZE;
 extern const char *SAMPLE_VERTEX_SHADER_GLES;
 extern const char *SAMPLE_PIXEL_SHADER_GLES;
 #endif
+#if defined(T3D_OS_OSX)
+extern const char *SAMPLE_VERTEX_SHADER_MSL;
+extern const char *SAMPLE_PIXEL_SHADER_MSL;
+#endif
 
 TextureApp::TextureApp()
 {
@@ -209,7 +213,11 @@ MaterialPtr TextureApp::buildMaterial()
 #elif defined(T3D_OS_IOS)
     // TODO: Metal or GLES
 #elif defined(T3D_OS_OSX)
-    // TODO: Metal or OpenGL4
+    if (rendererName == RHIRenderer::METAL)
+    {
+        vsCode = SAMPLE_VERTEX_SHADER_MSL;
+        vsSize = strlen(SAMPLE_VERTEX_SHADER_MSL);
+    }
 #elif defined(T3D_OS_LINUX)
     if (rendererName == RHIRenderer::VULKAN)
     {
@@ -261,7 +269,11 @@ MaterialPtr TextureApp::buildMaterial()
 #elif defined(T3D_OS_IOS)
     // TODO: Metal or GLES
 #elif defined(T3D_OS_OSX)
-    // TODO: Metal or OpenGL4
+    if (rendererName == RHIRenderer::METAL)
+    {
+        psCode = SAMPLE_PIXEL_SHADER_MSL;
+        psSize = strlen(SAMPLE_PIXEL_SHADER_MSL);
+    }
 #elif defined(T3D_OS_LINUX)
     if (rendererName == RHIRenderer::VULKAN)
     {
