@@ -132,6 +132,10 @@ TResult MetalRHIProbeApp::go(int32_t argc, char *argv[])
     {
         mCase = createDepthMsaaProbeCase();
     }
+    else if (mCaseName == "blit-copy")
+    {
+        mCase = createBlitCopyProbeCase();
+    }
     else
     {
         fprintf(stderr, "MetalRHIProbe: unknown case '%s'\n", mCaseName.c_str());

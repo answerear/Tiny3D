@@ -51,6 +51,7 @@ namespace Tiny3D
     std::unique_ptr<IMetalProbeCase> createDynamicWriteProbeCase();
     std::unique_ptr<IMetalProbeCase> createReflectionProbeCase();
     std::unique_ptr<IMetalProbeCase> createDepthMsaaProbeCase();
+    std::unique_ptr<IMetalProbeCase> createBlitCopyProbeCase();
 }
 
 
