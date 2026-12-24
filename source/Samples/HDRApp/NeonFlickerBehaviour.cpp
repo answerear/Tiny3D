@@ -24,9 +24,6 @@
 
 
 #include "NeonFlickerBehaviour.h"
-#include "Light/T3DPointLight.h"
-#include "Kernel/T3DTime.h"
-#include "Resource/T3DMaterial.h"
 
 
 namespace Tiny3D

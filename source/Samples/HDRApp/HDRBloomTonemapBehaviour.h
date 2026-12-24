@@ -26,7 +26,7 @@
 #define __HDR_BLOOM_TONEMAP_BEHAVIOUR_H__
 
 
-#include "Behaviour/T3DCameraEffectBehaviour.h"
+#include <Tiny3D.h>
 #include "HDRShaderSources.h"
 
 
@@ -93,8 +93,6 @@ namespace Tiny3D
         void setPassParams(Material *material, RenderTexture *dst, const Vector4 &params);
         void bindBloom(Material *material, RenderTexture *bloom);
         void runComputeChain();
-        TResult dispatchKernel(RHIContext *ctx, ShaderVariant *kernel, const PixelBuffers &srvs,
-            const TextureSubresources &srvSubs, RenderTexture *uav, uint32_t uavMip);
 
         ShaderPtr mPrefilterShader {nullptr};
         ShaderPtr mDownsampleShader {nullptr};
@@ -116,9 +114,10 @@ namespace Tiny3D
         bool mUseCompute {false};
         RenderTexturePtr mDownChain {nullptr};
         RenderTexturePtr mUpChain {nullptr};
-        ShaderVariantPtr mDownsampleKernel {nullptr};
-        ShaderVariantPtr mUpsampleKernel {nullptr};
-        ShaderPtr mKernelShaders[2] {};
+        ShaderPtr mDownsampleComputeShader {nullptr};
+        ShaderPtr mUpsampleComputeShader {nullptr};
+        MaterialPtr mDownsampleComputeMat {nullptr};
+        MaterialPtr mUpsampleComputeMat {nullptr};
         PixelFormat mKernelFormat {PixelFormat::E_PF_UNKNOWN};
 
         uint32_t mSrcWidth {0};

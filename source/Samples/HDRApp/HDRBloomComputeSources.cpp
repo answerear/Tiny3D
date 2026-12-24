@@ -24,14 +24,6 @@
 
 
 #include "HDRBloomComputeSources.h"
-#include "Kernel/T3DAgent.h"
-#include "Material/T3DPass.h"
-#include "Material/T3DShaderKeyword.h"
-#include "Material/T3DShaderVariant.h"
-#include "Material/T3DTechnique.h"
-#include "Resource/T3DShader.h"
-#include "Resource/T3DShaderManager.h"
-#include "RHI/T3DRHIRenderer.h"
 
 #define LOG_TAG_APP     "APP"
 
@@ -199,10 +191,8 @@ void main()
 
     //--------------------------------------------------------------------------
 
-    ShaderVariantPtr createHDRBloomKernel(HDRBloomKernel kernel, PixelFormat format, ShaderPtr &dummyShader)
+    ShaderPtr createHDRBloomComputeShader(HDRBloomKernel kernel, PixelFormat format)
     {
-        dummyShader = nullptr;
-
         RHIRendererPtr renderer = T3D_AGENT.getActiveRHIRenderer();
         if (renderer == nullptr)
         {
@@ -244,34 +234,29 @@ void main()
         variant->setShaderStage(SHADER_STAGE::kCompute);
         variant->setLanguage(renderer->getShadingLanguage());
 
-        // Pass does not take compute variants, but D3D11 compileShader walks Pass -> Shader
-        // for the name, so the kernel hangs on a dummy pass that never enters a material.
         const String suffix = std::to_string(nextKernelId());
         const String name = String(isUp ? "HDRBloomUpsampleCS-" : "HDRBloomDownsampleCS-") + suffix;
-        ShaderPtr shader = T3D_SHADER_MGR.createShader("Hidden-" + name);
-        TechniquePtr tech = Technique::create(name);
         PassPtr pass = Pass::create(name);
-        if (shader == nullptr || tech == nullptr || pass == nullptr
-            || !tech->addPass(pass) || !shader->addTechnique(tech))
+        if (pass == nullptr || T3D_FAILED(pass->addShaderVariant(variant->getShaderKeyword(), variant)))
         {
-            T3D_LOG_ERROR(LOG_TAG_APP, "HDRBloom : failed to create dummy pass for %s", name.c_str());
-            return nullptr;
-        }
-        variant->setPass(pass);
-
-        // reflect() must follow compile(), otherwise it drops the freshly created RHI shader
-        TResult ret = variant->compile();
-        if (T3D_SUCCEEDED(ret))
-        {
-            ret = variant->reflect();
-        }
-        if (T3D_FAILED(ret))
-        {
-            T3D_LOG_ERROR(LOG_TAG_APP, "HDRBloom : failed to build compute kernel %s ! ERROR [%d]", name.c_str(), ret);
+            T3D_LOG_ERROR(LOG_TAG_APP, "HDRBloom : failed to add compute variant for %s", name.c_str());
             return nullptr;
         }
 
-        dummyShader = shader;
-        return variant;
+        TechniquePtr tech = Technique::create(name);
+        if (tech == nullptr || !tech->addPass(pass))
+        {
+            T3D_LOG_ERROR(LOG_TAG_APP, "HDRBloom : failed to create compute technique for %s", name.c_str());
+            return nullptr;
+        }
+
+        ShaderPtr shader = T3D_SHADER_MGR.createShader("Hidden-" + name);
+        if (shader == nullptr || !shader->addTechnique(tech))
+        {
+            T3D_LOG_ERROR(LOG_TAG_APP, "HDRBloom : failed to create compute shader %s", name.c_str());
+            return nullptr;
+        }
+
+        return shader;
     }
 }

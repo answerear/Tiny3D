@@ -26,8 +26,7 @@
 #define __STREET_CAMERA_BEHAVIOUR_H__
 
 
-#include "Component/T3DBehaviour.h"
-#include "Component/T3DCamera.h"
+#include <Tiny3D.h>
 
 
 namespace Tiny3D

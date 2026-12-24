@@ -24,7 +24,6 @@
 
 
 #include "StreetCameraBehaviour.h"
-#include "Kernel/T3DTime.h"
 
 
 namespace Tiny3D

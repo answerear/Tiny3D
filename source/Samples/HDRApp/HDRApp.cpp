@@ -27,9 +27,6 @@
 #include "HDRBloomTonemapBehaviour.h"
 #include "StreetCameraBehaviour.h"
 #include "NeonFlickerBehaviour.h"
-#include "Kernel/T3DPixelFormat.h"
-#include "RHI/T3DRHIContext.h"
-#include "RHI/T3DRHICapabilities.h"
 
 #include <cmath>
 #include <cstring>
@@ -1021,7 +1018,7 @@ Texture2DPtr HDRApp::buildNeonTexture(const String &name, uint32_t width, uint32
     }
 
     Texture2DPtr texture;
-    const RHICapabilities &caps = T3D_AGENT.getActiveRHIContext()->getCapabilities();
+    const RHICapabilities &caps = T3D_AGENT.getRenderCapabilities();
     if (caps.supportsFormat(PixelFormat::E_PF_R16G16B16A16_FLOAT, kFormatSupportTexture | kFormatSupportLinearFilter))
     {
         const uint32_t dataSize = width * height * 4 * sizeof(uint16_t);

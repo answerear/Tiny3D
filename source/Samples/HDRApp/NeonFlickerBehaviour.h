@@ -26,7 +26,7 @@
 #define __NEON_FLICKER_BEHAVIOUR_H__
 
 
-#include "Component/T3DBehaviour.h"
+#include <Tiny3D.h>
 
 
 namespace Tiny3D

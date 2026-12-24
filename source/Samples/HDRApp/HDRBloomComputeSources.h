@@ -40,13 +40,12 @@ namespace Tiny3D
     };
 
     /**
-     * \brief Compile a bloom compute kernel for the active renderer (D3D11 HLSL / GL 4.3 GLSL)
+     * \brief Build a compute Shader asset for the active renderer (D3D11 HLSL / GL 4.3 GLSL)
      * \param [in] kernel : which kernel
      * \param [in] format : pixel format of the UAV, GLSL needs it as the image format qualifier
-     * \param [out] dummyShader : owner of the dummy pass the variant hangs on, keep it alive with the variant
-     * \return nullptr when the renderer has no source or compilation fails
+     * \return nullptr when the renderer has no source or shader construction fails
      */
-    ShaderVariantPtr createHDRBloomKernel(HDRBloomKernel kernel, PixelFormat format, ShaderPtr &dummyShader);
+    ShaderPtr createHDRBloomComputeShader(HDRBloomKernel kernel, PixelFormat format);
 }
 
 
