@@ -270,11 +270,45 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void TechniqueInstance::setTexture(const String &name, const UUID &uuid)
+    void TechniqueInstance::setTexture(const String &name, const UUID &uuid,
+        const TextureSubresource &subresource /* = TextureSubresource() */)
     {
         for (const auto &pass : mPassInstances)
         {
-            pass.second->setTexture(name, uuid);
+            pass.second->setTexture(name, uuid, subresource);
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void TechniqueInstance::setTexture(const String &name, Texture *texture,
+        const TextureSubresource &subresource /* = TextureSubresource() */)
+    {
+        for (const auto &pass : mPassInstances)
+        {
+            pass.second->setTexture(name, texture, subresource);
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void TechniqueInstance::setRWTexture(const String &name, Texture *texture,
+        const TextureSubresource &subresource /* = TextureSubresource() */)
+    {
+        for (const auto &pass : mPassInstances)
+        {
+            pass.second->setRWTexture(name, texture, subresource);
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void TechniqueInstance::setRWBuffer(const String &name, RenderBuffer *buffer,
+        uint32_t initialCount /* = kKeepUAVCounter */)
+    {
+        for (const auto &pass : mPassInstances)
+        {
+            pass.second->setRWBuffer(name, buffer, initialCount);
         }
     }
     

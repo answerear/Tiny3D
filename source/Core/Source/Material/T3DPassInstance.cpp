@@ -103,6 +103,7 @@ namespace Tiny3D
             mCurrentGS = cloneShaderVariantInstance(src->getCurrentGeometryShader());
             mCurrentHS = cloneShaderVariantInstance(src->getCurrentHullShader());
             mCurrentDS = cloneShaderVariantInstance(src->getCurrentDomainShader());
+            mCurrentCS = cloneShaderVariantInstance(src->getCurrentComputeShader());
         } while (false);
 
         return ret;
@@ -233,6 +234,14 @@ namespace Tiny3D
             {
                 break;
             }
+
+            // compute shader
+            ShaderVariantInstancePtr currentCS = mCurrentCS;
+            ret = switchShaderVariants(kw, mPass->getComputeShaders(), currentCS);
+            if (T3D_FAILED(ret))
+            {
+                break;
+            }
             
             // 全部都成功，才统一切当前的 shader
             mCurrentVS = currentVS;
@@ -240,6 +249,7 @@ namespace Tiny3D
             mCurrentDS = currentDS;
             mCurrentGS = currentGS;
             mCurrentPS = currentPS;
+            mCurrentCS = currentCS;
 
             mCurrentKeyword = kw;
         } while (false);
@@ -266,9 +276,33 @@ namespace Tiny3D
             shader->updateConstantBuffers(startSlot);
             if (!shader->getConstantBuffers().empty())
             {
-                (ctx->*setCBuffer)(startSlot, shader->getConstantBuffers(), ConstantBufferRanges());
+                return (ctx->*setCBuffer)(startSlot, shader->getConstantBuffers(), ConstantBufferRanges());
             }
             return T3D_OK;
+        }
+
+        bool hasCustomSubresource(const TextureSubresources &subs)
+        {
+            for (const TextureSubresource &sub : subs)
+            {
+                if (!sub.isDefault())
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        bool hasCustomInitialCount(const UAVInitialCounts &counts)
+        {
+            for (uint32_t c : counts)
+            {
+                if (c != kKeepUAVCounter)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         TResult bindSamplers(RHIContext *ctx, SetSamplerState setSamplerState, SetPixelBuffer setPixelBuffer,
@@ -279,16 +313,34 @@ namespace Tiny3D
                 return T3D_ERR_INVALID_PARAM;
             }
 
+            TResult ret = T3D_OK;
+
             // 只用 Load 的 shader 有纹理没有采样器，两者分开判断
             if (!shader->getSamplers().empty())
             {
-                (ctx->*setSamplerState)(shader->getSamplerStartSlot(), shader->getSamplers());
+                ret = (ctx->*setSamplerState)(shader->getSamplerStartSlot(), shader->getSamplers());
             }
-            if (!shader->getPixelBuffers().empty())
+            if (T3D_SUCCEEDED(ret) && !shader->getPixelBuffers().empty())
             {
-                (ctx->*setPixelBuffer)(shader->getPixelBufferStartSlot(), shader->getPixelBuffers(), TextureSubresources());
+                const TextureSubresources &subs = shader->getPixelBufferSubresources();
+                ret = (ctx->*setPixelBuffer)(shader->getPixelBufferStartSlot(), shader->getPixelBuffers(),
+                    hasCustomSubresource(subs) ? subs : TextureSubresources());
             }
-            return T3D_OK;
+            return ret;
+        }
+
+        TResult bindCSUAVs(RHIContext *ctx, ShaderVariantInstance *shader)
+        {
+            if (shader == nullptr || shader->getUAVBuffers().empty())
+            {
+                return T3D_OK;
+            }
+
+            const UAVInitialCounts &counts = shader->getUAVInitialCounts();
+            const TextureSubresources &subs = shader->getUAVSubresources();
+            return ctx->setCSUnorderedAccessBuffers(shader->getUAVStartSlot(), shader->getUAVBuffers(),
+                hasCustomInitialCount(counts) ? counts : UAVInitialCounts(),
+                hasCustomSubresource(subs) ? subs : TextureSubresources());
         }
     }
 
@@ -304,28 +356,99 @@ namespace Tiny3D
         ShaderVariantInstance *domainShader = getCurrentDomainShader();
         ShaderVariantInstance *geometryShader = getCurrentGeometryShader();
         ShaderVariantInstance *pixelShader = getCurrentPixelShader();
+        ShaderVariantInstance *computeShader = getCurrentComputeShader();
 
-        bindConstants(ctx, &RHIContext::setVSConstantBuffers, material, vertexShader);
-        bindConstants(ctx, &RHIContext::setHSConstantBuffers, material, hullShader);
-        bindConstants(ctx, &RHIContext::setDSConstantBuffers, material, domainShader);
-        bindConstants(ctx, &RHIContext::setGSConstantBuffers, material, geometryShader);
-        bindConstants(ctx, &RHIContext::setPSConstantBuffers, material, pixelShader);
+        const bool hasGraphicsStage = (vertexShader != nullptr || hullShader != nullptr
+            || domainShader != nullptr || geometryShader != nullptr || pixelShader != nullptr);
 
-        bindSamplers(ctx, &RHIContext::setVSSamplers, &RHIContext::setVSPixelBuffers, material, vertexShader);
-        bindSamplers(ctx, &RHIContext::setHSSamplers, &RHIContext::setHSPixelBuffers, material, hullShader);
-        bindSamplers(ctx, &RHIContext::setDSSamplers, &RHIContext::setDSPixelBuffers, material, domainShader);
-        bindSamplers(ctx, &RHIContext::setGSSamplers, &RHIContext::setGSPixelBuffers, material, geometryShader);
-        bindSamplers(ctx, &RHIContext::setPSSamplers, &RHIContext::setPSPixelBuffers, material, pixelShader);
-
-        if (vertexShader != nullptr)
+        if (hasGraphicsStage)
         {
-            ctx->setVertexShader(vertexShader->getShaderVariant());
+            bindConstants(ctx, &RHIContext::setVSConstantBuffers, material, vertexShader);
+            bindConstants(ctx, &RHIContext::setHSConstantBuffers, material, hullShader);
+            bindConstants(ctx, &RHIContext::setDSConstantBuffers, material, domainShader);
+            bindConstants(ctx, &RHIContext::setGSConstantBuffers, material, geometryShader);
+            bindConstants(ctx, &RHIContext::setPSConstantBuffers, material, pixelShader);
+
+            bindSamplers(ctx, &RHIContext::setVSSamplers, &RHIContext::setVSPixelBuffers, material, vertexShader);
+            bindSamplers(ctx, &RHIContext::setHSSamplers, &RHIContext::setHSPixelBuffers, material, hullShader);
+            bindSamplers(ctx, &RHIContext::setDSSamplers, &RHIContext::setDSPixelBuffers, material, domainShader);
+            bindSamplers(ctx, &RHIContext::setGSSamplers, &RHIContext::setGSPixelBuffers, material, geometryShader);
+            bindSamplers(ctx, &RHIContext::setPSSamplers, &RHIContext::setPSPixelBuffers, material, pixelShader);
+
+            if (vertexShader != nullptr)
+            {
+                ctx->setVertexShader(vertexShader->getShaderVariant());
+            }
+            ctx->setHullShader(hullShader != nullptr ? hullShader->getShaderVariant() : nullptr);
+            ctx->setDomainShader(domainShader != nullptr ? domainShader->getShaderVariant() : nullptr);
+            ctx->setGeometryShader(geometryShader != nullptr ? geometryShader->getShaderVariant() : nullptr);
+            ctx->setPixelShader(pixelShader != nullptr ? pixelShader->getShaderVariant() : nullptr);
         }
-        ctx->setHullShader(hullShader != nullptr ? hullShader->getShaderVariant() : nullptr);
-        ctx->setDomainShader(domainShader != nullptr ? domainShader->getShaderVariant() : nullptr);
-        ctx->setGeometryShader(geometryShader != nullptr ? geometryShader->getShaderVariant() : nullptr);
-        ctx->setPixelShader(pixelShader != nullptr ? pixelShader->getShaderVariant() : nullptr);
+
+        if (computeShader != nullptr)
+        {
+            bindConstants(ctx, &RHIContext::setCSConstantBuffers, material, computeShader);
+            bindSamplers(ctx, &RHIContext::setCSSamplers, &RHIContext::setCSPixelBuffers, material, computeShader);
+            bindCSUAVs(ctx, computeShader);
+            ctx->setComputeShader(computeShader->getShaderVariant());
+        }
+
         return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult PassInstance::dispatch(RHIContext *ctx, Material *material,
+        uint32_t groupsX, uint32_t groupsY /* = 1 */, uint32_t groupsZ /* = 1 */)
+    {
+        ShaderVariantInstance *computeShader = getCurrentComputeShader();
+        if (ctx == nullptr || material == nullptr
+            || computeShader == nullptr || computeShader->getShaderVariant() == nullptr)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        TResult ret = ctx->setComputeShader(computeShader->getShaderVariant());
+        if (T3D_SUCCEEDED(ret))
+        {
+            ret = bindConstants(ctx, &RHIContext::setCSConstantBuffers, material, computeShader);
+        }
+        if (T3D_SUCCEEDED(ret))
+        {
+            ret = bindSamplers(ctx, &RHIContext::setCSSamplers, &RHIContext::setCSPixelBuffers, material, computeShader);
+        }
+        if (T3D_SUCCEEDED(ret))
+        {
+            ret = bindCSUAVs(ctx, computeShader);
+        }
+        if (T3D_SUCCEEDED(ret))
+        {
+            ret = ctx->dispatch(groupsX, groupsY, groupsZ);
+        }
+
+        // 派发后执行 UAV 屏障并解绑本次占用的 CS UAV / SRV / Compute Shader，
+        // 避免后续 Pass 以 SRV 读取刚写入的 UAV 资源时触发 D3D11 SRV/UAV Hazard。
+        const UnorderedAccessBuffers &uavs = computeShader->getUAVBuffers();
+        if (!uavs.empty())
+        {
+            if (T3D_SUCCEEDED(ret))
+            {
+                ctx->uavBarrier(uavs);
+            }
+            ctx->setCSUnorderedAccessBuffers(computeShader->getUAVStartSlot(),
+                UnorderedAccessBuffers(uavs.size(), nullptr));
+        }
+
+        const PixelBuffers &srvs = computeShader->getPixelBuffers();
+        if (!srvs.empty())
+        {
+            ctx->setCSPixelBuffers(computeShader->getPixelBufferStartSlot(),
+                PixelBuffers(srvs.size(), nullptr));
+        }
+
+        ctx->setComputeShader(nullptr);
+
+        return ret;
     }
 
     //--------------------------------------------------------------------------

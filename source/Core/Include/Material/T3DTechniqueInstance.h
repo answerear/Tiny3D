@@ -27,6 +27,7 @@
 
 
 #include "T3DTypedef.h"
+#include "Render/T3DRenderConstant.h"
 
 
 namespace Tiny3D
@@ -185,8 +186,37 @@ namespace Tiny3D
          * \brief 向映射中的每个 PassInstance 设置纹理
          * \param [in] name : 采样器或纹理名称
          * \param [in] uuid : 纹理资源 UUID
+         * \param [in] subresource : 可选纹理子资源范围，默认整张纹理
          */
-        void setTexture(const String &name, const UUID &uuid);
+        void setTexture(const String &name, const UUID &uuid,
+            const TextureSubresource &subresource = TextureSubresource());
+
+        /**
+         * \brief 向映射中的每个 PassInstance 直接设置纹理对象与可选子资源范围
+         * \param [in] name : 采样器或纹理名称
+         * \param [in] texture : 纹理对象指针（nullptr 表示解绑）
+         * \param [in] subresource : 可选纹理子资源范围，默认整张纹理
+         */
+        void setTexture(const String &name, Texture *texture,
+            const TextureSubresource &subresource = TextureSubresource());
+
+        /**
+         * \brief 向映射中的每个 PassInstance 设置可写纹理（UAV）
+         * \param [in] name : UAV 参数名（u# 寄存器）
+         * \param [in] texture : 目标纹理（nullptr 表示解绑）
+         * \param [in] subresource : 可选子资源范围，默认 mip 0
+         */
+        void setRWTexture(const String &name, Texture *texture,
+            const TextureSubresource &subresource = TextureSubresource());
+
+        /**
+         * \brief 向映射中的每个 PassInstance 设置可写缓冲（UAV）
+         * \param [in] name : UAV 参数名（u# 寄存器）
+         * \param [in] buffer : 目标可读写缓冲（nullptr 表示解绑）
+         * \param [in] initialCount : 隐藏计数器初始值，默认 kKeepUAVCounter
+         */
+        void setRWBuffer(const String &name, RenderBuffer *buffer,
+            uint32_t initialCount = kKeepUAVCounter);
         
     protected:
         /// 默认构造，供 clone 使用

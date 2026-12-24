@@ -321,4 +321,83 @@ namespace Tiny3D
 
         return src->copyTo(dst, srcSubresource, dstSubresource, srcBox, dstX, dstY, dstZ);
     }
+
+    //--------------------------------------------------------------------------
+
+    TResult Graphics::dispatchCompute(Material *material,
+        uint32_t widthOrGroupsX, uint32_t heightOrGroupsY /* = 1 */, uint32_t depthOrGroupsZ /* = 1 */,
+        bool sizeInPixels /* = true */)
+    {
+        if (!T3D_AGENT.isInRenderFrame())
+        {
+            T3D_LOG_ERROR(LOG_TAG_RENDER,
+                "Graphics::dispatchCompute : must be called within an active render frame (onRenderImage / Application::onRender) !");
+            return T3D_ERR_FAIL;
+        }
+
+        if (material == nullptr || widthOrGroupsX == 0 || heightOrGroupsY == 0 || depthOrGroupsZ == 0)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        RHIContext *ctx = T3D_AGENT.getActiveRHIContext().get();
+        if (ctx == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_RENDER, "Graphics::dispatchCompute : no active RHI context !");
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        TechniqueInstancePtr tech = material->getCurrentTechnique();
+        if (tech == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_RENDER, "Graphics::dispatchCompute : material has no current technique !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        PassInstance *computePass = nullptr;
+        for (const auto &kv : tech->getPassInstances())
+        {
+            if (kv.second != nullptr && kv.second->getCurrentComputeShader() != nullptr)
+            {
+                computePass = kv.second.get();
+                break;
+            }
+        }
+
+        if (computePass == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_RENDER, "Graphics::dispatchCompute : material has no compute pass !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        uint32_t groupsX = widthOrGroupsX;
+        uint32_t groupsY = heightOrGroupsY;
+        uint32_t groupsZ = depthOrGroupsZ;
+        if (sizeInPixels)
+        {
+            ShaderVariant *variant = computePass->getCurrentComputeShader()->getShaderVariant().get();
+            if (variant == nullptr)
+            {
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            uint32_t gx = 0, gy = 0, gz = 0;
+            variant->getThreadGroupSize(gx, gy, gz);
+            if (gx == 0 || gy == 0 || gz == 0)
+            {
+                T3D_LOG_WARNING(LOG_TAG_RENDER,
+                    "Graphics::dispatchCompute : compute shader has zero thread group size (%u, %u, %u), clamping zero axes to 1.",
+                    gx, gy, gz);
+                gx = (gx == 0) ? 1 : gx;
+                gy = (gy == 0) ? 1 : gy;
+                gz = (gz == 0) ? 1 : gz;
+            }
+
+            groupsX = (widthOrGroupsX + gx - 1) / gx;
+            groupsY = (heightOrGroupsY + gy - 1) / gy;
+            groupsZ = (depthOrGroupsZ + gz - 1) / gz;
+        }
+
+        return computePass->dispatch(ctx, material, groupsX, groupsY, groupsZ);
+    }
 }

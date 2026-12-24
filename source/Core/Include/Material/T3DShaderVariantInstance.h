@@ -28,6 +28,7 @@
 
 #include "T3DShaderVariant.h"
 #include "T3DTypedef.h"
+#include "Render/T3DRenderConstant.h"
 
 
 namespace Tiny3D
@@ -71,11 +72,26 @@ namespace Tiny3D
         /// 返回像素缓冲数组。下标为纹理 binding 减去 getPixelBufferStartSlot()；未 setTexture 的槽为 nullptr
         const PixelBuffers &getPixelBuffers() const { return mPixelBuffers; }
 
+        /// 返回像素缓冲对应的子资源范围数组，与 getPixelBuffers() 平行
+        const TextureSubresources &getPixelBufferSubresources() const { return mPixelBufferSubresources; }
+
         /// 有采样器参数时返回最小 sampler binding，否则返回 0
         uint32_t getSamplerStartSlot() const { return mSamplerStartSlot; }
 
         /// 有纹理参数时返回最小纹理 binding，否则返回 0
         uint32_t getPixelBufferStartSlot() const { return mPixelBufferStartSlot; }
+
+        /// 返回 UAV 缓冲数组。下标为 u# binding 减去 getUAVStartSlot()；未 setRWTexture / setRWBuffer 的槽为 nullptr
+        const UnorderedAccessBuffers &getUAVBuffers() const { return mUAVBuffers; }
+
+        /// 返回 UAV 初始计数数组，与 getUAVBuffers() 平行
+        const UAVInitialCounts &getUAVInitialCounts() const { return mUAVInitialCounts; }
+
+        /// 返回 UAV 纹理子资源范围数组，与 getUAVBuffers() 平行
+        const TextureSubresources &getUAVSubresources() const { return mUAVSubresources; }
+
+        /// 有 UAV 参数时返回最小 u# binding，否则返回 0
+        uint32_t getUAVStartSlot() const { return mUAVStartSlot; }
 
         /**
          * \brief 把每块脏的 CPU 常量缓冲写回对应的 RHI 常量缓冲并清脏标记
@@ -352,13 +368,24 @@ namespace Tiny3D
         bool getData(const String &name, void *data, uint32_t dataSize);
 
         /**
-         * \brief 按名称设置纹理，并同步像素缓冲与自带采样器
+         * \brief 按名称设置纹理，并同步像素缓冲、子资源范围与自带采样器
          * \param [in] name : 构造时登记进纹理查找表的参数名
          * \param [in] uuid : 纹理资源 UUID
-         * \remarks 名称不在查找表中，或 UUID 取不到纹理时直接返回。否则写入 mTextures、对应槽位的像素缓冲；
+         * \param [in] subresource : 可选纹理子资源范围，默认整张纹理
+         * \remarks 名称不在查找表中，或 UUID 取不到纹理时直接返回。否则写入 mTextures、对应槽位的像素缓冲与子资源范围；
          *          samplerIndex 不是 UINT32_MAX 时，再用该纹理的 SamplerState 覆盖对应采样器槽
          */
-        void setTexture(const String &name, const UUID &uuid);
+        void setTexture(const String &name, const UUID &uuid,
+            const TextureSubresource &subresource = TextureSubresource());
+
+        /**
+         * \brief 按名称直接设置纹理对象与可选子资源范围
+         * \param [in] name : 构造时登记进纹理查找表的参数名
+         * \param [in] texture : 纹理对象指针；为 nullptr 时解绑该槽位并复位子资源范围
+         * \param [in] subresource : 可选纹理子资源范围，默认整张纹理
+         */
+        void setTexture(const String &name, Texture *texture,
+            const TextureSubresource &subresource = TextureSubresource());
 
         /**
          * \brief 按名称取已保存的纹理
@@ -373,6 +400,31 @@ namespace Tiny3D
          * \return 构造时写入过该名称则返回 true。不表示 setTexture 已经放进非空纹理
          */
         bool hasTexture(const String &name) const;
+
+        /**
+         * \brief 按名称设置可写纹理（UAV）及其可选子资源范围
+         * \param [in] name : 构造时登记进 UAV 查找表的参数名（u# 寄存器）
+         * \param [in] texture : 目标纹理（需带 kGPUUnorderedAccess）；为 nullptr 时解绑该槽位
+         * \param [in] subresource : 可选子资源范围（如 TextureSubresource::mip(i)），默认 mip 0
+         */
+        void setRWTexture(const String &name, Texture *texture,
+            const TextureSubresource &subresource = TextureSubresource());
+
+        /**
+         * \brief 按名称设置可写缓冲（UAV）及其可选初始计数
+         * \param [in] name : 构造时登记进 UAV 查找表的参数名（u# 寄存器）
+         * \param [in] buffer : 目标可读写缓冲（StructuredBuffer / 带 kGPUUnorderedAccess 的缓冲）；为 nullptr 时解绑该槽位
+         * \param [in] initialCount : 隐藏计数器初始值，默认 kKeepUAVCounter（保留当前计数）
+         */
+        void setRWBuffer(const String &name, RenderBuffer *buffer,
+            uint32_t initialCount = kKeepUAVCounter);
+
+        /**
+         * \brief UAV 查找表里是否登记了该名称
+         * \param [in] name : UAV 参数名
+         * \return 构造时写入过该名称则返回 true
+         */
+        bool hasUAV(const String &name) const;
         
     protected:
         /// 默认构造空实例，供 clone 再调用 cloneProperties 填充
@@ -479,6 +531,16 @@ namespace Tiny3D
         /// 纹理名到 TexLUTItem 的查找表
         using TexturesLUT = TUnorderedMap<String, TexLUTItem>;
 
+        /// 按 UAV 参数名登记的槽位信息
+        struct UAVLUTItem
+        {
+            uint32_t                    binding {0};
+            ShaderResourceParam::Kind   kind {ShaderResourceParam::Kind::kTextureUAV};
+        };
+
+        /// UAV 名到 UAVLUTItem 的查找表
+        using UAVsLUT = TUnorderedMap<String, UAVLUTItem>;
+
         /// 所属 PassInstance，可以为 nullptr
         PassInstance *mPassInstance {nullptr};
         /// 提供反射参数的 ShaderVariant
@@ -509,6 +571,19 @@ namespace Tiny3D
         Samplers mSamplers {};
         /// 像素缓冲，下标为纹理 binding 减去 mPixelBufferStartSlot。未 setTexture 时为 nullptr
         PixelBuffers mPixelBuffers {};
+        /// 像素缓冲子资源范围，与 mPixelBuffers 平行
+        TextureSubresources mPixelBufferSubresources {};
+
+        /// UAV 名 → 槽位信息（只登记 isUnorderedAccess() == true 的 ShaderResourceParam）
+        UAVsLUT mUAVsLUT {};
+        /// UAV 数组对应的最小 u# binding。没有 UAV 参数时为 0
+        uint32_t mUAVStartSlot {0};
+        /// UAV 缓冲数组，下标为 u# binding 减去 mUAVStartSlot。未设置时为 nullptr
+        UnorderedAccessBuffers mUAVBuffers {};
+        /// UAV 初始计数数组，与 mUAVBuffers 平行
+        UAVInitialCounts mUAVInitialCounts {};
+        /// UAV 纹理子资源范围数组，与 mUAVBuffers 平行
+        TextureSubresources mUAVSubresources {};
     };
 
     //--------------------------------------------------------------------------
@@ -814,6 +889,14 @@ namespace Tiny3D
     {
         const auto itr = mTexturesLUT.find(name);
         return (itr != mTexturesLUT.end());
+    }
+
+    //--------------------------------------------------------------------------
+
+    inline bool ShaderVariantInstance::hasUAV(const String &name) const
+    {
+        const auto itr = mUAVsLUT.find(name);
+        return (itr != mUAVsLUT.end());
     }
 
     //--------------------------------------------------------------------------

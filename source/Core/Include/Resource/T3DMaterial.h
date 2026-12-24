@@ -495,10 +495,39 @@ namespace Tiny3D
          * \brief 写入采样器的纹理 UUID，并同步到 TechniqueInstance
          * \param [in] name : 采样器名称
          * \param [in] uuid : 纹理资源 UUID
+         * \param [in] subresource : 可选纹理子资源范围，默认整张纹理
          * \note 仅当 mSamplerValues 已有同名项时更新它。
          *       然后写入每个非空 TechniqueInstance；mTechInstances 为空且 mCurTechnique 非空时改为写入 mCurTechnique
          */
-        void setTexture(const String &name, const UUID &uuid);
+        void setTexture(const String &name, const UUID &uuid,
+            const TextureSubresource &subresource = TextureSubresource());
+
+        /**
+         * \brief 按纹理指针设置只读纹理（SRV）及可选子资源范围，并同步到 TechniqueInstance
+         * \param [in] name : 采样器或纹理名称
+         * \param [in] texture : 目标纹理（nullptr 表示解绑）
+         * \param [in] subresource : 可选纹理子资源范围，默认整张纹理
+         */
+        void setTexture(const String &name, Texture *texture,
+            const TextureSubresource &subresource = TextureSubresource());
+
+        /**
+         * \brief 设置可写纹理（UAV）及可选子资源范围，并同步到 TechniqueInstance
+         * \param [in] name : UAV 参数名（u# 寄存器）
+         * \param [in] texture : 目标纹理（需带 kGPUUnorderedAccess；nullptr 表示解绑）
+         * \param [in] subresource : 可选子资源范围（如 TextureSubresource::mip(i)），默认 mip 0
+         */
+        void setRWTexture(const String &name, Texture *texture,
+            const TextureSubresource &subresource = TextureSubresource());
+
+        /**
+         * \brief 设置可写缓冲（UAV）及可选隐藏计数器初始值，并同步到 TechniqueInstance
+         * \param [in] name : UAV 参数名（u# 寄存器）
+         * \param [in] buffer : 目标可读写缓冲（nullptr 表示解绑）
+         * \param [in] initialCount : 隐藏计数器初始值，默认 kKeepUAVCounter（UINT32_MAX）
+         */
+        void setRWBuffer(const String &name, RenderBuffer *buffer,
+            uint32_t initialCount = kKeepUAVCounter);
 
         /**
          * \brief 读取采样器绑定的纹理 UUID

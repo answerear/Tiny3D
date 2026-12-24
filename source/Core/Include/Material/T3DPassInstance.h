@@ -99,14 +99,30 @@ namespace Tiny3D
         /// 获取当前 Pixel Shader 变体实例，无匹配或尚未切换时为 nullptr
         ShaderVariantInstance *getCurrentPixelShader() const { return mCurrentPS; }
 
+        /// 获取当前 Compute Shader 变体实例，无匹配或尚未切换时为 nullptr
+        ShaderVariantInstance *getCurrentComputeShader() const { return mCurrentCS; }
+
         /**
-         * \brief 把当前各 stage 的常量缓冲、采样器、像素缓冲和 shader 绑到 RHI 上下文
+         * \brief 把当前各 stage 的常量缓冲、采样器、像素缓冲、UAV 和 shader 绑到 RHI 上下文
          * \param [in] ctx : 目标 RHI 上下文。为 nullptr 时返回 T3D_ERR_INVALID_PARAM
          * \param [in] material : 仅作空指针校验。为 nullptr 时返回 T3D_ERR_INVALID_PARAM；本函数不读取材质成员
          * \return ctx 或 material 为 nullptr 时返回 T3D_ERR_INVALID_PARAM，否则返回 T3D_OK
-         * \note 某 stage 当前变体为 nullptr 时跳过该 stage 的常量、采样器与像素缓冲。采样器与像素缓冲各自在非空时才绑定。Vertex Shader 仅在非空时设置；Hull、Domain、Geometry、Pixel 为空时向上下文写入 nullptr。各绑定调用的返回值被忽略
+         * \note 某 stage 当前变体为 nullptr 时跳过该 stage 的常量、采样器与像素缓冲。采样器与像素缓冲各自在非空时才绑定。
+         *       纯 Compute Pass 仅绑定 CS 相关资源与计算着色器，不改写图形阶段绑定
          */
         TResult bind(RHIContext *ctx, Material *material);
+
+        /**
+         * \brief 绑定当前 Compute Shader 及其 CB/SRV/Sampler/UAV 并派发线程组，派发后自动执行 uavBarrier 并解绑本次占用的 CS 资源
+         * \param [in] ctx : 目标 RHI 上下文，不可为 nullptr
+         * \param [in] material : 所属材质，不可为 nullptr
+         * \param [in] groupsX : X 维线程组数
+         * \param [in] groupsY : Y 维线程组数（默认 1）
+         * \param [in] groupsZ : Z 维线程组数（默认 1）
+         * \return 成功返回 T3D_OK；参数无效或无当前 Compute Shader 返回 T3D_ERR_INVALID_PARAM
+         */
+        TResult dispatch(RHIContext *ctx, Material *material,
+            uint32_t groupsX, uint32_t groupsY = 1, uint32_t groupsZ = 1);
 
         /**
          * \brief 向当前各 stage 的非空变体实例设置 bool 常量
@@ -204,8 +220,37 @@ namespace Tiny3D
          * \brief 向当前各 stage 的非空变体实例设置纹理
          * \param [in] name : 采样器或纹理名称
          * \param [in] uuid : 纹理资源 UUID
+         * \param [in] subresource : 可选纹理子资源范围，默认整张纹理
          */
-        void setTexture(const String &name, const UUID &uuid);
+        void setTexture(const String &name, const UUID &uuid,
+            const TextureSubresource &subresource = TextureSubresource());
+
+        /**
+         * \brief 向当前各 stage 的非空变体实例直接设置纹理对象与可选子资源范围
+         * \param [in] name : 采样器或纹理名称
+         * \param [in] texture : 纹理对象指针（nullptr 表示解绑）
+         * \param [in] subresource : 可选纹理子资源范围，默认整张纹理
+         */
+        void setTexture(const String &name, Texture *texture,
+            const TextureSubresource &subresource = TextureSubresource());
+
+        /**
+         * \brief 向当前各 stage 的非空变体实例设置可写纹理（UAV）
+         * \param [in] name : UAV 参数名（u# 寄存器）
+         * \param [in] texture : 目标纹理（nullptr 表示解绑）
+         * \param [in] subresource : 可选子资源范围，默认 mip 0
+         */
+        void setRWTexture(const String &name, Texture *texture,
+            const TextureSubresource &subresource = TextureSubresource());
+
+        /**
+         * \brief 向当前各 stage 的非空变体实例设置可写缓冲（UAV）
+         * \param [in] name : UAV 参数名（u# 寄存器）
+         * \param [in] buffer : 目标可读写缓冲（nullptr 表示解绑）
+         * \param [in] initialCount : 隐藏计数器初始值，默认 kKeepUAVCounter
+         */
+        void setRWBuffer(const String &name, RenderBuffer *buffer,
+            uint32_t initialCount = kKeepUAVCounter);
         
     protected:
         /// 默认构造，供 clone 使用
@@ -275,12 +320,44 @@ namespace Tiny3D
          * \param [in] shader : 目标变体实例。为 nullptr 时直接返回
          * \param [in] name : 采样器或纹理名称
          * \param [in] uuid : 纹理资源 UUID
+         * \param [in] subresource : 可选子资源范围
          */
-        void setTexture(ShaderVariantInstance *shader, const String &name, const UUID &uuid)
+        void setTexture(ShaderVariantInstance *shader, const String &name, const UUID &uuid,
+            const TextureSubresource &subresource = TextureSubresource())
         {
             if (shader != nullptr)
             {
-                shader->setTexture(name, uuid);
+                shader->setTexture(name, uuid, subresource);
+            }
+        }
+
+        /// shader 非空时向其直接设置纹理对象与子资源范围
+        void setTexture(ShaderVariantInstance *shader, const String &name, Texture *texture,
+            const TextureSubresource &subresource = TextureSubresource())
+        {
+            if (shader != nullptr)
+            {
+                shader->setTexture(name, texture, subresource);
+            }
+        }
+
+        /// shader 非空时向其设置可写纹理（UAV）
+        void setRWTexture(ShaderVariantInstance *shader, const String &name, Texture *texture,
+            const TextureSubresource &subresource = TextureSubresource())
+        {
+            if (shader != nullptr)
+            {
+                shader->setRWTexture(name, texture, subresource);
+            }
+        }
+
+        /// shader 非空时向其设置可写缓冲（UAV）
+        void setRWBuffer(ShaderVariantInstance *shader, const String &name, RenderBuffer *buffer,
+            uint32_t initialCount = kKeepUAVCounter)
+        {
+            if (shader != nullptr)
+            {
+                shader->setRWBuffer(name, buffer, initialCount);
             }
         }
         
@@ -304,6 +381,8 @@ namespace Tiny3D
         ShaderVariantInstancePtr    mCurrentHS {nullptr};
         /// 当前 Domain Shader 变体实例，无匹配时为 nullptr
         ShaderVariantInstancePtr    mCurrentDS {nullptr};
+        /// 当前 Compute Shader 变体实例，无匹配时为 nullptr
+        ShaderVariantInstancePtr    mCurrentCS {nullptr};
     };
 
     //--------------------------------------------------------------------------
@@ -315,6 +394,7 @@ namespace Tiny3D
         setValue(mCurrentGS, name, value, &ShaderVariantInstance::setBool);
         setValue(mCurrentHS, name, value, &ShaderVariantInstance::setBool);
         setValue(mCurrentDS, name, value, &ShaderVariantInstance::setBool);
+        setValue(mCurrentCS, name, value, &ShaderVariantInstance::setBool);
     }
 
     //--------------------------------------------------------------------------
@@ -326,6 +406,7 @@ namespace Tiny3D
         setValue(mCurrentGS, name, values, &ShaderVariantInstance::setBoolArray);
         setValue(mCurrentHS, name, values, &ShaderVariantInstance::setBoolArray);
         setValue(mCurrentDS, name, values, &ShaderVariantInstance::setBoolArray);
+        setValue(mCurrentCS, name, values, &ShaderVariantInstance::setBoolArray);
     }
 
     //--------------------------------------------------------------------------
@@ -337,6 +418,7 @@ namespace Tiny3D
         setValue(mCurrentGS, name, value, &ShaderVariantInstance::setFloat);
         setValue(mCurrentHS, name, value, &ShaderVariantInstance::setFloat);
         setValue(mCurrentDS, name, value, &ShaderVariantInstance::setFloat);
+        setValue(mCurrentCS, name, value, &ShaderVariantInstance::setFloat);
     }
 
     //--------------------------------------------------------------------------
@@ -348,6 +430,7 @@ namespace Tiny3D
         setValue(mCurrentGS, name, values, &ShaderVariantInstance::setFloatArray);
         setValue(mCurrentHS, name, values, &ShaderVariantInstance::setFloatArray);
         setValue(mCurrentDS, name, values, &ShaderVariantInstance::setFloatArray);
+        setValue(mCurrentCS, name, values, &ShaderVariantInstance::setFloatArray);
     }
 
     //--------------------------------------------------------------------------
@@ -359,6 +442,7 @@ namespace Tiny3D
         setValue(mCurrentGS, name, value, &ShaderVariantInstance::setInteger);
         setValue(mCurrentHS, name, value, &ShaderVariantInstance::setInteger);
         setValue(mCurrentDS, name, value, &ShaderVariantInstance::setInteger);
+        setValue(mCurrentCS, name, value, &ShaderVariantInstance::setInteger);
     }
 
     //--------------------------------------------------------------------------
@@ -370,6 +454,7 @@ namespace Tiny3D
         setValue(mCurrentGS, name, values, &ShaderVariantInstance::setIntArray);
         setValue(mCurrentHS, name, values, &ShaderVariantInstance::setIntArray);
         setValue(mCurrentDS, name, values, &ShaderVariantInstance::setIntArray);
+        setValue(mCurrentCS, name, values, &ShaderVariantInstance::setIntArray);
     }
 
     //--------------------------------------------------------------------------
@@ -381,6 +466,7 @@ namespace Tiny3D
         setValue(mCurrentGS, name, value, &ShaderVariantInstance::setColor);
         setValue(mCurrentHS, name, value, &ShaderVariantInstance::setColor);
         setValue(mCurrentDS, name, value, &ShaderVariantInstance::setColor);
+        setValue(mCurrentCS, name, value, &ShaderVariantInstance::setColor);
     }
 
     //--------------------------------------------------------------------------
@@ -392,6 +478,7 @@ namespace Tiny3D
         setValue(mCurrentGS, name, values, &ShaderVariantInstance::setColorArray);
         setValue(mCurrentHS, name, values, &ShaderVariantInstance::setColorArray);
         setValue(mCurrentDS, name, values, &ShaderVariantInstance::setColorArray);
+        setValue(mCurrentCS, name, values, &ShaderVariantInstance::setColorArray);
     }
 
     //--------------------------------------------------------------------------
@@ -403,6 +490,7 @@ namespace Tiny3D
         setValue(mCurrentGS, name, value, &ShaderVariantInstance::setVector);
         setValue(mCurrentHS, name, value, &ShaderVariantInstance::setVector);
         setValue(mCurrentDS, name, value, &ShaderVariantInstance::setVector);
+        setValue(mCurrentCS, name, value, &ShaderVariantInstance::setVector);
     }
 
     //--------------------------------------------------------------------------
@@ -414,6 +502,7 @@ namespace Tiny3D
         setValue(mCurrentGS, name, values, &ShaderVariantInstance::setVectorArray);
         setValue(mCurrentHS, name, values, &ShaderVariantInstance::setVectorArray);
         setValue(mCurrentDS, name, values, &ShaderVariantInstance::setVectorArray);
+        setValue(mCurrentCS, name, values, &ShaderVariantInstance::setVectorArray);
     }
 
     //--------------------------------------------------------------------------
@@ -425,6 +514,7 @@ namespace Tiny3D
         setValue(mCurrentGS, name, value, &ShaderVariantInstance::setMatrix);
         setValue(mCurrentHS, name, value, &ShaderVariantInstance::setMatrix);
         setValue(mCurrentDS, name, value, &ShaderVariantInstance::setMatrix);
+        setValue(mCurrentCS, name, value, &ShaderVariantInstance::setMatrix);
     }
 
     //--------------------------------------------------------------------------
@@ -436,6 +526,7 @@ namespace Tiny3D
         setValue(mCurrentGS, name, values, &ShaderVariantInstance::setMatrixArray);
         setValue(mCurrentHS, name, values, &ShaderVariantInstance::setMatrixArray);
         setValue(mCurrentDS, name, values, &ShaderVariantInstance::setMatrixArray);
+        setValue(mCurrentCS, name, values, &ShaderVariantInstance::setMatrixArray);
     }
     
     //--------------------------------------------------------------------------
@@ -447,17 +538,59 @@ namespace Tiny3D
         setData(mCurrentGS, name, data, dataSize);
         setData(mCurrentHS, name, data, dataSize);
         setData(mCurrentDS, name, data, dataSize);
+        setData(mCurrentCS, name, data, dataSize);
     }
 
     //--------------------------------------------------------------------------
 
-    inline void PassInstance::setTexture(const String &name, const UUID &uuid)
+    inline void PassInstance::setTexture(const String &name, const UUID &uuid,
+        const TextureSubresource &subresource)
     {
-        setTexture(mCurrentVS, name, uuid);
-        setTexture(mCurrentPS, name, uuid);
-        setTexture(mCurrentGS, name, uuid);
-        setTexture(mCurrentHS, name, uuid);
-        setTexture(mCurrentDS, name, uuid);
+        setTexture(mCurrentVS, name, uuid, subresource);
+        setTexture(mCurrentPS, name, uuid, subresource);
+        setTexture(mCurrentGS, name, uuid, subresource);
+        setTexture(mCurrentHS, name, uuid, subresource);
+        setTexture(mCurrentDS, name, uuid, subresource);
+        setTexture(mCurrentCS, name, uuid, subresource);
+    }
+
+    //--------------------------------------------------------------------------
+
+    inline void PassInstance::setTexture(const String &name, Texture *texture,
+        const TextureSubresource &subresource)
+    {
+        setTexture(mCurrentVS, name, texture, subresource);
+        setTexture(mCurrentPS, name, texture, subresource);
+        setTexture(mCurrentGS, name, texture, subresource);
+        setTexture(mCurrentHS, name, texture, subresource);
+        setTexture(mCurrentDS, name, texture, subresource);
+        setTexture(mCurrentCS, name, texture, subresource);
+    }
+
+    //--------------------------------------------------------------------------
+
+    inline void PassInstance::setRWTexture(const String &name, Texture *texture,
+        const TextureSubresource &subresource)
+    {
+        setRWTexture(mCurrentVS, name, texture, subresource);
+        setRWTexture(mCurrentPS, name, texture, subresource);
+        setRWTexture(mCurrentGS, name, texture, subresource);
+        setRWTexture(mCurrentHS, name, texture, subresource);
+        setRWTexture(mCurrentDS, name, texture, subresource);
+        setRWTexture(mCurrentCS, name, texture, subresource);
+    }
+
+    //--------------------------------------------------------------------------
+
+    inline void PassInstance::setRWBuffer(const String &name, RenderBuffer *buffer,
+        uint32_t initialCount)
+    {
+        setRWBuffer(mCurrentVS, name, buffer, initialCount);
+        setRWBuffer(mCurrentPS, name, buffer, initialCount);
+        setRWBuffer(mCurrentGS, name, buffer, initialCount);
+        setRWBuffer(mCurrentHS, name, buffer, initialCount);
+        setRWBuffer(mCurrentDS, name, buffer, initialCount);
+        setRWBuffer(mCurrentCS, name, buffer, initialCount);
     }
 
     //--------------------------------------------------------------------------

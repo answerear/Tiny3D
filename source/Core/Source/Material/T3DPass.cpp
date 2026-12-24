@@ -62,6 +62,7 @@ namespace Tiny3D
         pass->mGeometryShaders = mGeometryShaders;
         pass->mHullShaders = mHullShaders;
         pass->mDomainShaders = mDomainShaders;
+        pass->mComputeShaders = mComputeShaders;
         pass->mIsKeywordDirty = mIsKeywordDirty;
         return pass;
     }
@@ -160,6 +161,16 @@ namespace Tiny3D
             }
 
             T3D_LOG_DEBUG(LOG_TAG_RESOURCE, "Completed compiling pixel shaders !");
+
+            // 编译 compute shader
+            ret = compileShader(mComputeShaders);
+            if (T3D_FAILED(ret))
+            {
+                T3D_LOG_ERROR(LOG_TAG_RESOURCE, "Failed to compile compute shaders !");
+                break;
+            }
+
+            T3D_LOG_DEBUG(LOG_TAG_RESOURCE, "Completed compiling compute shaders !");
             
             T3D_LOG_DEBUG(LOG_TAG_RESOURCE, "Completed compiling technique !");
         } while (false);
@@ -238,6 +249,13 @@ namespace Tiny3D
             if (T3D_FAILED(ret))
             {
                 T3D_LOG_ERROR(LOG_TAG_RESOURCE, "Failed to reflect pixel shader !");
+                break;
+            }
+
+            ret = reflectShader(mComputeShaders);
+            if (T3D_FAILED(ret))
+            {
+                T3D_LOG_ERROR(LOG_TAG_RESOURCE, "Failed to reflect compute shader !");
                 break;
             }
         } while (false);
@@ -371,7 +389,7 @@ namespace Tiny3D
             break;
         case SHADER_STAGE::kCompute:
             {
-                return T3D_ERR_NOT_IMPLEMENT;
+                vars = &mComputeShaders;
             }
             break;
         case SHADER_STAGE::kGeometry:
@@ -458,6 +476,7 @@ namespace Tiny3D
         eraseKeyword(mGeometryShaders);
         eraseKeyword(mHullShaders);
         eraseKeyword(mDomainShaders);
+        eraseKeyword(mComputeShaders);
 
         return ret;
     }
@@ -489,6 +508,7 @@ namespace Tiny3D
         setPass(mGeometryShaders);
         setPass(mHullShaders);
         setPass(mDomainShaders);
+        setPass(mComputeShaders);
     }
 
     //--------------------------------------------------------------------------

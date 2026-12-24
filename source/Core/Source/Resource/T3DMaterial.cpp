@@ -33,6 +33,7 @@
 #include "Resource/T3DShader.h"
 #include "Resource/T3DShaderManager.h"
 #include "Material/T3DTechniqueInstance.h"
+#include "Resource/T3DTexture.h"
 #include "Resource/T3DTextureManager.h"
 #include "Material/T3DPassInstance.h"
 
@@ -287,7 +288,8 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void Material::setTexture(const String &name, const UUID &uuid)
+    void Material::setTexture(const String &name, const UUID &uuid,
+        const TextureSubresource &subresource /* = TextureSubresource() */)
     {
         const auto itr = mSamplerValues.find(name);
         if (itr != mSamplerValues.end())
@@ -299,13 +301,76 @@ namespace Tiny3D
         {
             if (techInst != nullptr)
             {
-                techInst->setTexture(name, uuid);
+                techInst->setTexture(name, uuid, subresource);
             }
         }
 
         if (mTechInstances.empty() && mCurTechnique != nullptr)
         {
-            mCurTechnique->setTexture(name, uuid);
+            mCurTechnique->setTexture(name, uuid, subresource);
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void Material::setTexture(const String &name, Texture *texture,
+        const TextureSubresource &subresource /* = TextureSubresource() */)
+    {
+        const auto itr = mSamplerValues.find(name);
+        if (itr != mSamplerValues.end())
+        {
+            itr->second->setTextureUUID(texture != nullptr ? texture->getUUID() : UUID::INVALID);
+        }
+
+        for (const auto &techInst : mTechInstances)
+        {
+            if (techInst != nullptr)
+            {
+                techInst->setTexture(name, texture, subresource);
+            }
+        }
+
+        if (mTechInstances.empty() && mCurTechnique != nullptr)
+        {
+            mCurTechnique->setTexture(name, texture, subresource);
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void Material::setRWTexture(const String &name, Texture *texture,
+        const TextureSubresource &subresource /* = TextureSubresource() */)
+    {
+        for (const auto &techInst : mTechInstances)
+        {
+            if (techInst != nullptr)
+            {
+                techInst->setRWTexture(name, texture, subresource);
+            }
+        }
+
+        if (mTechInstances.empty() && mCurTechnique != nullptr)
+        {
+            mCurTechnique->setRWTexture(name, texture, subresource);
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void Material::setRWBuffer(const String &name, RenderBuffer *buffer,
+        uint32_t initialCount /* = kKeepUAVCounter */)
+    {
+        for (const auto &techInst : mTechInstances)
+        {
+            if (techInst != nullptr)
+            {
+                techInst->setRWBuffer(name, buffer, initialCount);
+            }
+        }
+
+        if (mTechInstances.empty() && mCurTechnique != nullptr)
+        {
+            mCurTechnique->setRWBuffer(name, buffer, initialCount);
         }
     }
 
@@ -508,6 +573,7 @@ namespace Tiny3D
                         initShaderParams(pass->getDomainShaders());
                         initShaderParams(pass->getHullShaders());
                         initShaderParams(pass->getGeometryShaders());
+                        initShaderParams(pass->getComputeShaders());
                     }
                 }
             }

@@ -90,6 +90,22 @@ namespace Tiny3D
             const TextureBox &srcBox = TextureBox(),
             uint32_t dstX = 0, uint32_t dstY = 0, uint32_t dstZ = 0);
 
+        /**
+         * \brief 按材质当前 Technique 的 Compute Pass 绑定 CB/SRV/Sampler/UAV 并派发线程组
+         * \param [in] material : 包含 Compute Pass 的材质，不可为 nullptr
+         * \param [in] widthOrGroupsX : X 维尺寸（sizeInPixels 为 true 时为目标宽/元素数，否则为线程组数）
+         * \param [in] heightOrGroupsY : Y 维尺寸（默认 1）
+         * \param [in] depthOrGroupsZ : Z 维尺寸（默认 1）
+         * \param [in] sizeInPixels : 为 true 时自动读取 Compute Shader 的 threadGroupSize (gx, gy, gz)
+         *                            并按 ceil(w/gx, h/gy, d/gz) 换算线程组数；为 false 时直接按线程组数派发
+         * \return 成功返回 T3D_OK；非帧录制阶段返回 T3D_ERR_FAIL；参数或材质无效返回 T3D_ERR_INVALID_PARAM；无活动 RHI 上下文返回 T3D_ERR_INVALID_POINTER
+         * \remarks 派发完成后自动执行 uavBarrier 并解绑本次占用的 CS UAV / SRV / Compute Shader，
+         *          彻底规避跨 Pass 的 D3D11 SRV/UAV 绑定冲突与 GL4 内存可见性问题。
+         */
+        TResult dispatchCompute(Material *material,
+            uint32_t widthOrGroupsX, uint32_t heightOrGroupsY = 1, uint32_t depthOrGroupsZ = 1,
+            bool sizeInPixels = true);
+
     protected:
         /// 默认构造（受保护，禁止外部直接实例化）
         Graphics() = default;

@@ -65,14 +65,14 @@ namespace Tiny3D
         PassPtr clone() const;
 
         /**
-         * \brief 按 Vertex、Hull、Domain、Geometry、Pixel 的顺序，编译各关键字下当前着色语言的变体
+         * \brief 按 Vertex、Hull、Domain、Geometry、Pixel、Compute 的顺序，编译各关键字下当前着色语言的变体
          * \return 调用成功返回 T3D_OK。当前语言变体缺失时返回 T3D_ERR_RES_INVALID_SHADER；变体 compile 失败时返回该错误码并停止后续 stage
          * \note 跳过 nullptr 的 ShaderVariantSet，空集合视为成功。当前语言来自活动 RHI 渲染器；无活动渲染器或该语言没有变体时 getActiveVariant 为 nullptr
          */
         TResult compile();
 
         /**
-         * \brief 按 Vertex、Hull、Domain、Geometry、Pixel 的顺序，反射各关键字下当前着色语言的变体
+         * \brief 按 Vertex、Hull、Domain、Geometry、Pixel、Compute 的顺序，反射各关键字下当前着色语言的变体
          * \return 调用成功返回 T3D_OK。当前语言变体缺失时返回 T3D_ERR_RES_INVALID_SHADER；变体 reflect 失败时返回该错误码并停止后续 stage
          * \note 跳过 nullptr 的 ShaderVariantSet，空集合视为成功
          */
@@ -124,8 +124,8 @@ namespace Tiny3D
          * \brief 按变体的 stage 与语言放入对应集合，并把变体的 pass 设为本对象
          * \param [in] keyword : 变体所属关键字。首次出现时追加到关键字列表
          * \param [in] variant : 要加入的 shader 变体，按其 stage 与 language 归档
-         * \return 放入 Vertex、Pixel、Geometry、Hull 或 Domain 时返回 T3D_OK；Compute 返回 T3D_ERR_NOT_IMPLEMENT；其它 stage 返回 T3D_ERR_RES_INVALID_SHADER
-         * \note 同一 keyword 的后续语言变体不再重复登记关键字。同一 keyword 与语言再次放入时覆盖该语言槽位。Compute 与未知 stage 在返回错误前已把 keyword 写入列表，但不会放入任何 stage 集合
+         * \return 放入 Vertex、Pixel、Compute、Geometry、Hull 或 Domain 时返回 T3D_OK；其它 stage 返回 T3D_ERR_RES_INVALID_SHADER
+         * \note 同一 keyword 的后续语言变体不再重复登记关键字。同一 keyword 与语言再次放入时覆盖该语言槽位。未知 stage 在返回错误前已把 keyword 写入列表，但不会放入任何 stage 集合
          */
         TResult addShaderVariant(const ShaderKeyword &keyword, ShaderVariantPtr variant);
 
@@ -133,7 +133,7 @@ namespace Tiny3D
          * \brief 从关键字列表和各 stage 集合中移除该 keyword，并把其中变体的 pass 置为 nullptr
          * \param [in] keyword : 要移除的关键字
          * \return 关键字在列表中时返回 T3D_OK；不在列表中时记录警告并返回 T3D_ERR_NOT_FOUND
-         * \note 会处理 Vertex、Pixel、Geometry、Hull、Domain。集合项或变体为 nullptr 时跳过 setPass
+         * \note 会处理 Vertex、Pixel、Compute、Geometry、Hull、Domain。集合项或变体为 nullptr 时跳过 setPass
          */
         TResult removeShaderVariant(const ShaderKeyword &keyword);
 
@@ -220,6 +220,13 @@ namespace Tiny3D
         {
             return mDomainShaders;
         }
+
+        /// 获取 Compute Shader 变体集合，key 为 ShaderKeyword
+        TPROPERTY(RTTRFuncName="ComputeShaders", RTTRFuncType="getter")
+        const ShaderVariantSets &getComputeShaders() const
+        {
+            return mComputeShaders;
+        }
     private:
         /// 默认构造为空名称并 generate 当前关键字；private 并由 TRTTI_FRIEND 开放给 RTTR
         Pass() : Pass("") {}
@@ -283,6 +290,13 @@ namespace Tiny3D
         {
             mDomainShaders = variants;
         }
+
+        /// 替换 Compute Shader 变体集合。只赋值，不更新变体的 pass 指针
+        TPROPERTY(RTTRFuncName="ComputeShaders", RTTRFuncType="setter")
+        void setComputeShaders(const ShaderVariantSets &variants)
+        {
+            mComputeShaders = variants;
+        }
     protected:
         /**
          * \brief 以指定名称构造，并对空的当前关键字调用 generate()
@@ -342,6 +356,8 @@ namespace Tiny3D
         ShaderVariantSets   mHullShaders {};
         /// Domain Shader：关键字到多语言变体集合
         ShaderVariantSets   mDomainShaders {};
+        /// Compute Shader：关键字到多语言变体集合
+        ShaderVariantSets   mComputeShaders {};
         
         /// 关键字脏标记，默认 false。本类只在 clone 时复制
         bool                mIsKeywordDirty {false};

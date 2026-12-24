@@ -170,7 +170,9 @@ namespace Tiny3D
         if (!texParams.empty())
         {
             mPixelBufferStartSlot = texParams.begin()->first;
-            mPixelBuffers.resize(texParams.rbegin()->first - mPixelBufferStartSlot + 1, nullptr);
+            const size_t pbCount = texParams.rbegin()->first - mPixelBufferStartSlot + 1;
+            mPixelBuffers.resize(pbCount, nullptr);
+            mPixelBufferSubresources.resize(pbCount, TextureSubresource());
             mTextures.resize(texParams.size(), nullptr);
 
             uint32_t texCount = 0;
@@ -193,6 +195,40 @@ namespace Tiny3D
                 }
 
                 mTexturesLUT.emplace(param->getName(), itemLUT);
+            }
+        }
+
+        // 收集 UAV 参数（u# 寄存器）：按 binding 槽位区间建数组，并按名称建查找表
+        TMap<uint32_t, ShaderResourceParam *> uavParams;
+        for (const auto &item : mShaderVariant->getShaderResourceParams())
+        {
+            ShaderResourceParam *param = item.second.get();
+            if (param != nullptr && param->isUnorderedAccess())
+            {
+                const auto result = uavParams.emplace(param->getBinding(), param);
+                if (!result.second)
+                {
+                    T3D_LOG_WARNING(LOG_TAG_RENDER, "UAV '%s' at slot %u conflicts with UAV '%s', ignored !",
+                        param->getName().c_str(), param->getBinding(), result.first->second->getName().c_str());
+                }
+            }
+        }
+
+        if (!uavParams.empty())
+        {
+            mUAVStartSlot = uavParams.begin()->first;
+            const size_t uavCount = uavParams.rbegin()->first - mUAVStartSlot + 1;
+            mUAVBuffers.resize(uavCount, nullptr);
+            mUAVInitialCounts.resize(uavCount, kKeepUAVCounter);
+            mUAVSubresources.resize(uavCount, TextureSubresource());
+
+            for (const auto &item : uavParams)
+            {
+                const ShaderResourceParam *param = item.second;
+                UAVLUTItem lut;
+                lut.binding = item.first;
+                lut.kind = param->getKind();
+                mUAVsLUT.emplace(param->getName(), lut);
             }
         }
     }
@@ -284,11 +320,19 @@ namespace Tiny3D
                 mSamplers.emplace_back(sampler);
             }
 
-            // 像素缓冲区
+            // 像素缓冲区与子资源范围
             for (const auto &pb : src->getPixelBuffers())
             {
                 mPixelBuffers.emplace_back(pb);
             }
+            mPixelBufferSubresources = src->getPixelBufferSubresources();
+
+            // UAV 绑定状态
+            mUAVStartSlot = src->getUAVStartSlot();
+            mUAVsLUT = src->mUAVsLUT;
+            mUAVBuffers = src->getUAVBuffers();
+            mUAVInitialCounts = src->getUAVInitialCounts();
+            mUAVSubresources = src->getUAVSubresources();
         } while (false);
 
         return ret;
@@ -416,7 +460,8 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void ShaderVariantInstance::setTexture(const String &name, const UUID &uuid)
+    void ShaderVariantInstance::setTexture(const String &name, const UUID &uuid,
+        const TextureSubresource &subresource /* = TextureSubresource() */)
     {
         const auto itr = mTexturesLUT.find(name);
         if (itr != mTexturesLUT.end())
@@ -425,22 +470,67 @@ namespace Tiny3D
             TexturePtr texture = static_cast<Texture*>(T3D_TEXTURE_MGR.getResource(uuid));
             if (texture != nullptr)
             {
-                // 设置纹理
-                // uint32_t index = itr->second.pixelBufferIndex - mPixelBufferStartSlot;
-                uint32_t index = itr->second.textureIndex;
-                mTextures[index] = texture;
-
-                // 设置像素缓冲区
-                index = itr->second.pixelBufferIndex - mPixelBufferStartSlot;
-                mPixelBuffers[index] = texture->getPixelBuffer();
-            
-                // 设置纹理自带的采样器
-                if (itr->second.samplerIndex != UINT32_MAX)
-                {
-                    index = itr->second.samplerIndex - mSamplerStartSlot;
-                    mSamplers[index] = texture->getSamplerState();
-                }
+                setTexture(name, texture.get(), subresource);
             }
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void ShaderVariantInstance::setTexture(const String &name, Texture *texture,
+        const TextureSubresource &subresource /* = TextureSubresource() */)
+    {
+        const auto itr = mTexturesLUT.find(name);
+        if (itr != mTexturesLUT.end())
+        {
+            // 设置纹理
+            uint32_t index = itr->second.textureIndex;
+            mTextures[index] = texture;
+
+            // 设置像素缓冲区与子资源范围
+            const uint32_t pbIndex = itr->second.pixelBufferIndex - mPixelBufferStartSlot;
+            mPixelBuffers[pbIndex] = (texture != nullptr) ? texture->getPixelBuffer() : nullptr;
+            if (pbIndex < mPixelBufferSubresources.size())
+            {
+                mPixelBufferSubresources[pbIndex] = (texture != nullptr) ? subresource : TextureSubresource();
+            }
+
+            // 设置纹理自带的采样器
+            if (texture != nullptr && itr->second.samplerIndex != UINT32_MAX)
+            {
+                const uint32_t samplerIdx = itr->second.samplerIndex - mSamplerStartSlot;
+                mSamplers[samplerIdx] = texture->getSamplerState();
+            }
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void ShaderVariantInstance::setRWTexture(const String &name, Texture *texture,
+        const TextureSubresource &subresource /* = TextureSubresource() */)
+    {
+        const auto itr = mUAVsLUT.find(name);
+        if (itr != mUAVsLUT.end())
+        {
+            const uint32_t index = itr->second.binding - mUAVStartSlot;
+            mUAVBuffers[index] = (texture != nullptr) ? texture->getPixelBuffer() : nullptr;
+            mUAVInitialCounts[index] = kKeepUAVCounter;
+            mUAVSubresources[index] = (texture != nullptr) ? subresource : TextureSubresource();
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void ShaderVariantInstance::setRWBuffer(const String &name, RenderBuffer *buffer,
+        uint32_t initialCount /* = kKeepUAVCounter */)
+    {
+        const auto itr = mUAVsLUT.find(name);
+        if (itr != mUAVsLUT.end())
+        {
+            const uint32_t index = itr->second.binding - mUAVStartSlot;
+            mUAVBuffers[index] = buffer;
+            mUAVInitialCounts[index] = initialCount;
+            mUAVSubresources[index] = TextureSubresource();
         }
     }
 
