@@ -5,7 +5,7 @@
 # Feel free to make use of it in any way you like.
 #-------------------------------------------------------------------------------
 
-cmake_minimum_required(VERSION 2.8)
+cmake_minimum_required(VERSION 3.5)
 
 
 set(CMAKE_INSTALL_PREFIX "${CMAKE_SOURCE_DIR}/../" CACHE PATH "Tiny3D install prefix")
@@ -300,6 +300,12 @@ if (NOT TINY3D_BUILD_RTTR_TOOL)
 	message(STATUS "rttr include : ${RTTR_INCLUDE_DIR}")
 
     option(TINY3D_BUILD_RMLUI "Build the RmlUi runtime UI module" ON)
+
+    # CMake 4.0+ 移除了对 cmake_minimum_required(VERSION < 3.5) 的兼容；
+    # 内嵌第三方库（protobuf / rttr）仍声明旧版本，在此兜底以兼容新 CMake。
+    if (CMAKE_VERSION VERSION_GREATER_EQUAL "4.0" AND NOT DEFINED CMAKE_POLICY_VERSION_MINIMUM)
+        set(CMAKE_POLICY_VERSION_MINIMUM "3.5")
+    endif ()
 
     # All Third Parties Sources
     add_subdirectory(External)

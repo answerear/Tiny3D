@@ -70,28 +70,49 @@ function(_tiny3d_detect_msvc_includes OUT_INCLUDES)
         _tiny3d_append_existing_dir(_includes "${_vc_root}/Auxiliary/VS/include")
     endif ()
 
-    # Windows SDK。版本号优先用 CMake 解析出来的那个，保证与编译一致。
-    set(_sdk_version "")
-    foreach (_candidate
-            "${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}"
-            "${CMAKE_SYSTEM_VERSION}")
-        if (_candidate AND _candidate MATCHES "^10\\.")
-            set(_sdk_version "${_candidate}")
-            break()
-        endif ()
-    endforeach ()
-
-    # KitsRoot10 是安装器写的权威位置；装在非默认盘时只有它是对的
+    # KitsRoot10 优先取 vcvarsall 设好的 WindowsSdkDir，再查注册表与默认路径
     set(_kits_root "")
-    get_filename_component(_kits_root
-        "[HKEY_LOCAL_MACHINE\\SOFTWARE\\Wow6432Node\\Microsoft\\Windows Kits\\Installed Roots;KitsRoot10]"
-        ABSOLUTE CACHE)
+    if (DEFINED ENV{WindowsSdkDir} AND IS_DIRECTORY "$ENV{WindowsSdkDir}")
+        set(_kits_root "$ENV{WindowsSdkDir}")
+    endif ()
     if (NOT _kits_root OR NOT IS_DIRECTORY "${_kits_root}")
-        set(_kits_root "$ENV{ProgramFiles(x86)}/Windows Kits/10")
+        get_filename_component(_kits_root
+            "[HKEY_LOCAL_MACHINE\\SOFTWARE\\Wow6432Node\\Microsoft\\Windows Kits\\Installed Roots;KitsRoot10]"
+            ABSOLUTE)
+    endif ()
+    if (NOT _kits_root OR NOT IS_DIRECTORY "${_kits_root}")
+        set(_pf86_env "ProgramFiles(x86)")
+        set(_kits_root "$ENV{${_pf86_env}}/Windows Kits/10")
+        unset(_pf86_env)
+    endif ()
+    if (_kits_root)
+        file(TO_CMAKE_PATH "${_kits_root}" _kits_root)
+        string(REGEX REPLACE "/+$" "" _kits_root "${_kits_root}")
     endif ()
 
     if (_includes AND IS_DIRECTORY "${_kits_root}")
-        # 版本号拿不到就退而挑目录里最大的那个（um 与 ucrt 齐备才算数）
+        # Windows SDK。版本号优先用 CMake 解析出来或 vcvarsall 选定的那个，
+        # 但必须校验对应 um / ucrt 目录真实存在（避免硬编码版本号未安装时
+        # 跳过兜底扫描、导致 Windows SDK 路径全部漏掉）。
+        set(_env_sdk_version "")
+        if (DEFINED ENV{WindowsSDKVersion})
+            string(REGEX REPLACE "[/\\\\]+$" "" _env_sdk_version "$ENV{WindowsSDKVersion}")
+        endif ()
+
+        set(_sdk_version "")
+        foreach (_candidate
+                "${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}"
+                "${_env_sdk_version}"
+                "${CMAKE_SYSTEM_VERSION}")
+            if (_candidate AND _candidate MATCHES "^10\\."
+                    AND IS_DIRECTORY "${_kits_root}/Include/${_candidate}/um"
+                    AND IS_DIRECTORY "${_kits_root}/Include/${_candidate}/ucrt")
+                set(_sdk_version "${_candidate}")
+                break()
+            endif ()
+        endforeach ()
+
+        # 候选版本号拿不到或本机未安装，退而挑目录里最大的那个（um 与 ucrt 齐备才算数）
         if (NOT _sdk_version)
             file(GLOB _sdk_dirs RELATIVE "${_kits_root}/Include" "${_kits_root}/Include/*")
             foreach (_dir IN LISTS _sdk_dirs)

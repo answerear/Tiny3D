@@ -346,6 +346,7 @@ function(tiny3d_enable_reflection TARGET)
             set_property(TARGET ${_reflect_target} PROPERTY FOLDER "Reflect")
         endif ()
         add_dependencies(${TARGET} ${_reflect_target})
+    set_property(TARGET ${TARGET} PROPERTY TINY3D_REFLECT_TARGET ${_reflect_target})
     endif ()
 endfunction()
 
@@ -629,6 +630,7 @@ function(tiny3d_add_reflection_target TARGET)
     endif ()
 
     add_dependencies(${TARGET} ${_reflect_target})
+    set_property(TARGET ${TARGET} PROPERTY TINY3D_REFLECT_TARGET ${_reflect_target})
 
     if (TARGET T3DReflect)
         add_dependencies(T3DReflect ${_reflect_target})

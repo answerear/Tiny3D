@@ -1,7 +1,9 @@
 
 @rem ==============================================================
-@rem VS2022 工程生成。反射配置由 CMake 从 target 属性写出，rpp 在构建期
-@rem 跑，产物清单在 configure 期按源文件预声明。一次 configure 即可。
+@rem Generate VS2022 solution. ReflectionSettings.json is written by
+@rem CMake from target properties, rpp runs at build time, and
+@rem generated sources are pre-declared at configure time. Single
+@rem configure pass only.
 @rem ==============================================================
 
 @call "%~dp0setup-msvc-env.bat" "[17.0,18.0)"
