@@ -115,7 +115,7 @@
 - Meta 资产系统（`source/Core/Include/Meta/`）、Prefab
 - 线程与任务：`RunnableThread`、`QueuedJobPool`、同步对象、RHI 渲染线程
 - 时间与定时器（`Kernel/T3DTime.h`、`TimerManager`；书稿 11.4 为空）
-- 输入（`source/Core/Include/Input/`）、UI（`Plugins/RmlUi`、`UI/T3DUISystem.h`）
+- 输入（`source/Core/Include/Input/`）、运行时 UI（[Core 契约](UI-System-Interface-Design-todo.md) 与 [RmlUi 后端](RmlUi-Integration-Design-todo.md) 分开讲；业务示例只用 `<Tiny3D.h>`，不直接操作 DOM 或链接插件）
 - 骨骼动画：Skeleton、AnimationClip、Track、Keyframe、Player、`SkinnedGeometry`
 - 工具链：MeshConverter（FBX）、ShaderCrossCompiler、HLSLCross、ImageConverter、BundleBuilder、MetaGenerator、BuiltinGenerator
 - 编辑器：TinyEditor、TinyLauncher（ImGui）
@@ -171,7 +171,7 @@
 27. GameObject 与 Component（Transform、Camera、Geometry、Behaviour）
 28. 场景与 Prefab
 29. 模型与骨骼动画（Mesh、SubMesh、Skeleton、AnimationClip、蒙皮）
-30. 输入与 UI（Input、UISystem、RmlUi）
+30. 输入与 UI（Input、UISystem 与 UICanvas、状态和动作订阅、RmlUi 后端实现与可选部署）
 
 **第六部分 工具与编辑器篇**
 31. 资产工具链（MeshConverter、ShaderCrossCompiler、BundleBuilder 等）

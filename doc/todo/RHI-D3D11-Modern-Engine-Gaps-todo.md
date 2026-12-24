@@ -383,7 +383,7 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 | `CascadedShadowApp` | 阳光下的大片山地森林，相机低空飞越 | G-03（`TT_2D_ARRAY` / 分层渲染） | ❌ 未建 |
 | `ReflectionProbeApp` | 汽车展厅，转台上的汽车和金属展品 | G-02、G-03、G-04、G-14（+ G-19 子资源 blit） | ✅ 已有（D3D11 / GL4 实机画面与读回自检 8/8 通过） |
 | `SoftParticleApp` | 夜间营地，篝火、烟雾、帐篷 | G-06 | ✅ 已有 |
-| `OcclusionCullingApp` | 高楼林立的城市街区，相机沿街行驶 | G-07、G-08、G-09、G-13 | ✅ 已有；RmlUi 面板与 RenderDoc 截图未做 |
+| `OcclusionCullingApp` | 高楼林立的城市街区，相机沿街行驶 | G-07、G-08、G-09、G-13 | ✅ 已有；运行时 UI 性能面板与 RenderDoc 截图未做 |
 | `OITApp` | 酒吧吧台，玻璃杯、彩色酒瓶、玻璃展柜 | G-10、G-11、G-12、G-16 | ✅ 已有（含 G-16 读回与负向契约自检） |
 | `TextureUpdateApp` | 6 展台动态纹理数字展厅（2D 动态看板、多 Mip 局部画布、BC3 块更新、2DArray 切页、3D 体积切片、Cubemap 双反射球） | G-15（+ GPU 读回冒烟） | ✅ 已有（D3D11 / GL4 实机与读回自检通过） |
 | `HiZOcclusionApp` | 黄昏海港码头与集装箱货场（龙门吊、红白灯塔、穿梭巡检无人机、指挥中心高架双路实时监控巨幕） | G-19（`copyTexture` 子资源/子区域拷贝 + 硬件 Min/Max 归约采样器 Hi-Z 金字塔） | ✅ 已有（D3D11 / GL4 实机画面一致与读回自检 23/23 通过） |
@@ -506,7 +506,7 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 
 #### `OcclusionCullingApp`：城市街区（G-07、G-08、G-09、G-13）
 
-**场景**：一片高楼林立的城市街区，街道两侧有大量独立的路灯、车辆、指示牌、长椅和空中的电线。相机像车一样沿街道行驶并转过街角。画面角落用 RmlUi 显示一个 GPU 性能面板。
+**场景**：一片高楼林立的城市街区，街道两侧有大量独立的路灯、车辆、指示牌、长椅和空中的电线。相机像车一样沿街道行驶并转过街角。计划在画面角落显示 GPU 性能面板：通过 Core 的 `UISystem::createCanvas` 创建 Overlay 画布，用 `UICanvas::setValue` 发布统计，布局放在资源里。无 UI 后端时仍采集数据并输出日志。
 
 **功能怎么用上**：
 
@@ -540,7 +540,7 @@ D3D11 本身仍支持本文登记的绝大多数能力，瓶颈继续在 RHI / �
 - **结果**：D3D11 与 GL4 每帧可见约 50～80 / 1180，IA 顶点约 4.6～4.8 万（全部绘制是 12.7 万），`City Objects` 在 D3D11 上约 6～8 ms、GL4 上约 11 ms（GPU 上逐物件串行等待查询结果的代价，见 G-07 待做），顶层分组耗时之和与整帧 GPU 时间吻合，无丢帧，日志无 error / warning。跑满两个以上街角：GL4 974 帧、D3D11 376 帧（另一次 983 帧）穿帮检测全部为 0，深度精度误差偶尔出现 1 次、2～4 个样本。`Culling Check` 在 D3D11 上约 2～3.5 ms、GL4 上约 7 ms，属于验证开销，不计入剔除收益。  
 加入电线与指示牌后（1521 个物件）：每帧可见约 50～90 个，`City Objects` 在 D3D11 与 GL4 上都约 16～17 ms（物件多了约 30%，逐物件串行查询的开销跟着涨，见 G-07 待做）；穿帮检测 D3D11 856 帧、GL4 685 帧全部为 0；日志无 error / warning。**窗口 MSAA（G-09）检查点通过**：D3D11（`FLIP_DISCARD, 2 buffers, MSAA 4x (offscreen + resolve)`）与 GL4 上，远处细到一两个像素的电线连续不断，门架、牌面和白色条纹边缘平滑，条纹与牌面之间没有深度冲突。  
 **G-13 检查点与同帧对比通过**：D3D11 与 GL4 均报告 `CB offset 1 (align 256), CB no-overwrite 1`，所有楼群、车辆、路灯、电线、指示牌位置与色彩和改动前完全一致，穿帮检测 D3D11 20 帧（0/20 坏帧）、GL4 7 帧（0/7 坏帧），D3D11 Debug Layer 与 GL Debug Context 均无 error / warning，退出 0 内存泄漏。同帧 1521 物件 CPU 提交耗时对比：D3D11 `offset 22.680 ms (ring write 0.213 ms + bind/draw 22.467 ms)` vs `legacy 47.685 ms`（**2.10x**）；GL4 `offset 20.277 ms (ring write 0.246 ms + bind/draw 20.032 ms)` vs `legacy 46.676 ms`（**2.30x**）。
-- **与最终方案的差距**：没有 RmlUi 性能面板（数据只进日志）、长椅；「遮挡剔除」用的是同帧测完就画，穿帮检测为 0，但在 GL 上 GPU 开销偏大，后续改成用上一帧结果并对新进入视野的物件保守绘制；G-09 已在 ShadowApp / PostProcessingApp / HDRApp 上验证交换链、窗口 MSAA 与改变窗口大小（见 G-09），本场景的「窗口 MSAA」检查点也已通过（见上）；只带 HLSL / GLSL 源码。
+- **与最终方案的差距**：没有运行时 UI 性能面板（数据只进日志）、长椅；「遮挡剔除」用的是同帧测完就画，穿帮检测为 0，但在 GL 上 GPU 开销偏大，后续改成用上一帧结果并对新进入视野的物件保守绘制；G-09 已在 ShadowApp / PostProcessingApp / HDRApp 上验证交换链、窗口 MSAA 与改变窗口大小（见 G-09），本场景的「窗口 MSAA」检查点也已通过（见上）；只带 HLSL / GLSL 源码。
 
 #### `OITApp`：酒吧吧台（G-10、G-11、G-12）
 

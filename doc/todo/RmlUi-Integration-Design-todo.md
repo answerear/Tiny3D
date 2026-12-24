@@ -261,11 +261,12 @@ source/Plugins/RmlUi/                      引擎适配层 T3DRmlUi，SHARED
 └── Editor/   编辑器目标
 ```
 
-`T3DRmlUi` 是按配置加载的后端插件。`install` 创建 `RmlUiSystem`，经 `T3D_AGENT.setUISystem(...)` 登记，`uninstall` 注销。Core 不引用插件名选择实现；Editor / Player 经 `UISystem` 驱动，编辑器的 Add Component 与 Inspector 通过反射使用组件。
+`T3DRmlUi` 是运行时后端插件，编辑器对应 `T3DRmlUiEditor`。`install` 创建 `RmlUiSystem`，经 `T3D_AGENT.setUISystem(...)` 登记，`uninstall` 注销。宿主决定加载哪些插件，Core 不按插件名选择实现。Editor / Player 经 `UISystem` 驱动运行时 UI；场景编辑与受管画布的区别见 [UI 接口文档 §2.2](UI-System-Interface-Design-todo.md)。
 
 - `Samples`（含 `RmlUiApp`）与 `GamePlugin` 只经 `<Tiny3D.h>` 或聚合它的公共头使用 Core。业务创建 `UICanvas`、按值发布 `UIState`、保留 `UIConnection`，不包含或前置声明后端类型，不通过反射按名称创建具体组件，不链接插件或第三方 UI 库。
 - 业务可传 `.rml` 路径；不要在 C++ 中内嵌布局、拼接样式、访问 DOM、缓存文档指针、注册原生监听器或手动 `Update()`。更换后端时仍需适配资源，编辑器自身的 ImGui 不在本次范围内。
 - Core 管理画布身份、订阅、动作队列和文档状态。插件拥有组件、Context、模型快照与原生桥接对象。运行库与资产由部署层按开关交付，打包不构成业务链接（§10）。
+- 插件通过 `T3DRmlUiPrerequisites.h` 引入 `<Tiny3D.h>`，不应再零散包含 Core 子头。`RmlCanvas` 当前的 `getContext()`、`documentsLoaded()`、`setDocumentsLoaded()`、`releaseContext()` 虽为 C++ 公有成员，但仅供后端内部使用。后续应收紧访问权限，保留系统和输入桥所需的访问，不通过反射、脚本或 Core 暴露原生对象。
 
 引擎调用点见 UI 接口文档 §3–§6，受管画布的后端适配见本文 §8。
 
@@ -305,14 +306,16 @@ classDiagram
         +releaseAll()
     }
     class RmlUiSystem {
-        +getCanvases()
-        +loadFontFace(path, fallback)
+        +registerCanvas(canvas)
+        +unregisterCanvas(canvas)
+        -createCanvasImpl(id, camera, desc)
+        -ensureFont()
     }
     class RmlCanvas {
-        +RenderMode mRenderMode
-        +TArray~String~ mDocuments
-        +int32 mSortOrder
-        +getContext() Rml::Context*
+        -RenderMode mRenderMode
+        -TArray~String~ mDocuments
+        -int32 mSortOrder
+        -Rml_Context mContext
     }
 ```
 
@@ -649,6 +652,7 @@ UI 绘制夹在 `UISystem::render` 里，进入前上一个 pass 已结束；`kO
 
 业务持有 `UICanvas` 值句柄。插件在相机宿主上创建 [`RmlCanvas`](../../source/Plugins/RmlUi/Include/T3DRmlCanvas.h)，沿用 `onAwake` 创建 Context 和登记组件的路径。创建失败只回滚本次组件；已有同类组件则报重复，不接管场景、Inspector 创建的组件，不清空其多文档配置。
 
+- **场景编辑约束**：画布与 `Camera` 必须在同一 `GameObject`，只建带 Transform 的独立节点或相机子节点都不会被该相机绘制。计划由插件声明 UI 分类和画布用途，菜单与 Inspector 共用候选及校验逻辑。当前 `RmlCanvas` 只声明了 `TCLASS()`，尚无该用途元数据；不得用具体类名字符串作为回退。
 - 保持 `Documents`、`SortOrder`、`DpRatio`、`RenderMode` 的反射名称和序列化值。运行时句柄、状态和回调不写入场景。
 - `UIRenderPhase::kOverlay` 为 1，`RenderMode::kOverlay` 为 0，两者的 `kBeforePostProcess` 也相反，按枚举名称显式映射，不能按整数强转。绘制按 `sortOrder` 升序、输入降序；`dpRatio <= 0` 使用平台值。拒绝无效阶段和非有限比例。
 - 在 `render(camera)` 依宿主、阶段和激活状态筛选，不在组件里另做帧更新。多台相机共享窗口时，把全屏 HUD 交给最后绘制的呈现相机，避免被后续相机覆盖。
@@ -773,6 +777,8 @@ set_property(TARGET rmlui PROPERTY FOLDER "External/RmlUi")
 - **OFF**：最终配置不请求该插件，排除残留 UI 库，不构建专用样例。普通样例应能无 HUD 启动，仍保留快捷键、触摸与自检。配置仍要求加载但库缺失时，应报告部署错误；不能全局忽略插件加载失败。
 - **边界检查**：检查三个样例的手写源码、实际编译命令和链接响应文件，排除插件及第三方头路径、原生类型、字符串反射和内嵌标记。用 Windows `dumpbin /DEPENDENTS` 或 NDK `llvm-readelf -d` 检查样例自身可执行文件或 `.so`，不应直接导入 UI 插件或第三方 UI 库。插件自己的依赖与打包清单另查。
 
+**TinyEditor 单独验收（待修复）**：`EditorApp` 自建 `Settings`，目前无条件加入 `T3DRmlUiEditor`。修改样例 `Tiny3D.cfg` 不会改变该列表。宿主装配应与 `TINY3D_BUILD_RMLUI` 一致：ON 时保证编辑器插件先构建并部署，显式要求的库缺失时报告错误；OFF 时不登记、不依赖该目标。清除旧插件后验证 OFF 能启动、ImGui 可用、场景画布创建入口置灰；再切回 ON 验证预览与 Play / Stop。样例的 ON/OFF 测试不能替代这项验收。
+
 ### 10.5 字体
 
 - 默认字体：`assets/fonts/` 放一套 Latin 字体 + 一套**子集化**的思源黑体 / Noto Sans SC（常用 3500 字 + 标点，约 1–2 MB；全量 CJK 字体 10 MB 以上，不适合移动端包体）。
@@ -845,7 +851,9 @@ set_property(TARGET rmlui PROPERTY FOLDER "External/RmlUi")
 
 ## 14. 分阶段实施计划
 
-### 统一接口回归清单（待实测）
+### 统一接口回归清单
+
+已执行的用例和未覆盖项见 [UI 接口文档 §8.1](UI-System-Interface-Design-todo.md)。`RmlModelTests` 与 `*AppUITests` 属于后端白盒测试，只有专用测试代码可以直接驱动原生模型或查询 DOM；验证业务依赖时检查正式样例目标。
 
 - **平台与开关**：按 §10.4 检查配置和最终产物。Windows ON 测三个样例，OFF 测两个普通样例；Android ON 测 `RmlUiApp`、`DynamicBatchApp`，OFF 测 `DynamicBatchApp` 及一个非 UI 样例。在同一输出环境至少切换一次 ON → OFF → ON，另测配置要求插件但缺库的负例。
 - **DynamicBatchApp**：`dynamic_batch.rml` 与同名 RCSS；切换、启用、禁用三个按钮与快捷键同步，HUD 点击和空白轻触各只切换一次，拖动不误触。第 N 帧 `onPostRender` 提交的统计在 N+1 显示。
@@ -953,7 +961,7 @@ Layer 栈（`PushLayer / PopLayer / CompositeLayers`，`RenderTexture` 池）；
 | 依赖获取 | 源码编入（RmlUi + FreeType） | Android 多 ABI 免维护预编译；FreeType 无强制依赖 |
 | 与 Core 的接入 | 实现 Core 的 `UISystem` 接口，插件 `install` 时注册 | Core 可在启动、更新、绘制、关闭、卸载业务代码时直接调用 UI，而不依赖具体 UI 库；与渲染器插件同构；更换 UI 方案时引擎侧接入点不变（UI 接口文档） |
 | 模块形态 | 按配置加载独立后端，业务只依赖 Core | 画布、状态与动作不暴露原生类型；部署插件不要求业务链接插件或第三方库 |
-| UI 归属 | `RmlCanvas : Behaviour`，挂在相机 GameObject 上，一个 canvas 一个 `Rml::Context` | 跟着相机走，GameView 与运行时同一路径；驱动与绘制由 `RmlUiSystem` 统筹，组件只保存配置；Hierarchy / Inspector / 序列化走现有反射 |
+| UI 归属 | Core 提供 `UICanvas` 句柄；后端在相机节点上用 `RmlCanvas` 管理 `Rml::Context` | `RmlUiSystem` 统一驱动与绘制；场景编辑仅通过反射保存配置，不序列化运行时句柄或原生对象 |
 | 绘制插入点 | 管线在效果链与 blit 之后调用 `UISystem::render(kOverlay)`，`onPostRender` 之后调用 `kBeforePostProcess` | 现有钩子都在后处理之前（§3.2）；Overlay 语义要求不受后处理影响 |
 | 渲染队列 | 不走 `Renderable` / 队列 | RmlUi 立即提交，自己决定顺序与裁剪（§3.3）；旧方案的队列重构因此不再是前置 |
 | Shader | ShaderLab 内置 shader + scc 多后端 | 内联字符串只有 HLSL / GLSL 330，无法上 GLES3 / Vulkan（§3.5） |

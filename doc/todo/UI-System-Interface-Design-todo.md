@@ -57,6 +57,11 @@
 
 更换后端时可以沿用业务的状态字段和动作名，布局资源与路径仍需适配。首版不提供通用 DOM 包装、双向表单、脚本绑定或新布局格式。
 
+**编辑器里的两种画布不能混用**：
+
+- **运行时受管画布**：业务在 Play 或独立运行时调用 `UISystem::createCanvas`，通过 `UICanvas` 管理文档、状态和动作。句柄、订阅和运行时状态不写入场景。已有同类组件时创建失败，不接管或覆盖原配置。
+- **持久化场景画布**：Inspector 通过通用反射机制编辑场景组件，保存文档路径、排序、缩放和渲染阶段等配置。编辑器菜单应按后端声明的组件用途发现候选，检查相机宿主及单实例约束，不写死类型名，也不用临时 `UICanvas` 代替可序列化组件。专用菜单和用途元数据是编辑器待办，不是现有 Core 接口。
+
 ### 2.3 其它约定
 
 - **同一时刻只有一套 UI 实现**：单槽位，不像渲染器那样维护列表。
@@ -401,6 +406,11 @@ public:
 ### 8.1 可执行回归与本次结果
 
 Windows 已配置 `TINY3D_BUILD_SAMPLES=ON`、`TINY3D_BUILD_RMLUI=ON` 后，在仓库根目录用 PowerShell 执行。测试目标位于 `source/Tests/UIContract/`，不参与默认构建；关闭 UI 时仍可单独构建并运行 `UIContractTests`。
+
+同一目录下有两层测试，按**目标**区分依赖：
+
+- `UIContractTests` 验证 Core 契约，不能依赖具体后端。新增通用用例只验证公开行为，不用原生 DOM 作为断言依据。
+- `RmlModelTests` 和三个 `*AppUITests` 是 RmlUi 后端白盒测试，仅在开关打开时构建。前者直接验证适配器，后者由独立测试入口模拟点击、读取 DOM。原生头和库仅供这些测试目标私用，不能传给共用的样例源码、正式可执行目标或公共测试支持库。后续可将这组用例移到后端测试目录。
 
 ```powershell
 $tests = 'UIContractTests','RmlModelTests','RmlUiAppUITests','DynamicBatchAppUITests','ClearColorMRTAppUITests'

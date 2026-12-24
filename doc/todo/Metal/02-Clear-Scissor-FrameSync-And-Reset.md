@@ -44,7 +44,7 @@
 ### 2.5 重置与样例边界（`P1-9`、E-5a）
 
 - `reset()` 先按 §2.1 落实旧目标清屏，再解除目标、附件、格式和采样状态；清空 VS/PS Pending 及 dirty mask、VB/IB、顶点声明、shader 和管线状态引用，恢复图元、视口、裁剪及 pending 标志。按 `RHIContext::setBlendConstant` 契约保留 `blendConstant`，新 encoder 重发；不提前释放在途数据，不在 reset 提交整帧。
-- `DynamicBatchApp.cpp` 的 `buildShadowPass` 和 `buildForwardPass` 目前缺少 macOS 分支，新增 Shadow VS、Forward VS/PS 的声明与 MSL 源码、长度。它同时引用 RmlUi HUD 和仅 VS 的 ShadowCaster，完整运行留到 [04](./04-Shadow-DepthOnly-And-MSAA.md) 且相关依赖就绪后复测。`RmlUiApp` 留到 [03](./03-MSL-Reflection-And-Console-Toolchain.md) 资源就绪且 E-9 获批后；两者均非本篇验收依赖，不删 HUD、不绕过阴影来换取通过。
+- `DynamicBatchApp.cpp` 的 `buildShadowPass` 和 `buildForwardPass` 目前缺少 macOS 分支，新增 Shadow VS、Forward VS/PS 的声明与 MSL 源码、长度。仅 VS 的 ShadowCaster 留到 [04](./04-Shadow-DepthOnly-And-MSAA.md) 复测。HUD 经 Core `UICanvas` 接入，可独立于阴影验证。专用样例 `RmlUiApp` 留到 [03](./03-MSL-Reflection-And-Console-Toolchain.md) 资源就绪且 E-9 获批后；两者均非本篇验收依赖，不删 HUD、不绕过阴影来换取通过。
 
 ## 3. 四层验收
 

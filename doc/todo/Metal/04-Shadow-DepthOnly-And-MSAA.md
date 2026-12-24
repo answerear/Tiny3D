@@ -44,7 +44,7 @@ metal_run ShadowApp
 2. 在支持的机器上交替跑 1× 和真实 4×（或设备支持的其他 >1×），含多采样纯深度、颜色+深度模板；两次 Pass 分区写入，再由普通 SRV 显示 Resolve。捕获核对实际样本数、PSO、两区颜色和斜边部分覆盖值；错配样本数必须在编码前失败。10 前用已知颜色、GPU 捕获或测试私有原生校验，不依赖 RHI 读回。
 3. `ShadowApp` 查方向光阴影与非恒定深度。记录命中计数、预期与实测；Probe 等 GPU 完成，成功输出 `CASE depth-msaa PASS`，失败输出 `CASE depth-msaa FAIL` 并非零退出。必测零执行、回退到 1×、SKIP 或 Metal 验证错误都不能 PASS。
 
-`DynamicBatchApp` 的 RmlUi HUD 依赖就绪后在本篇复测完整阴影；若需改 RmlUi，先确认 E-9，未解决登记阻塞，不删 HUD 或阴影。开关合批，检查 Shadow、Forward 绘制数均非零且阴影一致：
+`DynamicBatchApp` 的阴影与可选 HUD 分项验收。无 UI 后端且配置未请求插件时，可用快捷键开关合批，验证完整阴影；启用后端后另测 Core 画布上的按钮和统计同步。若需改 RmlUi，先确认 E-9，未解决时登记 HUD 验收阻塞，不能删去 HUD 或阴影，也不能把无 HUD 运行计为完整通过。检查 Shadow、Forward 绘制数均非零且阴影一致：
 
 ```bash
 metal_build DynamicBatchApp && metal_run DynamicBatchApp

@@ -1,6 +1,6 @@
 # Tiny3D 引擎能力全景与缺口分析报告
 
-> **更新日期**：2026-10-29  
+> **更新日期**：2026-10-29（运行时 UI 部分于 2026-12-24 补充）
 > **任务类型**：全引擎现状分析与设计对照（基于 `source/*`、`CMakeLists.txt` 及 `doc/todo/*` 源码级核验）  
 > **定位**：盘点 Tiny3D 当前已落地的核心能力、各图形后端/平台真实完成度、设计文档与代码实现的偏差，并按 P0 / P1 / P2 梳理后续演进路线图。
 
@@ -14,7 +14,7 @@ Tiny3D 目前已经完成了从「**跨平台基础设施 → 全自动 RTTR 反
 1. **CMake 原生反射管线**（`ReflectionPreprocessor` + `Tiny3DReflectHelpers.cmake`，淘汰旧 `cct`/`nmake` 链路）；
 2. **RHI Compute / UAV / StructuredBuffer / Instanced & Indirect Draw / GPU Readback**（A/B/C/D 四期共 26 项全部合入，D3D11 与 GL4/GLES3 已通过 `ComputeApp` 验证）；
 3. **相机后处理效果链**（`CameraBehaviour` + `CameraEffectBehaviour` + 临时 RT 池 Ping-Pong 翻转 + MSAA Resolve）；
-4. **RmlUi 6.3 运行时 UI 插件**（`UISystem` 接口 + `RmlCanvas` 组件 + BeforePostProcess/Overlay 双渲染阶段 + Stencil 裁剪）；
+4. **Core 运行时 UI 统一接口**（`UISystem`、`UICanvas`、状态与动作订阅；可选 RmlUi 6.3 后端支持后处理前和 Overlay 两个阶段及 Stencil 裁剪）；
 5. **HLSLCross 自研跨编译器**（用 `DXC + SPIRV-Cross` 完全替换已归档的 `ShaderConductor`）；
 6. **编辑器 Play 模式与业务 C++ 插件热重载**（`PlayModeController` + `CppBuildSystem` 后台构建 + 影子拷贝防文件锁死 + 帧末安全点销毁重建）。
 
@@ -45,11 +45,12 @@ flowchart TB
         REND["Renderer: D3D11 / GL4 / GLES3 / VK / Metal / Null (+Console)"]
         ARCH["Archive: FileSystem / MetaFS / BundleFS / AndroidAsset"]
         IMG["ImageCodec: FreeImageCodec"]
-        RML["UI: T3DRmlUi / T3DRmlUiEditor"]
+        RML["可选 UI 后端: T3DRmlUi / T3DRmlUiEditor"]
     end
 
     subgraph L3["L3 引擎核心 (Core/Runtime & Core/Editor)"]
         KERN["Kernel: Agent / GameObject / Scene / Time"]
+        UI["UI: UISystem / UICanvas / UIState / UIConnection"]
         COMP["Component: Transform3D / Camera / Light / Geometry / Skybox / Behaviour / Prefab"]
         PIPE["Render & Material: ForwardRenderPipeline / ShaderVariantSet / Pass"]
         RHI["RHI: RHIContext / RHICapabilities / RHIThread"]
@@ -73,7 +74,7 @@ flowchart TB
 | **L0 平台与工具** | `Platform/` (`T3DPlatform`)、`Log/` (`T3DLog`)、`Utils/` (`T3DUtils`) | 生产可用（Win/Android/macOS） | 跨平台窗口、文件系统监控、线程池、定时器、动态库加载、`ZipAssetManager`、分级日志 | `source/Platform/Include/T3DPlatform.h` |
 | **L1 对象与反射** | `System/` (`T3DSystem`)、`Reflect/` (`T3DReflect`)、`Math/` (`T3DMath`) | 生产可用 | `Object` 基类、侵入式 `SmartPtr`、`UUID`、`ObjectTracer`、`TCLASS`/`TPROPERTY` 反射宏、模板数学库 | `source/System/Include/T3DObject.h` |
 | **L2 事件框架** | `Framework/` (`T3DFramework`) | 生产可用 | 同步 `sendEvent` / 异步 `postEvent`、单播/多播/广播、双缓冲事件队列与调用栈保护 | `source/Framework/Include/T3DEventManager.h` |
-| **L3 引擎核心** | `Core/Runtime` (`T3DCore`)、`Core/Editor` (`T3DCoreEditor`) | 核心完备，高阶特性待扩 | `Agent` 帧循环、`GameObject`-`Component`、`ForwardRenderPipeline`、`RHIContext`、`AssetManager`、序列化与 `.meta` | `source/Core/Include/Kernel/T3DAgent.h` |
+| **L3 引擎核心** | `Core/Runtime` (`T3DCore`)、`Core/Editor` (`T3DCoreEditor`) | 核心完备，高阶特性待扩 | `Agent` 帧循环、`GameObject`-`Component`、`ForwardRenderPipeline`、`RHIContext`、`AssetManager`、`UISystem` 与 `UICanvas`、序列化与 `.meta` | `source/Core/Include/Kernel/T3DAgent.h` |
 | **L4 插件生态** | `Plugins/Renderer`、`Archive`、`ImageCodec`、`RmlUi` | D3D11/GL4/GLES3/VK 可用 | 图形 API 后端、虚拟档案系统、FreeImage 纹理解码、RmlUi 6.3 运行时 UI | `source/Plugins/CMakeLists.txt` |
 | **L5 运行时宿主** | `Player/` (`TinyPlayer`)、业务 `GamePlugin` | 基础可用 | 独立游戏运行器、业务 C++ 动态库插件模板 | `source/Player/PlayerApp.h` |
 | **L6 桌面编辑器** | `Editor/TinyEditor`、`TinyLauncher`、`TinyImGui`、`ImGuiImpl` | 核心工作流打通 | 场景编辑、RTTR Inspector、C++ 异步编译与热重载、Play/Stop 闭环 | `source/Editor/TinyEditor/EditorApp.h` |
@@ -132,16 +133,20 @@ flowchart TB
     - Compute 与 GPU-Driven：`StructuredBuffer`（`kStructured` / `kByteAddress` / `kTyped` + Counter/Append）、`set{VS,PS,CS}StructuredBuffers`、`setCSUnorderedAccessBuffers`、`dispatch` / `dispatchIndirect`、`uavBarrier`、`copyStructureCount`、`renderIndirect` / `renderIndexedIndirect`；
     - GPU 读回：`map`（`onRender` 内录制 Copy 到 Staging）+ `unmap`（`onPostRender` 内同步阻塞读回紧凑像素/缓冲数据）。
 
-### 2.5 资源管理、动画与运行时 UI（`Core/Resource` / `Animation` / `Plugins/RmlUi`）
+### 2.5 资源管理、动画与运行时 UI（`Core/Resource` / `Animation` / `Core/UI` / `Plugins/RmlUi`）
 
 - **资源与档案体系**：
   - 11 类 `ResourceManager`（Mesh / SkinnedMesh / Skeleton / Animation / Material / Shader / Texture / Image / Prefab / Scene / Dylib）均支持 UUID 与文件名双索引缓存及 `unloadUnused` 引用计数回收。
   - `AssetManager`（`source/Core/Include/Resource/T3DAssetManager.h`）封装 `CompositeArchive` 搜索链，屏蔽底层是物理磁盘（`FileSystem`）、编辑器带 `.meta` 目录（`MetaFileSystem`）、打包产物（`BundleFileSystem`）还是 Android APK（`AndroidAsset`）。
 - **骨骼动画**：
   - 支持 `Skeleton` 骨骼树、`AnimationClip` / `AnimationTrack` 关键帧插值，以及 `AnimationPlayer` 的 CPU 蒙皮（`CPUSkinning`）与 GPU 顶点着色器骨骼矩阵上传。
-- **RmlUi 6.3 运行时 UI（`source/Plugins/RmlUi/`）**：
-  - 实现 `UISystem` 接口（`T3DRmlUiSystem.h`），通过 `RmlRenderInterface` 对接 `RHIContext`，支持文字排版（FreeType）、纹理加载、2D 变换矩阵、Scissor 与 Stencil 几何裁剪；
-  - 提供 `RmlCanvas` 组件，可在 Inspector 中配置 `.rml` 文档列表、排序优先级（`SortOrder`）、DPI 比例与渲染阶段（后处理前 `kBeforePostProcess` 或后处理后 `kOverlay`）。
+- **运行时 UI 契约（`source/Core/Include/UI/`）**：
+  - 业务通过 `<Tiny3D.h>` 取得 `T3D_AGENT.getUISystem()`，为相机创建 `UICanvas`，用 `UIState` 和 `UIList` 提交数据，用 `onAction` 订阅命名动作并保留 `UIConnection`，最后请求加载文档。运行中用 `setValue` 更新，退出前断开订阅并关闭画布。详见 [UI 接口设计 §7](UI-System-Interface-Design-todo.md)。
+  - `RmlUiApp`、`DynamicBatchApp`、`ClearColorMRTApp` 均走上述接口。关闭 `TINY3D_BUILD_RMLUI` 后不构建专用示例，后两个样例可无 HUD 运行，保留快捷键和原有自检。
+- **可选 RmlUi 6.3 后端（`source/Plugins/RmlUi/`）**：
+  - 插件负责 RML/RCSS、数据绑定、事件转换和热重载；通过 `RmlRenderInterface` 对接 `RHIContext`，支持 FreeType 文字排版、纹理、2D 变换、Scissor 与 Stencil 裁剪。
+  - `RmlCanvas` 是后端组件，与相机同节点。Inspector 可通过反射配置场景文档列表、排序、DPI 和渲染阶段（`kBeforePostProcess` / `kOverlay`）。业务不直接创建或接管该组件。
+  - **待修复**：TinyEditor 仍无条件请求 `T3DRmlUiEditor`。样例的开关验证不代表编辑器支持无后端启动，见 [后端部署 §10.4](RmlUi-Integration-Design-todo.md)。
 
 ### 2.6 桌面编辑器与验证示例集（`Editor/` / `Samples/`）
 

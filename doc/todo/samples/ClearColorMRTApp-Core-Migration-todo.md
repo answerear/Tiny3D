@@ -81,12 +81,12 @@
 | **`OpaqueCamera`** | `10` | `kOpaqueLayerMask` | `mSceneTarget(mSceneColorTex, mSceneDepthTex)` | `kSolidColor` (`kClearColor`) | 渲染酒吧不透明场景并写入共享深度 `mSceneDepthTex` |
 | **`WboitCamera`** | `20` | `kBottleLayerMask` | `mWboitTarget({mWboitAccum, mWboitReveal}, mSceneDepthTex)` | 模式 1~2：`kColorOnly` + `setAttachmentClearColors`；<br>模式 3：`kColorOnly` + `clearAttachmentClearColors()` + `setClearColor(0)`；<br>模式 4：`kNothing`（`onPreRender` 调 `mWboitTarget->clearColor` + `clearColorRect`） | 以共享深度做深度测试，向双附件 MRT 写入 51 只彩色酒瓶 WBOIT 数据 |
 | **`GlassAndResolveCamera`** | `30` | `kResolveLayerMask \| kGlassLayerMask` | `mSceneTarget(mSceneColorTex, mSceneDepthTex)` | `kNothing` | 1) Queue=`Geometry` 画全屏 WBOIT Resolve 四边形叠加酒瓶到 `mSceneColorTex`；<br>2) Queue=`Transparent` 按距离排序画彩色玻璃窗（DualSource）与展柜玻璃（`BlendConstant`） |
-| **`PresentCamera`（主窗口相机）** | `40` | `kPresentQuadLayerMask` | `WindowRT`（同时挂载 `RmlCanvas` HUD） | `kSolidColor` | 画全屏显示 `mSceneColorTex`（或将 `OpaqueCamera` 改为直接利用主窗口相机的 `mSrcRenderTarget`？见下方注意事项） |
+| **`PresentCamera`（主窗口相机）** | `40` | `kPresentQuadLayerMask` | `WindowRT`（可选 Overlay HUD） | `kSolidColor` | 全屏显示 `mSceneColorTex`，随后由引擎绘制 HUD |
 
 > **关键注意事项（为什么推荐显式 `mSceneColorTex` + `mSceneDepthTex` + `PresentCamera`）**：
 > - `Camera::setupRenderTexture()` 为窗口相机自建的 `mSrcRenderTarget` 默认可能开启 4x MSAA（`T3DAgent.h:162` 窗口默认 MSAA 4x），而 WBOIT 2-RT 目标为 1x 单采样，不同采样数的颜色附件与深度附件不能拼入同一个 `RenderTarget`！
 > - 因此显式创建 1x `mSceneColorTex`、`mSceneDepthTex`、`mWboitAccum`、`mWboitReveal`，能确保 `mSceneTarget` 与 `mWboitTarget` 的采样数、分辨率严格一致，并完全规避窗口 MSAA 与自定义 MRT 深度共享的冲突；窗口 Resize 时在 `Application::onWindowResized`（或每帧检测窗口宽高变化）同步重建这 4 张纹理即可。
-> - `RmlCanvas` HUD 挂在 `PresentCamera`（`order = 40`，`RenderTarget = WindowRT`）上，继续由引擎 UI Overlay 阶段自动绘制到窗口。
+> - 只为 `PresentCamera`（`order = 40`，`RenderTarget = WindowRT`）调用 `UISystem::createCanvas` 创建 `UICanvas`。业务绑定状态和命名动作后加载 `assets/samples/ui/clear_color_mrt.rml`，由引擎在 `kOverlay` 阶段绘制。没有 UI 后端时跳过 HUD，快捷键、清屏模式和读回自检仍可用。见 [Core UI 契约](../UI-System-Interface-Design-todo.md)。
 
 ### 3.3 相机位姿同步与 `clearColorRect` 投影
 
@@ -113,7 +113,7 @@
    - 用 `SampleBarScene::buildBarScene` 构建引擎 `Mesh` + `Geometry` + `AabbBound` 挂入场景树（可参考 `OITApp.cpp`）；
    - 建立 4 台标准 `Camera` 及 `mSceneTarget` / `mWboitTarget`；
    - 删除 `ClearColorMRTBehaviour.cpp` 中的 `#include "RHI/T3DRHIContext.h"`、`T3D_RENDER_STATE_MGR`、`T3D_RENDER_BUFFER_MGR`、`drawVB`、`render`、`renderBottlesWboit`、`onPostRender` 与 `ctx->blit`；
-   - **完整保留** `ClearColorMRTApp.cpp` 中已有的 RmlUI 快捷键 HUD、CLI 启动参数（`--clear-mode` / `--pause` / `--hide-hud`）以及第 2 帧 23 项 Core 门面清屏与读回自检。
+   - **完整保留**快捷键、可选的运行时 HUD、CLI 启动参数（`--clear-mode` / `--pause` / `--hide-hud`）以及第 2 帧 23 项 Core 门面清屏与读回自检。
 
 ---
 
@@ -131,4 +131,4 @@
    - [x] 模式 `[2]`（Alpha=1 故障对照）：酒瓶明显发黑，视觉对照清晰；
    - [x] 模式 `[3]`（统一清 0 故障对照）：WBOIT Reveal=0 导致背景发黑，视觉对照清晰；
    - [x] 模式 `[4]`（实时 `clearColorRect`）：全屏紫色雾幕中仅酒瓶投影包围矩形区域被精确擦除还原，D3D11 与 GL4 坐标方向一致无上下颠倒；
-   - [x] `[G]` / `[P]` / `[H]` 热键、RmlUI HUD 点击交互、展柜玻璃靠近淡出及彩色玻璃窗双源混合均工作正常。
+   - [x] `[G]` / `[P]` / `[H]` 热键、HUD 点击交互、展柜玻璃靠近淡出及彩色玻璃窗双源混合均工作正常。

@@ -49,7 +49,7 @@ metal_run SRGBApp
 2. 分别在仅有待清除、活跃 Draw 后调用 `copyTexture`，再 Draw 验证结果与用户状态。帧内、帧外测带偏移及 `size=0` 的 `copyBuffer`，用复制后的 VB/CB 绘图并对比前后哨兵。当前 `createMTLBuffer` 只分配 Shared，须增加测试私有 Private 缓冲夹具，复制仍走 RHI。负测越界、重叠、非线性、不可变和未对齐。10 前用已知颜色、捕获或测试私有原生校验，无需 RHI 读回。
 3. Sample 核对后处理效果、HDR 图形 Bloom 与 ToneMapping、sRGB 对照。材质全屏绘制不证明 RHI Blit 命中；核对 `HDRBloomTonemapBehaviour` 的像素着色器各级绘制，不算 Compute 通过。记录捕获和计数，Probe 等 GPU 完成且断言、Metal 验证通过才输出 `CASE blit-copy PASS`，否则输出 `CASE blit-copy FAIL` 并非零退出。必测零执行、回退或 SKIP 不得 PASS。
 
-`ClearColorMRTApp` 依赖 RmlUi HUD，依赖就绪后另跑，核对 MRT 各附件的独立清色与显示。若需改 RmlUi，先确认 E-9；未解决记录阻塞，不移除 HUD，不要求此时完成 10 的读回自检。
+`ClearColorMRTApp` 经 Core `UISystem` 创建可选的 Overlay HUD。无 UI 后端且配置未请求插件时，可用快捷键切换模式，核对 MRT 各附件的独立清色与显示。启用后端后另验 HUD 仅在 `PresentCamera` 绘制且按钮与快捷键一致。若需改 RmlUi，先确认 E-9；未解决时登记 HUD 验收阻塞，不移除 HUD，不要求此时完成 10 的读回自检。
 
 ```bash
 metal_build ClearColorMRTApp && metal_run ClearColorMRTApp

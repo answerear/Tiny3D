@@ -204,8 +204,8 @@ C_{out} = A \cdot 1 + C_{dst} \cdot T
 - **验证 §2.4 的 A 子队列拆分（注意实际空间坐标）**：
   - 现场景中彩色玻璃窗位于 `z = 4.62`，托盘杯具位于 `(-0.9, 1.14, 1.6)`，而展柜玻璃位于吧台右侧 `(6.3, 1.55, 0.0)`——从巡游起点 `(-6.5, 1.7, -4.5)` 望向 `(-1.0, 1.6, 3.0)` 时，展柜视线投影距离（约 11.2m）反而比杯具（约 8.2m）更远，而在靠近展柜的航点处杯具已出视锥；
   - 因此验收时除确认彩色玻璃窗（`A-后`）在 OIT Build 之前绘制外，应**调整验收航点视角或在杯具前方增设前景 `BlendConstant` 玻璃面板**，使 `A-前`（在 OIT Resolve 之后绘制）路径得到真实、可肉眼核验的覆盖。
-- **既有 G-16（2-RT WBOIT 酒瓶 + 4 种清屏模式 + HUD + Readback 自检）的安置方案（二选一，实施前确认）**：
-  - **方案 A（推荐，职责最清晰）**：将 G-16 的 2-RT WBOIT 彩色玻璃酒瓶、4 种清屏模式快捷键（`[1]/[2]/[3]/[4]/[G]/[P]`）、RmlUI HUD 与第 2 帧 GPU Readback 自检拆出为独立 Sample（例如 `ClearColorMRTApp` / `WBOITApp`），使 `OITApp` 聚焦引擎原生 PPLL OIT 并真正达成**整个 `OITApp` 零 `RHIContext` 直调**；
+- **既有 G-16（2-RT WBOIT 酒瓶 + 4 种清屏模式 + HUD + Readback 自检）的安置方案（保留原方案对比）**：
+  - **方案 A（已采用）**：将 G-16 的 2-RT WBOIT 彩色玻璃酒瓶、4 种清屏模式快捷键（`[1]/[2]/[3]/[4]/[G]/[P]`）、可选 HUD 与第 2 帧 GPU Readback 自检拆出到 [ClearColorMRTApp](samples/ClearColorMRTApp-Core-Migration-todo.md)。HUD 通过 Core 的 `UISystem` 和 `UICanvas` 接入；`OITApp` 聚焦引擎原生 PPLL OIT，目标是**整个 `OITApp` 零 `RHIContext` 直调**；
   - **方案 B（保留在同一 Sample）**：若暂不新增 Sample，则将 `OITApp` 明确分为“主场景（纯 `ForwardRenderPipeline` PPLL OIT，零手写 PPLL）”与“G-16 附加 MRT 离屏验证（保留独立 MRT 相机 / `Camera::setAttachmentClearColors()` 或隔离的 G-16 自检模块）”两部分，不再强求整个 `OITApp` 零 `RHIContext` 调用，保证 G-16 所有视觉模式与 Readback 检查点零退化。
 
 ---
