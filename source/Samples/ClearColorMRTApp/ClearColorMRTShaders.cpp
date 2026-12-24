@@ -454,6 +454,274 @@ void main()
 }
 )";
 
+        // =====================================================================
+        // Metal MSL 着色器（矩阵行主序上传，采用 float4 * float4x4）
+        // =====================================================================
+
+        const char *kCommonVSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+struct Tiny3DPerDraw
+{
+    float4x4 tiny3d_ObjectToWorld;
+    float4x4 tiny3d_WorldToObject;
+};
+struct Tiny3DPerFrame
+{
+    float4x4 tiny3d_MatrixV;
+    float4x4 tiny3d_MatrixP;
+    float4x4 tiny3d_MatrixVP;
+    float4x4 tiny3d_MatrixLightSpaceVP;
+};
+struct VSIn
+{
+    float3 position [[attribute(0)]];
+    float3 normal   [[attribute(1)]];
+    float4 color    [[attribute(2)]];
+};
+struct VSOut
+{
+    float4 position [[position]];
+    float3 world;
+    float3 normal;
+    float4 color;
+};
+vertex VSOut main0(
+    VSIn in [[stage_in]],
+    constant Tiny3DPerDraw &perDraw [[buffer(0)]],
+    constant Tiny3DPerFrame &perFrame [[buffer(1)]])
+{
+    VSOut o;
+    float4 worldPos = float4(in.position, 1.0f) * perDraw.tiny3d_ObjectToWorld;
+    o.position = worldPos * perFrame.tiny3d_MatrixVP;
+    float3x3 nmat = float3x3(
+        perDraw.tiny3d_ObjectToWorld[0].xyz,
+        perDraw.tiny3d_ObjectToWorld[1].xyz,
+        perDraw.tiny3d_ObjectToWorld[2].xyz);
+    o.world = worldPos.xyz;
+    o.normal = in.normal * nmat;
+    o.color = in.color;
+    return o;
+}
+)";
+
+        const char *kFullscreenVSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+struct VSIn
+{
+    float3 position [[attribute(0)]];
+    float3 normal   [[attribute(1)]];
+    float4 color    [[attribute(2)]];
+};
+struct FullscreenVSOut
+{
+    float4 position [[position]];
+    float2 uv;
+};
+vertex FullscreenVSOut main0(VSIn in [[stage_in]])
+{
+    FullscreenVSOut o;
+    o.position = float4(in.position.xy, 0.5f, 1.0f);
+    // Metal RT: NDC y=+1 对应纹理 v=0（顶部）
+    o.uv = float2(in.position.x * 0.5f + 0.5f, 0.5f - in.position.y * 0.5f);
+    return o;
+}
+)";
+
+        const char *kCommonPSHeaderMSL = R"(#include <metal_stdlib>
+using namespace metal;
+struct Tiny3DCameraParams
+{
+    float4 tiny3d_CameraWorldPos;
+};
+struct Tiny3DLighting
+{
+    float4 tiny3d_AmbientLight;
+    float4 tiny3d_PointLightColor[4];
+    float4 tiny3d_PointLightPos[4];
+    float4 tiny3d_PointLightAttenuation[4];
+};
+struct VSOut
+{
+    float4 position [[position]];
+    float3 world;
+    float3 normal;
+    float4 color;
+};
+static inline void shade(
+    constant Tiny3DCameraParams &cam,
+    constant Tiny3DLighting &lighting,
+    float3 world, float3 n,
+    thread float3 &diffuse, thread float3 &specular)
+{
+    float3 v = normalize(cam.tiny3d_CameraWorldPos.xyz - world);
+    diffuse = lighting.tiny3d_AmbientLight.rgb;
+    specular = float3(0.0f);
+    for (int i = 0; i < 4; ++i)
+    {
+        float3 l = lighting.tiny3d_PointLightPos[i].xyz - world;
+        float dist = max(length(l), 0.001f);
+        l /= dist;
+        float4 att = lighting.tiny3d_PointLightAttenuation[i];
+        float atten = 1.0f / max(att.x + att.y * dist + att.z * dist * dist, 0.001f);
+        float ndl = saturate(dot(n, l));
+        float3 lcol = lighting.tiny3d_PointLightColor[i].rgb * lighting.tiny3d_PointLightColor[i].a;
+        diffuse += lcol * ndl * atten;
+        float ndh = saturate(dot(n, normalize(l + v)));
+        specular += lighting.tiny3d_PointLightColor[i].rgb * lighting.tiny3d_PointLightPos[i].w * pow(ndh, 48.0f) * ndl * atten;
+    }
+}
+static inline float3 facing(constant Tiny3DCameraParams &cam, VSOut input)
+{
+    float3 n = normalize(input.normal);
+    return dot(n, cam.tiny3d_CameraWorldPos.xyz - input.world) < 0.0f ? -n : n;
+}
+static inline float3 transmittance(VSOut input)
+{
+    float ripple = 0.95f + 0.05f * sin(input.world.x * 41.0f + 1.5f * sin(input.world.y * 7.0f));
+    return saturate(input.color.rgb * ripple);
+}
+static inline float3 reflection(constant Tiny3DCameraParams &cam, VSOut input, float3 n)
+{
+    float f = 1.0f - abs(dot(n, normalize(cam.tiny3d_CameraWorldPos.xyz - input.world)));
+    return float3(0.5f, 0.4f, 0.32f) * (f * f * f);
+}
+)";
+
+        const char *kOpaquePSBodyMSL = R"(
+fragment float4 main0(
+    VSOut input [[stage_in]],
+    constant Tiny3DCameraParams &cam [[buffer(0)]],
+    constant Tiny3DLighting &lighting [[buffer(1)]])
+{
+    if (dot(input.normal, input.normal) < 0.01f)
+        return float4(input.color.rgb, 1.0f);
+    float3 diffuse, specular;
+    shade(cam, lighting, input.world, normalize(input.normal), diffuse, specular);
+    return float4(input.color.rgb * diffuse + specular * 0.35f, 1.0f);
+}
+)";
+
+        const char *kWboitAccumPSBodyMSL = R"(
+struct WboitPSOut
+{
+    float4 accum  [[color(0)]];
+    float4 reveal [[color(1)]];
+};
+fragment WboitPSOut main0(
+    VSOut input [[stage_in]],
+    constant Tiny3DCameraParams &cam [[buffer(0)]],
+    constant Tiny3DLighting &lighting [[buffer(1)]])
+{
+    float3 n = facing(cam, input);
+    float3 v = normalize(cam.tiny3d_CameraWorldPos.xyz - input.world);
+    float3 diffuse, specular;
+    shade(cam, lighting, input.world, n, diffuse, specular);
+    float f = 1.0f - abs(dot(n, v));
+    float fresnel = f * f * f;
+    float3 rgb = input.color.rgb * (diffuse + float3(0.28f))
+        + specular * 1.15f + float3(0.55f, 0.45f, 0.35f) * fresnel;
+    float alpha = saturate(0.42f + 0.45f * fresnel);
+    float dist = length(cam.tiny3d_CameraWorldPos.xyz - input.world);
+    float weight = alpha * clamp(0.45f / (0.15f + pow(dist / 6.0f, 2.5f)), 0.02f, 2.0f);
+    WboitPSOut o;
+    o.accum = float4(rgb * alpha * weight, alpha * weight);
+    o.reveal = float4(alpha, alpha, alpha, alpha);
+    return o;
+}
+)";
+
+        const char *kWboitResolvePSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+struct FullscreenPSIn
+{
+    float4 position [[position]];
+    float2 uv;
+};
+fragment float4 main0(
+    FullscreenPSIn input [[stage_in]],
+    texture2d<float> gWboitAccum [[texture(0)]],
+    texture2d<float> gWboitReveal [[texture(1)]])
+{
+    uint2 coord = uint2(input.position.xy);
+    float4 accum = gWboitAccum.read(coord, 0);
+    float reveal = gWboitReveal.read(coord, 0).r;
+    if (reveal >= 0.9999f && accum.a <= 1e-5f)
+        discard_fragment();
+    float3 avgColor = accum.rgb / max(accum.a, 1e-5f);
+    return float4(avgColor, saturate(1.0f - reveal));
+}
+)";
+
+        const char *kWindowDualPSBodyMSL = R"(
+struct PSOut
+{
+    float4 scatter  [[color(0), index(0)]];
+    float4 transmit [[color(0), index(1)]];
+};
+fragment PSOut main0(
+    VSOut input [[stage_in]],
+    constant Tiny3DCameraParams &cam [[buffer(0)]],
+    constant Tiny3DLighting &lighting [[buffer(1)]])
+{
+    float3 diffuse, specular;
+    shade(cam, lighting, input.world, facing(cam, input), diffuse, specular);
+    float3 t = transmittance(input);
+    PSOut o;
+    o.scatter = float4(t * diffuse * 0.18f + specular * 0.9f, 1.0f);
+    o.transmit = float4(t, 1.0f);
+    return o;
+}
+)";
+
+        const char *kWindowFallbackPSBodyMSL = R"(
+fragment float4 main0(
+    VSOut input [[stage_in]],
+    constant Tiny3DCameraParams &cam [[buffer(0)]],
+    constant Tiny3DLighting &lighting [[buffer(1)]])
+{
+    (void)cam;
+    (void)lighting;
+    return float4(transmittance(input), 1.0f);
+}
+)";
+
+        const char *kCaseGlassPSBodyMSL = R"(
+fragment float4 main0(
+    VSOut input [[stage_in]],
+    constant Tiny3DCameraParams &cam [[buffer(0)]],
+    constant Tiny3DLighting &lighting [[buffer(1)]])
+{
+    float3 n = facing(cam, input);
+    float3 diffuse, specular;
+    shade(cam, lighting, input.world, n, diffuse, specular);
+    return float4(input.color.rgb * diffuse + specular * 0.9f + reflection(cam, input, n), 1.0f);
+}
+)";
+
+        const char *kPresentPSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+struct FullscreenPSIn
+{
+    float4 position [[position]];
+    float2 uv;
+};
+fragment float4 main0(
+    FullscreenPSIn input [[stage_in]],
+    texture2d<float> gSceneColor [[texture(0)]],
+    sampler samplergSceneColor [[sampler(0)]])
+{
+    float4 col = gSceneColor.sample(samplergSceneColor, input.uv, level(0.0f));
+    return float4(col.rgb, 1.0f);
+}
+)";
+
+        enum class ShaderBackend
+        {
+            kD3D11,
+            kOpenGL4,
+            kMetal,
+        };
+
         PassPtr buildPass(const String &passName, const String &lightMode,
             const String &vsCode, const String &psCode, SHADER_LANGUAGE lang,
             const BlendDesc &blendDesc, const DepthStencilDesc &depthDesc, const RasterizerDesc &rasterDesc)
@@ -497,7 +765,7 @@ void main()
             return pass;
         }
 
-        bool resolveRendererLanguage(bool &outIsD3D11, SHADER_LANGUAGE &outLang)
+        bool resolveRendererLanguage(ShaderBackend &outBackend, SHADER_LANGUAGE &outLang)
         {
             RHIRendererPtr renderer = T3D_AGENT.getActiveRHIRenderer();
             if (renderer == nullptr)
@@ -507,18 +775,24 @@ void main()
             const String &name = renderer->getName();
             if (name == RHIRenderer::DIRECT3D11)
             {
-                outIsD3D11 = true;
+                outBackend = ShaderBackend::kD3D11;
                 outLang = renderer->getShadingLanguage();
                 return true;
             }
             if (name == RHIRenderer::OPENGL4)
             {
-                outIsD3D11 = false;
+                outBackend = ShaderBackend::kOpenGL4;
+                outLang = renderer->getShadingLanguage();
+                return true;
+            }
+            if (name == RHIRenderer::METAL)
+            {
+                outBackend = ShaderBackend::kMetal;
                 outLang = renderer->getShadingLanguage();
                 return true;
             }
             T3D_LOG_ERROR(LOG_TAG_APP,
-                "ClearColorMRT : unsupported renderer %s (requires Direct3D11 or OpenGL4).",
+                "ClearColorMRT : unsupported renderer %s (requires Direct3D11, OpenGL4 or Metal).",
                 name.c_str());
             return false;
         }
@@ -528,17 +802,21 @@ void main()
 
     ShaderPtr createClearMRTBarOpaqueShader()
     {
-        bool isD3D11 = false;
+        ShaderBackend backend = ShaderBackend::kD3D11;
         SHADER_LANGUAGE lang = SHADER_LANGUAGE::kHLSL;
-        if (!resolveRendererLanguage(isD3D11, lang))
+        if (!resolveRendererLanguage(backend, lang))
         {
             return nullptr;
         }
 
-        const String vsCode = isD3D11 ? kCommonVSHLSL : kCommonVSGL;
-        const String psCode = isD3D11
+        const String vsCode = (backend == ShaderBackend::kD3D11)
+            ? kCommonVSHLSL
+            : ((backend == ShaderBackend::kMetal) ? kCommonVSMSL : kCommonVSGL);
+        const String psCode = (backend == ShaderBackend::kD3D11)
             ? (String(kCommonPSHeaderHLSL) + kOpaquePSBodyHLSL)
-            : (String(kCommonPSHeaderGL) + kOpaquePSBodyGL);
+            : ((backend == ShaderBackend::kMetal)
+                ? (String(kCommonPSHeaderMSL) + kOpaquePSBodyMSL)
+                : (String(kCommonPSHeaderGL) + kOpaquePSBodyGL));
 
         BlendDesc blend;
         DepthStencilDesc depth;
@@ -566,17 +844,21 @@ void main()
 
     ShaderPtr createClearMRTWboitAccumShader()
     {
-        bool isD3D11 = false;
+        ShaderBackend backend = ShaderBackend::kD3D11;
         SHADER_LANGUAGE lang = SHADER_LANGUAGE::kHLSL;
-        if (!resolveRendererLanguage(isD3D11, lang))
+        if (!resolveRendererLanguage(backend, lang))
         {
             return nullptr;
         }
 
-        const String vsCode = isD3D11 ? kCommonVSHLSL : kCommonVSGL;
-        const String psCode = isD3D11
+        const String vsCode = (backend == ShaderBackend::kD3D11)
+            ? kCommonVSHLSL
+            : ((backend == ShaderBackend::kMetal) ? kCommonVSMSL : kCommonVSGL);
+        const String psCode = (backend == ShaderBackend::kD3D11)
             ? (String(kCommonPSHeaderHLSL) + kWboitAccumPSBodyHLSL)
-            : (String(kCommonPSHeaderGL) + kWboitAccumPSBodyGL);
+            : ((backend == ShaderBackend::kMetal)
+                ? (String(kCommonPSHeaderMSL) + kWboitAccumPSBodyMSL)
+                : (String(kCommonPSHeaderGL) + kWboitAccumPSBodyGL));
 
         BlendDesc blend;
         blend.IndependentBlendEnable = true;
@@ -621,15 +903,19 @@ void main()
 
     ShaderPtr createClearMRTWboitResolveShader()
     {
-        bool isD3D11 = false;
+        ShaderBackend backend = ShaderBackend::kD3D11;
         SHADER_LANGUAGE lang = SHADER_LANGUAGE::kHLSL;
-        if (!resolveRendererLanguage(isD3D11, lang))
+        if (!resolveRendererLanguage(backend, lang))
         {
             return nullptr;
         }
 
-        const String vsCode = isD3D11 ? kFullscreenVSHLSL : kFullscreenVSGL;
-        const String psCode = isD3D11 ? kWboitResolvePSHLSL : kWboitResolvePSGL;
+        const String vsCode = (backend == ShaderBackend::kD3D11)
+            ? kFullscreenVSHLSL
+            : ((backend == ShaderBackend::kMetal) ? kFullscreenVSMSL : kFullscreenVSGL);
+        const String psCode = (backend == ShaderBackend::kD3D11)
+            ? kWboitResolvePSHLSL
+            : ((backend == ShaderBackend::kMetal) ? kWboitResolvePSMSL : kWboitResolvePSGL);
 
         BlendDesc blend;
         BlendDesc::RTBlendDesc &rt = blend.RenderTargetStates[0];
@@ -668,24 +954,34 @@ void main()
 
     ShaderPtr createClearMRTStainedWindowShader(bool dualSource)
     {
-        bool isD3D11 = false;
+        ShaderBackend backend = ShaderBackend::kD3D11;
         SHADER_LANGUAGE lang = SHADER_LANGUAGE::kHLSL;
-        if (!resolveRendererLanguage(isD3D11, lang))
+        if (!resolveRendererLanguage(backend, lang))
         {
             return nullptr;
         }
 
-        const String vsCode = isD3D11 ? kCommonVSHLSL : kCommonVSGL;
+        const String vsCode = (backend == ShaderBackend::kD3D11)
+            ? kCommonVSHLSL
+            : ((backend == ShaderBackend::kMetal) ? kCommonVSMSL : kCommonVSGL);
+        const char *psHeader = nullptr;
         const char *psBody = nullptr;
-        if (isD3D11)
+        if (backend == ShaderBackend::kD3D11)
         {
+            psHeader = kCommonPSHeaderHLSL;
             psBody = dualSource ? kWindowDualPSBodyHLSL : kWindowFallbackPSBodyHLSL;
+        }
+        else if (backend == ShaderBackend::kMetal)
+        {
+            psHeader = kCommonPSHeaderMSL;
+            psBody = dualSource ? kWindowDualPSBodyMSL : kWindowFallbackPSBodyMSL;
         }
         else
         {
+            psHeader = kCommonPSHeaderGL;
             psBody = dualSource ? kWindowDualPSBodyGL : kWindowFallbackPSBodyGL;
         }
-        const String psCode = (isD3D11 ? String(kCommonPSHeaderHLSL) : String(kCommonPSHeaderGL)) + psBody;
+        const String psCode = String(psHeader) + psBody;
 
         BlendDesc blend;
         BlendDesc::RTBlendDesc &rt = blend.RenderTargetStates[0];
@@ -730,17 +1026,21 @@ void main()
 
     ShaderPtr createClearMRTCaseGlassShader()
     {
-        bool isD3D11 = false;
+        ShaderBackend backend = ShaderBackend::kD3D11;
         SHADER_LANGUAGE lang = SHADER_LANGUAGE::kHLSL;
-        if (!resolveRendererLanguage(isD3D11, lang))
+        if (!resolveRendererLanguage(backend, lang))
         {
             return nullptr;
         }
 
-        const String vsCode = isD3D11 ? kCommonVSHLSL : kCommonVSGL;
-        const String psCode = isD3D11
+        const String vsCode = (backend == ShaderBackend::kD3D11)
+            ? kCommonVSHLSL
+            : ((backend == ShaderBackend::kMetal) ? kCommonVSMSL : kCommonVSGL);
+        const String psCode = (backend == ShaderBackend::kD3D11)
             ? (String(kCommonPSHeaderHLSL) + kCaseGlassPSBodyHLSL)
-            : (String(kCommonPSHeaderGL) + kCaseGlassPSBodyGL);
+            : ((backend == ShaderBackend::kMetal)
+                ? (String(kCommonPSHeaderMSL) + kCaseGlassPSBodyMSL)
+                : (String(kCommonPSHeaderGL) + kCaseGlassPSBodyGL));
 
         BlendDesc blend;
         BlendDesc::RTBlendDesc &rt = blend.RenderTargetStates[0];
@@ -776,15 +1076,19 @@ void main()
 
     ShaderPtr createClearMRTPresentShader()
     {
-        bool isD3D11 = false;
+        ShaderBackend backend = ShaderBackend::kD3D11;
         SHADER_LANGUAGE lang = SHADER_LANGUAGE::kHLSL;
-        if (!resolveRendererLanguage(isD3D11, lang))
+        if (!resolveRendererLanguage(backend, lang))
         {
             return nullptr;
         }
 
-        const String vsCode = isD3D11 ? kFullscreenVSHLSL : kFullscreenVSGL;
-        const String psCode = isD3D11 ? kPresentPSHLSL : kPresentPSGL;
+        const String vsCode = (backend == ShaderBackend::kD3D11)
+            ? kFullscreenVSHLSL
+            : ((backend == ShaderBackend::kMetal) ? kFullscreenVSMSL : kFullscreenVSGL);
+        const String psCode = (backend == ShaderBackend::kD3D11)
+            ? kPresentPSHLSL
+            : ((backend == ShaderBackend::kMetal) ? kPresentPSMSL : kPresentPSGL);
 
         BlendDesc blend;
         DepthStencilDesc depth;
