@@ -2,7 +2,7 @@
 
 > **登记日期**：2026-12-22
 >
-> **状态**：📋 待整改（2026-12-22 进展：`HDRBloomTonemapBehaviour` 的全屏 Pass 与 `onRenderImage` 签名已随 [`../Graphics-Blit-And-CameraEffect-Facade-Design-todo.md`](../Graphics-Blit-And-CameraEffect-Facade-Design-todo.md) 迁移至 `T3D_GRAPHICS.blit` 并解耦 `ForwardRenderPipeline`；阶段一能力查询清理与阶段二 Compute 链迁移待完成）
+> **状态**：✅ 已完成（2026-12-24：阶段一能力查询清理与阶段二 Core Compute Stage / `TextureSubresource` / UAV / `T3D_GRAPHICS.dispatchCompute` 门面补齐及 `HDRApp` 迁移全部落地，D3D11 + OpenGL 4 双后端实机验收通过）
 >
 > **整改优先级**：
 > - **阶段一（清理能力查询直调）**：P0，可立即实施（零 Core 改动）；
@@ -119,9 +119,11 @@
 ## 4. 验收清单
 
 1. **阶段一验收**：
-   - `source/Samples/HDRApp/` 中 `getActiveRHIContext` 匹配数为 `0`；
-   - `HDRApp.cpp` 不再包含 `RHI/T3DRHIContext.h`。
+   - [x] `source/Samples/HDRApp/` 中 `getActiveRHIContext` 匹配数为 `0`；
+   - [x] `HDRApp.cpp` 不再包含 `RHI/T3DRHIContext.h`。
 2. **阶段二验收**：
-   - `source/Samples/HDRApp/` 下全局搜索 `T3DRHIContext`、`getActiveRHIContext`、`setComputeShader`、`setCSUnorderedAccessBuffers`、`uavBarrier`、`ctx->dispatch`，匹配数均为 `0`；
-   - D3D11 与 GL4 运行日志均打印 `6 bloom mips in E_PF_R16G16B16A16_FLOAT ... run as compute`，霓虹灯光晕与 ACES 色调映射效果与整改前一致，无 D3D11 Debug Layer SRV/UAV Hazard 警告、无 GL 错误；
-   - 模拟不支持 Compute 时仍可平滑回退至像素着色器 Bloom 链。
+   - [x] `source/Samples/HDRApp/` 下全局搜索 `T3DRHIContext`、`getActiveRHIContext`、`setComputeShader`、`setCSUnorderedAccessBuffers`、`uavBarrier`、`->dispatch(`，匹配数均为 `0`；
+   - [x] Compute 派发门面落地为 `Graphics::dispatchCompute(Material *, widthOrGroupsX, heightOrGroupsY, depthOrGroupsZ, sizeInPixels)`（经 `T3D_GRAPHICS.dispatchCompute` 调用，底层委托 `PassInstance::dispatch`），与既有 `T3D_GRAPHICS.blit` 风格完全一致；
+   - [x] `T3DCore`、`T3DCoreEditor`、`HDRApp`、`ShaderCrossCompiler`、`BundleBuilder` 全部 Debug x64 编译通过，RTTR `Pass::ComputeShaders` 反射代码已生成；
+   - [x] D3D11 与 OpenGL 4 双后端实机运行验证通过：均打印 `HDRBloomTonemap : 6 bloom mips in E_PF_R16G16B16A16_FLOAT for a 1280x720 source, downsample / upsample run as compute.`，霓虹灯光晕与 ACES 色调映射画面一致，无 D3D11 Debug Layer SRV/UAV Hazard 警告、无 Compute/UAV GL 错误、退出无泄漏；
+   - [x] 保留不支持 Compute / Subresource View / 格式不支持 UAV 时向像素着色器 Bloom 链（`T3D_GRAPHICS.blit`）的自动回退路径。

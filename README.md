@@ -196,7 +196,7 @@ Android 端使用 Android Studio + Gradle + NDK CMake 构建，默认启用 **Op
 | `TINY3D_BUILD_SAMPLES` | `ON`（桌面端） | 是否构建 `source/Samples/` 下的示例程序 |
 | `TINY3D_BUILD_EDITOR` | `ON`（桌面端） | 是否构建 `TinyEditor`、`TinyLauncher` 与 `TinyPlayer` |
 | `TINY3D_BUILD_TOOLS` | `ON`（桌面端） | 是否构建 `rpp`、`ShaderCrossCompiler`、`MeshConverter` 等工具 |
-| `TINY3D_BUILD_RMLUI` | `ON`（桌面 / Android） | 是否构建 RmlUi 运行时 UI 插件与 `RmlUiApp` |
+| `TINY3D_BUILD_RMLUI` | `ON` | 是否构建 RmlUi 运行时 UI 插件与 `RmlUiApp` |
 | `TINY3D_COPY_RESOURCE` | `OFF`（脚本默认传 `ON`） | 是否拷贝编辑器资源并生成多语言头文件 `Language.h` |
 | `TINY3D_INCREMENTAL_RTTR` | `ON` | 是否在构建期运行 `rpp` 增量生成反射代码 |
 
