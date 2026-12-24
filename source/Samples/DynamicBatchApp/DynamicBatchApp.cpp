@@ -59,6 +59,11 @@ extern const char *SHADOW_VERTEX_SHADER_GLES;
 extern const char *FORWARD_VERTEX_SHADER_GLES;
 extern const char *FORWARD_PIXEL_SHADER_GLES;
 #endif
+#if defined(T3D_OS_OSX)
+extern const char *SHADOW_VERTEX_SHADER_MSL;
+extern const char *FORWARD_VERTEX_SHADER_MSL;
+extern const char *FORWARD_PIXEL_SHADER_MSL;
+#endif
 
 namespace
 {
@@ -484,6 +489,9 @@ PassPtr DynamicBatchApp::buildShadowPass()
         vsCode = SHADOW_VERTEX_SHADER_GL;
         vsSize = strlen(SHADOW_VERTEX_SHADER_GL);
     }
+#elif defined(T3D_OS_OSX)
+    vsCode = SHADOW_VERTEX_SHADER_MSL;
+    vsSize = strlen(SHADOW_VERTEX_SHADER_MSL);
 #endif
 
     ShaderVariantPtr vshader = ShaderVariant::create(std::move(vkeyword), vsCode, vsSize);
@@ -562,6 +570,9 @@ PassPtr DynamicBatchApp::buildForwardPass()
         vsCode = FORWARD_VERTEX_SHADER_GL;
         vsSize = strlen(FORWARD_VERTEX_SHADER_GL);
     }
+#elif defined(T3D_OS_OSX)
+    vsCode = FORWARD_VERTEX_SHADER_MSL;
+    vsSize = strlen(FORWARD_VERTEX_SHADER_MSL);
 #endif
 
     ShaderVariantPtr vshader = ShaderVariant::create(std::move(vkeyword), vsCode, vsSize);
@@ -609,6 +620,9 @@ PassPtr DynamicBatchApp::buildForwardPass()
         psCode = FORWARD_PIXEL_SHADER_GL;
         psSize = strlen(FORWARD_PIXEL_SHADER_GL);
     }
+#elif defined(T3D_OS_OSX)
+    psCode = FORWARD_PIXEL_SHADER_MSL;
+    psSize = strlen(FORWARD_PIXEL_SHADER_MSL);
 #endif
 
     ShaderVariantPtr pshader = ShaderVariant::create(std::move(pkeyword), psCode, psSize);
