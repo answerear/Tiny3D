@@ -87,6 +87,20 @@ namespace Tiny3D
         uint64_t copyBufferZeroSizeNoOps       {0};
         uint64_t copyBufferOutOfFrameCommits   {0};
         uint64_t copyBufferRejectedCalls       {0};
+        uint64_t textureUploadCalls            {0};
+        uint64_t textureUploadDirectCalls      {0};
+        uint64_t textureUploadStagingCalls     {0};
+        uint64_t textureCreateRejectedCalls    {0};
+        uint64_t updateTextureCalls            {0};
+        uint64_t updateTextureDirectCalls      {0};
+        uint64_t updateTextureInFrameCalls     {0};
+        uint64_t updateTextureOutOfFrameCalls  {0};
+        uint64_t updateTextureRejectedCalls    {0};
+        uint64_t depthClipModeClipSets         {0};
+        uint64_t depthClipModeClampSets        {0};
+        uint64_t rejectedRasterStates          {0};
+        uint64_t samplerCreations              {0};
+        uint64_t rejectedSamplers              {0};
     };
 
     /// Metal 测试用一次性故障注入配置（仅限 Metal 插件与 Metal 探针使用）
@@ -98,6 +112,12 @@ namespace Tiny3D
         bool simulateCompletedHandlerError  {false};
         bool forceNullPsoReflection         {false};
         bool forceDisableStoreAndResolve    {false};
+        bool failTextureStagingBuffer       {false};
+        bool failTextureBlitCommandBuffer   {false};
+        bool failTextureBlitEncoder         {false};
+        bool forceUnsupportedDepthClamp     {false};
+        bool forceUnsupportedBorderColor    {false};
+        bool failSamplerCreation            {false};
     };
 
     /// Metal 测试用 present 前采集回调（参数为 (__bridge void *)id<MTLCommandBuffer> 与 id<MTLTexture>）

@@ -175,6 +175,18 @@ namespace Tiny3D
         MetalBufferVersionState mVersionState;
     };
 
+    /// 纹理在途帧访问跟踪器（供 updateTexture 判断 CPU 可写纹理是否存在未完成的 GPU 访问）
+    class MetalTextureAccessTracker
+    {
+    public:
+        void markUsedInSlot(uint32_t slotIndex, uint64_t slotGeneration);
+        uint64_t getUsedSlotGeneration(uint32_t slotIndex) const;
+        void clearUsedSlots();
+
+    private:
+        uint64_t mUsedSlotGen[kMetalMaxFramesInFlight] {0};
+    };
+
     class MetalPixelBuffer1D : public RHIPixelBuffer1D
     {
     public:
@@ -186,10 +198,14 @@ namespace Tiny3D
 
         void setNativeObject(void *texture);
 
+        MetalTextureAccessTracker &getAccessTracker() { return mAccessTracker; }
+        const MetalTextureAccessTracker &getAccessTracker() const { return mAccessTracker; }
+
     protected:
         MetalPixelBuffer1D() = default;
 
         void *mNative {nullptr};
+        MetalTextureAccessTracker mAccessTracker;
     };
 
     class MetalPixelBuffer2D : public RHIPixelBuffer2D
@@ -228,6 +244,9 @@ namespace Tiny3D
         uint64_t getNativeVersion() const { return mNativeVersion; }
         uint64_t getResolveVersion() const { return mResolveVersion; }
 
+        MetalTextureAccessTracker &getAccessTracker() { return mAccessTracker; }
+        const MetalTextureAccessTracker &getAccessTracker() const { return mAccessTracker; }
+
     protected:
         MetalPixelBuffer2D() = default;
 
@@ -238,6 +257,7 @@ namespace Tiny3D
         bool         mShaderReadable {true};
         uint64_t     mNativeVersion {0};
         uint64_t     mResolveVersion {0};
+        MetalTextureAccessTracker mAccessTracker;
     };
 
     class MetalPixelBuffer3D : public RHIPixelBuffer3D
@@ -251,10 +271,14 @@ namespace Tiny3D
 
         void setNativeObject(void *texture);
 
+        MetalTextureAccessTracker &getAccessTracker() { return mAccessTracker; }
+        const MetalTextureAccessTracker &getAccessTracker() const { return mAccessTracker; }
+
     protected:
         MetalPixelBuffer3D() = default;
 
         void *mNative {nullptr};
+        MetalTextureAccessTracker mAccessTracker;
     };
 
     class MetalPixelBufferCubemap : public RHIPixelBufferCubemap
@@ -268,10 +292,14 @@ namespace Tiny3D
 
         void setNativeObject(void *texture);
 
+        MetalTextureAccessTracker &getAccessTracker() { return mAccessTracker; }
+        const MetalTextureAccessTracker &getAccessTracker() const { return mAccessTracker; }
+
     protected:
         MetalPixelBufferCubemap() = default;
 
         void *mNative {nullptr};
+        MetalTextureAccessTracker mAccessTracker;
     };
 }
 

@@ -183,6 +183,33 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    void MetalTextureAccessTracker::markUsedInSlot(uint32_t slotIndex, uint64_t slotGeneration)
+    {
+        if (slotIndex < kMetalMaxFramesInFlight)
+        {
+            mUsedSlotGen[slotIndex] = slotGeneration;
+        }
+    }
+
+    uint64_t MetalTextureAccessTracker::getUsedSlotGeneration(uint32_t slotIndex) const
+    {
+        if (slotIndex < kMetalMaxFramesInFlight)
+        {
+            return mUsedSlotGen[slotIndex];
+        }
+        return 0;
+    }
+
+    void MetalTextureAccessTracker::clearUsedSlots()
+    {
+        for (uint32_t i = 0; i < kMetalMaxFramesInFlight; ++i)
+        {
+            mUsedSlotGen[i] = 0;
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
     MetalPixelBuffer1DPtr MetalPixelBuffer1D::create()
     {
         return T3D_NEW MetalPixelBuffer1D();
@@ -201,6 +228,7 @@ namespace Tiny3D
     void MetalPixelBuffer1D::setNativeObject(void *texture)
     {
         MetalAssign(mNative, texture);
+        mAccessTracker.clearUsedSlots();
     }
 
     //--------------------------------------------------------------------------
@@ -226,6 +254,7 @@ namespace Tiny3D
         MetalAssign(mNative, texture);
         mNativeVersion = 0;
         mResolveVersion = 0;
+        mAccessTracker.clearUsedSlots();
     }
 
     void MetalPixelBuffer2D::setResolveNative(void *texture)
@@ -254,6 +283,7 @@ namespace Tiny3D
     void MetalPixelBuffer3D::setNativeObject(void *texture)
     {
         MetalAssign(mNative, texture);
+        mAccessTracker.clearUsedSlots();
     }
 
     //--------------------------------------------------------------------------
@@ -276,6 +306,7 @@ namespace Tiny3D
     void MetalPixelBufferCubemap::setNativeObject(void *texture)
     {
         MetalAssign(mNative, texture);
+        mAccessTracker.clearUsedSlots();
     }
 
     //--------------------------------------------------------------------------

@@ -706,7 +706,7 @@ namespace Tiny3D
             const String t = stripMetalNamespace(rawType);
             outIsMultisample = false;
             outIsDepth = false;
-            if (t == "texture1d")
+            if (t == "texture1d" || t == "texture1d_array")
             {
                 outType = TEXTURE_TYPE::TT_1D;
                 return true;

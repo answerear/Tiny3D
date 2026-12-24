@@ -25,6 +25,8 @@
 
 #include "T3DMetalMapping.h"
 
+#include <cmath>
+
 #if !__has_feature(objc_arc)
 #error "T3DMetalMapping.mm must be compiled with ARC (-fobjc-arc)"
 #endif
@@ -190,6 +192,82 @@ namespace Tiny3D
         return (filter == FilterOptions::kPoint) ? MTLSamplerMipFilterNearest : MTLSamplerMipFilterLinear;
     }
 
+    bool MetalSupportsSamplerBorderColor(id<MTLDevice> device)
+    {
+        if (device == nil)
+        {
+            return false;
+        }
+#if TARGET_OS_OSX
+        if (@available(macOS 10.12, *))
+        {
+            return true;
+        }
+        return false;
+#else
+        if (@available(iOS 14.0, *))
+        {
+            return [device supportsFamily:MTLGPUFamilyApple7]
+                || [device supportsFamily:MTLGPUFamilyMac2];
+        }
+        return false;
+#endif
+    }
+
+    bool MetalSupportsSamplerMirrorOnce(id<MTLDevice> device)
+    {
+        if (device == nil)
+        {
+            return false;
+        }
+#if TARGET_OS_OSX
+        if (@available(macOS 10.11, *))
+        {
+            return true;
+        }
+        return false;
+#else
+        if (@available(iOS 14.0, *))
+        {
+            return [device supportsFamily:MTLGPUFamilyApple7]
+                || [device supportsFamily:MTLGPUFamilyMac2];
+        }
+        return false;
+#endif
+    }
+
+    bool MetalTryMapAddress(TextureAddressMode mode, id<MTLDevice> device, MTLSamplerAddressMode &outMode)
+    {
+        switch (mode)
+        {
+        case TextureAddressMode::kWrap:
+            outMode = MTLSamplerAddressModeRepeat;
+            return true;
+        case TextureAddressMode::kMirror:
+            outMode = MTLSamplerAddressModeMirrorRepeat;
+            return true;
+        case TextureAddressMode::kClamp:
+            outMode = MTLSamplerAddressModeClampToEdge;
+            return true;
+        case TextureAddressMode::kBorder:
+            if (!MetalSupportsSamplerBorderColor(device))
+            {
+                return false;
+            }
+            outMode = MTLSamplerAddressModeClampToBorderColor;
+            return true;
+        case TextureAddressMode::kMirrorOnce:
+            if (!MetalSupportsSamplerMirrorOnce(device))
+            {
+                return false;
+            }
+            outMode = MTLSamplerAddressModeMirrorClampToEdge;
+            return true;
+        default:
+            return false;
+        }
+    }
+
     MTLSamplerAddressMode MetalMapAddress(TextureAddressMode mode)
     {
         switch (mode)
@@ -203,15 +281,50 @@ namespace Tiny3D
         }
     }
 
+    bool MetalTryMapBorderColor(const ColorRGBA &color, MTLSamplerBorderColor &outBorderColor)
+    {
+        const float r = static_cast<float>(color.red());
+        const float g = static_cast<float>(color.green());
+        const float b = static_cast<float>(color.blue());
+        const float a = static_cast<float>(color.alpha());
+        if (!std::isfinite(r) || !std::isfinite(g) || !std::isfinite(b) || !std::isfinite(a))
+        {
+            return false;
+        }
+
+        constexpr float kEps = 1e-4f;
+        auto nearVal = [](float v, float target) -> bool {
+            return std::fabs(v - target) <= kEps;
+        };
+
+        // 透明黑 (0, 0, 0, 0)
+        if (nearVal(r, 0.0f) && nearVal(g, 0.0f) && nearVal(b, 0.0f) && nearVal(a, 0.0f))
+        {
+            outBorderColor = MTLSamplerBorderColorTransparentBlack;
+            return true;
+        }
+        // 不透明黑 (0, 0, 0, 1)
+        if (nearVal(r, 0.0f) && nearVal(g, 0.0f) && nearVal(b, 0.0f) && nearVal(a, 1.0f))
+        {
+            outBorderColor = MTLSamplerBorderColorOpaqueBlack;
+            return true;
+        }
+        // 不透明白 (1, 1, 1, 1)
+        if (nearVal(r, 1.0f) && nearVal(g, 1.0f) && nearVal(b, 1.0f) && nearVal(a, 1.0f))
+        {
+            outBorderColor = MTLSamplerBorderColorOpaqueWhite;
+            return true;
+        }
+
+        return false;
+    }
+
     MTLSamplerBorderColor MetalMapBorderColor(const ColorRGBA &color)
     {
-        if (color.red() >= 0.5f || color.green() >= 0.5f || color.blue() >= 0.5f)
+        MTLSamplerBorderColor mapped = MTLSamplerBorderColorTransparentBlack;
+        if (MetalTryMapBorderColor(color, mapped))
         {
-            return MTLSamplerBorderColorOpaqueWhite;
-        }
-        if (color.alpha() >= 0.5f)
-        {
-            return MTLSamplerBorderColorOpaqueBlack;
+            return mapped;
         }
         return MTLSamplerBorderColorTransparentBlack;
     }

@@ -48,6 +48,10 @@ namespace Tiny3D
     MTLSamplerMinMagFilter MetalMapFilter(FilterOptions filter);
     MTLSamplerMipFilter MetalMapMipFilter(FilterOptions filter);
     MTLSamplerAddressMode MetalMapAddress(TextureAddressMode mode);
+    bool MetalSupportsSamplerBorderColor(id<MTLDevice> device);
+    bool MetalSupportsSamplerMirrorOnce(id<MTLDevice> device);
+    bool MetalTryMapAddress(TextureAddressMode mode, id<MTLDevice> device, MTLSamplerAddressMode &outMode);
+    bool MetalTryMapBorderColor(const ColorRGBA &color, MTLSamplerBorderColor &outBorderColor);
     MTLSamplerBorderColor MetalMapBorderColor(const ColorRGBA &color);
     MTLBlendFactor MetalMapBlendFactor(BlendFactor factor);
     MTLBlendOperation MetalMapBlendOp(BlendOperation op);

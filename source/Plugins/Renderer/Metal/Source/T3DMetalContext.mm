@@ -278,6 +278,7 @@ namespace Tiny3D
             bool                                            inUse {false};
             uint64_t                                        generation {0};
             std::vector<id<MTLBuffer>>                      retainedBuffers;
+            std::vector<id<MTLTexture>>                     retainedTextures;
             std::vector<std::shared_ptr<BufferArenaPage>>   referencedPages;
         };
 
@@ -309,6 +310,7 @@ namespace Tiny3D
                         slots[i].inUse = true;
                         slots[i].generation++;
                         slots[i].retainedBuffers.clear();
+                        slots[i].retainedTextures.clear();
                         slots[i].referencedPages.clear();
                         if (availableSlotCount > 0)
                         {
@@ -323,12 +325,14 @@ namespace Tiny3D
             void releaseSlotAndTicket(uint32_t slotIndex, bool fromCompletionHandler, bool hadGpuError)
             {
                 std::vector<id<MTLBuffer>> buffersToRelease;
+                std::vector<id<MTLTexture>> texturesToRelease;
                 std::vector<std::shared_ptr<BufferArenaPage>> pagesToRelease;
                 {
                     std::lock_guard<std::mutex> lock(mutex);
                     if (slotIndex < kMetalMaxFramesInFlight && slots[slotIndex].inUse)
                     {
                         buffersToRelease.swap(slots[slotIndex].retainedBuffers);
+                        texturesToRelease.swap(slots[slotIndex].retainedTextures);
                         pagesToRelease.swap(slots[slotIndex].referencedPages);
                         slots[slotIndex].inUse = false;
                         ++availableSlotCount;
@@ -343,7 +347,7 @@ namespace Tiny3D
                     }
                 }
 
-                // 在锁外释放在途页与缓冲引用，避免持锁析构或嵌套锁
+                // 在锁外释放在途页与缓冲/纹理引用，避免持锁析构或嵌套锁
                 for (const auto &page : pagesToRelease)
                 {
                     if (page != nullptr)
@@ -355,6 +359,7 @@ namespace Tiny3D
                     }
                 }
                 pagesToRelease.clear();
+                texturesToRelease.clear();
                 buffersToRelease.clear();
 
                 // 先 signal 信号量，再递增 totalReleases 并唤醒等待排空者
@@ -410,6 +415,301 @@ namespace Tiny3D
                 return &static_cast<MetalConstantBuffer *>(res.get())->getVersionState();
             default:
                 return nullptr;
+            }
+        }
+
+        MetalTextureAccessTracker *GetTextureAccessTracker(const RHIResourcePtr &res)
+        {
+            if (res == nullptr)
+            {
+                return nullptr;
+            }
+            switch (res->getResourceType())
+            {
+            case RHIResource::ResourceType::kPixelBuffer1D:
+                return &static_cast<MetalPixelBuffer1D *>(res.get())->getAccessTracker();
+            case RHIResource::ResourceType::kPixelBuffer2D:
+                return &static_cast<MetalPixelBuffer2D *>(res.get())->getAccessTracker();
+            case RHIResource::ResourceType::kPixelBuffer3D:
+                return &static_cast<MetalPixelBuffer3D *>(res.get())->getAccessTracker();
+            case RHIResource::ResourceType::kPixelBufferCubemap:
+                return &static_cast<MetalPixelBufferCubemap *>(res.get())->getAccessTracker();
+            default:
+                return nullptr;
+            }
+        }
+
+        inline bool SafeMulSize(size_t a, size_t b, size_t &out)
+        {
+            if (a != 0 && b > std::numeric_limits<size_t>::max() / a)
+            {
+                return false;
+            }
+            out = a * b;
+            return true;
+        }
+
+        inline bool SafeAddSize(size_t a, size_t b, size_t &out)
+        {
+            if (a > std::numeric_limits<size_t>::max() - b)
+            {
+                return false;
+            }
+            out = a + b;
+            return true;
+        }
+
+        inline bool AlignUpSize(size_t value, size_t alignment, size_t &outAligned)
+        {
+            if (alignment <= 1)
+            {
+                outAligned = value;
+                return true;
+            }
+            const size_t rem = value % alignment;
+            if (rem == 0)
+            {
+                outAligned = value;
+                return true;
+            }
+            const size_t add = alignment - rem;
+            if (value > std::numeric_limits<size_t>::max() - add)
+            {
+                return false;
+            }
+            outAligned = value + add;
+            return true;
+        }
+
+        uint32_t GetMaxTextureDimension1D2D(id<MTLDevice> device)
+        {
+            if (device != nil)
+            {
+                if (@available(macOS 10.15, iOS 13.0, *))
+                {
+                    if ([device supportsFamily:MTLGPUFamilyApple3]
+                        || [device supportsFamily:MTLGPUFamilyMac2])
+                    {
+                        return 16384u;
+                    }
+                }
+            }
+            return 8192u;
+        }
+
+        uint32_t GetMaxTextureDimension3D(id<MTLDevice> /*device*/)
+        {
+            return 2048u;
+        }
+
+        uint32_t GetMaxTextureArrayLength(id<MTLDevice> /*device*/)
+        {
+            return 2048u;
+        }
+
+        bool SupportsCubeTextureArray(id<MTLDevice> device)
+        {
+            if (device == nil)
+            {
+                return false;
+            }
+#if TARGET_OS_OSX
+            return true;
+#else
+            if (@available(iOS 13.0, *))
+            {
+                return [device supportsFamily:MTLGPUFamilyApple4]
+                    || [device supportsFamily:MTLGPUFamilyMac2];
+            }
+            return false;
+#endif
+        }
+
+        bool SupportsDepthClipClamp(id<MTLDevice> device)
+        {
+            if (device == nil)
+            {
+                return false;
+            }
+            if (@available(macOS 10.11, iOS 11.0, *))
+            {
+#if TARGET_OS_OSX
+                return true;
+#else
+                if (@available(iOS 13.0, *))
+                {
+                    return [device supportsFamily:MTLGPUFamilyApple4]
+                        || [device supportsFamily:MTLGPUFamilyMac2];
+                }
+                return true;
+#endif
+            }
+            return false;
+        }
+
+        const char *GetMTLTextureTypeName(MTLTextureType type)
+        {
+            switch (type)
+            {
+            case MTLTextureType1D:                  return "1D";
+            case MTLTextureType1DArray:             return "1DArray";
+            case MTLTextureType2D:                  return "2D";
+            case MTLTextureType2DArray:             return "2DArray";
+            case MTLTextureType2DMultisample:       return "2DMultisample";
+            case MTLTextureTypeCube:                return "Cube";
+            case MTLTextureTypeCubeArray:           return "CubeArray";
+            case MTLTextureType3D:                  return "3D";
+            default:                                return "Unknown";
+            }
+        }
+
+        bool SelectTextureStorageAndUsage(
+            id<MTLDevice> device,
+            const RHICapabilities &caps,
+            const char *funcName,
+            PixelFormat format,
+            MemoryType memType,
+            Usage usage,
+            uint32_t cpuAccess,
+            uint32_t gpuAccess,
+            MTLStorageMode &outStorage,
+            MTLTextureUsage &outUsage)
+        {
+            if (device == nil)
+            {
+                return false;
+            }
+
+            if (memType != MemoryType::kBoth && memType != MemoryType::kRAM && memType != MemoryType::kVRAM)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "%s: unsupported memoryType (%u) for format [%s] !",
+                    funcName, static_cast<uint32_t>(memType), PixelFormatUtil::getName(format));
+                return false;
+            }
+
+            const bool isDepth = PixelFormatUtil::isDepthFormat(format);
+            const bool isCompressed = PixelFormatUtil::isCompressed(format);
+            const bool isSRGB = PixelFormatUtil::isSRGB(format);
+            const bool wantsUAV = (gpuAccess & kGPUUnorderedAccess) != 0;
+
+            if (wantsUAV)
+            {
+                if (!caps.supportsUnorderedAccess
+                    || (caps.getFormatSupport(format) & kFormatSupportUnorderedAccess) == 0
+                    || usage != Usage::kStatic
+                    || isDepth
+                    || isCompressed
+                    || isSRGB)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "%s: UAV (kGPUUnorderedAccess) is not supported for format [%s] usage=%u !",
+                        funcName, PixelFormatUtil::getName(format), static_cast<uint32_t>(usage));
+                    return false;
+                }
+            }
+
+            MTLStorageMode cpuAccessibleStorage = MTLStorageModeShared;
+#if TARGET_OS_OSX
+            if (@available(macOS 10.15, *))
+            {
+                if (![device hasUnifiedMemory])
+                {
+                    cpuAccessibleStorage = MTLStorageModeManaged;
+                }
+            }
+#endif
+
+            switch (usage)
+            {
+            case Usage::kImmutable:
+                if ((cpuAccess & ~static_cast<uint32_t>(kCPURead)) != 0)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "%s: Usage::kImmutable only allows kCPUNone or kCPURead (got cpuAccess=%u) !",
+                        funcName, cpuAccess);
+                    return false;
+                }
+                outStorage = MTLStorageModePrivate;
+                outUsage = isDepth
+                    ? (MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead)
+                    : MTLTextureUsageShaderRead;
+                return true;
+
+            case Usage::kStatic:
+                if (isDepth)
+                {
+                    if ((cpuAccess & kCPUWrite) != 0)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "%s: depth texture format [%s] cannot be created with kCPUWrite !",
+                            funcName, PixelFormatUtil::getName(format));
+                        return false;
+                    }
+                    outStorage = MTLStorageModePrivate;
+                    outUsage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+                    return true;
+                }
+                outStorage = ((cpuAccess & kCPUWrite) != 0) ? cpuAccessibleStorage : MTLStorageModePrivate;
+                outUsage = MTLTextureUsageShaderRead;
+                if (wantsUAV)
+                {
+                    outUsage |= MTLTextureUsageShaderWrite;
+                }
+                return true;
+
+            case Usage::kDynamic:
+                if (isDepth)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "%s: depth texture format [%s] cannot use Usage::kDynamic !",
+                        funcName, PixelFormatUtil::getName(format));
+                    return false;
+                }
+                if ((cpuAccess & kCPURead) != 0)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "%s: Usage::kDynamic cannot be combined with kCPURead !",
+                        funcName);
+                    return false;
+                }
+                if ((cpuAccess & kCPUWrite) != 0)
+                {
+                    outStorage = cpuAccessibleStorage;
+                }
+                else
+                {
+                    T3D_LOG_WARNING(LOG_TAG_METALRENDERER,
+                        "%s: Usage::kDynamic with kCPUNone uses Private storage; prefer Usage::kStatic !",
+                        funcName);
+                    outStorage = MTLStorageModePrivate;
+                }
+                outUsage = MTLTextureUsageShaderRead;
+                return true;
+
+            case Usage::kCopy:
+                if (isDepth)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "%s: depth texture format [%s] cannot use Usage::kCopy !",
+                        funcName, PixelFormatUtil::getName(format));
+                    return false;
+                }
+                if (cpuAccess == kCPUNone)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "%s: Usage::kCopy requires kCPURead or kCPUWrite !",
+                        funcName);
+                    return false;
+                }
+                outStorage = cpuAccessibleStorage;
+                outUsage = MTLTextureUsageUnknown;
+                return true;
+
+            default:
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "%s: unsupported Usage (%u) !", funcName, static_cast<uint32_t>(usage));
+                return false;
             }
         }
 
@@ -1280,6 +1580,95 @@ namespace Tiny3D
             {
                 dynamicPool->addInFlightFrameRef(newPageToTrack);
             }
+        }
+
+        void retainBufferInCurrentFrame(id<MTLBuffer> buf)
+        {
+            if (buf == nil || !frameActive || activeFrameSlot < 0
+                || activeFrameSlot >= static_cast<int32_t>(kMetalMaxFramesInFlight)
+                || frameSync == nullptr)
+            {
+                return;
+            }
+
+            const uint32_t slotIdx = static_cast<uint32_t>(activeFrameSlot);
+            std::lock_guard<std::mutex> lock(frameSync->mutex);
+            FrameSlotData &slot = frameSync->slots[slotIdx];
+            if (!slot.inUse)
+            {
+                return;
+            }
+            for (id<MTLBuffer> existing : slot.retainedBuffers)
+            {
+                if (existing == buf)
+                {
+                    return;
+                }
+            }
+            slot.retainedBuffers.push_back(buf);
+        }
+
+        void markTextureUsedInCurrentFrame(const RHIResourcePtr &res)
+        {
+            if (res == nullptr || !frameActive || activeFrameSlot < 0
+                || activeFrameSlot >= static_cast<int32_t>(kMetalMaxFramesInFlight)
+                || frameSync == nullptr)
+            {
+                return;
+            }
+
+            MetalTextureAccessTracker *tracker = GetTextureAccessTracker(res);
+            if (tracker == nullptr)
+            {
+                return;
+            }
+
+            id<MTLTexture> tex = (res->getNativeObject() != nullptr)
+                ? (__bridge id<MTLTexture>)res->getNativeObject() : nil;
+            const uint32_t slotIdx = static_cast<uint32_t>(activeFrameSlot);
+            std::lock_guard<std::mutex> lock(frameSync->mutex);
+            FrameSlotData &slot = frameSync->slots[slotIdx];
+            if (!slot.inUse)
+            {
+                return;
+            }
+            tracker->markUsedInSlot(slotIdx, slot.generation);
+            if (tex != nil)
+            {
+                for (id<MTLTexture> existing : slot.retainedTextures)
+                {
+                    if (existing == tex)
+                    {
+                        return;
+                    }
+                }
+                slot.retainedTextures.push_back(tex);
+            }
+        }
+
+        bool isTextureInFlight(const RHIResourcePtr &res) const
+        {
+            if (res == nullptr || frameSync == nullptr)
+            {
+                return false;
+            }
+            const MetalTextureAccessTracker *tracker = GetTextureAccessTracker(res);
+            if (tracker == nullptr)
+            {
+                return false;
+            }
+            std::lock_guard<std::mutex> lock(frameSync->mutex);
+            for (uint32_t s = 0; s < kMetalMaxFramesInFlight; ++s)
+            {
+                const uint64_t usedGen = tracker->getUsedSlotGeneration(s);
+                if (usedGen != 0
+                    && frameSync->slots[s].inUse
+                    && frameSync->slots[s].generation == usedGen)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         id<MTLBuffer> createMTLBuffer(size_t size, const void *data)
@@ -2343,6 +2732,32 @@ namespace Tiny3D
             [mImpl->encoder setFrontFacingWinding:MetalMapWinding(rd.FrontAnticlockwise)];
             [mImpl->encoder setTriangleFillMode:MetalMapFill(rd.FillMode)];
             [mImpl->encoder setDepthBias:rd.DepthBias slopeScale:rd.SlopeScaledDepthBias clamp:rd.DepthBiasClamp];
+            if (@available(macOS 10.11, iOS 11.0, *))
+            {
+                const MTLDepthClipMode clipMode = rd.DepthClipEnable ? MTLDepthClipModeClip : MTLDepthClipModeClamp;
+                [mImpl->encoder setDepthClipMode:clipMode];
+                if (rd.DepthClipEnable)
+                {
+                    mImpl->diagnostics.depthClipModeClipSets++;
+                }
+                else
+                {
+                    mImpl->diagnostics.depthClipModeClampSets++;
+                }
+            }
+        }
+        else
+        {
+            const RasterizerDesc defaultRd {};
+            [mImpl->encoder setCullMode:MetalMapCull(defaultRd.CullMode)];
+            [mImpl->encoder setFrontFacingWinding:MetalMapWinding(defaultRd.FrontAnticlockwise)];
+            [mImpl->encoder setTriangleFillMode:MetalMapFill(defaultRd.FillMode)];
+            [mImpl->encoder setDepthBias:0.0f slopeScale:0.0f clamp:0.0f];
+            if (@available(macOS 10.11, iOS 11.0, *))
+            {
+                [mImpl->encoder setDepthClipMode:MTLDepthClipModeClip];
+                mImpl->diagnostics.depthClipModeClipSets++;
+            }
         }
 
         id<MTLDepthStencilState> dss = mImpl->defaultDSS;
@@ -2981,6 +3396,10 @@ namespace Tiny3D
                     continue;
                 }
                 [enc setVertexTexture:mImpl->vsBindings.tex[i].resolvedTex atIndex:i];
+                if (mImpl->vsBindings.tex[i].resource != nullptr)
+                {
+                    mImpl->markTextureUsedInCurrentFrame(mImpl->vsBindings.tex[i].resource);
+                }
                 mImpl->vsBindings.texDirtyMask &= ~bit;
             }
         }
@@ -3066,6 +3485,10 @@ namespace Tiny3D
                     continue;
                 }
                 [enc setFragmentTexture:mImpl->psBindings.tex[i].resolvedTex atIndex:i];
+                if (mImpl->psBindings.tex[i].resource != nullptr)
+                {
+                    mImpl->markTextureUsedInCurrentFrame(mImpl->psBindings.tex[i].resource);
+                }
                 mImpl->psBindings.texDirtyMask &= ~bit;
             }
         }
@@ -3096,6 +3519,7 @@ namespace Tiny3D
             switch (mtlType)
             {
             case MTLTextureType1D:
+            case MTLTextureType1DArray:
                 outType = TEXTURE_TYPE::TT_1D;
                 return true;
             case MTLTextureType2D:
@@ -4635,6 +5059,26 @@ namespace Tiny3D
 
     RHIRasterizerStatePtr MetalContext::createRasterizerState(RasterizerState *state)
     {
+        if (mImpl == nullptr || mImpl->device == nil)
+        {
+            return nullptr;
+        }
+        if (state != nullptr)
+        {
+            const RasterizerDesc &desc = state->getStateDesc();
+            if (!desc.DepthClipEnable)
+            {
+                const bool clampSupported = SupportsDepthClipClamp(mImpl->device)
+                    && !ConsumeFault(mImpl->faultInject.forceUnsupportedDepthClamp);
+                if (!clampSupported)
+                {
+                    mImpl->diagnostics.rejectedRasterStates++;
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "createRasterizerState : DepthClipEnable=false (MTLDepthClipModeClamp) is not supported on this OS/device !");
+                    return nullptr;
+                }
+            }
+        }
         MetalRasterizerStatePtr metalState = MetalRasterizerState::create();
         if (state != nullptr)
         {
@@ -4647,45 +5091,110 @@ namespace Tiny3D
 
     RHISamplerStatePtr MetalContext::createSamplerState(SamplerState *state)
     {
+        auto rejectSampler = [this]() -> RHISamplerStatePtr {
+            if (mImpl != nullptr)
+            {
+                mImpl->diagnostics.rejectedSamplers++;
+            }
+            return nullptr;
+        };
+
         if (state == nullptr)
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "createSamplerState : sampler state is null !");
-            return nullptr;
+            return rejectSampler();
         }
 
         const SamplerDesc &desc = state->getStateDesc();
         if (!mCapabilities.checkSamplerDesc(LOG_TAG_METALRENDERER, "createSamplerState", desc))
         {
-            return nullptr;
+            return rejectSampler();
         }
 
-        if (mImpl->device == nil)
+        if (mImpl == nullptr || mImpl->device == nil)
         {
-            return nullptr;
+            return rejectSampler();
+        }
+
+        const bool usesBorder = (desc.AddressU == TextureAddressMode::kBorder)
+            || (desc.AddressV == TextureAddressMode::kBorder)
+            || (desc.AddressW == TextureAddressMode::kBorder);
+
+        if (usesBorder)
+        {
+            const bool borderSupported = MetalSupportsSamplerBorderColor(mImpl->device)
+                && !ConsumeFault(mImpl->faultInject.forceUnsupportedBorderColor);
+            if (!borderSupported)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "createSamplerState : TextureAddressMode::kBorder (ClampToBorderColor) is not supported on this OS/device !");
+                return rejectSampler();
+            }
+        }
+
+        MTLSamplerAddressMode addrU = MTLSamplerAddressModeRepeat;
+        MTLSamplerAddressMode addrV = MTLSamplerAddressModeRepeat;
+        MTLSamplerAddressMode addrW = MTLSamplerAddressModeRepeat;
+        if (!MetalTryMapAddress(desc.AddressU, mImpl->device, addrU)
+            || !MetalTryMapAddress(desc.AddressV, mImpl->device, addrV)
+            || !MetalTryMapAddress(desc.AddressW, mImpl->device, addrW))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createSamplerState : unsupported texture address mode (U=%u, V=%u, W=%u) !",
+                static_cast<uint32_t>(desc.AddressU),
+                static_cast<uint32_t>(desc.AddressV),
+                static_cast<uint32_t>(desc.AddressW));
+            return rejectSampler();
+        }
+
+        MTLSamplerBorderColor borderColor = MTLSamplerBorderColorTransparentBlack;
+        if (usesBorder)
+        {
+            if (!MetalTryMapBorderColor(desc.BorderColor, borderColor))
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "createSamplerState : unsupported border color (%.4f, %.4f, %.4f, %.4f); Metal only supports exact (0,0,0,0), (0,0,0,1), and (1,1,1,1) !",
+                    static_cast<double>(desc.BorderColor.red()),
+                    static_cast<double>(desc.BorderColor.green()),
+                    static_cast<double>(desc.BorderColor.blue()),
+                    static_cast<double>(desc.BorderColor.alpha()));
+                return rejectSampler();
+            }
         }
 
         MTLSamplerDescriptor *sd = [[MTLSamplerDescriptor alloc] init];
         sd.minFilter = MetalMapFilter(desc.MinFilter);
         sd.magFilter = MetalMapFilter(desc.MagFilter);
         sd.mipFilter = MetalMapMipFilter(desc.MipFilter);
-        sd.sAddressMode = MetalMapAddress(desc.AddressU);
-        sd.tAddressMode = MetalMapAddress(desc.AddressV);
-        sd.rAddressMode = MetalMapAddress(desc.AddressW);
-        sd.borderColor = MetalMapBorderColor(desc.BorderColor);
+        sd.sAddressMode = addrU;
+        sd.tAddressMode = addrV;
+        sd.rAddressMode = addrW;
+        if (usesBorder)
+        {
+            if (@available(macOS 10.12, iOS 14.0, *))
+            {
+                sd.borderColor = borderColor;
+            }
+        }
         sd.lodMinClamp = desc.MinLOD;
         sd.lodMaxClamp = desc.MaxLOD;
         sd.maxAnisotropy = std::max(1u, desc.MaxAnisotropy);
         sd.compareFunction = desc.IsComparison ? MetalMapCompare(desc.CompareFunc) : MTLCompareFunctionNever;
 
-        id<MTLSamplerState> native = [mImpl->device newSamplerStateWithDescriptor:sd];
+        id<MTLSamplerState> native = nil;
+        if (!ConsumeFault(mImpl->faultInject.failSamplerCreation))
+        {
+            native = [mImpl->device newSamplerStateWithDescriptor:sd];
+        }
         if (native == nil)
         {
-            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "Failed to create MTLSamplerState !");
-            return nullptr;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "createSamplerState : failed to create native MTLSamplerState !");
+            return rejectSampler();
         }
 
         MetalSamplerStatePtr metalState = MetalSamplerState::create();
         metalState->setNativeObject((__bridge void *)native);
+        mImpl->diagnostics.samplerCreations++;
         return metalState;
     }
 
@@ -4732,9 +5241,34 @@ namespace Tiny3D
 
     TResult MetalContext::setRasterizerState(RasterizerState *state)
     {
-        mImpl->rasterState = (state != nullptr)
-            ? smart_pointer_cast<MetalRasterizerState>(state->getRHIResource())
-            : nullptr;
+        if (state != nullptr)
+        {
+            MetalRasterizerStatePtr metalState = smart_pointer_cast<MetalRasterizerState>(state->getRHIResource());
+            if (metalState == nullptr)
+            {
+                mImpl->diagnostics.rejectedRasterStates++;
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "setRasterizerState : rasterizer state has no valid RHI resource !");
+                return T3D_ERR_INVALID_PARAM;
+            }
+            if (!metalState->getDesc().DepthClipEnable)
+            {
+                const bool clampSupported = SupportsDepthClipClamp(mImpl->device)
+                    && !ConsumeFault(mImpl->faultInject.forceUnsupportedDepthClamp);
+                if (!clampSupported)
+                {
+                    mImpl->diagnostics.rejectedRasterStates++;
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "setRasterizerState : DepthClipEnable=false (MTLDepthClipModeClamp) is not supported on this OS/device !");
+                    return T3D_ERR_NOT_IMPLEMENT;
+                }
+            }
+            mImpl->rasterState = metalState;
+        }
+        else
+        {
+            mImpl->rasterState = nullptr;
+        }
         if (mImpl->encoder != nil)
         {
             applyEncoderState();
@@ -4897,67 +5431,495 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    static void uploadTexture2D(id<MTLTexture> tex, const Buffer &buffer, PixelFormat format, uint32_t mipmaps)
+    TResult MetalContext::uploadTextureSubresources(void *nativeTexture, const Buffer &buffer,
+        PixelFormat format, uint32_t width, uint32_t height, uint32_t depth,
+        uint32_t mipLevels, uint32_t totalSlices, const char *funcName)
     {
-        if (tex == nil || buffer.Data == nullptr || buffer.DataSize == 0)
+        if (mImpl == nullptr || mImpl->device == nil || mImpl->queue == nil || nativeTexture == nullptr)
         {
-            return;
+            return T3D_ERR_INVALID_POINTER;
         }
 
-        if (MetalBytesPerPixel(format) == 0 && !PixelFormatUtil::isCompressed(format))
+        id<MTLTexture> tex = (__bridge id<MTLTexture>)nativeTexture;
+        const char *texTypeName = GetMTLTextureTypeName(tex.textureType);
+        const char *fmtName = PixelFormatUtil::getName(format);
+
+        // 指针与长度矛盾一律拒绝
+        if ((buffer.Data == nullptr && buffer.DataSize != 0)
+            || (buffer.Data != nullptr && buffer.DataSize == 0))
         {
-            return;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "%s: inconsistent initial buffer (Data=%p, DataSize=%zu) for %s %ux%ux%u fmt=%s mips=%u slices=%u !",
+                funcName, buffer.Data, buffer.DataSize, texTypeName, width, height, depth, fmtName, mipLevels, totalSlices);
+            return T3D_ERR_INVALID_PARAM;
         }
 
-        // 压缩格式的 bytesPerRow 是一行 4x4 块的字节数，region 仍按像素给
-        const uint32_t mipLevels = std::max<uint32_t>(1, mipmaps);
-        size_t offset = 0;
-        for (uint32_t level = 0; level < mipLevels && level < tex.mipmapLevelCount; ++level)
+        // 合法无初值请求直接跳过
+        if (buffer.Data == nullptr && buffer.DataSize == 0)
         {
-            const NSUInteger mipW = std::max<NSUInteger>(1, tex.width >> level);
-            const NSUInteger mipH = std::max<NSUInteger>(1, tex.height >> level);
-            const NSUInteger bpr = PixelFormatUtil::getRowPitch(format, static_cast<uint32_t>(mipW));
-            const size_t levelSize = PixelFormatUtil::getSliceSize(format,
-                static_cast<uint32_t>(mipW), static_cast<uint32_t>(mipH));
-            if (offset + levelSize > buffer.DataSize)
+            return T3D_OK;
+        }
+
+        // D24S8 映射到 Depth32Float_Stencil8，联合深度模板格式字节布局不一致，禁止直接上传初值
+        if (format == PixelFormat::E_PF_D24_UNORM_S8_UINT
+            || format == PixelFormat::E_PF_D32_FLOAT_S8X24_UINT
+            || HasStencil(tex.pixelFormat))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "%s: initial data upload is not supported for depth-stencil format [%s] (%s %ux%ux%u, nativeFmt=%lu) !",
+                funcName, fmtName, texTypeName, width, height, depth, (unsigned long)tex.pixelFormat);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const uint32_t bytesPerBlock = PixelFormatUtil::getBytesPerBlock(format);
+        if (bytesPerBlock == 0 || mipLevels == 0 || totalSlices == 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "%s: invalid format/layout for upload (%s %ux%ux%u fmt=%s bpb=%u mips=%u slices=%u) !",
+                funcName, texTypeName, width, height, depth, fmtName, bytesPerBlock, mipLevels, totalSlices);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (mipLevels > static_cast<uint32_t>(tex.mipmapLevelCount)
+            || totalSlices > GetTextureTotalSlices(tex))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "%s: subresource count exceeds native bounds (%s %ux%ux%u fmt=%s mips=%u/%lu slices=%u/%u) !",
+                funcName, texTypeName, width, height, depth, fmtName,
+                mipLevels, (unsigned long)tex.mipmapLevelCount, totalSlices, GetTextureTotalSlices(tex));
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        const bool is1D = (tex.textureType == MTLTextureType1D || tex.textureType == MTLTextureType1DArray);
+        const bool is3D = (tex.textureType == MTLTextureType3D);
+        const bool isCpuWritable = (tex.storageMode == MTLStorageModeShared || tex.storageMode == MTLStorageModeManaged);
+
+        struct SubresourcePlan
+        {
+            uint32_t slice {0};
+            uint32_t level {0};
+            uint32_t mipW {1};
+            uint32_t mipH {1};
+            uint32_t mipD {1};
+            uint32_t rowCount {1};
+            size_t   srcOffset {0};
+            size_t   tightRowPitch {0};
+            size_t   tightSliceBytes {0};
+            size_t   levelBytes {0};
+            size_t   stagingOffset {0};
+            size_t   stagingRowPitch {0};
+            size_t   stagingSliceBytes {0};
+            size_t   blitBytesPerRow {0};
+            size_t   blitBytesPerImage {0};
+        };
+
+        size_t totalSubresources = 0;
+        if (!SafeMulSize(static_cast<size_t>(totalSlices), static_cast<size_t>(mipLevels), totalSubresources))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "%s: subresource count overflow (%s %ux%ux%u fmt=%s mips=%u slices=%u) !",
+                funcName, texTypeName, width, height, depth, fmtName, mipLevels, totalSlices);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        std::vector<SubresourcePlan> plans;
+        plans.reserve(totalSubresources);
+
+        // 1. 先完整验证全部子资源偏移、步长与乘加溢出，参照 D3D11 buildSubresourceData（先层/面，再 mip，再体积内 z）
+        const size_t offsetAlign = std::max<size_t>(static_cast<size_t>(bytesPerBlock), 16u);
+        const size_t rowAlign = std::max<size_t>(static_cast<size_t>(bytesPerBlock), 4u);
+        size_t srcCursor = 0;
+        size_t stagingCursor = 0;
+
+        for (uint32_t slice = 0; slice < totalSlices; ++slice)
+        {
+            for (uint32_t level = 0; level < mipLevels; ++level)
             {
-                break;
+                const uint32_t mipW = TextureSubresource::getMipSize(width, level);
+                const uint32_t mipH = is1D ? 1u : TextureSubresource::getMipSize(height, level);
+                const uint32_t mipD = is3D ? TextureSubresource::getMipSize(depth, level) : 1u;
+
+                const size_t tightRowPitch = PixelFormatUtil::getRowPitch(format, mipW);
+                const uint32_t rowCount = PixelFormatUtil::getRowCount(format, mipH);
+                const size_t tightSliceBytes = PixelFormatUtil::getSliceSize(format, mipW, mipH);
+                size_t checkSlice = 0;
+                size_t levelBytes = 0;
+                if (tightRowPitch == 0 || rowCount == 0 || tightSliceBytes == 0
+                    || !SafeMulSize(tightRowPitch, static_cast<size_t>(rowCount), checkSlice)
+                    || checkSlice != tightSliceBytes
+                    || !SafeMulSize(tightSliceBytes, static_cast<size_t>(mipD), levelBytes)
+                    || !SafeAddSize(srcCursor, levelBytes, checkSlice))
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "%s: subresource size overflow at slice=%u mip=%u (%s %ux%ux%u fmt=%s) !",
+                        funcName, slice, level, texTypeName, width, height, depth, fmtName);
+                    return T3D_ERR_INVALID_PARAM;
+                }
+
+                SubresourcePlan plan {};
+                plan.slice = slice;
+                plan.level = level;
+                plan.mipW = mipW;
+                plan.mipH = mipH;
+                plan.mipD = mipD;
+                plan.rowCount = rowCount;
+                plan.srcOffset = srcCursor;
+                plan.tightRowPitch = tightRowPitch;
+                plan.tightSliceBytes = tightSliceBytes;
+                plan.levelBytes = levelBytes;
+                srcCursor += levelBytes;
+
+                if (!isCpuWritable)
+                {
+                    size_t alignedOffset = 0;
+                    if (!AlignUpSize(stagingCursor, offsetAlign, alignedOffset))
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "%s: staging offset overflow at slice=%u mip=%u (%s %ux%ux%u fmt=%s) !",
+                            funcName, slice, level, texTypeName, width, height, depth, fmtName);
+                        return T3D_ERR_INVALID_PARAM;
+                    }
+                    plan.stagingOffset = alignedOffset;
+
+                    if (is1D)
+                    {
+                        plan.stagingRowPitch = tightRowPitch;
+                        plan.stagingSliceBytes = tightRowPitch;
+                        plan.blitBytesPerRow = 0;
+                        plan.blitBytesPerImage = 0;
+                        if (!SafeAddSize(alignedOffset, tightRowPitch, stagingCursor))
+                        {
+                            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                                "%s: staging size overflow at 1D slice=%u mip=%u (%s %ux%ux%u fmt=%s) !",
+                                funcName, slice, level, texTypeName, width, height, depth, fmtName);
+                            return T3D_ERR_INVALID_PARAM;
+                        }
+                    }
+                    else
+                    {
+                        size_t alignedRowPitch = 0;
+                        size_t alignedSliceBytes = 0;
+                        size_t subStagingBytes = 0;
+                        if (!AlignUpSize(tightRowPitch, rowAlign, alignedRowPitch)
+                            || !SafeMulSize(alignedRowPitch, static_cast<size_t>(rowCount), alignedSliceBytes)
+                            || !SafeMulSize(alignedSliceBytes, static_cast<size_t>(mipD), subStagingBytes)
+                            || !SafeAddSize(alignedOffset, subStagingBytes, stagingCursor))
+                        {
+                            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                                "%s: staging layout overflow at slice=%u mip=%u (%s %ux%ux%u fmt=%s) !",
+                                funcName, slice, level, texTypeName, width, height, depth, fmtName);
+                            return T3D_ERR_INVALID_PARAM;
+                        }
+                        plan.stagingRowPitch = alignedRowPitch;
+                        plan.stagingSliceBytes = alignedSliceBytes;
+                        plan.blitBytesPerRow = alignedRowPitch;
+                        plan.blitBytesPerImage = is3D ? alignedSliceBytes : 0;
+                    }
+                }
+
+                plans.push_back(plan);
             }
-            MTLRegion region = MTLRegionMake2D(0, 0, mipW, mipH);
-            [tex replaceRegion:region mipmapLevel:level withBytes:(buffer.Data + offset) bytesPerRow:bpr];
-            offset += levelSize;
         }
+
+        if (srcCursor > buffer.DataSize)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "%s: initial data too small for %s %ux%ux%u fmt=%s mips=%u slices=%u (required=%zu, actual=%zu) !",
+                funcName, texTypeName, width, height, depth, fmtName, mipLevels, totalSlices, srcCursor, buffer.DataSize);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        // 2. 新建 CPU 可写纹理无在途访问，直接 replaceRegion；Private 纹理通过 Shared staging + Blit 上传
+        if (isCpuWritable)
+        {
+            for (const SubresourcePlan &p : plans)
+            {
+                const uint8_t *srcPtr = buffer.Data + p.srcOffset;
+                if (is1D)
+                {
+                    MTLRegion region = MTLRegionMake1D(0, p.mipW);
+                    [tex replaceRegion:region mipmapLevel:p.level slice:p.slice
+                             withBytes:srcPtr bytesPerRow:0 bytesPerImage:0];
+                }
+                else if (is3D)
+                {
+                    MTLRegion region = MTLRegionMake3D(0, 0, 0, p.mipW, p.mipH, p.mipD);
+                    [tex replaceRegion:region mipmapLevel:p.level slice:0
+                             withBytes:srcPtr bytesPerRow:p.tightRowPitch bytesPerImage:p.tightSliceBytes];
+                }
+                else
+                {
+                    MTLRegion region = MTLRegionMake2D(0, 0, p.mipW, p.mipH);
+                    [tex replaceRegion:region mipmapLevel:p.level slice:p.slice
+                             withBytes:srcPtr bytesPerRow:p.tightRowPitch bytesPerImage:0];
+                }
+            }
+            mImpl->diagnostics.textureUploadCalls++;
+            mImpl->diagnostics.textureUploadDirectCalls++;
+            return T3D_OK;
+        }
+
+        // Private 纹理：校验 staging 容量并拷贝到 Shared MTLBuffer
+        if (stagingCursor == 0 || stagingCursor > static_cast<size_t>([mImpl->device maxBufferLength]))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "%s: staging buffer size %zu exceeds device limit %llu for %s %ux%ux%u fmt=%s !",
+                funcName, stagingCursor, static_cast<unsigned long long>([mImpl->device maxBufferLength]),
+                texTypeName, width, height, depth, fmtName);
+            return T3D_ERR_METAL_BUFFER;
+        }
+
+        id<MTLBuffer> staging = nil;
+        if (!ConsumeFault(mImpl->faultInject.failTextureStagingBuffer))
+        {
+            staging = [mImpl->device newBufferWithLength:stagingCursor options:MTLResourceStorageModeShared];
+        }
+        if (staging == nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "%s: failed to allocate staging MTLBuffer (%zu bytes) for %s %ux%ux%u fmt=%s !",
+                funcName, stagingCursor, texTypeName, width, height, depth, fmtName);
+            return T3D_ERR_METAL_BUFFER;
+        }
+
+        uint8_t *stagingBase = static_cast<uint8_t *>([staging contents]);
+        for (const SubresourcePlan &p : plans)
+        {
+            const uint8_t *srcSub = buffer.Data + p.srcOffset;
+            uint8_t *dstSub = stagingBase + p.stagingOffset;
+            if (is1D || p.stagingRowPitch == p.tightRowPitch)
+            {
+                std::memcpy(dstSub, srcSub, p.levelBytes);
+            }
+            else
+            {
+                for (uint32_t z = 0; z < p.mipD; ++z)
+                {
+                    const uint8_t *srcZ = srcSub + static_cast<size_t>(z) * p.tightSliceBytes;
+                    uint8_t *dstZ = dstSub + static_cast<size_t>(z) * p.stagingSliceBytes;
+                    for (uint32_t y = 0; y < p.rowCount; ++y)
+                    {
+                        uint8_t *dstRow = dstZ + static_cast<size_t>(y) * p.stagingRowPitch;
+                        std::memcpy(dstRow, srcZ + static_cast<size_t>(y) * p.tightRowPitch, p.tightRowPitch);
+                        if (p.stagingRowPitch > p.tightRowPitch)
+                        {
+                            std::memset(dstRow + p.tightRowPitch, 0, p.stagingRowPitch - p.tightRowPitch);
+                        }
+                    }
+                }
+            }
+        }
+
+        auto encodeUpload = [&](id<MTLCommandBuffer> targetCmd) -> TResult {
+            id<MTLBlitCommandEncoder> blitEnc = nil;
+            if (!ConsumeFault(mImpl->faultInject.failTextureBlitEncoder))
+            {
+                blitEnc = [targetCmd blitCommandEncoder];
+            }
+            if (blitEnc == nil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "%s: failed to create MTLBlitCommandEncoder for %s %ux%ux%u fmt=%s !",
+                    funcName, texTypeName, width, height, depth, fmtName);
+                return T3D_ERR_METAL_DEVICE;
+            }
+            for (const SubresourcePlan &p : plans)
+            {
+                [blitEnc copyFromBuffer:staging
+                           sourceOffset:p.stagingOffset
+                      sourceBytesPerRow:p.blitBytesPerRow
+                    sourceBytesPerImage:p.blitBytesPerImage
+                             sourceSize:MTLSizeMake(p.mipW, p.mipH, p.mipD)
+                              toTexture:tex
+                       destinationSlice:(is3D ? 0 : p.slice)
+                       destinationLevel:p.level
+                      destinationOrigin:MTLOriginMake(0, 0, 0)];
+            }
+            [blitEnc endEncoding];
+            return T3D_OK;
+        };
+
+        if (mImpl->frameActive)
+        {
+            if (mImpl->cmd == nil)
+            {
+                return T3D_ERR_METAL_DEVICE;
+            }
+            endEncoder();
+            {
+                TResult flushRet = flushPendingClears();
+                if (T3D_FAILED(flushRet))
+                {
+                    abortCurrentFrame();
+                    return flushRet;
+                }
+            }
+            TResult encRet = encodeUpload(mImpl->cmd);
+            if (T3D_FAILED(encRet))
+            {
+                return encRet;
+            }
+            mImpl->retainBufferInCurrentFrame(staging);
+        }
+        else
+        {
+            id<MTLCommandBuffer> standaloneCmd = nil;
+            if (!ConsumeFault(mImpl->faultInject.failTextureBlitCommandBuffer))
+            {
+                standaloneCmd = [mImpl->queue commandBuffer];
+            }
+            if (standaloneCmd == nil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "%s: failed to create standalone MTLCommandBuffer for %s %ux%ux%u fmt=%s !",
+                    funcName, texTypeName, width, height, depth, fmtName);
+                return T3D_ERR_METAL_DEVICE;
+            }
+            TResult encRet = encodeUpload(standaloneCmd);
+            if (T3D_FAILED(encRet))
+            {
+                return encRet;
+            }
+            [standaloneCmd commit];
+            [standaloneCmd waitUntilCompleted];
+            if (standaloneCmd.status != MTLCommandBufferStatusCompleted)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "%s: standalone upload command buffer failed (status=%ld, err=%s) for %s %ux%ux%u fmt=%s !",
+                    funcName, (long)standaloneCmd.status,
+                    standaloneCmd.error != nil ? [[standaloneCmd.error localizedDescription] UTF8String] : "none",
+                    texTypeName, width, height, depth, fmtName);
+                return T3D_ERR_METAL_DEVICE;
+            }
+        }
+
+        mImpl->diagnostics.textureUploadCalls++;
+        mImpl->diagnostics.textureUploadStagingCalls++;
+        return T3D_OK;
     }
+
+    //--------------------------------------------------------------------------
 
     RHIPixelBuffer1DPtr MetalContext::createPixelBuffer1D(PixelBuffer1D *buffer)
     {
-        if (buffer == nullptr || mImpl->device == nil)
-        {
+        auto rejectCreate = [this]() -> RHIPixelBuffer1DPtr {
+            if (mImpl != nullptr)
+            {
+                mImpl->diagnostics.textureCreateRejectedCalls++;
+            }
             return nullptr;
+        };
+
+        if (buffer == nullptr || mImpl == nullptr || mImpl->device == nil)
+        {
+            return rejectCreate();
         }
 
         const PixelBuffer1DDesc &desc = buffer->getDescriptor();
-        const MTLPixelFormat format = MetalMapPixelFormat(desc.format);
-        if (format == MTLPixelFormatInvalid)
+        const uint32_t mipLevels = (desc.mipmaps == 0) ? 1u : desc.mipmaps;
+        const uint32_t arraySize = (desc.arraySize == 0) ? 1u : desc.arraySize;
+        const uint32_t maxDim = GetMaxTextureDimension1D2D(mImpl->device);
+        const uint32_t maxArray = GetMaxTextureArrayLength(mImpl->device);
+
+        if (desc.width == 0 || desc.width > maxDim || arraySize > maxArray)
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                "createPixelBuffer1D: unsupported pixel format (%d) !", static_cast<int>(desc.format));
-            return nullptr;
+                "createPixelBuffer1D: invalid dimensions width=%u (max=%u) arraySize=%u (max=%u) fmt=%s !",
+                desc.width, maxDim, arraySize, maxArray, PixelFormatUtil::getName(desc.format));
+            return rejectCreate();
         }
 
-        MTLTextureDescriptor *td = [MTLTextureDescriptor
-            texture2DDescriptorWithPixelFormat:format
-            width:std::max(1u, desc.width) height:1 mipmapped:desc.mipmaps > 1];
-        td.textureType = MTLTextureType1D;
-        td.usage = MTLTextureUsageShaderRead;
-        id<MTLTexture> tex = [mImpl->device newTextureWithDescriptor:td];
-        if (tex == nil)
+        // Metal 原生 1D / 1DArray 纹理仅支持单级 mip
+        if (mipLevels > 1)
         {
-            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "Failed to create MTLTexture1D !");
-            return nullptr;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBuffer1D: Metal native 1D/1DArray textures only support mipmapLevelCount=1 (requested %u, width=%u, arraySize=%u, fmt=%s) !",
+                mipLevels, desc.width, arraySize, PixelFormatUtil::getName(desc.format));
+            return rejectCreate();
         }
+
+        const MTLPixelFormat format = MetalMapPixelFormat(desc.format);
+        if (format == MTLPixelFormatInvalid
+            || (mCapabilities.getFormatSupport(desc.format) & kFormatSupportTexture) == 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBuffer1D: unsupported pixel format [%s] (%d) !",
+                PixelFormatUtil::getName(desc.format), static_cast<int>(desc.format));
+            return rejectCreate();
+        }
+
+        if (IsDepthFormat(desc.format))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBuffer1D: depth/stencil format [%s] is not supported on 1D textures !",
+                PixelFormatUtil::getName(desc.format));
+            return rejectCreate();
+        }
+
+        const bool wantsUAV = (buffer->getGPUAccess() & kGPUUnorderedAccess) != 0;
+        if (!mCapabilities.checkCompressedTextureFormat(LOG_TAG_METALRENDERER, "createPixelBuffer1D", desc.format,
+            1, desc.width, 1, 1, wantsUAV))
+        {
+            return rejectCreate();
+        }
+
+        MTLStorageMode storageMode = MTLStorageModePrivate;
+        MTLTextureUsage mtlUsage = MTLTextureUsageShaderRead;
+        if (!SelectTextureStorageAndUsage(mImpl->device, mCapabilities, "createPixelBuffer1D",
+            desc.format, buffer->getMemoryType(), buffer->getUsage(), buffer->getCPUAccessMode(),
+            buffer->getGPUAccess(), storageMode, mtlUsage))
+        {
+            return rejectCreate();
+        }
+
+        const Buffer &initBuf = buffer->getBuffer();
+        if (buffer->getUsage() == Usage::kImmutable && (initBuf.Data == nullptr || initBuf.DataSize == 0))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBuffer1D: Usage::kImmutable requires valid initial data (width=%u arraySize=%u fmt=%s) !",
+                desc.width, arraySize, PixelFormatUtil::getName(desc.format));
+            return rejectCreate();
+        }
+
+        MTLTextureDescriptor *td = [[MTLTextureDescriptor alloc] init];
+        td.textureType = (arraySize > 1) ? MTLTextureType1DArray : MTLTextureType1D;
+        td.pixelFormat = format;
+        td.width = desc.width;
+        td.height = 1;
+        td.depth = 1;
+        td.mipmapLevelCount = 1;
+        td.arrayLength = arraySize;
+        td.sampleCount = 1;
+        td.storageMode = storageMode;
+        td.usage = mtlUsage;
+
+        id<MTLTexture> tex = [mImpl->device newTextureWithDescriptor:td];
+        if (tex == nil
+            || tex.textureType != td.textureType
+            || tex.pixelFormat != format
+            || tex.width != desc.width
+            || tex.mipmapLevelCount != 1
+            || tex.arrayLength != arraySize)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBuffer1D: failed to allocate %s %u slices=%u fmt=%s !",
+                GetMTLTextureTypeName(td.textureType), desc.width, arraySize, PixelFormatUtil::getName(desc.format));
+            return rejectCreate();
+        }
+
+        TResult uploadRet = uploadTextureSubresources((__bridge void *)tex, initBuf,
+            desc.format, desc.width, 1, 1, mipLevels, arraySize, "createPixelBuffer1D");
+        if (T3D_FAILED(uploadRet))
+        {
+            return rejectCreate();
+        }
+
         MetalPixelBuffer1DPtr metalBuffer = MetalPixelBuffer1D::create();
         metalBuffer->setNativeObject((__bridge void *)tex);
+        if (mImpl->frameActive && initBuf.Data != nullptr && storageMode == MTLStorageModePrivate)
+        {
+            mImpl->markTextureUsedInCurrentFrame(metalBuffer);
+        }
         return metalBuffer;
     }
 
@@ -4965,60 +5927,130 @@ namespace Tiny3D
 
     RHIPixelBuffer2DPtr MetalContext::createPixelBuffer2D(PixelBuffer2D *buffer)
     {
-        if (buffer == nullptr || mImpl->device == nil)
-        {
+        auto rejectCreate = [this]() -> RHIPixelBuffer2DPtr {
+            if (mImpl != nullptr)
+            {
+                mImpl->diagnostics.textureCreateRejectedCalls++;
+            }
             return nullptr;
+        };
+
+        if (buffer == nullptr || mImpl == nullptr || mImpl->device == nil)
+        {
+            return rejectCreate();
         }
 
         const PixelBuffer2DDesc &desc = buffer->getDescriptor();
-        const MTLPixelFormat format = MetalMapPixelFormat(desc.format);
-        if (format == MTLPixelFormatInvalid)
+        const uint32_t mipLevels = (desc.mipmaps == 0) ? 1u : desc.mipmaps;
+        const uint32_t arraySize = (desc.arraySize == 0) ? 1u : desc.arraySize;
+        const uint32_t sampleCount = (desc.sampleDesc.Count == 0) ? 1u : desc.sampleDesc.Count;
+        const uint32_t maxDim = GetMaxTextureDimension1D2D(mImpl->device);
+        const uint32_t maxArray = GetMaxTextureArrayLength(mImpl->device);
+
+        if (desc.width == 0 || desc.height == 0 || desc.width > maxDim || desc.height > maxDim || arraySize > maxArray)
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                "createPixelBuffer2D: unsupported pixel format (%d) !", static_cast<int>(desc.format));
-            return nullptr;
+                "createPixelBuffer2D: invalid dimensions %ux%u (max=%u) arraySize=%u (max=%u) fmt=%s !",
+                desc.width, desc.height, maxDim, arraySize, maxArray, PixelFormatUtil::getName(desc.format));
+            return rejectCreate();
         }
 
-        if (desc.sampleDesc.Count > 1)
+        const uint32_t fullMips = TextureSubresource::getFullMipCount(desc.width, desc.height);
+        if (mipLevels > fullMips)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBuffer2D: mipmaps=%u exceeds full mip chain %u for %ux%u fmt=%s !",
+                mipLevels, fullMips, desc.width, desc.height, PixelFormatUtil::getName(desc.format));
+            return rejectCreate();
+        }
+
+        const MTLPixelFormat format = MetalMapPixelFormat(desc.format);
+        if (format == MTLPixelFormatInvalid
+            || (mCapabilities.getFormatSupport(desc.format) & kFormatSupportTexture) == 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBuffer2D: unsupported pixel format [%s] (%d) !",
+                PixelFormatUtil::getName(desc.format), static_cast<int>(desc.format));
+            return rejectCreate();
+        }
+
+        if (sampleCount > 1)
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                 "createPixelBuffer2D: multisample sampleCount=%u is only supported for render textures !",
-                desc.sampleDesc.Count);
-            return nullptr;
+                sampleCount);
+            return rejectCreate();
         }
 
+        const bool wantsUAV = (buffer->getGPUAccess() & kGPUUnorderedAccess) != 0;
         if (!mCapabilities.checkCompressedTextureFormat(LOG_TAG_METALRENDERER, "createPixelBuffer2D", desc.format,
-            2, desc.width, desc.height, desc.sampleDesc.Count, (buffer->getGPUAccess() & kGPUUnorderedAccess) != 0))
+            2, desc.width, desc.height, sampleCount, wantsUAV))
         {
-            return nullptr;
+            return rejectCreate();
         }
 
-        MTLTextureDescriptor *td = [MTLTextureDescriptor
-            texture2DDescriptorWithPixelFormat:format
-            width:std::max(1u, desc.width) height:std::max(1u, desc.height)
-            mipmapped:desc.mipmaps > 1];
-        td.usage = MTLTextureUsageShaderRead;
-        td.storageMode = MTLStorageModeShared;
-        if (IsDepthFormat(desc.format))
+        MTLStorageMode storageMode = MTLStorageModePrivate;
+        MTLTextureUsage mtlUsage = MTLTextureUsageShaderRead;
+        if (!SelectTextureStorageAndUsage(mImpl->device, mCapabilities, "createPixelBuffer2D",
+            desc.format, buffer->getMemoryType(), buffer->getUsage(), buffer->getCPUAccessMode(),
+            buffer->getGPUAccess(), storageMode, mtlUsage))
         {
-            td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-            td.storageMode = MTLStorageModePrivate;
+            return rejectCreate();
         }
+
+        const Buffer &initBuf = buffer->getBuffer();
+        if (buffer->getUsage() == Usage::kImmutable && (initBuf.Data == nullptr || initBuf.DataSize == 0))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBuffer2D: Usage::kImmutable requires valid initial data (%ux%u mips=%u slices=%u fmt=%s) !",
+                desc.width, desc.height, mipLevels, arraySize, PixelFormatUtil::getName(desc.format));
+            return rejectCreate();
+        }
+
+        MTLTextureDescriptor *td = [[MTLTextureDescriptor alloc] init];
+        td.textureType = (arraySize > 1) ? MTLTextureType2DArray : MTLTextureType2D;
+        td.pixelFormat = format;
+        td.width = desc.width;
+        td.height = desc.height;
+        td.depth = 1;
+        td.mipmapLevelCount = mipLevels;
+        td.arrayLength = arraySize;
+        td.sampleCount = 1;
+        td.storageMode = storageMode;
+        td.usage = mtlUsage;
+
         id<MTLTexture> tex = [mImpl->device newTextureWithDescriptor:td];
-        if (tex == nil)
+        if (tex == nil
+            || tex.textureType != td.textureType
+            || tex.pixelFormat != format
+            || tex.width != desc.width
+            || tex.height != desc.height
+            || tex.mipmapLevelCount != mipLevels
+            || tex.arrayLength != arraySize)
         {
-            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "Failed to create MTLTexture2D !");
-            return nullptr;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBuffer2D: failed to allocate %s %ux%u mips=%u slices=%u fmt=%s !",
+                GetMTLTextureTypeName(td.textureType), desc.width, desc.height, mipLevels, arraySize,
+                PixelFormatUtil::getName(desc.format));
+            return rejectCreate();
         }
-        if (td.storageMode != MTLStorageModePrivate)
+
+        TResult uploadRet = uploadTextureSubresources((__bridge void *)tex, initBuf,
+            desc.format, desc.width, desc.height, 1, mipLevels, arraySize, "createPixelBuffer2D");
+        if (T3D_FAILED(uploadRet))
         {
-            uploadTexture2D(tex, buffer->getBuffer(), desc.format, desc.mipmaps);
+            return rejectCreate();
         }
+
         MetalPixelBuffer2DPtr metalBuffer = MetalPixelBuffer2D::create();
         metalBuffer->setNativeObject((__bridge void *)tex);
         metalBuffer->setSampleCount(1);
         metalBuffer->setIsDepth(IsDepthFormat(desc.format));
-        metalBuffer->setShaderReadable(true);
+        metalBuffer->setShaderReadable((mtlUsage & MTLTextureUsageShaderRead) != 0);
+        if (mImpl->frameActive && initBuf.Data != nullptr && storageMode == MTLStorageModePrivate)
+        {
+            mImpl->markTextureUsedInCurrentFrame(metalBuffer);
+        }
         return metalBuffer;
     }
 
@@ -5026,34 +6058,125 @@ namespace Tiny3D
 
     RHIPixelBuffer3DPtr MetalContext::createPixelBuffer3D(PixelBuffer3D *buffer)
     {
-        if (buffer == nullptr || mImpl->device == nil)
-        {
+        auto rejectCreate = [this]() -> RHIPixelBuffer3DPtr {
+            if (mImpl != nullptr)
+            {
+                mImpl->diagnostics.textureCreateRejectedCalls++;
+            }
             return nullptr;
+        };
+
+        if (buffer == nullptr || mImpl == nullptr || mImpl->device == nil)
+        {
+            return rejectCreate();
         }
 
         const PixelBuffer3DDesc &desc = buffer->getDescriptor();
-        const MTLPixelFormat format = MetalMapPixelFormat(desc.format);
-        if (format == MTLPixelFormatInvalid)
+        const uint32_t mipLevels = (desc.mipmaps == 0) ? 1u : desc.mipmaps;
+        const uint32_t maxDim3D = GetMaxTextureDimension3D(mImpl->device);
+
+        if (desc.width == 0 || desc.height == 0 || desc.depth == 0
+            || desc.width > maxDim3D || desc.height > maxDim3D || desc.depth > maxDim3D)
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                "createPixelBuffer3D: unsupported pixel format (%d) !", static_cast<int>(desc.format));
-            return nullptr;
+                "createPixelBuffer3D: invalid dimensions %ux%ux%u (max=%u) fmt=%s !",
+                desc.width, desc.height, desc.depth, maxDim3D, PixelFormatUtil::getName(desc.format));
+            return rejectCreate();
         }
 
-        MTLTextureDescriptor *td = [MTLTextureDescriptor
-            texture2DDescriptorWithPixelFormat:format
-            width:std::max(1u, desc.width) height:std::max(1u, desc.height) mipmapped:NO];
-        td.textureType = MTLTextureType3D;
-        td.depth = std::max(1u, desc.depth);
-        td.usage = MTLTextureUsageShaderRead;
-        id<MTLTexture> tex = [mImpl->device newTextureWithDescriptor:td];
-        if (tex == nil)
+        const uint32_t fullMips = TextureSubresource::getFullMipCount(
+            std::max(desc.width, desc.height), desc.depth);
+        if (mipLevels > fullMips)
         {
-            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "Failed to create MTLTexture3D !");
-            return nullptr;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBuffer3D: mipmaps=%u exceeds full mip chain %u for %ux%ux%u fmt=%s !",
+                mipLevels, fullMips, desc.width, desc.height, desc.depth, PixelFormatUtil::getName(desc.format));
+            return rejectCreate();
         }
+
+        const MTLPixelFormat format = MetalMapPixelFormat(desc.format);
+        if (format == MTLPixelFormatInvalid
+            || (mCapabilities.getFormatSupport(desc.format) & kFormatSupportTexture) == 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBuffer3D: unsupported pixel format [%s] (%d) !",
+                PixelFormatUtil::getName(desc.format), static_cast<int>(desc.format));
+            return rejectCreate();
+        }
+
+        if (IsDepthFormat(desc.format))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBuffer3D: depth/stencil format [%s] is not supported on 3D textures !",
+                PixelFormatUtil::getName(desc.format));
+            return rejectCreate();
+        }
+
+        const bool wantsUAV = (buffer->getGPUAccess() & kGPUUnorderedAccess) != 0;
+        if (!mCapabilities.checkCompressedTextureFormat(LOG_TAG_METALRENDERER, "createPixelBuffer3D", desc.format,
+            3, desc.width, desc.height, 1, wantsUAV))
+        {
+            return rejectCreate();
+        }
+
+        MTLStorageMode storageMode = MTLStorageModePrivate;
+        MTLTextureUsage mtlUsage = MTLTextureUsageShaderRead;
+        if (!SelectTextureStorageAndUsage(mImpl->device, mCapabilities, "createPixelBuffer3D",
+            desc.format, buffer->getMemoryType(), buffer->getUsage(), buffer->getCPUAccessMode(),
+            buffer->getGPUAccess(), storageMode, mtlUsage))
+        {
+            return rejectCreate();
+        }
+
+        const Buffer &initBuf = buffer->getBuffer();
+        if (buffer->getUsage() == Usage::kImmutable && (initBuf.Data == nullptr || initBuf.DataSize == 0))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBuffer3D: Usage::kImmutable requires valid initial data (%ux%ux%u mips=%u fmt=%s) !",
+                desc.width, desc.height, desc.depth, mipLevels, PixelFormatUtil::getName(desc.format));
+            return rejectCreate();
+        }
+
+        MTLTextureDescriptor *td = [[MTLTextureDescriptor alloc] init];
+        td.textureType = MTLTextureType3D;
+        td.pixelFormat = format;
+        td.width = desc.width;
+        td.height = desc.height;
+        td.depth = desc.depth;
+        td.mipmapLevelCount = mipLevels;
+        td.arrayLength = 1;
+        td.sampleCount = 1;
+        td.storageMode = storageMode;
+        td.usage = mtlUsage;
+
+        id<MTLTexture> tex = [mImpl->device newTextureWithDescriptor:td];
+        if (tex == nil
+            || tex.textureType != MTLTextureType3D
+            || tex.pixelFormat != format
+            || tex.width != desc.width
+            || tex.height != desc.height
+            || tex.depth != desc.depth
+            || tex.mipmapLevelCount != mipLevels)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBuffer3D: failed to allocate 3D %ux%ux%u mips=%u fmt=%s !",
+                desc.width, desc.height, desc.depth, mipLevels, PixelFormatUtil::getName(desc.format));
+            return rejectCreate();
+        }
+
+        TResult uploadRet = uploadTextureSubresources((__bridge void *)tex, initBuf,
+            desc.format, desc.width, desc.height, desc.depth, mipLevels, 1, "createPixelBuffer3D");
+        if (T3D_FAILED(uploadRet))
+        {
+            return rejectCreate();
+        }
+
         MetalPixelBuffer3DPtr metalBuffer = MetalPixelBuffer3D::create();
         metalBuffer->setNativeObject((__bridge void *)tex);
+        if (mImpl->frameActive && initBuf.Data != nullptr && storageMode == MTLStorageModePrivate)
+        {
+            mImpl->markTextureUsedInCurrentFrame(metalBuffer);
+        }
         return metalBuffer;
     }
 
@@ -5061,38 +6184,161 @@ namespace Tiny3D
 
     RHIPixelBufferCubemapPtr MetalContext::createPixelBufferCubemap(PixelBufferCubemap *buffer)
     {
-        if (buffer == nullptr || mImpl->device == nil)
-        {
+        auto rejectCreate = [this]() -> RHIPixelBufferCubemapPtr {
+            if (mImpl != nullptr)
+            {
+                mImpl->diagnostics.textureCreateRejectedCalls++;
+            }
             return nullptr;
+        };
+
+        if (buffer == nullptr || mImpl == nullptr || mImpl->device == nil)
+        {
+            return rejectCreate();
         }
 
         const PixelBuffer2DDesc &desc = buffer->getDescriptor();
-        const MTLPixelFormat format = MetalMapPixelFormat(desc.format);
-        if (format == MTLPixelFormatInvalid)
+        const uint32_t mipLevels = (desc.mipmaps == 0) ? 1u : desc.mipmaps;
+        const uint32_t sampleCount = (desc.sampleDesc.Count == 0) ? 1u : desc.sampleDesc.Count;
+        const uint32_t maxDim = GetMaxTextureDimension1D2D(mImpl->device);
+        const uint32_t maxArray = GetMaxTextureArrayLength(mImpl->device);
+
+        if (desc.width == 0 || desc.height == 0 || desc.width != desc.height || desc.width > maxDim)
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                "createPixelBufferCubemap: unsupported pixel format (%d) !", static_cast<int>(desc.format));
-            return nullptr;
+                "createPixelBufferCubemap: cubemap must be non-zero square within %u (got %ux%u, fmt=%s) !",
+                maxDim, desc.width, desc.height, PixelFormatUtil::getName(desc.format));
+            return rejectCreate();
         }
 
+        if (sampleCount > 1)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBufferCubemap: cubemap cannot be multisampled (sampleCount=%u) !", sampleCount);
+            return rejectCreate();
+        }
+
+        uint32_t totalFaces = PixelBufferCubemap::FACE_COUNT;
+        uint32_t cubeCount = 1u;
+        if (desc.arraySize == 0 || desc.arraySize == 1u)
+        {
+            totalFaces = PixelBufferCubemap::FACE_COUNT;
+            cubeCount = 1u;
+        }
+        else if ((desc.arraySize % PixelBufferCubemap::FACE_COUNT) != 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBufferCubemap: total face count (arraySize=%u) must be 0, 1, or a multiple of 6 !",
+                desc.arraySize);
+            return rejectCreate();
+        }
+        else
+        {
+            totalFaces = desc.arraySize;
+            cubeCount = desc.arraySize / PixelBufferCubemap::FACE_COUNT;
+        }
+
+        if (totalFaces > maxArray)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBufferCubemap: total face count %u exceeds device limit %u !",
+                totalFaces, maxArray);
+            return rejectCreate();
+        }
+
+        if (cubeCount > 1 && !SupportsCubeTextureArray(mImpl->device))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBufferCubemap: MTLTextureTypeCubeArray (cubes=%u) is not supported on this device !",
+                cubeCount);
+            return rejectCreate();
+        }
+
+        const uint32_t fullMips = TextureSubresource::getFullMipCount(desc.width, desc.height);
+        if (mipLevels > fullMips)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBufferCubemap: mipmaps=%u exceeds full mip chain %u for %ux%u fmt=%s !",
+                mipLevels, fullMips, desc.width, desc.height, PixelFormatUtil::getName(desc.format));
+            return rejectCreate();
+        }
+
+        const MTLPixelFormat format = MetalMapPixelFormat(desc.format);
+        if (format == MTLPixelFormatInvalid
+            || (mCapabilities.getFormatSupport(desc.format) & kFormatSupportTexture) == 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBufferCubemap: unsupported pixel format [%s] (%d) !",
+                PixelFormatUtil::getName(desc.format), static_cast<int>(desc.format));
+            return rejectCreate();
+        }
+
+        const bool wantsUAV = (buffer->getGPUAccess() & kGPUUnorderedAccess) != 0;
         if (!mCapabilities.checkCompressedTextureFormat(LOG_TAG_METALRENDERER, "createPixelBufferCubemap", desc.format,
-            2, desc.width, desc.height, 1, (buffer->getGPUAccess() & kGPUUnorderedAccess) != 0))
+            2, desc.width, desc.height, sampleCount, wantsUAV))
         {
-            return nullptr;
+            return rejectCreate();
         }
 
-        MTLTextureDescriptor *td = [MTLTextureDescriptor
-            textureCubeDescriptorWithPixelFormat:format
-            size:std::max(1u, desc.width) mipmapped:desc.mipmaps > 1];
-        td.usage = MTLTextureUsageShaderRead;
-        id<MTLTexture> tex = [mImpl->device newTextureWithDescriptor:td];
-        if (tex == nil)
+        MTLStorageMode storageMode = MTLStorageModePrivate;
+        MTLTextureUsage mtlUsage = MTLTextureUsageShaderRead;
+        if (!SelectTextureStorageAndUsage(mImpl->device, mCapabilities, "createPixelBufferCubemap",
+            desc.format, buffer->getMemoryType(), buffer->getUsage(), buffer->getCPUAccessMode(),
+            buffer->getGPUAccess(), storageMode, mtlUsage))
         {
-            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "Failed to create MTLTextureCube !");
-            return nullptr;
+            return rejectCreate();
         }
+
+        const Buffer &initBuf = buffer->getBuffer();
+        if (buffer->getUsage() == Usage::kImmutable && (initBuf.Data == nullptr || initBuf.DataSize == 0))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBufferCubemap: Usage::kImmutable requires valid initial data (%ux%u mips=%u faces=%u fmt=%s) !",
+                desc.width, desc.height, mipLevels, totalFaces, PixelFormatUtil::getName(desc.format));
+            return rejectCreate();
+        }
+
+        MTLTextureDescriptor *td = [[MTLTextureDescriptor alloc] init];
+        td.textureType = (cubeCount > 1) ? MTLTextureTypeCubeArray : MTLTextureTypeCube;
+        td.pixelFormat = format;
+        td.width = desc.width;
+        td.height = desc.height;
+        td.depth = 1;
+        td.mipmapLevelCount = mipLevels;
+        td.arrayLength = cubeCount;
+        td.sampleCount = 1;
+        td.storageMode = storageMode;
+        td.usage = mtlUsage;
+
+        id<MTLTexture> tex = [mImpl->device newTextureWithDescriptor:td];
+        if (tex == nil
+            || tex.textureType != td.textureType
+            || tex.pixelFormat != format
+            || tex.width != desc.width
+            || tex.height != desc.height
+            || tex.mipmapLevelCount != mipLevels
+            || tex.arrayLength != cubeCount)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBufferCubemap: failed to allocate %s %ux%u mips=%u cubes=%u (faces=%u) fmt=%s !",
+                GetMTLTextureTypeName(td.textureType), desc.width, desc.height, mipLevels, cubeCount, totalFaces,
+                PixelFormatUtil::getName(desc.format));
+            return rejectCreate();
+        }
+
+        TResult uploadRet = uploadTextureSubresources((__bridge void *)tex, initBuf,
+            desc.format, desc.width, desc.height, 1, mipLevels, totalFaces, "createPixelBufferCubemap");
+        if (T3D_FAILED(uploadRet))
+        {
+            return rejectCreate();
+        }
+
         MetalPixelBufferCubemapPtr metalBuffer = MetalPixelBufferCubemap::create();
         metalBuffer->setNativeObject((__bridge void *)tex);
+        if (mImpl->frameActive && initBuf.Data != nullptr && storageMode == MTLStorageModePrivate)
+        {
+            mImpl->markTextureUsedInCurrentFrame(metalBuffer);
+        }
         return metalBuffer;
     }
 
@@ -6579,6 +7825,17 @@ namespace Tiny3D
             mImpl->diagnostics.blitOutOfFrameCommits++;
         }
 
+        if (mImpl->frameActive)
+        {
+            if (srcTexObj != nullptr && srcTexObj->getPixelBuffer() != nullptr)
+            {
+                mImpl->markTextureUsedInCurrentFrame(srcTexObj->getPixelBuffer()->getRHIResource());
+            }
+            if (dstTexObj != nullptr && dstTexObj->getPixelBuffer() != nullptr)
+            {
+                mImpl->markTextureUsedInCurrentFrame(dstTexObj->getPixelBuffer()->getRHIResource());
+            }
+        }
         if (dstEp.pb2d != nullptr)
         {
             dstEp.pb2d->markNativeModified();
@@ -6854,6 +8111,8 @@ namespace Tiny3D
             {
                 return rejectCopy(encRet);
             }
+            mImpl->markTextureUsedInCurrentFrame(src->getRHIResource());
+            mImpl->markTextureUsedInCurrentFrame(dst->getRHIResource());
         }
         else
         {
@@ -7271,41 +8530,319 @@ namespace Tiny3D
     TResult MetalContext::updateTexture(PixelBuffer *buffer, uint32_t mipLevel, uint32_t arraySlice,
         const TextureBox &box, const void *data, uint32_t rowPitch, uint32_t depthPitch)
     {
+        if (mImpl == nullptr || mImpl->device == nil || mImpl->queue == nil)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        auto rejectUpdate = [this](TResult err) -> TResult {
+            mImpl->diagnostics.updateTextureRejectedCalls++;
+            return err;
+        };
+
+        // 1. 公共参数、不可变、深度、MSAA、层/盒、压缩块对齐、行距/层距预检
         TextureUpdateInfo info;
         TResult ret = mCapabilities.checkUpdateTexture(LOG_TAG_METALRENDERER, "updateTexture",
             buffer, mipLevel, arraySlice, box, data, rowPitch, depthPitch, info);
         if (T3D_FAILED(ret))
         {
-            return ret;
+            return rejectUpdate(ret);
         }
 
-        void *native = buffer->getRHIResource()->getNativeObject();
+        RHIResourcePtr rhiRes = buffer->getRHIResource();
+        void *native = (rhiRes != nullptr) ? rhiRes->getNativeObject() : nullptr;
         if (native == nullptr)
         {
-            return T3D_ERR_METAL_BUFFER;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "updateTexture : native MTLTexture is null !");
+            return rejectUpdate(T3D_ERR_METAL_TEXTURE);
         }
 
         id<MTLTexture> tex = (__bridge id<MTLTexture>)native;
+        const MTLPixelFormat expectedFmt = MetalMapPixelFormat(info.format);
+        if (tex.framebufferOnly || tex.sampleCount != 1 || expectedFmt == MTLPixelFormatInvalid
+            || tex.pixelFormat != expectedFmt)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "updateTexture : native texture state/format mismatch (fbOnly=%d, sc=%lu, fmt=%lu vs %lu) !",
+                tex.framebufferOnly ? 1 : 0, (unsigned long)tex.sampleCount,
+                (unsigned long)tex.pixelFormat, (unsigned long)expectedFmt);
+            return rejectUpdate(T3D_ERR_INVALID_PARAM);
+        }
+
+        // 校验原生纹理类型与描述维度一致
+        const bool typeMatches =
+            (info.dimension == 1 && (tex.textureType == MTLTextureType1D || tex.textureType == MTLTextureType1DArray))
+            || (info.dimension == 2 && !info.isCubemap && (tex.textureType == MTLTextureType2D || tex.textureType == MTLTextureType2DArray))
+            || (info.dimension == 2 && info.isCubemap && (tex.textureType == MTLTextureTypeCube || tex.textureType == MTLTextureTypeCubeArray))
+            || (info.dimension == 3 && tex.textureType == MTLTextureType3D);
+        if (!typeMatches)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "updateTexture : native textureType (%lu) does not match PixelBuffer dimension (%u, cube=%d) !",
+                (unsigned long)tex.textureType, info.dimension, info.isCubemap ? 1 : 0);
+            return rejectUpdate(T3D_ERR_INVALID_PARAM);
+        }
+
+        const uint32_t targetSlice = (info.dimension == 3) ? 0u : arraySlice;
+        const uint32_t nativeSlices = GetTextureTotalSlices(tex);
+        if (mipLevel >= static_cast<uint32_t>(tex.mipmapLevelCount) || targetSlice >= nativeSlices)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "updateTexture : subresource (mip=%u/%lu, slice=%u/%u) exceeds native bounds !",
+                mipLevel, (unsigned long)tex.mipmapLevelCount, targetSlice, nativeSlices);
+            return rejectUpdate(T3D_ERR_OUT_OF_BOUND);
+        }
+
+        const uint32_t nativeMipW = TextureSubresource::getMipSize(static_cast<uint32_t>(tex.width), mipLevel);
+        const uint32_t nativeMipH = (info.dimension == 1) ? 1u : TextureSubresource::getMipSize(static_cast<uint32_t>(tex.height), mipLevel);
+        const uint32_t nativeMipD = (info.dimension == 3) ? TextureSubresource::getMipSize(static_cast<uint32_t>(tex.depth), mipLevel) : 1u;
+        if (info.offsetX > nativeMipW || info.copyWidth > nativeMipW - info.offsetX
+            || info.offsetY > nativeMipH || info.copyHeight > nativeMipH - info.offsetY
+            || info.offsetZ > nativeMipD || info.copyDepth > nativeMipD - info.offsetZ)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "updateTexture : update box [%u+%u, %u+%u, %u+%u] exceeds native mip [%u x %u x %u] !",
+                info.offsetX, info.copyWidth, info.offsetY, info.copyHeight, info.offsetZ, info.copyDepth,
+                nativeMipW, nativeMipH, nativeMipD);
+            return rejectUpdate(T3D_ERR_OUT_OF_BOUND);
+        }
+
+        const bool isCpuWritable = (tex.storageMode == MTLStorageModeShared || tex.storageMode == MTLStorageModeManaged);
+        const bool inFlight = mImpl->isTextureInFlight(rhiRes);
+
+        // 2. 仅帧外、CPU 可写且确认无在途 GPU 访问时才允许直接 replaceRegion；cmd == nil 不等于 GPU 空闲
+        if (!mImpl->frameActive && isCpuWritable && !inFlight)
+        {
+            const bool isTight = (info.srcRowPitch == info.tightRowPitch)
+                && (info.copyDepth <= 1 || info.srcDepthPitch == info.tightSlicePitch);
+            Buffer packed;
+            const uint8_t *uploadPtr = static_cast<const uint8_t *>(data);
+            if (!isTight)
+            {
+                RHICapabilities::packTextureUpdateData(info, data, packed);
+                if (packed.Data == nullptr)
+                {
+                    return rejectUpdate(T3D_ERR_METAL_DEVICE);
+                }
+                uploadPtr = packed.Data;
+            }
+
+            if (info.dimension == 1)
+            {
+                MTLRegion region = MTLRegionMake1D(info.offsetX, info.copyWidth);
+                [tex replaceRegion:region mipmapLevel:mipLevel slice:targetSlice
+                         withBytes:uploadPtr bytesPerRow:0 bytesPerImage:0];
+            }
+            else if (info.dimension == 2)
+            {
+                MTLRegion region = MTLRegionMake2D(info.offsetX, info.offsetY, info.copyWidth, info.copyHeight);
+                [tex replaceRegion:region mipmapLevel:mipLevel slice:targetSlice
+                         withBytes:uploadPtr bytesPerRow:info.tightRowPitch bytesPerImage:0];
+            }
+            else
+            {
+                MTLRegion region = MTLRegionMake3D(info.offsetX, info.offsetY, info.offsetZ,
+                    info.copyWidth, info.copyHeight, info.copyDepth);
+                [tex replaceRegion:region mipmapLevel:mipLevel slice:0
+                         withBytes:uploadPtr bytesPerRow:info.tightRowPitch bytesPerImage:info.tightSlicePitch];
+            }
+
+            packed.release();
+            if (rhiRes->getResourceType() == RHIResource::ResourceType::kPixelBuffer2D)
+            {
+                static_cast<MetalPixelBuffer2D *>(rhiRes.get())->markNativeModified();
+            }
+            mImpl->diagnostics.updateTextureCalls++;
+            mImpl->diagnostics.updateTextureDirectCalls++;
+            return T3D_OK;
+        }
+
+        // 3. 帧内、Private 目标或存在在途 GPU 访问：必须通过 Shared staging MTLBuffer + MTLBlitCommandEncoder
+        const uint32_t bytesPerBlock = PixelFormatUtil::getBytesPerBlock(info.format);
+        if (bytesPerBlock == 0)
+        {
+            return rejectUpdate(T3D_ERR_INVALID_PARAM);
+        }
+
+        size_t stagingRowPitch = 0;
+        size_t stagingSlicePitch = 0;
+        size_t stagingTotalBytes = 0;
+        NSUInteger blitBytesPerRow = 0;
+        NSUInteger blitBytesPerImage = 0;
+
         if (info.dimension == 1)
         {
-            MTLRegion region = MTLRegionMake1D(info.offsetX, info.copyWidth);
-            [tex replaceRegion:region mipmapLevel:mipLevel slice:arraySlice
-                withBytes:data bytesPerRow:0 bytesPerImage:0];
-        }
-        else if (info.dimension == 2)
-        {
-            MTLRegion region = MTLRegionMake2D(info.offsetX, info.offsetY, info.copyWidth, info.copyHeight);
-            [tex replaceRegion:region mipmapLevel:mipLevel slice:arraySlice
-                withBytes:data bytesPerRow:info.srcRowPitch bytesPerImage:0];
+            stagingRowPitch = info.tightRowPitch;
+            stagingSlicePitch = info.tightRowPitch;
+            stagingTotalBytes = info.tightRowPitch;
+            blitBytesPerRow = 0;
+            blitBytesPerImage = 0;
         }
         else
         {
-            MTLRegion region = MTLRegionMake3D(info.offsetX, info.offsetY, info.offsetZ,
-                info.copyWidth, info.copyHeight, info.copyDepth);
-            [tex replaceRegion:region mipmapLevel:mipLevel slice:0
-                withBytes:data bytesPerRow:info.srcRowPitch bytesPerImage:info.srcDepthPitch];
+            const size_t rowAlign = std::max<size_t>(static_cast<size_t>(bytesPerBlock), 4u);
+            if (!AlignUpSize(info.tightRowPitch, rowAlign, stagingRowPitch)
+                || !SafeMulSize(stagingRowPitch, static_cast<size_t>(info.rowCount), stagingSlicePitch)
+                || !SafeMulSize(stagingSlicePitch, static_cast<size_t>(info.copyDepth), stagingTotalBytes))
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "updateTexture : staging layout overflow (%ux%ux%u fmt=%s) !",
+                    info.copyWidth, info.copyHeight, info.copyDepth, PixelFormatUtil::getName(info.format));
+                return rejectUpdate(T3D_ERR_INVALID_PARAM);
+            }
+            blitBytesPerRow = static_cast<NSUInteger>(stagingRowPitch);
+            blitBytesPerImage = (info.dimension == 3) ? static_cast<NSUInteger>(stagingSlicePitch) : 0;
         }
 
+        if (stagingTotalBytes == 0 || stagingTotalBytes > static_cast<size_t>([mImpl->device maxBufferLength]))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "updateTexture : staging size %zu exceeds device limit %llu !",
+                stagingTotalBytes, static_cast<unsigned long long>([mImpl->device maxBufferLength]));
+            return rejectUpdate(T3D_ERR_METAL_BUFFER);
+        }
+
+        id<MTLBuffer> staging = nil;
+        if (!ConsumeFault(mImpl->faultInject.failTextureStagingBuffer))
+        {
+            staging = [mImpl->device newBufferWithLength:stagingTotalBytes options:MTLResourceStorageModeShared];
+        }
+        if (staging == nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "updateTexture : failed to allocate staging MTLBuffer (%zu bytes) !", stagingTotalBytes);
+            return rejectUpdate(T3D_ERR_METAL_BUFFER);
+        }
+
+        // 先按 srcDepthPitch / srcRowPitch 紧排拷贝有效像素，绝不把 CPU padding 当像素写入
+        Buffer packed;
+        RHICapabilities::packTextureUpdateData(info, data, packed);
+        if (packed.Data == nullptr)
+        {
+            return rejectUpdate(T3D_ERR_METAL_DEVICE);
+        }
+
+        uint8_t *stagingBase = static_cast<uint8_t *>([staging contents]);
+        if (info.dimension == 1 || stagingRowPitch == info.tightRowPitch)
+        {
+            std::memcpy(stagingBase, packed.Data, info.tightTotalBytes);
+        }
+        else
+        {
+            for (uint32_t z = 0; z < info.copyDepth; ++z)
+            {
+                const uint8_t *srcSlice = packed.Data + static_cast<size_t>(z) * info.tightSlicePitch;
+                uint8_t *dstSlice = stagingBase + static_cast<size_t>(z) * stagingSlicePitch;
+                for (uint32_t y = 0; y < info.rowCount; ++y)
+                {
+                    uint8_t *dstRow = dstSlice + static_cast<size_t>(y) * stagingRowPitch;
+                    std::memcpy(dstRow, srcSlice + static_cast<size_t>(y) * info.tightRowPitch, info.tightRowPitch);
+                    if (stagingRowPitch > info.tightRowPitch)
+                    {
+                        std::memset(dstRow + info.tightRowPitch, 0, stagingRowPitch - info.tightRowPitch);
+                    }
+                }
+            }
+        }
+        packed.release();
+
+        const MTLSize copySize = (info.dimension == 1)
+            ? MTLSizeMake(info.copyWidth, 1, 1)
+            : (info.dimension == 2)
+                ? MTLSizeMake(info.copyWidth, info.copyHeight, 1)
+                : MTLSizeMake(info.copyWidth, info.copyHeight, info.copyDepth);
+        const MTLOrigin dstOrigin = (info.dimension == 1)
+            ? MTLOriginMake(info.offsetX, 0, 0)
+            : (info.dimension == 2)
+                ? MTLOriginMake(info.offsetX, info.offsetY, 0)
+                : MTLOriginMake(info.offsetX, info.offsetY, info.offsetZ);
+
+        auto encodeBlit = [&](id<MTLCommandBuffer> targetCmd) -> TResult {
+            id<MTLBlitCommandEncoder> blitEnc = nil;
+            if (!ConsumeFault(mImpl->faultInject.failTextureBlitEncoder))
+            {
+                blitEnc = [targetCmd blitCommandEncoder];
+            }
+            if (blitEnc == nil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "updateTexture : failed to create MTLBlitCommandEncoder !");
+                return T3D_ERR_METAL_DEVICE;
+            }
+            [blitEnc copyFromBuffer:staging
+                       sourceOffset:0
+                  sourceBytesPerRow:blitBytesPerRow
+                sourceBytesPerImage:blitBytesPerImage
+                         sourceSize:copySize
+                          toTexture:tex
+                   destinationSlice:targetSlice
+                   destinationLevel:mipLevel
+                  destinationOrigin:dstOrigin];
+            [blitEnc endEncoding];
+            return T3D_OK;
+        };
+
+        if (mImpl->frameActive)
+        {
+            if (mImpl->cmd == nil)
+            {
+                return rejectUpdate(T3D_ERR_METAL_DEVICE);
+            }
+            endEncoder();
+            {
+                TResult flushRet = flushPendingClears();
+                if (T3D_FAILED(flushRet))
+                {
+                    abortCurrentFrame();
+                    return rejectUpdate(flushRet);
+                }
+            }
+            TResult encRet = encodeBlit(mImpl->cmd);
+            if (T3D_FAILED(encRet))
+            {
+                return rejectUpdate(encRet);
+            }
+            // 完成前保留 staging 引用不复用，且记录目标纹理本帧已访问
+            mImpl->retainBufferInCurrentFrame(staging);
+            mImpl->markTextureUsedInCurrentFrame(rhiRes);
+            mImpl->diagnostics.updateTextureInFrameCalls++;
+        }
+        else
+        {
+            id<MTLCommandBuffer> standaloneCmd = nil;
+            if (!ConsumeFault(mImpl->faultInject.failTextureBlitCommandBuffer))
+            {
+                standaloneCmd = [mImpl->queue commandBuffer];
+            }
+            if (standaloneCmd == nil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "updateTexture : failed to create out-of-frame MTLCommandBuffer !");
+                return rejectUpdate(T3D_ERR_METAL_DEVICE);
+            }
+            TResult encRet = encodeBlit(standaloneCmd);
+            if (T3D_FAILED(encRet))
+            {
+                return rejectUpdate(encRet);
+            }
+            [standaloneCmd commit];
+            [standaloneCmd waitUntilCompleted];
+            if (standaloneCmd.status != MTLCommandBufferStatusCompleted)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "updateTexture : out-of-frame command buffer failed (status=%ld, err=%s) !",
+                    (long)standaloneCmd.status,
+                    standaloneCmd.error != nil ? [[standaloneCmd.error localizedDescription] UTF8String] : "none");
+                return rejectUpdate(T3D_ERR_METAL_DEVICE);
+            }
+            mImpl->diagnostics.updateTextureOutOfFrameCalls++;
+        }
+
+        if (rhiRes->getResourceType() == RHIResource::ResourceType::kPixelBuffer2D)
+        {
+            static_cast<MetalPixelBuffer2D *>(rhiRes.get())->markNativeModified();
+        }
+        mImpl->diagnostics.updateTextureCalls++;
         return T3D_OK;
     }
 

@@ -646,6 +646,9 @@ namespace Tiny3D
         TResult bindCurrentPipeline();
         TResult prepareAndValidateGraphicsSRVs();
         TResult ensureResolveUpToDate(MetalPixelBuffer2D *pb, void *commandBuffer = nullptr);
+        TResult uploadTextureSubresources(void *nativeTexture, const Buffer &buffer,
+            PixelFormat format, uint32_t width, uint32_t height, uint32_t depth,
+            uint32_t mipLevels, uint32_t totalSlices, const char *funcName);
         TResult blitInternal(Texture *srcTexObj, RenderTarget *srcRTObj,
             Texture *dstTexObj, RenderTarget *dstRTObj,
             const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
