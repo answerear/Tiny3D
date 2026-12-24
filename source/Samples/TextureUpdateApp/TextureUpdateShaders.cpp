@@ -128,6 +128,52 @@ void main()
 }
 )";
 
+        const char *kCommonVSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct Tiny3DPerDraw
+{
+    float4x4 tiny3d_ObjectToWorld;
+    float4x4 tiny3d_WorldToObject;
+};
+
+struct Tiny3DPerFrame
+{
+    float4x4 tiny3d_MatrixV;
+    float4x4 tiny3d_MatrixP;
+    float4x4 tiny3d_MatrixVP;
+};
+
+struct VSIn
+{
+    float3 position [[attribute(0)]];
+    float3 normal   [[attribute(1)]];
+    float2 uv       [[attribute(2)]];
+};
+
+struct VSOut
+{
+    float4 position [[position]];
+    float2 uv;
+    float3 worldPos;
+    float3 worldNormal;
+};
+
+vertex VSOut main0(
+    VSIn in [[stage_in]],
+    constant Tiny3DPerDraw &perDraw [[buffer(0)]],
+    constant Tiny3DPerFrame &perFrame [[buffer(1)]])
+{
+    VSOut out;
+    float4 worldPos = float4(in.position, 1.0f) * perDraw.tiny3d_ObjectToWorld;
+    out.position = worldPos * perFrame.tiny3d_MatrixVP;
+    out.uv = in.uv;
+    out.worldPos = worldPos.xyz;
+    out.worldNormal = normalize((float4(in.normal, 0.0f) * perDraw.tiny3d_ObjectToWorld).xyz);
+    return out;
+}
+)";
+
         // =====================================================================
         // 1. Solid Lit Shader (展厅地面网格 + 展台底座)
         // gParams.x > 0.5 时绘制世界坐标地面网格；gTint.rgb 为主色调
@@ -207,6 +253,45 @@ void main()
 }
 )";
 
+        const char *kSolidLitPSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct type_TexUpdateParams
+{
+    float4 gParams;
+    float4 gCameraPos;
+    float4 gTint;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float2 uv;
+    float3 worldPos;
+    float3 worldNormal;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant type_TexUpdateParams &TexUpdateParams [[buffer(0)]])
+{
+    float3 N = normalize(in.worldNormal);
+    float3 L = normalize(float3(0.45f, 0.82f, 0.35f));
+    float ndl = saturate(dot(N, L));
+    float3 baseCol = TexUpdateParams.gTint.rgb;
+
+    if (TexUpdateParams.gParams.x > 0.5f)
+    {
+        float2 cell = abs(fract(in.worldPos.xz * 0.5f + 0.5f) - 0.5f);
+        float line = smoothstep(0.03f, 0.0f, min(cell.x, cell.y));
+        baseCol = mix(baseCol, float3(0.28f, 0.34f, 0.42f), line * 0.65f);
+    }
+
+    float3 col = baseCol * (0.42f + 0.58f * ndl);
+    return float4(col, 1.0f);
+}
+)";
+
         // =====================================================================
         // 2. Texture2D Sample Shader (展台 1 / 2 / 3)
         // gParams.x : mipLevel (< 0 时常规 Sample，>= 0 时 SampleLevel)
@@ -279,6 +364,43 @@ void main()
 }
 )";
 
+        const char *kTex2DPSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct type_TexUpdateParams
+{
+    float4 gParams;
+    float4 gCameraPos;
+    float4 gTint;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float2 uv;
+    float3 worldPos;
+    float3 worldNormal;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant type_TexUpdateParams &TexUpdateParams [[buffer(0)]],
+    texture2d<float> gTex [[texture(0)]],
+    sampler samplergTex [[sampler(0)]])
+{
+    float4 c;
+    if (TexUpdateParams.gParams.x >= 0.0f)
+    {
+        c = gTex.sample(samplergTex, in.uv, level(TexUpdateParams.gParams.x));
+    }
+    else
+    {
+        c = gTex.sample(samplergTex, in.uv);
+    }
+    return float4(c.rgb * TexUpdateParams.gTint.rgb, 1.0f);
+}
+)";
+
         // =====================================================================
         // 3. Texture2DArray Shader (展台 4)
         // gParams.x : sliceIndex, gParams.y : mipLevel
@@ -334,6 +456,36 @@ void main()
     vec3 uvw = vec3(in_var_TEXCOORD0, TexUpdateParams.gParams.x);
     vec4 c = textureLod(T3D_Combined_t0s1l4gTexsamplergTex, uvw, max(0.0, TexUpdateParams.gParams.y));
     out_var_SV_Target = vec4(c.rgb * TexUpdateParams.gTint.rgb, 1.0);
+}
+)";
+
+        const char *kTex2DArrayPSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct type_TexUpdateParams
+{
+    float4 gParams;
+    float4 gCameraPos;
+    float4 gTint;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float2 uv;
+    float3 worldPos;
+    float3 worldNormal;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant type_TexUpdateParams &TexUpdateParams [[buffer(0)]],
+    texture2d_array<float> gTex [[texture(0)]],
+    sampler samplergTex [[sampler(0)]])
+{
+    uint sliceIdx = static_cast<uint>(max(0.0f, round(TexUpdateParams.gParams.x)));
+    float4 c = gTex.sample(samplergTex, in.uv, sliceIdx, level(max(0.0f, TexUpdateParams.gParams.y)));
+    return float4(c.rgb * TexUpdateParams.gTint.rgb, 1.0f);
 }
 )";
 
@@ -398,6 +550,39 @@ void main()
                * step(0.02, in_var_TEXCOORD0.y) * step(in_var_TEXCOORD0.y, 0.98);
     vec3 col = mix(TexUpdateParams.gTint.rgb, c.rgb, edge);
     out_var_SV_Target = vec4(col, 1.0);
+}
+)";
+
+        const char *kTex3DPSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct type_TexUpdateParams
+{
+    float4 gParams;
+    float4 gCameraPos;
+    float4 gTint;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float2 uv;
+    float3 worldPos;
+    float3 worldNormal;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant type_TexUpdateParams &TexUpdateParams [[buffer(0)]],
+    texture3d<float> gTex [[texture(0)]],
+    sampler samplergTex [[sampler(0)]])
+{
+    float3 uvw = float3(in.uv, TexUpdateParams.gParams.x);
+    float4 c = gTex.sample(samplergTex, uvw, level(0.0f));
+    float edge = step(0.02f, in.uv.x) * step(in.uv.x, 0.98f)
+               * step(0.02f, in.uv.y) * step(in.uv.y, 0.98f);
+    float3 col = mix(TexUpdateParams.gTint.rgb, c.rgb, edge);
+    return float4(col, 1.0f);
 }
 )";
 
@@ -467,6 +652,40 @@ void main()
 }
 )";
 
+        const char *kTexCubePSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct type_TexUpdateParams
+{
+    float4 gParams;
+    float4 gCameraPos;
+    float4 gTint;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float2 uv;
+    float3 worldPos;
+    float3 worldNormal;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant type_TexUpdateParams &TexUpdateParams [[buffer(0)]],
+    texturecube<float> gTex [[texture(0)]],
+    sampler samplergTex [[sampler(0)]])
+{
+    float3 N = normalize(in.worldNormal);
+    float3 I = normalize(in.worldPos - TexUpdateParams.gCameraPos.xyz);
+    float3 R = reflect(I, N);
+    float4 env = gTex.sample(samplergTex, R, level(max(0.0f, TexUpdateParams.gParams.x)));
+    float fresnel = pow(1.0f - saturate(dot(-I, N)), 3.0f);
+    float3 col = env.rgb * TexUpdateParams.gTint.rgb + float3(fresnel * 0.2f);
+    return float4(col, 1.0f);
+}
+)";
+
         const char *getShaderName(TextureUpdateShaderKind kind, bool doubleSided)
         {
             switch (kind)
@@ -486,20 +705,20 @@ void main()
             }
         }
 
-        const char *getPSCode(TextureUpdateShaderKind kind, bool isGL)
+        const char *getPSCode(TextureUpdateShaderKind kind, bool isGL, bool isMetal)
         {
             switch (kind)
             {
             case TextureUpdateShaderKind::kSolidLit:
-                return isGL ? kSolidLitPSGL : kSolidLitPSHLSL;
+                return isMetal ? kSolidLitPSMSL : (isGL ? kSolidLitPSGL : kSolidLitPSHLSL);
             case TextureUpdateShaderKind::kTex2DSample:
-                return isGL ? kTex2DPSGL : kTex2DPSHLSL;
+                return isMetal ? kTex2DPSMSL : (isGL ? kTex2DPSGL : kTex2DPSHLSL);
             case TextureUpdateShaderKind::kTex2DArray:
-                return isGL ? kTex2DArrayPSGL : kTex2DArrayPSHLSL;
+                return isMetal ? kTex2DArrayPSMSL : (isGL ? kTex2DArrayPSGL : kTex2DArrayPSHLSL);
             case TextureUpdateShaderKind::kTex3DSlice:
-                return isGL ? kTex3DPSGL : kTex3DPSHLSL;
+                return isMetal ? kTex3DPSMSL : (isGL ? kTex3DPSGL : kTex3DPSHLSL);
             case TextureUpdateShaderKind::kTexCubeReflect:
-                return isGL ? kTexCubePSGL : kTexCubePSHLSL;
+                return isMetal ? kTexCubePSMSL : (isGL ? kTexCubePSGL : kTexCubePSHLSL);
             default:
                 return nullptr;
             }
@@ -520,7 +739,8 @@ void main()
         const String &rendererName = renderer->getName();
         const bool isD3D11 = (rendererName == RHIRenderer::DIRECT3D11);
         const bool isGL4 = (rendererName == RHIRenderer::OPENGL4);
-        if (!isD3D11 && !isGL4)
+        const bool isMetal = (rendererName == RHIRenderer::METAL);
+        if (!isD3D11 && !isGL4 && !isMetal)
         {
             T3D_LOG_WARNING(LOG_TAG_APP,
                 "TextureUpdateApp : renderer [%s] has no embedded shader sources yet, degrading gracefully !",
@@ -528,8 +748,8 @@ void main()
             return nullptr;
         }
 
-        const char *vsCode = isGL4 ? kCommonVSGL : kCommonVSHLSL;
-        const char *psCode = getPSCode(kind, isGL4);
+        const char *vsCode = isMetal ? kCommonVSMSL : (isGL4 ? kCommonVSGL : kCommonVSHLSL);
+        const char *psCode = getPSCode(kind, isGL4, isMetal);
         if (vsCode == nullptr || psCode == nullptr)
         {
             return nullptr;
