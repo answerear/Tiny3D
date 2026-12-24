@@ -723,6 +723,380 @@ void main()
 }
 )";
 
+        // =====================================================================
+        // Metal Shading Language (MSL) 分支（沿用 03 入口与反射规则，不重复 Z 重映射）
+        // =====================================================================
+
+        const char *kSceneVSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct Tiny3DPerDraw
+{
+    float4x4 tiny3d_ObjectToWorld;
+    float4x4 tiny3d_WorldToObject;
+};
+
+struct Tiny3DPerFrame
+{
+    float4x4 tiny3d_MatrixV;
+    float4x4 tiny3d_MatrixP;
+    float4x4 tiny3d_MatrixVP;
+};
+
+struct VSIn
+{
+    float3 position [[attribute(0)]];
+    float3 normal   [[attribute(1)]];
+    float2 uv       [[attribute(2)]];
+};
+
+struct VSOut
+{
+    float4 position [[position]];
+    float2 uv;
+    float3 worldPos;
+    float3 worldNormal;
+    float  viewDepth;
+};
+
+vertex VSOut main0(
+    VSIn in [[stage_in]],
+    constant Tiny3DPerDraw &perDraw [[buffer(0)]],
+    constant Tiny3DPerFrame &perFrame [[buffer(1)]])
+{
+    VSOut out;
+    float4 worldPos = float4(in.position, 1.0f) * perDraw.tiny3d_ObjectToWorld;
+    float4 viewPos  = worldPos * perFrame.tiny3d_MatrixV;
+    out.position    = worldPos * perFrame.tiny3d_MatrixVP;
+    out.uv          = in.uv;
+    out.worldPos    = worldPos.xyz;
+    out.worldNormal = normalize((float4(in.normal, 0.0f) * perDraw.tiny3d_ObjectToWorld).xyz);
+    out.viewDepth   = fabs(viewPos.z);
+    return out;
+}
+)";
+
+        const char *kShadowVSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct Tiny3DPerDraw
+{
+    float4x4 tiny3d_ObjectToWorld;
+    float4x4 tiny3d_WorldToObject;
+};
+
+struct Tiny3DShadow
+{
+    float4x4 tiny3d_MatrixLightSpaceVP;
+};
+
+struct VSIn
+{
+    float3 position [[attribute(0)]];
+    float3 normal   [[attribute(1)]];
+    float2 uv       [[attribute(2)]];
+};
+
+struct VSOut
+{
+    float4 position [[position]];
+};
+
+vertex VSOut main0(
+    VSIn in [[stage_in]],
+    constant Tiny3DPerDraw &perDraw [[buffer(0)]],
+    constant Tiny3DShadow &shadow [[buffer(1)]])
+{
+    VSOut out;
+    float4 worldPos = float4(in.position, 1.0f) * perDraw.tiny3d_ObjectToWorld;
+    out.position    = worldPos * shadow.tiny3d_MatrixLightSpaceVP;
+    return out;
+}
+)";
+
+        const char *kShadowPSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+fragment void main0()
+{
+}
+)";
+
+        const char *kStraitSurfacePSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct StraitParams
+{
+    float4 gBaseColor;
+    float4 gCameraPos;
+    float4 gLightDir;
+    float4 gSurfaceParams;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float2 uv;
+    float3 worldPos;
+    float3 worldNormal;
+    float  viewDepth;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant StraitParams &params [[buffer(0)]])
+{
+    float3 N = normalize(in.worldNormal);
+    float3 V = normalize(params.gCameraPos.xyz - in.worldPos);
+    float3 L = normalize(params.gLightDir.xyz);
+    float rough = saturate(params.gSurfaceParams.x);
+    float metal = saturate(params.gSurfaceParams.y);
+    float style = params.gSurfaceParams.z;
+    float t     = params.gSurfaceParams.w;
+
+    float3 albedo = params.gBaseColor.rgb;
+
+    if (style > 0.5f && style < 1.5f)
+    {
+        float2 p = in.worldPos.xz * 0.012f;
+        float w1 = sin(p.x * 1.9f + t * 1.15f) * cos(p.y * 1.4f - t * 0.85f);
+        float w2 = sin((p.x - p.y) * 3.1f - t * 1.6f) * 0.5f;
+        float w3 = cos(p.x * 7.2f + p.y * 5.8f + t * 2.1f) * 0.25f;
+        N = normalize(float3((w1 + w2) * 0.055f, 1.0f, (w2 - w3) * 0.055f));
+        float fres = pow(1.0f - saturate(dot(N, V)), 4.0f);
+        albedo = mix(params.gBaseColor.rgb, float3(0.32f, 0.52f, 0.72f), fres * 0.55f);
+    }
+    else if (style >= 1.5f && style < 2.5f)
+    {
+        float2 g = fract(in.worldPos.xy * 0.06f + in.worldPos.zy * 0.06f);
+        float frame = (g.x < 0.14f || g.y < 0.18f) ? 1.0f : 0.0f;
+        albedo = mix(params.gBaseColor.rgb, params.gBaseColor.rgb * 0.42f, frame);
+    }
+    else if (style >= 2.5f)
+    {
+        float grain = 0.94f + 0.06f * sin(in.worldPos.x * 0.35f) * cos(in.worldPos.z * 0.35f);
+        albedo *= grain;
+    }
+
+    float ndotl = saturate(dot(N, L));
+    float3 H = normalize(L + V);
+    float ndoth = saturate(dot(N, H));
+    float specPow = mix(96.0f, 12.0f, rough);
+    float spec = pow(ndoth, specPow) * mix(0.18f, 1.15f, metal + (1.0f - rough) * 0.5f);
+
+    float3 sunColor = float3(1.18f, 1.05f, 0.88f);
+    float3 skyAmb   = mix(float3(0.16f, 0.20f, 0.28f), float3(0.36f, 0.48f, 0.68f), saturate(N.y * 0.5f + 0.5f));
+    float3 lit = albedo * (skyAmb + sunColor * ndotl * 0.95f) + sunColor * spec * ndotl;
+
+    float dist = in.viewDepth;
+    float fogFactor = saturate(1.0f - exp(-dist * 0.000085f));
+    float3 fogColor = float3(0.56f, 0.68f, 0.82f);
+    float3 finalColor = mix(lit, fogColor, fogFactor * 0.62f);
+
+    finalColor = finalColor / (finalColor + float3(0.85f));
+    finalColor = pow(max(finalColor, float3(0.0f)), float3(1.0f / 2.2f));
+    return float4(finalColor, 1.0f);
+}
+)";
+
+        const char *kBeaconEmissivePSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct BeaconParams
+{
+    float4 gEmissiveColor;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float2 uv;
+    float3 worldPos;
+    float3 worldNormal;
+    float  viewDepth;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant BeaconParams &params [[buffer(0)]])
+{
+    float3 col = params.gEmissiveColor.rgb * params.gEmissiveColor.a;
+    col = col / (col + float3(0.65f));
+    col = pow(max(col, float3(0.0f)), float3(1.0f / 2.2f));
+    return float4(col, 1.0f);
+}
+)";
+
+        const char *kMonitorPSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct MonitorParams
+{
+    float4 gMonitorParams;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float2 uv;
+    float3 worldPos;
+    float3 worldNormal;
+    float  viewDepth;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant MonitorParams &params [[buffer(0)]],
+    texture2d<float> gFeedTex [[texture(0)]],
+    sampler samplergFeedTex [[sampler(0)]])
+{
+    float2 uv = in.uv;
+    if (uv.x < 0.025f || uv.x > 0.975f || uv.y < 0.035f || uv.y > 0.965f)
+    {
+        return float4(0.09f, 0.11f, 0.15f, 1.0f);
+    }
+
+    if (uv.y < 0.11f)
+    {
+        float3 accent = (params.gMonitorParams.y > 0.5f)
+            ? float3(0.12f, 0.85f, 0.48f)
+            : float3(0.95f, 0.28f, 0.18f);
+        float pulse = 0.82f + 0.18f * step(0.10f, fract(uv.x * 8.0f));
+        return float4(accent * pulse, 1.0f);
+    }
+
+    float2 feedUV;
+    feedUV.x = (uv.x - 0.025f) / 0.95f;
+    feedUV.y = (uv.y - 0.11f) / 0.855f;
+    if (params.gMonitorParams.x > 0.5f)
+    {
+        feedUV.y = 1.0f - feedUV.y;
+    }
+
+    float3 col = gFeedTex.sample(samplergFeedTex, feedUV).rgb;
+    float2 d = fabs(feedUV - float2(0.5f, 0.5f));
+    bool cross = ((d.x < 0.0025f && d.y < 0.045f && d.y > 0.012f)
+               || (d.y < 0.0040f && d.x < 0.035f && d.x > 0.010f));
+    if (cross)
+    {
+        col = mix(col, float3(1.0f, 1.0f, 0.85f), 0.7f);
+    }
+    return float4(col, 1.0f);
+}
+)";
+
+        const char *kSkyboxVSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct Tiny3DSkybox
+{
+    float4x4 tiny3d_MatrixInvVP;
+};
+
+struct tiny3d_CameraParams
+{
+    float4 tiny3d_CameraWorldPos;
+};
+
+struct tiny3d_ProjectionParamsCB
+{
+    float4 tiny3d_ProjectionParams;
+};
+
+struct VSIn
+{
+    float3 position [[attribute(0)]];
+};
+
+struct VSOut
+{
+    float4 position [[position]];
+    float3 direction;
+};
+
+vertex VSOut main0(
+    VSIn in [[stage_in]],
+    constant Tiny3DSkybox &skybox [[buffer(0)]],
+    constant tiny3d_CameraParams &camParams [[buffer(1)]],
+    constant tiny3d_ProjectionParamsCB &projParams [[buffer(2)]])
+{
+    VSOut out;
+    float farZ = (projParams.tiny3d_ProjectionParams.z > 0.5f) ? 0.0f : 1.0f;
+    float2 ndcXY = in.position.xy;
+    ndcXY.y *= projParams.tiny3d_ProjectionParams.x;
+
+    float4 world = float4(ndcXY, 0.5f, 1.0f) * skybox.tiny3d_MatrixInvVP;
+    out.direction = world.xyz / world.w - camParams.tiny3d_CameraWorldPos.xyz;
+    out.position  = float4(ndcXY, farZ, 1.0f);
+    return out;
+}
+)";
+
+        const char *kSkyboxPSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct SkyboxParams
+{
+    float4 gSunDir;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float3 direction;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant SkyboxParams &params [[buffer(0)]])
+{
+    float3 dir = normalize(in.direction);
+    float h = saturate(dir.y);
+    float3 zenith  = float3(0.11f, 0.25f, 0.52f);
+    float3 horizon = float3(0.62f, 0.74f, 0.88f);
+    float3 nadir   = float3(0.14f, 0.20f, 0.30f);
+
+    float3 sky = (dir.y >= 0.0f)
+        ? mix(horizon, zenith, pow(h, 0.52f))
+        : mix(horizon, nadir, saturate(-dir.y * 4.0f));
+
+    float3 sunDir = normalize(params.gSunDir.xyz);
+    float sunDot = saturate(dot(dir, sunDir));
+    float sunDisc = smoothstep(0.9992f, 0.9998f, sunDot);
+    float sunHalo = pow(sunDot, 24.0f) * 0.45f;
+    sky += float3(1.0f, 0.88f, 0.68f) * (sunHalo + sunDisc * 1.4f);
+
+    sky = sky / (sky + float3(0.75f));
+    sky = pow(max(sky, float3(0.0f)), float3(1.0f / 2.2f));
+    return float4(sky, 1.0f);
+}
+)";
+
+        const char *kFlatVerifyPSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct FlatParams
+{
+    float4 gFlatColor;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float2 uv;
+    float3 worldPos;
+    float3 worldNormal;
+    float  viewDepth;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant FlatParams &params [[buffer(0)]])
+{
+    return params.gFlatColor;
+}
+)";
+
         const char *getShaderName(ReversedZShaderKind kind, bool doubleSided)
         {
             switch (kind)
@@ -752,7 +1126,8 @@ void main()
         const String &rendererName = renderer->getName();
         const bool isD3D11 = (rendererName == RHIRenderer::DIRECT3D11);
         const bool isGL4 = (rendererName == RHIRenderer::OPENGL4);
-        if (!isD3D11 && !isGL4)
+        const bool isMetal = (rendererName == RHIRenderer::METAL);
+        if (!isD3D11 && !isGL4 && !isMetal)
         {
             T3D_LOG_WARNING(LOG_TAG_APP,
                 "ReversedZApp : renderer [%s] has no embedded shader sources yet, degrading gracefully !",
@@ -764,19 +1139,19 @@ void main()
         const char *psCode = nullptr;
         if (kind == ReversedZShaderKind::kAtmosphericSkybox)
         {
-            vsCode = isGL4 ? kSkyboxVSGL : kSkyboxVSHLSL;
-            psCode = isGL4 ? kSkyboxPSGL : kSkyboxPSHLSL;
+            vsCode = isMetal ? kSkyboxVSMSL : (isGL4 ? kSkyboxVSGL : kSkyboxVSHLSL);
+            psCode = isMetal ? kSkyboxPSMSL : (isGL4 ? kSkyboxPSGL : kSkyboxPSHLSL);
         }
         else
         {
-            vsCode = isGL4 ? kSceneVSGL : kSceneVSHLSL;
+            vsCode = isMetal ? kSceneVSMSL : (isGL4 ? kSceneVSGL : kSceneVSHLSL);
             switch (kind)
             {
-            case ReversedZShaderKind::kStraitSurface:     psCode = isGL4 ? kStraitSurfacePSGL  : kStraitSurfacePSHLSL;  break;
-            case ReversedZShaderKind::kBeaconEmissive:    psCode = isGL4 ? kBeaconEmissivePSGL : kBeaconEmissivePSHLSL; break;
-            case ReversedZShaderKind::kComparisonMonitor: psCode = isGL4 ? kMonitorPSGL        : kMonitorPSHLSL;        break;
+            case ReversedZShaderKind::kStraitSurface:     psCode = isMetal ? kStraitSurfacePSMSL  : (isGL4 ? kStraitSurfacePSGL  : kStraitSurfacePSHLSL);  break;
+            case ReversedZShaderKind::kBeaconEmissive:    psCode = isMetal ? kBeaconEmissivePSMSL : (isGL4 ? kBeaconEmissivePSGL : kBeaconEmissivePSHLSL); break;
+            case ReversedZShaderKind::kComparisonMonitor: psCode = isMetal ? kMonitorPSMSL        : (isGL4 ? kMonitorPSGL        : kMonitorPSHLSL);        break;
             case ReversedZShaderKind::kFlatVerifyFront:
-            case ReversedZShaderKind::kFlatVerifyBack:    psCode = isGL4 ? kFlatVerifyPSGL     : kFlatVerifyPSHLSL;     break;
+            case ReversedZShaderKind::kFlatVerifyBack:    psCode = isMetal ? kFlatVerifyPSMSL     : (isGL4 ? kFlatVerifyPSGL     : kFlatVerifyPSHLSL);     break;
             default:                                      break;
             }
         }
@@ -868,8 +1243,8 @@ void main()
             shadowRS->setRasterizerDesc(shadowRaster);
 
             PassPtr shadowPass = buildPass("ShadowCaster", ShaderLab::kBuiltinLightModeShadowCasterStr,
-                isGL4 ? kShadowVSGL : kShadowVSHLSL,
-                isGL4 ? kShadowPSGL : kShadowPSHLSL,
+                isMetal ? kShadowVSMSL : (isGL4 ? kShadowVSGL : kShadowVSHLSL),
+                isMetal ? kShadowPSMSL : (isGL4 ? kShadowPSGL : kShadowPSHLSL),
                 shadowRS);
             if (shadowPass != nullptr)
             {

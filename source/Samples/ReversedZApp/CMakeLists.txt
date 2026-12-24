@@ -110,6 +110,13 @@ elseif (TINY3D_OS_MACOSX)
         T3DCore
         rttr_core
         )
+
+    set_target_properties(${BIN_NAME}
+        PROPERTIES
+        XCODE_ATTRIBUTE_LD_RUNPATH_SEARCH_PATHS "@executable_path"
+        )
+
+    tiny3d_setup_macos_sample(${BIN_NAME})
 endif ()
 
 set_property(TARGET ${BIN_NAME} PROPERTY FOLDER "Samples")
