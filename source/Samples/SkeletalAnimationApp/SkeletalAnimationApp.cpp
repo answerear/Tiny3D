@@ -88,6 +88,15 @@ extern const char *FORWARD_PIXEL_SHADER_GLES;
 extern const char *GPU_SKIN_SHADOW_VERTEX_SHADER_GLES;
 extern const char *GPU_SKIN_FORWARD_VERTEX_SHADER_GLES;
 #endif
+#if defined(T3D_OS_OSX)
+extern const char *FORWARD_VERTEX_SHADER_MSL;
+extern const char *SHADOW_VERTEX_SHADER_MSL;
+extern const char *SKIN_SHADOW_VERTEX_SHADER_MSL;
+extern const char *SKIN_FORWARD_VERTEX_SHADER_MSL;
+extern const char *FORWARD_PIXEL_SHADER_MSL;
+extern const char *GPU_SKIN_SHADOW_VERTEX_SHADER_MSL;
+extern const char *GPU_SKIN_FORWARD_VERTEX_SHADER_MSL;
+#endif
 
 SkeletalAnimationApp::SkeletalAnimationApp()
 {
@@ -214,7 +223,17 @@ TResult SkeletalAnimationApp::applicationDidFinishLaunching(int32_t argc, char *
 #elif defined(T3D_OS_IOS)
     // TODO: Metal or GLES
 #elif defined(T3D_OS_OSX)
-    // TODO: Metal or OpenGL4
+    if (rendererName == RHIRenderer::METAL)
+    {
+        skinForwardVS = SKIN_FORWARD_VERTEX_SHADER_MSL;
+        skinForwardVSSize = strlen(SKIN_FORWARD_VERTEX_SHADER_MSL);
+        skinShadowVS = SKIN_SHADOW_VERTEX_SHADER_MSL;
+        skinShadowVSSize = strlen(SKIN_SHADOW_VERTEX_SHADER_MSL);
+        gpuSkinForwardVS = GPU_SKIN_FORWARD_VERTEX_SHADER_MSL;
+        gpuSkinForwardVSSize = strlen(GPU_SKIN_FORWARD_VERTEX_SHADER_MSL);
+        gpuSkinShadowVS = GPU_SKIN_SHADOW_VERTEX_SHADER_MSL;
+        gpuSkinShadowVSSize = strlen(GPU_SKIN_SHADOW_VERTEX_SHADER_MSL);
+    }
 #elif defined(T3D_OS_LINUX)
     if (isVK)
     {
@@ -293,7 +312,13 @@ TResult SkeletalAnimationApp::applicationDidFinishLaunching(int32_t argc, char *
 #elif defined(T3D_OS_IOS)
     // TODO: Metal or GLES
 #elif defined(T3D_OS_OSX)
-    // TODO: Metal or OpenGL4
+    if (rendererName == RHIRenderer::METAL)
+    {
+        planeForwardVS = FORWARD_VERTEX_SHADER_MSL;
+        planeForwardVSSize = strlen(FORWARD_VERTEX_SHADER_MSL);
+        planeShadowVS = SHADOW_VERTEX_SHADER_MSL;
+        planeShadowVSSize = strlen(SHADOW_VERTEX_SHADER_MSL);
+    }
 #elif defined(T3D_OS_LINUX)
     if (isVK)
     {
@@ -515,7 +540,11 @@ PassPtr SkeletalAnimationApp::buildForwardPass(const char *vs, size_t vsSize, co
 #elif defined(T3D_OS_IOS)
     // TODO: Metal or GLES
 #elif defined(T3D_OS_OSX)
-    // TODO: Metal or OpenGL4
+    if (rendererName == RHIRenderer::METAL)
+    {
+        psCode = FORWARD_PIXEL_SHADER_MSL;
+        psSize = strlen(FORWARD_PIXEL_SHADER_MSL);
+    }
 #elif defined(T3D_OS_LINUX)
     if (rendererName == RHIRenderer::VULKAN)
     {
