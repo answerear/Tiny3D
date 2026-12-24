@@ -124,6 +124,10 @@ TResult MetalRHIProbeApp::go(int32_t argc, char *argv[])
     {
         mCase = createDynamicWriteProbeCase();
     }
+    else if (mCaseName == "reflection")
+    {
+        mCase = createReflectionProbeCase();
+    }
     else
     {
         fprintf(stderr, "MetalRHIProbe: unknown case '%s'\n", mCaseName.c_str());
