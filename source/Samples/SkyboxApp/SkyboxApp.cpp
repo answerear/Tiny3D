@@ -68,6 +68,13 @@ extern const char *SHADOW_VERTEX_SHADER_GLES;
 extern const char *FORWARD_VERTEX_SHADER_GLES;
 extern const char *FORWARD_PIXEL_SHADER_GLES;
 #endif
+#if defined(T3D_OS_OSX)
+extern const char *SAMPLE_VERTEX_SHADER_MSL;
+extern const char *SAMPLE_PIXEL_SHADER_MSL;
+extern const char *SHADOW_VERTEX_SHADER_MSL;
+extern const char *FORWARD_VERTEX_SHADER_MSL;
+extern const char *FORWARD_PIXEL_SHADER_MSL;
+#endif
 
 
 SkyboxApp::SkyboxApp()
@@ -373,6 +380,9 @@ PassPtr SkyboxApp::buildTransparentForwardPass()
         vsCode = SAMPLE_VERTEX_SHADER_GLES;
         vsSize = strlen(SAMPLE_VERTEX_SHADER_GLES);
     }
+#elif defined(T3D_OS_OSX)
+    vsCode = SAMPLE_VERTEX_SHADER_MSL;
+    vsSize = strlen(SAMPLE_VERTEX_SHADER_MSL);
 #elif defined(T3D_OS_LINUX)
     if (rendererName == RHIRenderer::VULKAN)
     {
@@ -420,6 +430,9 @@ PassPtr SkyboxApp::buildTransparentForwardPass()
         psCode = SAMPLE_PIXEL_SHADER_GLES;
         psSize = strlen(SAMPLE_PIXEL_SHADER_GLES);
     }
+#elif defined(T3D_OS_OSX)
+    psCode = SAMPLE_PIXEL_SHADER_MSL;
+    psSize = strlen(SAMPLE_PIXEL_SHADER_MSL);
 #elif defined(T3D_OS_LINUX)
     if (rendererName == RHIRenderer::VULKAN)
     {
@@ -638,7 +651,8 @@ PassPtr SkyboxApp::buildShadowPass()
 #elif defined(T3D_OS_IOS)
     // TODO: Metal or GLES
 #elif defined(T3D_OS_OSX)
-    // TODO: Metal or OpenGL4
+    vsCode = SHADOW_VERTEX_SHADER_MSL;
+    vsSize = strlen(SHADOW_VERTEX_SHADER_MSL);
 #elif defined(T3D_OS_LINUX)
     if (rendererName == RHIRenderer::VULKAN)
     {
@@ -721,7 +735,8 @@ PassPtr SkyboxApp::buildForwardPass()
 #elif defined(T3D_OS_IOS)
     // TODO: Metal or GLES
 #elif defined(T3D_OS_OSX)
-    // TODO: Metal or OpenGL4
+    vsCode = FORWARD_VERTEX_SHADER_MSL;
+    vsSize = strlen(FORWARD_VERTEX_SHADER_MSL);
 #elif defined(T3D_OS_LINUX)
     if (rendererName == RHIRenderer::VULKAN)
     {
@@ -772,7 +787,8 @@ PassPtr SkyboxApp::buildForwardPass()
 #elif defined(T3D_OS_IOS)
     // TODO: Metal or GLES
 #elif defined(T3D_OS_OSX)
-    // TODO: Metal or OpenGL4
+    psCode = FORWARD_PIXEL_SHADER_MSL;
+    psSize = strlen(FORWARD_PIXEL_SHADER_MSL);
 #elif defined(T3D_OS_LINUX)
     if (rendererName == RHIRenderer::VULKAN)
     {
