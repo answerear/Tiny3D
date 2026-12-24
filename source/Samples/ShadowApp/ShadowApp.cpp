@@ -57,6 +57,11 @@ extern const char *SHADOW_VERTEX_SHADER_GLES;
 extern const char *FORWARD_VERTEX_SHADER_GLES;
 extern const char *FORWARD_PIXEL_SHADER_GLES;
 #endif
+#if defined(T3D_OS_OSX)
+extern const char *SHADOW_VERTEX_SHADER_MSL;
+extern const char *FORWARD_VERTEX_SHADER_MSL;
+extern const char *FORWARD_PIXEL_SHADER_MSL;
+#endif
 
 ShadowApp::ShadowApp()
 {
@@ -281,7 +286,8 @@ PassPtr ShadowApp::buildShadowPass()
 #elif defined(T3D_OS_IOS)
     // TODO: Metal or GLES
 #elif defined(T3D_OS_OSX)
-    // TODO: Metal or OpenGL4
+    vsCode = SHADOW_VERTEX_SHADER_MSL;
+    vsSize = strlen(SHADOW_VERTEX_SHADER_MSL);
 #elif defined(T3D_OS_LINUX)
     if (rendererName == RHIRenderer::VULKAN)
     {
@@ -371,7 +377,8 @@ PassPtr ShadowApp::buildForwardPass()
 #elif defined(T3D_OS_IOS)
     // TODO: Metal or GLES
 #elif defined(T3D_OS_OSX)
-    // TODO: Metal or OpenGL4
+    vsCode = FORWARD_VERTEX_SHADER_MSL;
+    vsSize = strlen(FORWARD_VERTEX_SHADER_MSL);
 #elif defined(T3D_OS_LINUX)
     if (rendererName == RHIRenderer::VULKAN)
     {
@@ -423,7 +430,8 @@ PassPtr ShadowApp::buildForwardPass()
 #elif defined(T3D_OS_IOS)
     // TODO: Metal or GLES
 #elif defined(T3D_OS_OSX)
-    // TODO: Metal or OpenGL4
+    psCode = FORWARD_PIXEL_SHADER_MSL;
+    psSize = strlen(FORWARD_PIXEL_SHADER_MSL);
 #elif defined(T3D_OS_LINUX)
     if (rendererName == RHIRenderer::VULKAN)
     {
