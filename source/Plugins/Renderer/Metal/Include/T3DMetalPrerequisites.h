@@ -74,6 +74,19 @@ namespace Tiny3D
         uint64_t rejectedSrvBindings           {0};
         uint32_t lastPassSampleCount           {0};
         uint32_t lastPsoSampleCount            {0};
+        uint64_t blitCalls                     {0};
+        uint64_t blitNativeCopyCalls           {0};
+        uint64_t blitRenderPassCalls           {0};
+        uint64_t blitPsoCreations              {0};
+        uint64_t blitOutOfFrameCommits         {0};
+        uint64_t blitRejectedCalls             {0};
+        uint64_t copyTextureCalls              {0};
+        uint64_t copyTextureOutOfFrameCommits  {0};
+        uint64_t copyTextureRejectedCalls      {0};
+        uint64_t copyBufferCalls               {0};
+        uint64_t copyBufferZeroSizeNoOps       {0};
+        uint64_t copyBufferOutOfFrameCommits   {0};
+        uint64_t copyBufferRejectedCalls       {0};
     };
 
     /// Metal 测试用一次性故障注入配置（仅限 Metal 插件与 Metal 探针使用）

@@ -645,7 +645,11 @@ namespace Tiny3D
         void abortCurrentFrame();
         TResult bindCurrentPipeline();
         TResult prepareAndValidateGraphicsSRVs();
-        TResult ensureResolveUpToDate(MetalPixelBuffer2D *pb);
+        TResult ensureResolveUpToDate(MetalPixelBuffer2D *pb, void *commandBuffer = nullptr);
+        TResult blitInternal(Texture *srcTexObj, RenderTarget *srcRTObj,
+            Texture *dstTexObj, RenderTarget *dstRTObj,
+            const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
+            const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource);
         TResult flushGraphicsBindings();
         bool hasValidCandidateTarget() const;
         TResult validateDrawPreconditions(bool indexed) const;
@@ -663,6 +667,7 @@ namespace Tiny3D
         friend T3D_METALRENDERER_API void setMetalFaultInjection(RHIContext *ctx, const MetalFaultInjectionConfig &config);
         friend T3D_METALRENDERER_API void setMetalPrePresentCallback(RHIContext *ctx, MetalPrePresentCallback callback, void *userData);
         friend T3D_METALRENDERER_API TResult waitForMetalFramesIdle(RHIContext *ctx, uint32_t timeoutMs);
+        friend T3D_METALRENDERER_API TResult replaceMetalBufferWithPrivateForTest(RHIContext *ctx, RenderBuffer *buffer, size_t size);
     };
 
     /// Metal 后端诊断、故障注入与队列查询接口（仅限 Metal 插件与 Metal 探针使用，不修改 Core）
@@ -672,6 +677,7 @@ namespace Tiny3D
     T3D_METALRENDERER_API void setMetalFaultInjection(RHIContext *ctx, const MetalFaultInjectionConfig &config);
     T3D_METALRENDERER_API void setMetalPrePresentCallback(RHIContext *ctx, MetalPrePresentCallback callback, void *userData);
     T3D_METALRENDERER_API TResult waitForMetalFramesIdle(RHIContext *ctx, uint32_t timeoutMs);
+    T3D_METALRENDERER_API TResult replaceMetalBufferWithPrivateForTest(RHIContext *ctx, RenderBuffer *buffer, size_t size);
 }
 
 

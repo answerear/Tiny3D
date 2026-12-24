@@ -899,6 +899,177 @@ namespace Tiny3D
             }
         }
 
+        bool IsCompressedPixelFormat(MTLPixelFormat format)
+        {
+#if TARGET_OS_OSX
+            switch (format)
+            {
+            case MTLPixelFormatBC1_RGBA:
+            case MTLPixelFormatBC1_RGBA_sRGB:
+            case MTLPixelFormatBC2_RGBA:
+            case MTLPixelFormatBC2_RGBA_sRGB:
+            case MTLPixelFormatBC3_RGBA:
+            case MTLPixelFormatBC3_RGBA_sRGB:
+            case MTLPixelFormatBC4_RUnorm:
+            case MTLPixelFormatBC4_RSnorm:
+            case MTLPixelFormatBC5_RGUnorm:
+            case MTLPixelFormatBC5_RGSnorm:
+            case MTLPixelFormatBC6H_RGBFloat:
+            case MTLPixelFormatBC6H_RGBUfloat:
+            case MTLPixelFormatBC7_RGBAUnorm:
+            case MTLPixelFormatBC7_RGBAUnorm_sRGB:
+                return true;
+            default:
+                break;
+            }
+#endif
+            return false;
+        }
+
+        bool IsFloat32PixelFormat(MTLPixelFormat format)
+        {
+            return format == MTLPixelFormatR32Float
+                || format == MTLPixelFormatRG32Float
+                || format == MTLPixelFormatRGBA32Float;
+        }
+
+        bool IsSupportedBlitSampledSourceFormat(MTLPixelFormat format)
+        {
+            if (format == MTLPixelFormatInvalid
+                || IsDepthPixelFormat(format)
+                || IsIntegerPixelFormat(format))
+            {
+                return false;
+            }
+            return true;
+        }
+
+        bool IsSupportedBlitRenderTargetFormat(MTLPixelFormat format)
+        {
+            if (format == MTLPixelFormatInvalid
+                || IsDepthPixelFormat(format)
+                || IsIntegerPixelFormat(format)
+                || IsCompressedPixelFormat(format))
+            {
+                return false;
+            }
+            return true;
+        }
+
+        bool SupportsLinearFilterForNativeFormat(id<MTLDevice> device, MTLPixelFormat format)
+        {
+            if (device == nil || !IsSupportedBlitSampledSourceFormat(format))
+            {
+                return false;
+            }
+            if (IsFloat32PixelFormat(format))
+            {
+                if (@available(macOS 11.0, iOS 14.0, *))
+                {
+                    return [device supports32BitFloatFiltering];
+                }
+                return false;
+            }
+            return true;
+        }
+
+        bool AreTexturesAliased(id<MTLTexture> a, id<MTLTexture> b)
+        {
+            if (a == nil || b == nil)
+            {
+                return false;
+            }
+            id<MTLTexture> rootA = a;
+            while (rootA.parentTexture != nil)
+            {
+                rootA = rootA.parentTexture;
+            }
+            id<MTLTexture> rootB = b;
+            while (rootB.parentTexture != nil)
+            {
+                rootB = rootB.parentTexture;
+            }
+            return rootA == rootB;
+        }
+
+        uint32_t GetTextureTotalSlices(id<MTLTexture> tex)
+        {
+            if (tex == nil)
+            {
+                return 0;
+            }
+            if (tex.textureType == MTLTextureTypeCube || tex.textureType == MTLTextureTypeCubeArray)
+            {
+                return static_cast<uint32_t>(tex.arrayLength * 6);
+            }
+            return static_cast<uint32_t>(tex.arrayLength);
+        }
+
+        bool ValidateFiniteNonNegativeInteger(Real value, uint32_t &outValue)
+        {
+            const double d = static_cast<double>(value);
+            if (!std::isfinite(d) || d < 0.0 || std::trunc(d) != d
+                || d > static_cast<double>(std::numeric_limits<uint32_t>::max()))
+            {
+                return false;
+            }
+            outValue = static_cast<uint32_t>(d);
+            return true;
+        }
+
+        enum class BlitSourceKind : uint8_t
+        {
+            k2D = 0,
+            k2DArray = 1
+        };
+
+        enum class BlitFilterVariant : uint8_t
+        {
+            kLinear = 0,
+            kPoint = 1
+        };
+
+        struct MetalBlitPSOKey
+        {
+            BlitSourceKind      srcKind {BlitSourceKind::k2D};
+            BlitFilterVariant   filter {BlitFilterVariant::kLinear};
+            MTLPixelFormat      dstFormat {MTLPixelFormatInvalid};
+            uint32_t            dstSampleCount {1};
+
+            bool operator==(const MetalBlitPSOKey &other) const
+            {
+                return srcKind == other.srcKind
+                    && filter == other.filter
+                    && dstFormat == other.dstFormat
+                    && dstSampleCount == other.dstSampleCount;
+            }
+        };
+
+        struct MetalBlitPSOKeyHash
+        {
+            size_t operator()(const MetalBlitPSOKey &k) const
+            {
+                size_t h = static_cast<size_t>(k.srcKind);
+                hashCombine(h, static_cast<size_t>(k.filter));
+                hashCombine(h, static_cast<size_t>(k.dstFormat));
+                hashCombine(h, static_cast<size_t>(k.dstSampleCount));
+                return h;
+            }
+        };
+
+        struct alignas(16) MetalBlitUniforms
+        {
+            float       dstOrigin[2];
+            float       invDstSize[2];
+            float       srcOrigin[2];
+            float       srcSize[2];
+            float       invSrcMipSize[2];
+            float       uvMin[2];
+            float       uvMax[2];
+            uint32_t    srcMip;
+            uint32_t    srcSlice;
+        };
+
         MetalPixelBuffer2D *GetMetalPB2D(Texture *texture)
         {
             if (texture == nullptr || texture->getPixelBuffer() == nullptr)
@@ -906,32 +1077,27 @@ namespace Tiny3D
                 return nullptr;
             }
 
-            return static_cast<MetalPixelBuffer2D *>(
-                texture->getPixelBuffer()->getRHIResource().get());
+            RHIResource *res = texture->getPixelBuffer()->getRHIResource().get();
+            if (res == nullptr || res->getResourceType() != RHIResource::ResourceType::kPixelBuffer2D)
+            {
+                return nullptr;
+            }
+
+            return static_cast<MetalPixelBuffer2D *>(res);
         }
 
         id<MTLTexture> GetNativeTexture(Texture *texture)
         {
-            MetalPixelBuffer2D *pb = GetMetalPB2D(texture);
-            if (pb == nullptr || pb->getNativeObject() == nullptr)
+            if (texture == nullptr || texture->getPixelBuffer() == nullptr)
             {
                 return nil;
             }
-            return (__bridge id<MTLTexture>)pb->getNativeObject();
-        }
-
-        id<MTLTexture> GetBlitSourceTexture(Texture *texture)
-        {
-            MetalPixelBuffer2D *pb = GetMetalPB2D(texture);
-            if (pb == nullptr)
+            RHIResource *res = texture->getPixelBuffer()->getRHIResource().get();
+            if (res == nullptr || res->getNativeObject() == nullptr)
             {
                 return nil;
             }
-            if (pb->getResolveNative() != nullptr)
-            {
-                return (__bridge id<MTLTexture>)pb->getResolveNative();
-            }
-            return GetNativeTexture(texture);
+            return (__bridge id<MTLTexture>)res->getNativeObject();
         }
     }
 
@@ -1326,6 +1492,12 @@ namespace Tiny3D
         id<MTLFunction>             fallbackResolveVS {nil};
         id<MTLFunction>             fallbackResolvePS {nil};
         std::unordered_map<uint32_t, id<MTLRenderPipelineState>> fallbackResolvePSOs;
+        id<MTLFunction>             blitVS {nil};
+        id<MTLFunction>             blitPS2DLinear {nil};
+        id<MTLFunction>             blitPS2DPoint {nil};
+        id<MTLFunction>             blitPS2DArrayLinear {nil};
+        id<MTLFunction>             blitPS2DArrayPoint {nil};
+        std::unordered_map<MetalBlitPSOKey, id<MTLRenderPipelineState>, MetalBlitPSOKeyHash> blitPSOs;
         MetalDiagnostics            diagnostics {};
 
         /// 调试分组压在哪：编码器存在时压在编码器上，否则压在命令缓冲上。
@@ -1389,6 +1561,12 @@ namespace Tiny3D
 
             mImpl->encoder = nil;
             mImpl->cmd = nil;
+            mImpl->blitPSOs.clear();
+            mImpl->blitVS = nil;
+            mImpl->blitPS2DLinear = nil;
+            mImpl->blitPS2DPoint = nil;
+            mImpl->blitPS2DArrayLinear = nil;
+            mImpl->blitPS2DArrayPoint = nil;
             mImpl->fallbackResolvePSOs.clear();
             mImpl->fallbackResolveVS = nil;
             mImpl->fallbackResolvePS = nil;
@@ -2279,14 +2457,17 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult MetalContext::ensureResolveUpToDate(MetalPixelBuffer2D *pb)
+    TResult MetalContext::ensureResolveUpToDate(MetalPixelBuffer2D *pb, void *commandBuffer)
     {
         if (pb == nullptr || !pb->isResolveDirty())
         {
             return T3D_OK;
         }
 
-        if (mImpl == nullptr || mImpl->device == nil || mImpl->cmd == nil)
+        id<MTLCommandBuffer> targetCmd = (commandBuffer != nullptr)
+            ? (__bridge id<MTLCommandBuffer>)commandBuffer
+            : ((mImpl != nullptr) ? mImpl->cmd : nil);
+        if (mImpl == nullptr || mImpl->device == nil || targetCmd == nil)
         {
             return T3D_ERR_INVALID_POINTER;
         }
@@ -2395,9 +2576,8 @@ namespace Tiny3D
             mImpl->fallbackResolvePSOs.emplace(fmtKey, resolvePSO);
         }
 
-        // 若主编码器处于打开状态，先安全收口（主 Pass 附件均已 Store，后续 ensureEncoder 无损 Load）
-        const bool hadOpenEncoder = (mImpl->encoder != nil);
-        if (hadOpenEncoder)
+        // 若使用帧内命令缓冲且主编码器处于打开状态，先安全收口（主 Pass 附件均已 Store，后续 ensureEncoder 无损 Load）
+        if (commandBuffer == nullptr && mImpl->encoder != nil)
         {
             endEncoder();
         }
@@ -2407,7 +2587,7 @@ namespace Tiny3D
         rpd.colorAttachments[0].loadAction = MTLLoadActionDontCare;
         rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
 
-        id<MTLRenderCommandEncoder> enc = [mImpl->cmd renderCommandEncoderWithDescriptor:rpd];
+        id<MTLRenderCommandEncoder> enc = [targetCmd renderCommandEncoderWithDescriptor:rpd];
         if (enc == nil)
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
@@ -2422,7 +2602,11 @@ namespace Tiny3D
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         [enc endEncoding];
 
-        pb->markResolveSynced();
+        // 外部独立命令缓冲由调用方在提交并确认完成后再 markResolveSynced
+        if (commandBuffer == nullptr)
+        {
+            pb->markResolveSynced();
+        }
         mImpl->diagnostics.fallbackResolves++;
         return T3D_OK;
     }
@@ -5612,268 +5796,829 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult MetalContext::blit(RenderTarget *src, RenderTarget *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+    TResult MetalContext::blitInternal(Texture *srcTexObj, RenderTarget *srcRTObj,
+        Texture *dstTexObj, RenderTarget *dstRTObj,
+        const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
         const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
-        if (src == nullptr || dst == nullptr)
+        if (mImpl == nullptr || mImpl->device == nil || mImpl->queue == nil)
         {
             return T3D_ERR_INVALID_POINTER;
         }
 
-        Texture *srcTex = nullptr;
-        if (src->getNumOfRenderTextures() > 0)
+        auto rejectBlit = [this](TResult err) -> TResult {
+            mImpl->diagnostics.blitRejectedCalls++;
+            return err;
+        };
+
+        if ((srcTexObj == nullptr && srcRTObj == nullptr)
+            || (dstTexObj == nullptr && dstRTObj == nullptr))
         {
-            srcTex = src->getRenderTexture();
+            return rejectBlit(T3D_ERR_INVALID_POINTER);
         }
-        if (srcTex == nullptr)
+
+        // 1. 严格校验坐标与尺寸为有限非负精确整数（拒绝 NaN / Inf / 小数 / 负数 / Z 非零）
+        uint32_t srcX = 0, srcY = 0, srcZ = 0;
+        uint32_t dstX = 0, dstY = 0, dstZ = 0;
+        uint32_t sizeX = 0, sizeY = 0, sizeZ = 0;
+        if (!ValidateFiniteNonNegativeInteger(srcOffset.x(), srcX)
+            || !ValidateFiniteNonNegativeInteger(srcOffset.y(), srcY)
+            || !ValidateFiniteNonNegativeInteger(srcOffset.z(), srcZ)
+            || !ValidateFiniteNonNegativeInteger(dstOffset.x(), dstX)
+            || !ValidateFiniteNonNegativeInteger(dstOffset.y(), dstY)
+            || !ValidateFiniteNonNegativeInteger(dstOffset.z(), dstZ)
+            || !ValidateFiniteNonNegativeInteger(size.x(), sizeX)
+            || !ValidateFiniteNonNegativeInteger(size.y(), sizeY)
+            || !ValidateFiniteNonNegativeInteger(size.z(), sizeZ))
         {
-            return T3D_ERR_INVALID_PARAM;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "blit : srcOffset, size and dstOffset must be finite non-negative exact integers !");
+            return rejectBlit(T3D_ERR_INVALID_PARAM);
         }
-        TextureSubresource effSrcSub = srcSubresource.isDefault() ? src->getColorSubresource(0) : srcSubresource;
-        return blit(srcTex, dst, srcOffset, size, dstOffset, effSrcSub, dstSubresource);
+        if (srcZ != 0 || dstZ != 0 || sizeZ > 1)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "blit : Z offset must be 0 and Z size must be 0 or 1 on 2D/Array/Cube blit !");
+            return rejectBlit(T3D_ERR_INVALID_PARAM);
+        }
+
+        // 2. 保留原始 Texture / RenderTarget 身份先走 Core 公共子资源预检
+        TResult checkRet = RHICapabilities::checkBlitSubresources(LOG_TAG_METALRENDERER, "blit",
+            srcTexObj, srcRTObj, dstTexObj, dstRTObj,
+            srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+        if (T3D_FAILED(checkRet))
+        {
+            return rejectBlit(checkRet);
+        }
+
+        // 3. 安全解析源/目标端点（严禁跨类型强转，窗口取本帧已获取 drawable 的真实尺寸与格式）
+        struct BlitEndpoint
+        {
+            id<MTLTexture>       tex {nil};
+            MetalPixelBuffer2D  *pb2d {nullptr};
+            MetalPixelBuffer2D  *needsResolvePB {nullptr};
+            TextureSubresource   effSub {};
+            bool                 isWindow {false};
+            bool                 canRenderTarget {false};
+            bool                 framebufferOnly {false};
+            bool                 isDepth {false};
+            bool                 isInteger {false};
+            bool                 isCompressed {false};
+        };
+
+        auto resolveEndpoint = [this](Texture *texObj, RenderTarget *rtObj,
+            const TextureSubresource &sub, bool asSource, BlitEndpoint &out) -> TResult
+        {
+            out = BlitEndpoint{};
+            out.effSub = sub;
+            Texture *effectiveTex = texObj;
+
+            if (rtObj != nullptr)
+            {
+                if (rtObj->getType() == RenderTarget::Type::E_RT_WINDOW)
+                {
+                    RenderWindow *rw = rtObj->getRenderWindow();
+                    if (rw == nullptr || rw->getRHIRenderWindow() == nullptr)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "blit : %s render window has no RHI resource !", asSource ? "source" : "destination");
+                        return T3D_ERR_INVALID_POINTER;
+                    }
+                    MetalWindow *rtWin = dynamic_cast<MetalWindow *>(rw->getRHIRenderWindow());
+                    if (rtWin == nullptr || mImpl->window == nullptr || rtWin != mImpl->window.get())
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "blit : %s render window does not match active MetalContext window !",
+                            asSource ? "source" : "destination");
+                        return T3D_ERR_INVALID_PARAM;
+                    }
+                    if (!mImpl->frameActive || mImpl->cmd == nil)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "blit : window %s requires an active frame (beginRender/endRender) !",
+                            asSource ? "source" : "destination");
+                        return T3D_ERR_INVALID_PARAM;
+                    }
+                    // 绝不在 blit 中隐式 acquireDrawable，必须使用本帧已获取且未提交的 drawable
+                    id<CAMetalDrawable> drawable = (__bridge id<CAMetalDrawable>)rtWin->getDrawable();
+                    if (drawable == nil || drawable.texture == nil)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "blit : active window drawable is unavailable or already released !");
+                        return T3D_ERR_METAL_DRAWABLE;
+                    }
+                    CAMetalLayer *layer = (__bridge CAMetalLayer *)rtWin->getLayer();
+                    out.tex = drawable.texture;
+                    out.isWindow = true;
+                    out.canRenderTarget = true;
+                    out.framebufferOnly = drawable.texture.framebufferOnly
+                        || (layer != nil && layer.framebufferOnly);
+                    out.isDepth = IsDepthPixelFormat(out.tex.pixelFormat);
+                    out.isInteger = IsIntegerPixelFormat(out.tex.pixelFormat);
+                    out.isCompressed = IsCompressedPixelFormat(out.tex.pixelFormat);
+                    return T3D_OK;
+                }
+
+                if (rtObj->getNumOfRenderTextures() > 0 && rtObj->getRenderTexture() != nullptr)
+                {
+                    effectiveTex = rtObj->getRenderTexture().get();
+                    if (out.effSub.isDefault())
+                    {
+                        out.effSub = rtObj->getColorSubresource(0);
+                    }
+                }
+                else if (rtObj->getDepthStencil() != nullptr)
+                {
+                    effectiveTex = rtObj->getDepthStencil().get();
+                    if (out.effSub.isDefault())
+                    {
+                        out.effSub = rtObj->getDepthStencilSubresource();
+                    }
+                }
+                else
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "blit : %s render target has no color or depth attachment !",
+                        asSource ? "source" : "destination");
+                    return T3D_ERR_INVALID_POINTER;
+                }
+            }
+
+            if (effectiveTex == nullptr || effectiveTex->getPixelBuffer() == nullptr
+                || effectiveTex->getPixelBuffer()->getRHIResource() == nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "blit : %s texture or pixel buffer RHI resource is null !",
+                    asSource ? "source" : "destination");
+                return T3D_ERR_INVALID_POINTER;
+            }
+
+            PixelBuffer *pb = effectiveTex->getPixelBuffer();
+            if (!asSource && pb->getUsage() == Usage::kImmutable)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "blit : destination texture is Usage::kImmutable !");
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            const RenderResource::Type pbType = pb->getType();
+            if (pbType != RenderResource::Type::kPixelBuffer2D
+                && pbType != RenderResource::Type::kPixelBufferCubemap)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "blit : unsupported %s texture dimension (1D/3D blit is not supported) !",
+                    asSource ? "source" : "destination");
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            RHIResource *rhiRes = pb->getRHIResource().get();
+            if (rhiRes->getResourceType() == RHIResource::ResourceType::kPixelBuffer2D)
+            {
+                MetalPixelBuffer2D *pb2d = static_cast<MetalPixelBuffer2D *>(rhiRes);
+                out.pb2d = pb2d;
+                id<MTLTexture> nativeTex = (__bridge id<MTLTexture>)pb2d->getNativeObject();
+                if (nativeTex == nil)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "blit : %s 2D native MTLTexture is nil !", asSource ? "source" : "destination");
+                    return T3D_ERR_METAL_TEXTURE;
+                }
+
+                const bool isMS = (nativeTex.sampleCount > 1 || pb2d->getSampleCount() > 1);
+                if (!asSource)
+                {
+                    // 目标严禁是 MSAA 纹理，也绝不写入其 Resolve 副本
+                    if (isMS)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "blit : multisample texture cannot be used as blit destination !");
+                        return T3D_ERR_INVALID_PARAM;
+                    }
+                    out.tex = nativeTex;
+                }
+                else if (isMS)
+                {
+                    // MSAA 深度源无有效颜色 Resolve，拒绝；MSAA 颜色源必须具备有效单采样 Resolve
+                    if (pb2d->isDepth() || IsDepthPixelFormat(nativeTex.pixelFormat)
+                        || pb2d->getResolveNative() == nullptr)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "blit : multisample source has no valid single-sample color resolve texture !");
+                        return T3D_ERR_INVALID_PARAM;
+                    }
+                    id<MTLTexture> resolveTex = (__bridge id<MTLTexture>)pb2d->getResolveNative();
+                    if (resolveTex == nil || resolveTex.sampleCount != 1
+                        || IsDepthPixelFormat(resolveTex.pixelFormat))
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "blit : multisample source resolve texture is invalid !");
+                        return T3D_ERR_INVALID_PARAM;
+                    }
+                    out.tex = resolveTex;
+                    out.needsResolvePB = pb2d;
+                }
+                else
+                {
+                    out.tex = nativeTex;
+                }
+            }
+            else if (rhiRes->getResourceType() == RHIResource::ResourceType::kPixelBufferCubemap)
+            {
+                id<MTLTexture> nativeTex = (__bridge id<MTLTexture>)rhiRes->getNativeObject();
+                if (nativeTex == nil)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "blit : %s cubemap native MTLTexture is nil !", asSource ? "source" : "destination");
+                    return T3D_ERR_METAL_TEXTURE;
+                }
+                out.tex = nativeTex;
+            }
+            else
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "blit : unexpected %s RHI resource type !", asSource ? "source" : "destination");
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            out.canRenderTarget = (effectiveTex->getTextureType() == TEXTURE_TYPE::TT_RENDER_TEXTURE);
+            out.framebufferOnly = out.tex.framebufferOnly;
+            out.isDepth = IsDepthPixelFormat(out.tex.pixelFormat);
+            out.isInteger = IsIntegerPixelFormat(out.tex.pixelFormat);
+            out.isCompressed = IsCompressedPixelFormat(out.tex.pixelFormat);
+            return T3D_OK;
+        };
+
+        BlitEndpoint srcEp {}, dstEp {};
+        TResult epRet = resolveEndpoint(srcTexObj, srcRTObj, srcSubresource, true, srcEp);
+        if (T3D_FAILED(epRet))
+        {
+            return rejectBlit(epRet);
+        }
+        epRet = resolveEndpoint(dstTexObj, dstRTObj, dstSubresource, false, dstEp);
+        if (T3D_FAILED(epRet))
+        {
+            return rejectBlit(epRet);
+        }
+
+        // 4. 原生纹理类型、framebufferOnly、颜色/深度匹配与边界校验
+        auto isSupportedNativeBlitType = [](MTLTextureType t) -> bool {
+            return t == MTLTextureType2D
+                || t == MTLTextureType2DArray
+                || t == MTLTextureTypeCube
+                || t == MTLTextureTypeCubeArray;
+        };
+        if (!isSupportedNativeBlitType(srcEp.tex.textureType)
+            || !isSupportedNativeBlitType(dstEp.tex.textureType))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "blit : unsupported native MTLTextureType (src=%lu, dst=%lu) !",
+                (unsigned long)srcEp.tex.textureType, (unsigned long)dstEp.tex.textureType);
+            return rejectBlit(T3D_ERR_INVALID_PARAM);
+        }
+
+        if (srcEp.framebufferOnly)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "blit : framebufferOnly texture/window cannot be used as blit source !");
+            return rejectBlit(T3D_ERR_INVALID_PARAM);
+        }
+
+        if (srcEp.isDepth != dstEp.isDepth)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "blit : cannot blit between color and depth native formats !");
+            return rejectBlit(T3D_ERR_INVALID_PARAM);
+        }
+
+        const uint32_t srcSlices = GetTextureTotalSlices(srcEp.tex);
+        const uint32_t dstSlices = GetTextureTotalSlices(dstEp.tex);
+        TextureSubresource resolvedSrc {}, resolvedDst {};
+        if (!srcEp.effSub.resolve(static_cast<uint32_t>(srcEp.tex.mipmapLevelCount), srcSlices, resolvedSrc)
+            || !dstEp.effSub.resolve(static_cast<uint32_t>(dstEp.tex.mipmapLevelCount), dstSlices, resolvedDst))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "blit : subresource out of native mip/slice bounds !");
+            return rejectBlit(T3D_ERR_OUT_OF_BOUND);
+        }
+        if (resolvedSrc.mipCount != 1 || resolvedDst.mipCount != 1
+            || resolvedSrc.sliceCount != resolvedDst.sliceCount || resolvedSrc.sliceCount == 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "blit : invalid resolved mipCount/sliceCount (src=%u/%u, dst=%u/%u) !",
+                resolvedSrc.mipCount, resolvedSrc.sliceCount, resolvedDst.mipCount, resolvedDst.sliceCount);
+            return rejectBlit(T3D_ERR_INVALID_PARAM);
+        }
+
+        const uint32_t srcMipW = TextureSubresource::getMipSize(static_cast<uint32_t>(srcEp.tex.width), resolvedSrc.mipLevel);
+        const uint32_t srcMipH = TextureSubresource::getMipSize(static_cast<uint32_t>(srcEp.tex.height), resolvedSrc.mipLevel);
+        const uint32_t dstMipW = TextureSubresource::getMipSize(static_cast<uint32_t>(dstEp.tex.width), resolvedDst.mipLevel);
+        const uint32_t dstMipH = TextureSubresource::getMipSize(static_cast<uint32_t>(dstEp.tex.height), resolvedDst.mipLevel);
+
+        const bool isFullCopy = (sizeX == 0 && sizeY == 0);
+        uint32_t srcRectW = 0, srcRectH = 0, dstRectW = 0, dstRectH = 0;
+        if (isFullCopy)
+        {
+            if (srcX >= srcMipW || srcY >= srcMipH || dstX >= dstMipW || dstY >= dstMipH)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "blit : offset exceeds native mip bounds !");
+                return rejectBlit(T3D_ERR_OUT_OF_BOUND);
+            }
+            srcRectW = srcMipW - srcX;
+            srcRectH = srcMipH - srcY;
+            dstRectW = dstMipW - dstX;
+            dstRectH = dstMipH - dstY;
+        }
+        else
+        {
+            if (sizeX == 0 || sizeY == 0)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "blit : empty blit rectangle is not allowed !");
+                return rejectBlit(T3D_ERR_INVALID_PARAM);
+            }
+            srcRectW = dstRectW = sizeX;
+            srcRectH = dstRectH = sizeY;
+            if (srcX > srcMipW || srcRectW > srcMipW - srcX
+                || srcY > srcMipH || srcRectH > srcMipH - srcY
+                || dstX > dstMipW || dstRectW > dstMipW - dstX
+                || dstY > dstMipH || dstRectH > dstMipH - dstY)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "blit : copy rectangle exceeds native mip bounds !");
+                return rejectBlit(T3D_ERR_OUT_OF_BOUND);
+            }
+        }
+
+        // 原生纹理别名检测
+        const bool aliased = AreTexturesAliased(srcEp.tex, dstEp.tex);
+        if (aliased)
+        {
+            const bool mipMatch = (resolvedSrc.mipLevel == resolvedDst.mipLevel);
+            const bool sliceOverlap = (resolvedSrc.firstSlice < resolvedDst.firstSlice + resolvedDst.sliceCount)
+                && (resolvedDst.firstSlice < resolvedSrc.firstSlice + resolvedSrc.sliceCount);
+            if (mipMatch && sliceOverlap)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "blit : source and destination alias the same native subresource !");
+                return rejectBlit(T3D_ERR_INVALID_PARAM);
+            }
+        }
+
+        // 5. 路径选择与设备能力校验（所有错误都在修改任何命令/编码器状态前返回）
+        const bool sameSize = (srcRectW == dstRectW && srcRectH == dstRectH);
+        const bool sameFormat = (srcEp.tex.pixelFormat == dstEp.tex.pixelFormat);
+        const bool useNativeCopy = sameSize && sameFormat
+            && !srcEp.framebufferOnly && !dstEp.framebufferOnly
+            && (srcEp.tex.sampleCount == 1) && (dstEp.tex.sampleCount == 1);
+
+        id<MTLTexture> sampledSrcTex = nil;
+        id<MTLRenderPipelineState> blitPSO = nil;
+        BlitSourceKind srcKind = BlitSourceKind::k2D;
+        uint32_t sampledSrcMip = resolvedSrc.mipLevel;
+        uint32_t sampledSrcSlice = resolvedSrc.firstSlice;
+
+        if (useNativeCopy)
+        {
+            if (srcEp.isCompressed || dstEp.isCompressed)
+            {
+                constexpr uint32_t kBlock = 4;
+                const bool alignedOrigin = ((srcX % kBlock) == 0 && (srcY % kBlock) == 0
+                    && (dstX % kBlock) == 0 && (dstY % kBlock) == 0);
+                const bool validW = ((srcRectW % kBlock) == 0)
+                    || (srcX + srcRectW == srcMipW && dstX + dstRectW == dstMipW);
+                const bool validH = ((srcRectH % kBlock) == 0)
+                    || (srcY + srcRectH == srcMipH && dstY + dstRectH == dstMipH);
+                if (!alignedOrigin || !validW || !validH)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "blit : compressed texture blit must align to 4x4 block boundaries !");
+                    return rejectBlit(T3D_ERR_INVALID_PARAM);
+                }
+            }
+        }
+        else
+        {
+            // 渲染式 Blit（缩放、跨格式或 framebufferOnly 可渲染目标）：本阶段仅支持单层，多层留到 07
+            if (resolvedSrc.sliceCount > 1)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "blit : multi-slice scaled/cross-format render blit is not supported yet (sliceCount=%u) !",
+                    resolvedSrc.sliceCount);
+                return rejectBlit(T3D_ERR_NOT_IMPLEMENT);
+            }
+            if (aliased)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "blit : scaled/cross-format render blit cannot alias source and destination native texture !");
+                return rejectBlit(T3D_ERR_INVALID_PARAM);
+            }
+            if (srcEp.isDepth || dstEp.isDepth || srcEp.isInteger || dstEp.isInteger || dstEp.isCompressed)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "blit : depth, integer or compressed destination cannot use scaled/cross-format render blit !");
+                return rejectBlit(T3D_ERR_INVALID_PARAM);
+            }
+            if ((srcEp.tex.usage & MTLTextureUsageShaderRead) == 0
+                || !IsSupportedBlitSampledSourceFormat(srcEp.tex.pixelFormat))
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "blit : source texture is not shader-readable for scaled/cross-format render blit !");
+                return rejectBlit(T3D_ERR_INVALID_PARAM);
+            }
+            if (!dstEp.canRenderTarget
+                || (dstEp.tex.usage & MTLTextureUsageRenderTarget) == 0
+                || !IsSupportedBlitRenderTargetFormat(dstEp.tex.pixelFormat))
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "blit : destination texture is not renderable for scaled/cross-format render blit !");
+                return rejectBlit(T3D_ERR_INVALID_PARAM);
+            }
+
+            const BlitFilterVariant filterVariant = sameSize ? BlitFilterVariant::kPoint : BlitFilterVariant::kLinear;
+            if (filterVariant == BlitFilterVariant::kLinear
+                && !SupportsLinearFilterForNativeFormat(mImpl->device, srcEp.tex.pixelFormat))
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "blit : device does not support linear filtering for source format (%lu) !",
+                    (unsigned long)srcEp.tex.pixelFormat);
+                return rejectBlit(T3D_ERR_INVALID_PARAM);
+            }
+
+            if (srcEp.tex.textureType == MTLTextureType2D)
+            {
+                sampledSrcTex = srcEp.tex;
+                srcKind = BlitSourceKind::k2D;
+            }
+            else if (srcEp.tex.textureType == MTLTextureType2DArray)
+            {
+                sampledSrcTex = srcEp.tex;
+                srcKind = BlitSourceKind::k2DArray;
+            }
+            else if (srcEp.tex.textureType == MTLTextureTypeCube
+                || srcEp.tex.textureType == MTLTextureTypeCubeArray)
+            {
+                sampledSrcTex = [srcEp.tex newTextureViewWithPixelFormat:srcEp.tex.pixelFormat
+                    textureType:MTLTextureType2D
+                    levels:NSMakeRange(resolvedSrc.mipLevel, 1)
+                    slices:NSMakeRange(resolvedSrc.firstSlice, 1)];
+                if (sampledSrcTex == nil)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "blit : failed to create 2D view for cubemap slice during render blit !");
+                    return rejectBlit(T3D_ERR_METAL_TEXTURE);
+                }
+                srcKind = BlitSourceKind::k2D;
+                sampledSrcMip = 0;
+                sampledSrcSlice = 0;
+            }
+            else
+            {
+                return rejectBlit(T3D_ERR_INVALID_PARAM);
+            }
+
+            // 编译并缓存内置全屏 Blit 着色器（独立于用户库/管线缓存）
+            if (mImpl->blitVS == nil
+                || mImpl->blitPS2DLinear == nil
+                || mImpl->blitPS2DPoint == nil
+                || mImpl->blitPS2DArrayLinear == nil
+                || mImpl->blitPS2DArrayPoint == nil)
+            {
+                static const char *kBuiltinBlitMSL =
+                    "#include <metal_stdlib>\n"
+                    "using namespace metal;\n"
+                    "struct T3DBlitVSOut { float4 position [[position]]; };\n"
+                    "struct T3DBlitUniforms\n"
+                    "{\n"
+                    "    float2 dstOrigin;\n"
+                    "    float2 invDstSize;\n"
+                    "    float2 srcOrigin;\n"
+                    "    float2 srcSize;\n"
+                    "    float2 invSrcMipSize;\n"
+                    "    float2 uvMin;\n"
+                    "    float2 uvMax;\n"
+                    "    uint   srcMip;\n"
+                    "    uint   srcSlice;\n"
+                    "};\n"
+                    "vertex T3DBlitVSOut t3d_blit_vs(uint vid [[vertex_id]])\n"
+                    "{\n"
+                    "    float2 pos[3] = { float2(-1.0f, -1.0f), float2(3.0f, -1.0f), float2(-1.0f, 3.0f) };\n"
+                    "    T3DBlitVSOut out;\n"
+                    "    out.position = float4(pos[vid], 0.0f, 1.0f);\n"
+                    "    return out;\n"
+                    "}\n"
+                    "static inline float2 t3d_blit_compute_uv(float2 fragPos, constant T3DBlitUniforms &u)\n"
+                    "{\n"
+                    "    float2 localNorm = (fragPos - u.dstOrigin) * u.invDstSize;\n"
+                    "    float2 srcPixel = u.srcOrigin + localNorm * u.srcSize;\n"
+                    "    float2 uv = srcPixel * u.invSrcMipSize;\n"
+                    "    return clamp(uv, u.uvMin, u.uvMax);\n"
+                    "}\n"
+                    "fragment float4 t3d_blit_ps_2d_linear(T3DBlitVSOut in [[stage_in]],\n"
+                    "    constant T3DBlitUniforms &u [[buffer(0)]],\n"
+                    "    texture2d<float> srcTex [[texture(0)]])\n"
+                    "{\n"
+                    "    constexpr sampler s(address::clamp_to_edge, filter::linear, mip_filter::none);\n"
+                    "    float2 uv = t3d_blit_compute_uv(in.position.xy, u);\n"
+                    "    return srcTex.sample(s, uv, level(float(u.srcMip)));\n"
+                    "}\n"
+                    "fragment float4 t3d_blit_ps_2d_point(T3DBlitVSOut in [[stage_in]],\n"
+                    "    constant T3DBlitUniforms &u [[buffer(0)]],\n"
+                    "    texture2d<float> srcTex [[texture(0)]])\n"
+                    "{\n"
+                    "    constexpr sampler s(address::clamp_to_edge, filter::nearest, mip_filter::none);\n"
+                    "    float2 uv = t3d_blit_compute_uv(in.position.xy, u);\n"
+                    "    return srcTex.sample(s, uv, level(float(u.srcMip)));\n"
+                    "}\n"
+                    "fragment float4 t3d_blit_ps_2darray_linear(T3DBlitVSOut in [[stage_in]],\n"
+                    "    constant T3DBlitUniforms &u [[buffer(0)]],\n"
+                    "    texture2d_array<float> srcTex [[texture(0)]])\n"
+                    "{\n"
+                    "    constexpr sampler s(address::clamp_to_edge, filter::linear, mip_filter::none);\n"
+                    "    float2 uv = t3d_blit_compute_uv(in.position.xy, u);\n"
+                    "    return srcTex.sample(s, uv, u.srcSlice, level(float(u.srcMip)));\n"
+                    "}\n"
+                    "fragment float4 t3d_blit_ps_2darray_point(T3DBlitVSOut in [[stage_in]],\n"
+                    "    constant T3DBlitUniforms &u [[buffer(0)]],\n"
+                    "    texture2d_array<float> srcTex [[texture(0)]])\n"
+                    "{\n"
+                    "    constexpr sampler s(address::clamp_to_edge, filter::nearest, mip_filter::none);\n"
+                    "    float2 uv = t3d_blit_compute_uv(in.position.xy, u);\n"
+                    "    return srcTex.sample(s, uv, u.srcSlice, level(float(u.srcMip)));\n"
+                    "}\n";
+
+                NSError *libErr = nil;
+                NSString *srcStr = [NSString stringWithUTF8String:kBuiltinBlitMSL];
+                id<MTLLibrary> lib = [mImpl->device newLibraryWithSource:srcStr options:nil error:&libErr];
+                if (lib == nil)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "blit : failed to compile builtin blit shader library: %s",
+                        libErr != nil ? [[libErr localizedDescription] UTF8String] : "unknown");
+                    return rejectBlit(T3D_ERR_METAL_SHADER);
+                }
+                mImpl->blitVS = [lib newFunctionWithName:@"t3d_blit_vs"];
+                mImpl->blitPS2DLinear = [lib newFunctionWithName:@"t3d_blit_ps_2d_linear"];
+                mImpl->blitPS2DPoint = [lib newFunctionWithName:@"t3d_blit_ps_2d_point"];
+                mImpl->blitPS2DArrayLinear = [lib newFunctionWithName:@"t3d_blit_ps_2darray_linear"];
+                mImpl->blitPS2DArrayPoint = [lib newFunctionWithName:@"t3d_blit_ps_2darray_point"];
+                if (mImpl->blitVS == nil
+                    || mImpl->blitPS2DLinear == nil
+                    || mImpl->blitPS2DPoint == nil
+                    || mImpl->blitPS2DArrayLinear == nil
+                    || mImpl->blitPS2DArrayPoint == nil)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "blit : failed to retrieve builtin blit shader entry points !");
+                    return rejectBlit(T3D_ERR_METAL_SHADER);
+                }
+            }
+
+            MetalBlitPSOKey psoKey {};
+            psoKey.srcKind = srcKind;
+            psoKey.filter = filterVariant;
+            psoKey.dstFormat = dstEp.tex.pixelFormat;
+            psoKey.dstSampleCount = static_cast<uint32_t>(dstEp.tex.sampleCount);
+
+            auto psoIt = mImpl->blitPSOs.find(psoKey);
+            if (psoIt != mImpl->blitPSOs.end())
+            {
+                blitPSO = psoIt->second;
+            }
+            else
+            {
+                MTLRenderPipelineDescriptor *pDesc = [[MTLRenderPipelineDescriptor alloc] init];
+                pDesc.vertexFunction = mImpl->blitVS;
+                if (srcKind == BlitSourceKind::k2D)
+                {
+                    pDesc.fragmentFunction = (filterVariant == BlitFilterVariant::kLinear)
+                        ? mImpl->blitPS2DLinear : mImpl->blitPS2DPoint;
+                }
+                else
+                {
+                    pDesc.fragmentFunction = (filterVariant == BlitFilterVariant::kLinear)
+                        ? mImpl->blitPS2DArrayLinear : mImpl->blitPS2DArrayPoint;
+                }
+                pDesc.rasterSampleCount = dstEp.tex.sampleCount;
+                pDesc.colorAttachments[0].pixelFormat = dstEp.tex.pixelFormat;
+                pDesc.colorAttachments[0].blendingEnabled = NO;
+
+                NSError *psoErr = nil;
+                blitPSO = [mImpl->device newRenderPipelineStateWithDescriptor:pDesc error:&psoErr];
+                if (blitPSO == nil)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "blit : failed to create builtin blit PSO (dstFmt=%lu, samples=%lu): %s",
+                        (unsigned long)dstEp.tex.pixelFormat,
+                        (unsigned long)dstEp.tex.sampleCount,
+                        psoErr != nil ? [[psoErr localizedDescription] UTF8String] : "unknown");
+                    return rejectBlit(T3D_ERR_METAL_PSO);
+                }
+                mImpl->blitPSOs.emplace(psoKey, blitPSO);
+                mImpl->diagnostics.blitPsoCreations++;
+            }
+        }
+
+        // 6. 命令顺序与帧内/帧外统一提交
+        auto encodeBlitWork = [&](id<MTLCommandBuffer> targetCmd) -> TResult {
+            if (useNativeCopy)
+            {
+                id<MTLBlitCommandEncoder> blitEnc = [targetCmd blitCommandEncoder];
+                if (blitEnc == nil)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "blit : failed to create MTLBlitCommandEncoder !");
+                    return T3D_ERR_METAL_DEVICE;
+                }
+                for (uint32_t i = 0; i < resolvedSrc.sliceCount; ++i)
+                {
+                    [blitEnc copyFromTexture:srcEp.tex
+                        sourceSlice:(resolvedSrc.firstSlice + i)
+                        sourceLevel:resolvedSrc.mipLevel
+                        sourceOrigin:MTLOriginMake(srcX, srcY, 0)
+                        sourceSize:MTLSizeMake(srcRectW, srcRectH, 1)
+                        toTexture:dstEp.tex
+                        destinationSlice:(resolvedDst.firstSlice + i)
+                        destinationLevel:resolvedDst.mipLevel
+                        destinationOrigin:MTLOriginMake(dstX, dstY, 0)];
+                }
+                [blitEnc endEncoding];
+                return T3D_OK;
+            }
+
+            // 渲染式 Blit（单层、保留局部写入外像素、UV 限制在源矩形内不漏采哨兵、绝不污染用户状态）
+            const bool fullDstCoverage = (dstX == 0 && dstY == 0 && dstRectW == dstMipW && dstRectH == dstMipH);
+            MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+            rpd.colorAttachments[0].texture = dstEp.tex;
+            rpd.colorAttachments[0].level = resolvedDst.mipLevel;
+            rpd.colorAttachments[0].slice = resolvedDst.firstSlice;
+            rpd.colorAttachments[0].loadAction = fullDstCoverage ? MTLLoadActionDontCare : MTLLoadActionLoad;
+            rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+
+            id<MTLRenderCommandEncoder> enc = [targetCmd renderCommandEncoderWithDescriptor:rpd];
+            if (enc == nil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "blit : failed to create builtin render blit encoder !");
+                return T3D_ERR_METAL_DEVICE;
+            }
+
+            MTLViewport vp {
+                static_cast<double>(dstX),
+                static_cast<double>(dstY),
+                static_cast<double>(dstRectW),
+                static_cast<double>(dstRectH),
+                0.0,
+                1.0
+            };
+            MTLScissorRect sc { dstX, dstY, dstRectW, dstRectH };
+            [enc setViewport:vp];
+            [enc setScissorRect:sc];
+            [enc setRenderPipelineState:blitPSO];
+
+            MetalBlitUniforms u {};
+            const float invSrcW = 1.0f / static_cast<float>(srcMipW);
+            const float invSrcH = 1.0f / static_cast<float>(srcMipH);
+            u.dstOrigin[0] = static_cast<float>(dstX);
+            u.dstOrigin[1] = static_cast<float>(dstY);
+            u.invDstSize[0] = 1.0f / static_cast<float>(dstRectW);
+            u.invDstSize[1] = 1.0f / static_cast<float>(dstRectH);
+            u.srcOrigin[0] = static_cast<float>(srcX);
+            u.srcOrigin[1] = static_cast<float>(srcY);
+            u.srcSize[0] = static_cast<float>(srcRectW);
+            u.srcSize[1] = static_cast<float>(srcRectH);
+            u.invSrcMipSize[0] = invSrcW;
+            u.invSrcMipSize[1] = invSrcH;
+            u.uvMin[0] = (static_cast<float>(srcX) + 0.5f) * invSrcW;
+            u.uvMin[1] = (static_cast<float>(srcY) + 0.5f) * invSrcH;
+            u.uvMax[0] = (static_cast<float>(srcX + srcRectW) - 0.5f) * invSrcW;
+            u.uvMax[1] = (static_cast<float>(srcY + srcRectH) - 0.5f) * invSrcH;
+            u.srcMip = sampledSrcMip;
+            u.srcSlice = sampledSrcSlice;
+
+            [enc setFragmentBytes:&u length:sizeof(u) atIndex:0];
+            [enc setFragmentTexture:sampledSrcTex atIndex:0];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            [enc endEncoding];
+            return T3D_OK;
+        };
+
+        if (mImpl->frameActive)
+        {
+            if (mImpl->cmd == nil)
+            {
+                return rejectBlit(T3D_ERR_METAL_DEVICE);
+            }
+
+            // 帧内顺序：先结束活跃编码器并落实挂起清屏（失败即中止当前帧），再 Resolve 脏 MSAA 源，再在同一 cmd 录制
+            endEncoder();
+            {
+                TResult flushRet = flushPendingClears();
+                if (T3D_FAILED(flushRet))
+                {
+                    abortCurrentFrame();
+                    return rejectBlit(flushRet);
+                }
+            }
+            if (srcEp.needsResolvePB != nullptr && srcEp.needsResolvePB->isResolveDirty())
+            {
+                TResult resRet = ensureResolveUpToDate(srcEp.needsResolvePB);
+                if (T3D_FAILED(resRet))
+                {
+                    return rejectBlit(resRet);
+                }
+            }
+
+            TResult encRet = encodeBlitWork(mImpl->cmd);
+            if (T3D_FAILED(encRet))
+            {
+                return rejectBlit(encRet);
+            }
+        }
+        else
+        {
+            // 帧外独立提交：纯资源操作，任一步失败绝不提交残缺命令缓冲
+            id<MTLCommandBuffer> standaloneCmd = [mImpl->queue commandBuffer];
+            if (standaloneCmd == nil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "blit : failed to create out-of-frame command buffer !");
+                return rejectBlit(T3D_ERR_METAL_DEVICE);
+            }
+
+            const bool didResolve = (srcEp.needsResolvePB != nullptr && srcEp.needsResolvePB->isResolveDirty());
+            if (didResolve)
+            {
+                TResult resRet = ensureResolveUpToDate(srcEp.needsResolvePB, (__bridge void *)standaloneCmd);
+                if (T3D_FAILED(resRet))
+                {
+                    return rejectBlit(resRet);
+                }
+            }
+
+            TResult encRet = encodeBlitWork(standaloneCmd);
+            if (T3D_FAILED(encRet))
+            {
+                return rejectBlit(encRet);
+            }
+
+            [standaloneCmd commit];
+            [standaloneCmd waitUntilCompleted];
+            if (standaloneCmd.status != MTLCommandBufferStatusCompleted)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "blit : out-of-frame command buffer did not complete (status=%ld, err=%s) !",
+                    (long)standaloneCmd.status,
+                    standaloneCmd.error != nil ? [[standaloneCmd.error localizedDescription] UTF8String] : "none");
+                return rejectBlit(T3D_ERR_METAL_DEVICE);
+            }
+            if (didResolve)
+            {
+                srcEp.needsResolvePB->markResolveSynced();
+            }
+            mImpl->diagnostics.blitOutOfFrameCommits++;
+        }
+
+        if (dstEp.pb2d != nullptr)
+        {
+            dstEp.pb2d->markNativeModified();
+        }
+        mImpl->diagnostics.blitCalls++;
+        if (useNativeCopy)
+        {
+            mImpl->diagnostics.blitNativeCopyCalls++;
+        }
+        else
+        {
+            mImpl->diagnostics.blitRenderPassCalls++;
+        }
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult MetalContext::blit(RenderTarget *src, RenderTarget *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
+    {
+        return blitInternal(nullptr, src, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
     }
 
     TResult MetalContext::blit(Texture *src, RenderTarget *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
         const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
-        if (src == nullptr || dst == nullptr || mImpl->cmd == nil)
-        {
-            return T3D_ERR_INVALID_POINTER;
-        }
-
-        TResult checkRet = RHICapabilities::checkBlitSubresources(LOG_TAG_METALRENDERER, "blit",
-            src, nullptr, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
-        if (T3D_FAILED(checkRet))
-        {
-            return checkRet;
-        }
-
-        // blit 前必须结束当前 render encoder 并提交挂起清屏，否则源纹理仍被绑定或未落实清屏
-        endEncoder();
-        {
-            TResult flushRet = flushPendingClears();
-            if (T3D_FAILED(flushRet))
-            {
-                abortCurrentFrame();
-                return flushRet;
-            }
-        }
-
-        if (MetalPixelBuffer2D *srcPB = GetMetalPB2D(src))
-        {
-            if (srcPB->isResolveDirty())
-            {
-                TResult resRet = ensureResolveUpToDate(srcPB);
-                if (T3D_FAILED(resRet))
-                {
-                    return resRet;
-                }
-            }
-        }
-
-        id<MTLTexture> srcTex = GetBlitSourceTexture(src);
-        id<MTLTexture> dstTex = nil;
-        TextureSubresource effDstSub = dstSubresource;
-
-        if (dst->getType() == RenderTarget::Type::E_RT_WINDOW)
-        {
-            if (mImpl->window == nullptr)
-            {
-                return T3D_ERR_INVALID_POINTER;
-            }
-            id<CAMetalDrawable> drawable = (__bridge id<CAMetalDrawable>)mImpl->window->getDrawable();
-            if (drawable == nil)
-            {
-                drawable = (__bridge id<CAMetalDrawable>)mImpl->window->acquireDrawable();
-            }
-            if (drawable == nil)
-            {
-                return T3D_ERR_METAL_DRAWABLE;
-            }
-            dstTex = drawable.texture;
-        }
-        else if (dst->getNumOfRenderTextures() > 0)
-        {
-            if (effDstSub.isDefault())
-            {
-                effDstSub = dst->getColorSubresource(0);
-            }
-            dstTex = GetBlitSourceTexture(dst->getRenderTexture());
-        }
-
-        if (srcTex == nil || dstTex == nil)
-        {
-            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "blit: source or destination texture is nil !");
-            return T3D_ERR_METAL_TEXTURE;
-        }
-
-        const uint32_t srcSlices = (srcTex.textureType == MTLTextureTypeCube || srcTex.textureType == MTLTextureTypeCubeArray)
-            ? static_cast<uint32_t>(srcTex.arrayLength * 6)
-            : static_cast<uint32_t>(srcTex.arrayLength);
-        const uint32_t dstSlices = (dstTex.textureType == MTLTextureTypeCube || dstTex.textureType == MTLTextureTypeCubeArray)
-            ? static_cast<uint32_t>(dstTex.arrayLength * 6)
-            : static_cast<uint32_t>(dstTex.arrayLength);
-
-        TextureSubresource resolvedSrc {}, resolvedDst {};
-        if (!srcSubresource.resolve(static_cast<uint32_t>(srcTex.mipmapLevelCount), srcSlices, resolvedSrc)
-            || !effDstSub.resolve(static_cast<uint32_t>(dstTex.mipmapLevelCount), dstSlices, resolvedDst))
-        {
-            return T3D_ERR_OUT_OF_BOUND;
-        }
-
-        const NSUInteger srcMipW = TextureSubresource::getMipSize(static_cast<uint32_t>(srcTex.width), resolvedSrc.mipLevel);
-        const NSUInteger srcMipH = TextureSubresource::getMipSize(static_cast<uint32_t>(srcTex.height), resolvedSrc.mipLevel);
-        const NSUInteger dstMipW = TextureSubresource::getMipSize(static_cast<uint32_t>(dstTex.width), resolvedDst.mipLevel);
-        const NSUInteger dstMipH = TextureSubresource::getMipSize(static_cast<uint32_t>(dstTex.height), resolvedDst.mipLevel);
-
-        if (srcTex.pixelFormat != dstTex.pixelFormat || (size == Vector3::ZERO && (srcMipW != dstMipW || srcMipH != dstMipH)))
-        {
-            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "blit: scaled or cross-format blit is not implemented on Metal yet !");
-            return T3D_ERR_NOT_IMPLEMENT;
-        }
-
-        NSUInteger srcX = (NSUInteger)std::max(0.0f, srcOffset.x());
-        NSUInteger srcY = (NSUInteger)std::max(0.0f, srcOffset.y());
-        NSUInteger dstX = (NSUInteger)std::max(0.0f, dstOffset.x());
-        NSUInteger dstY = (NSUInteger)std::max(0.0f, dstOffset.y());
-        NSUInteger w = (size == Vector3::ZERO) ? std::min(srcMipW - srcX, dstMipW - dstX) : (NSUInteger)std::max(0.0f, size.x());
-        NSUInteger h = (size == Vector3::ZERO) ? std::min(srcMipH - srcY, dstMipH - dstY) : (NSUInteger)std::max(0.0f, size.y());
-
-        if (w == 0 || h == 0)
-        {
-            return T3D_OK;
-        }
-
-        id<MTLBlitCommandEncoder> blitEnc = [mImpl->cmd blitCommandEncoder];
-        if (blitEnc == nil)
-        {
-            return T3D_ERR_METAL_DEVICE;
-        }
-
-        for (uint32_t i = 0; i < resolvedSrc.sliceCount; ++i)
-        {
-            [blitEnc copyFromTexture:srcTex
-                sourceSlice:(resolvedSrc.firstSlice + i)
-                sourceLevel:resolvedSrc.mipLevel
-                sourceOrigin:MTLOriginMake(srcX, srcY, 0)
-                sourceSize:MTLSizeMake(w, h, 1)
-                toTexture:dstTex
-                destinationSlice:(resolvedDst.firstSlice + i)
-                destinationLevel:resolvedDst.mipLevel
-                destinationOrigin:MTLOriginMake(dstX, dstY, 0)];
-        }
-        [blitEnc endEncoding];
-        return T3D_OK;
+        return blitInternal(src, nullptr, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
     }
 
     TResult MetalContext::blit(RenderTarget *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
         const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
-        if (src == nullptr || dst == nullptr)
-        {
-            return T3D_ERR_INVALID_POINTER;
-        }
-        if (src->getNumOfRenderTextures() > 0)
-        {
-            TextureSubresource effSrcSub = srcSubresource.isDefault() ? src->getColorSubresource(0) : srcSubresource;
-            return blit(static_cast<Texture *>(src->getRenderTexture().get()), dst, srcOffset, size, dstOffset, effSrcSub, dstSubresource);
-        }
-        return T3D_ERR_INVALID_PARAM;
+        return blitInternal(nullptr, src, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
     }
 
     TResult MetalContext::blit(Texture *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
         const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
-        if (src == nullptr || dst == nullptr || mImpl->cmd == nil)
-        {
-            return T3D_ERR_INVALID_POINTER;
-        }
-
-        TResult checkRet = RHICapabilities::checkBlitSubresources(LOG_TAG_METALRENDERER, "blit",
-            src, nullptr, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
-        if (T3D_FAILED(checkRet))
-        {
-            return checkRet;
-        }
-
-        endEncoder();
-        {
-            TResult flushRet = flushPendingClears();
-            if (T3D_FAILED(flushRet))
-            {
-                abortCurrentFrame();
-                return flushRet;
-            }
-        }
-        if (MetalPixelBuffer2D *srcPB = GetMetalPB2D(src))
-        {
-            if (srcPB->isResolveDirty())
-            {
-                TResult resRet = ensureResolveUpToDate(srcPB);
-                if (T3D_FAILED(resRet))
-                {
-                    return resRet;
-                }
-            }
-        }
-        id<MTLTexture> srcTex = GetBlitSourceTexture(src);
-        id<MTLTexture> dstTex = GetBlitSourceTexture(dst);
-        if (srcTex == nil || dstTex == nil)
-        {
-            return T3D_ERR_METAL_TEXTURE;
-        }
-
-        const uint32_t srcSlices = (srcTex.textureType == MTLTextureTypeCube || srcTex.textureType == MTLTextureTypeCubeArray)
-            ? static_cast<uint32_t>(srcTex.arrayLength * 6)
-            : static_cast<uint32_t>(srcTex.arrayLength);
-        const uint32_t dstSlices = (dstTex.textureType == MTLTextureTypeCube || dstTex.textureType == MTLTextureTypeCubeArray)
-            ? static_cast<uint32_t>(dstTex.arrayLength * 6)
-            : static_cast<uint32_t>(dstTex.arrayLength);
-
-        TextureSubresource resolvedSrc {}, resolvedDst {};
-        if (!srcSubresource.resolve(static_cast<uint32_t>(srcTex.mipmapLevelCount), srcSlices, resolvedSrc)
-            || !dstSubresource.resolve(static_cast<uint32_t>(dstTex.mipmapLevelCount), dstSlices, resolvedDst))
-        {
-            return T3D_ERR_OUT_OF_BOUND;
-        }
-
-        const NSUInteger srcMipW = TextureSubresource::getMipSize(static_cast<uint32_t>(srcTex.width), resolvedSrc.mipLevel);
-        const NSUInteger srcMipH = TextureSubresource::getMipSize(static_cast<uint32_t>(srcTex.height), resolvedSrc.mipLevel);
-        const NSUInteger dstMipW = TextureSubresource::getMipSize(static_cast<uint32_t>(dstTex.width), resolvedDst.mipLevel);
-        const NSUInteger dstMipH = TextureSubresource::getMipSize(static_cast<uint32_t>(dstTex.height), resolvedDst.mipLevel);
-
-        if (srcTex.pixelFormat != dstTex.pixelFormat || (size == Vector3::ZERO && (srcMipW != dstMipW || srcMipH != dstMipH)))
-        {
-            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "blit: scaled or cross-format blit is not implemented on Metal yet !");
-            return T3D_ERR_NOT_IMPLEMENT;
-        }
-
-        NSUInteger srcX = (NSUInteger)std::max(0.0f, srcOffset.x());
-        NSUInteger srcY = (NSUInteger)std::max(0.0f, srcOffset.y());
-        NSUInteger dstX = (NSUInteger)std::max(0.0f, dstOffset.x());
-        NSUInteger dstY = (NSUInteger)std::max(0.0f, dstOffset.y());
-        NSUInteger w = (size == Vector3::ZERO) ? std::min(srcMipW - srcX, dstMipW - dstX) : (NSUInteger)std::max(0.0f, size.x());
-        NSUInteger h = (size == Vector3::ZERO) ? std::min(srcMipH - srcY, dstMipH - dstY) : (NSUInteger)std::max(0.0f, size.y());
-
-        id<MTLBlitCommandEncoder> blitEnc = [mImpl->cmd blitCommandEncoder];
-        if (blitEnc == nil)
-        {
-            return T3D_ERR_METAL_DEVICE;
-        }
-        for (uint32_t i = 0; i < resolvedSrc.sliceCount; ++i)
-        {
-            [blitEnc copyFromTexture:srcTex
-                sourceSlice:(resolvedSrc.firstSlice + i)
-                sourceLevel:resolvedSrc.mipLevel
-                sourceOrigin:MTLOriginMake(srcX, srcY, 0)
-                sourceSize:MTLSizeMake(w, h, 1)
-                toTexture:dstTex
-                destinationSlice:(resolvedDst.firstSlice + i)
-                destinationLevel:resolvedDst.mipLevel
-                destinationOrigin:MTLOriginMake(dstX, dstY, 0)];
-        }
-        [blitEnc endEncoding];
-        return T3D_OK;
+        return blitInternal(src, nullptr, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
     }
 
     TResult MetalContext::generateMips(PixelBuffer *)
@@ -5889,74 +6634,260 @@ namespace Tiny3D
         const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource,
         const TextureBox &srcBox, uint32_t dstX, uint32_t dstY, uint32_t dstZ)
     {
+        if (mImpl == nullptr || mImpl->device == nil || mImpl->queue == nil)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        auto rejectCopy = [this](TResult err) -> TResult {
+            mImpl->diagnostics.copyTextureRejectedCalls++;
+            return err;
+        };
+
+        // 1. 公共参数、格式、维度、样本数、压缩块对齐与同资源重叠预检
         TextureCopyInfo info {};
         TResult checkRet = RHICapabilities::checkCopyTexture(LOG_TAG_METALRENDERER, "copyTexture",
             src, dst, srcSubresource, dstSubresource, srcBox, dstX, dstY, dstZ, info);
         if (T3D_FAILED(checkRet))
         {
-            return checkRet;
+            return rejectCopy(checkRet);
         }
 
-        if (mImpl->cmd == nil)
-        {
-            return T3D_ERR_METAL_DEVICE;
-        }
-
-        endEncoder();
-        {
-            TResult flushRet = flushPendingClears();
-            if (T3D_FAILED(flushRet))
-            {
-                abortCurrentFrame();
-                return flushRet;
-            }
-        }
-
+        // 2. 原生 MTLTexture 格式、维度、样本数、framebufferOnly、边界与别名核对
         id<MTLTexture> srcTex = (__bridge id<MTLTexture>)src->getRHIResource()->getNativeObject();
         id<MTLTexture> dstTex = (__bridge id<MTLTexture>)dst->getRHIResource()->getNativeObject();
         if (srcTex == nil || dstTex == nil)
         {
-            return T3D_ERR_METAL_TEXTURE;
+            return rejectCopy(T3D_ERR_METAL_TEXTURE);
         }
 
-        id<MTLBlitCommandEncoder> blitEnc = [mImpl->cmd blitCommandEncoder];
-        if (blitEnc == nil)
+        if (srcTex.framebufferOnly || dstTex.framebufferOnly)
         {
-            return T3D_ERR_METAL_DEVICE;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "copyTexture : framebufferOnly texture cannot be used in copyTexture !");
+            return rejectCopy(T3D_ERR_INVALID_PARAM);
+        }
+
+        if (srcTex.pixelFormat != dstTex.pixelFormat)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "copyTexture : native pixelFormat mismatch (src=%lu, dst=%lu) !",
+                (unsigned long)srcTex.pixelFormat, (unsigned long)dstTex.pixelFormat);
+            return rejectCopy(T3D_ERR_INVALID_PARAM);
+        }
+
+        if (srcTex.sampleCount != dstTex.sampleCount)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "copyTexture : native sampleCount mismatch (src=%lu, dst=%lu) !",
+                (unsigned long)srcTex.sampleCount, (unsigned long)dstTex.sampleCount);
+            return rejectCopy(T3D_ERR_INVALID_PARAM);
+        }
+
+        if (srcTex.sampleCount > 1)
+        {
+            if (srcTex.textureType != MTLTextureType2DMultisample
+                || dstTex.textureType != MTLTextureType2DMultisample
+                || ![mImpl->device supportsTextureSampleCount:srcTex.sampleCount]
+                || !info.isFullSubresource)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "copyTexture : multisample texture copy requires matching supported sampleCount and full subresource !");
+                return rejectCopy(T3D_ERR_INVALID_PARAM);
+            }
+        }
+        else if (srcTex.textureType != dstTex.textureType)
+        {
+            // 允许相同维度但均为 2D 兼容族（如 2D 与 2DArray / Cube 均按 slice 复制），拒绝跨维度
+            auto dimOf = [](MTLTextureType t) -> uint32_t {
+                switch (t)
+                {
+                case MTLTextureType1D:
+                case MTLTextureType1DArray:
+                    return 1;
+                case MTLTextureType2D:
+                case MTLTextureType2DArray:
+                case MTLTextureTypeCube:
+                case MTLTextureTypeCubeArray:
+                    return 2;
+                case MTLTextureType3D:
+                    return 3;
+                default:
+                    return 0;
+                }
+            };
+            const uint32_t srcDim = dimOf(srcTex.textureType);
+            const uint32_t dstDim = dimOf(dstTex.textureType);
+            if (srcDim == 0 || srcDim != dstDim)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "copyTexture : native texture dimension mismatch (srcType=%lu, dstType=%lu) !",
+                    (unsigned long)srcTex.textureType, (unsigned long)dstTex.textureType);
+                return rejectCopy(T3D_ERR_INVALID_PARAM);
+            }
+        }
+
+        const uint32_t srcNativeSlices = GetTextureTotalSlices(srcTex);
+        const uint32_t dstNativeSlices = GetTextureTotalSlices(dstTex);
+        if (info.resolvedSrc.mipLevel + info.resolvedSrc.mipCount > static_cast<uint32_t>(srcTex.mipmapLevelCount)
+            || info.resolvedDst.mipLevel + info.resolvedDst.mipCount > static_cast<uint32_t>(dstTex.mipmapLevelCount)
+            || info.resolvedSrc.firstSlice + info.resolvedSrc.sliceCount > srcNativeSlices
+            || info.resolvedDst.firstSlice + info.resolvedDst.sliceCount > dstNativeSlices)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "copyTexture : subresource exceeds native mip/slice bounds !");
+            return rejectCopy(T3D_ERR_OUT_OF_BOUND);
         }
 
         const bool singleMip = (info.resolvedSrc.mipCount == 1);
         for (uint32_t m = 0; m < info.resolvedSrc.mipCount; ++m)
         {
-            const NSUInteger srcMip = info.resolvedSrc.mipLevel + m;
-            const NSUInteger dstMip = info.resolvedDst.mipLevel + m;
-            const NSUInteger w = singleMip ? info.copyWidth : TextureSubresource::getMipSize(static_cast<uint32_t>(srcTex.width), static_cast<uint32_t>(srcMip));
-            const NSUInteger h = singleMip ? info.copyHeight : TextureSubresource::getMipSize(static_cast<uint32_t>(srcTex.height), static_cast<uint32_t>(srcMip));
-            const NSUInteger d = singleMip ? info.copyDepth : TextureSubresource::getMipSize(static_cast<uint32_t>(srcTex.depth), static_cast<uint32_t>(srcMip));
-            const MTLOrigin srcOrigin = singleMip ? MTLOriginMake(info.srcX, info.srcY, info.srcZ) : MTLOriginMake(0, 0, 0);
-            const MTLOrigin dstOrigin = singleMip ? MTLOriginMake(info.dstX, info.dstY, info.dstZ) : MTLOriginMake(0, 0, 0);
+            const uint32_t sMip = info.resolvedSrc.mipLevel + m;
+            const uint32_t dMip = info.resolvedDst.mipLevel + m;
+            const uint32_t sW = TextureSubresource::getMipSize(static_cast<uint32_t>(srcTex.width), sMip);
+            const uint32_t sH = TextureSubresource::getMipSize(static_cast<uint32_t>(srcTex.height), sMip);
+            const uint32_t sD = TextureSubresource::getMipSize(static_cast<uint32_t>(srcTex.depth), sMip);
+            const uint32_t dW = TextureSubresource::getMipSize(static_cast<uint32_t>(dstTex.width), dMip);
+            const uint32_t dH = TextureSubresource::getMipSize(static_cast<uint32_t>(dstTex.height), dMip);
+            const uint32_t dD = TextureSubresource::getMipSize(static_cast<uint32_t>(dstTex.depth), dMip);
 
-            for (uint32_t s = 0; s < info.resolvedSrc.sliceCount; ++s)
+            const uint32_t sx = singleMip ? info.srcX : 0u;
+            const uint32_t sy = singleMip ? info.srcY : 0u;
+            const uint32_t sz = singleMip ? info.srcZ : 0u;
+            const uint32_t dx = singleMip ? info.dstX : 0u;
+            const uint32_t dy = singleMip ? info.dstY : 0u;
+            const uint32_t dz = singleMip ? info.dstZ : 0u;
+            const uint32_t cw = singleMip ? info.copyWidth : sW;
+            const uint32_t ch = singleMip ? info.copyHeight : sH;
+            const uint32_t cd = singleMip ? info.copyDepth : sD;
+
+            if (sx > sW || cw > sW - sx || sy > sH || ch > sH - sy || sz > sD || cd > sD - sz
+                || dx > dW || cw > dW - dx || dy > dH || ch > dH - dy || dz > dD || cd > dD - dz)
             {
-                [blitEnc copyFromTexture:srcTex
-                    sourceSlice:(info.resolvedSrc.firstSlice + s)
-                    sourceLevel:srcMip
-                    sourceOrigin:srcOrigin
-                    sourceSize:MTLSizeMake(w, h, d)
-                    toTexture:dstTex
-                    destinationSlice:(info.resolvedDst.firstSlice + s)
-                    destinationLevel:dstMip
-                    destinationOrigin:dstOrigin];
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "copyTexture : copy box exceeds native mip dimensions !");
+                return rejectCopy(T3D_ERR_OUT_OF_BOUND);
             }
         }
-        [blitEnc endEncoding];
+
+        // 原生纹理别名重叠检查
+        if (AreTexturesAliased(srcTex, dstTex))
+        {
+            const bool mipOverlap = (info.resolvedSrc.mipLevel < info.resolvedDst.mipLevel + info.resolvedDst.mipCount)
+                && (info.resolvedDst.mipLevel < info.resolvedSrc.mipLevel + info.resolvedSrc.mipCount);
+            const bool sliceOverlap = (info.resolvedSrc.firstSlice < info.resolvedDst.firstSlice + info.resolvedDst.sliceCount)
+                && (info.resolvedDst.firstSlice < info.resolvedSrc.firstSlice + info.resolvedSrc.sliceCount);
+            if (mipOverlap && sliceOverlap)
+            {
+                if (!singleMip)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "copyTexture : aliased multi-mip source and destination overlap !");
+                    return rejectCopy(T3D_ERR_INVALID_PARAM);
+                }
+                const bool boxOverlap = (info.srcX < info.dstX + info.copyWidth) && (info.dstX < info.srcX + info.copyWidth)
+                    && (info.srcY < info.dstY + info.copyHeight) && (info.dstY < info.srcY + info.copyHeight)
+                    && (info.srcZ < info.dstZ + info.copyDepth) && (info.dstZ < info.srcZ + info.copyDepth);
+                if (boxOverlap)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "copyTexture : aliased source and destination boxes overlap !");
+                    return rejectCopy(T3D_ERR_INVALID_PARAM);
+                }
+            }
+        }
+
+        // 3. 录制与提交（帧内同 cmd 顺序；帧外独立命令缓冲等待完成）
+        auto encodeCopy = [&](id<MTLCommandBuffer> targetCmd) -> TResult {
+            id<MTLBlitCommandEncoder> blitEnc = [targetCmd blitCommandEncoder];
+            if (blitEnc == nil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "copyTexture : failed to create MTLBlitCommandEncoder !");
+                return T3D_ERR_METAL_DEVICE;
+            }
+
+            for (uint32_t m = 0; m < info.resolvedSrc.mipCount; ++m)
+            {
+                const NSUInteger srcMip = info.resolvedSrc.mipLevel + m;
+                const NSUInteger dstMip = info.resolvedDst.mipLevel + m;
+                const NSUInteger w = singleMip ? info.copyWidth : TextureSubresource::getMipSize(static_cast<uint32_t>(srcTex.width), static_cast<uint32_t>(srcMip));
+                const NSUInteger h = singleMip ? info.copyHeight : TextureSubresource::getMipSize(static_cast<uint32_t>(srcTex.height), static_cast<uint32_t>(srcMip));
+                const NSUInteger d = singleMip ? info.copyDepth : TextureSubresource::getMipSize(static_cast<uint32_t>(srcTex.depth), static_cast<uint32_t>(srcMip));
+                const MTLOrigin srcOrigin = singleMip ? MTLOriginMake(info.srcX, info.srcY, info.srcZ) : MTLOriginMake(0, 0, 0);
+                const MTLOrigin dstOrigin = singleMip ? MTLOriginMake(info.dstX, info.dstY, info.dstZ) : MTLOriginMake(0, 0, 0);
+
+                for (uint32_t s = 0; s < info.resolvedSrc.sliceCount; ++s)
+                {
+                    [blitEnc copyFromTexture:srcTex
+                        sourceSlice:(info.resolvedSrc.firstSlice + s)
+                        sourceLevel:srcMip
+                        sourceOrigin:srcOrigin
+                        sourceSize:MTLSizeMake(w, h, d)
+                        toTexture:dstTex
+                        destinationSlice:(info.resolvedDst.firstSlice + s)
+                        destinationLevel:dstMip
+                        destinationOrigin:dstOrigin];
+                }
+            }
+            [blitEnc endEncoding];
+            return T3D_OK;
+        };
+
+        if (mImpl->frameActive)
+        {
+            if (mImpl->cmd == nil)
+            {
+                return rejectCopy(T3D_ERR_METAL_DEVICE);
+            }
+            endEncoder();
+            {
+                TResult flushRet = flushPendingClears();
+                if (T3D_FAILED(flushRet))
+                {
+                    abortCurrentFrame();
+                    return rejectCopy(flushRet);
+                }
+            }
+            TResult encRet = encodeCopy(mImpl->cmd);
+            if (T3D_FAILED(encRet))
+            {
+                return rejectCopy(encRet);
+            }
+        }
+        else
+        {
+            id<MTLCommandBuffer> standaloneCmd = [mImpl->queue commandBuffer];
+            if (standaloneCmd == nil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "copyTexture : failed to create out-of-frame command buffer !");
+                return rejectCopy(T3D_ERR_METAL_DEVICE);
+            }
+            TResult encRet = encodeCopy(standaloneCmd);
+            if (T3D_FAILED(encRet))
+            {
+                return rejectCopy(encRet);
+            }
+            [standaloneCmd commit];
+            [standaloneCmd waitUntilCompleted];
+            if (standaloneCmd.status != MTLCommandBufferStatusCompleted)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "copyTexture : out-of-frame command buffer did not complete (status=%ld, err=%s) !",
+                    (long)standaloneCmd.status,
+                    standaloneCmd.error != nil ? [[standaloneCmd.error localizedDescription] UTF8String] : "none");
+                return rejectCopy(T3D_ERR_METAL_DEVICE);
+            }
+            mImpl->diagnostics.copyTextureOutOfFrameCommits++;
+        }
 
         // 拷贝写入 2D 目标原生纹理后，立即使该目标旧 Resolve 失效
-        if (dst != nullptr && dst->getRHIResource() != nullptr
-            && dst->getRHIResource()->getResourceType() == RHIResource::ResourceType::kPixelBuffer2D)
+        if (dst->getRHIResource()->getResourceType() == RHIResource::ResourceType::kPixelBuffer2D)
         {
             static_cast<MetalPixelBuffer2D *>(dst->getRHIResource().get())->markNativeModified();
         }
+        mImpl->diagnostics.copyTextureCalls++;
         return T3D_OK;
     }
 
@@ -5964,45 +6895,185 @@ namespace Tiny3D
 
     TResult MetalContext::copyBuffer(RenderBuffer *src, RenderBuffer *dst, size_t srcOffset, size_t size, size_t dstOffset)
     {
-        if (src == nullptr || dst == nullptr
-            || src->getRHIResource() == nullptr || dst->getRHIResource() == nullptr)
+        if (mImpl == nullptr || mImpl->device == nil || mImpl->queue == nil)
         {
             return T3D_ERR_INVALID_POINTER;
         }
 
-        MetalBufferVersionState *srcState = GetLinearBufferVersionState(src->getRHIResource());
-        MetalBufferVersionState *dstState = GetLinearBufferVersionState(dst->getRHIResource());
-        id<MTLBuffer> srcBuf = (__bridge id<MTLBuffer>)src->getRHIResource()->getNativeObject();
-        id<MTLBuffer> dstBuf = (__bridge id<MTLBuffer>)dst->getRHIResource()->getNativeObject();
-        if (srcBuf == nil || dstBuf == nil)
+        auto rejectCopyBuf = [this](TResult err) -> TResult {
+            mImpl->diagnostics.copyBufferRejectedCalls++;
+            return err;
+        };
+
+        if (src == nullptr || dst == nullptr
+            || src->getRHIResource() == nullptr || dst->getRHIResource() == nullptr)
         {
-            return T3D_ERR_METAL_BUFFER;
+            return rejectCopyBuf(T3D_ERR_INVALID_POINTER);
         }
 
-        const size_t srcBase = (srcState != nullptr) ? srcState->getNativeOffset() : 0;
-        const size_t dstBase = (dstState != nullptr) ? dstState->getNativeOffset() : 0;
-        const size_t srcCap = (srcState != nullptr && srcState->getLogicalSize() > 0)
-            ? srcState->getLogicalSize() : static_cast<size_t>(srcBuf.length);
-        const size_t dstCap = (dstState != nullptr && dstState->getLogicalSize() > 0)
-            ? dstState->getLogicalSize() : static_cast<size_t>(dstBuf.length);
+        // 1. 仅接受线性缓冲（VB / IB / CB），拒绝纹理、StructuredBuffer 与不可变目标
+        MetalBufferVersionState *srcState = GetLinearBufferVersionState(src->getRHIResource());
+        MetalBufferVersionState *dstState = GetLinearBufferVersionState(dst->getRHIResource());
+        if (srcState == nullptr || dstState == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "copyBuffer : only VertexBuffer, IndexBuffer and ConstantBuffer are supported !");
+            return rejectCopyBuf(T3D_ERR_INVALID_PARAM);
+        }
+
+        if (dst->getUsage() == Usage::kImmutable)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "copyBuffer : destination buffer is Usage::kImmutable !");
+            return rejectCopyBuf(T3D_ERR_INVALID_PARAM);
+        }
+
+        id<MTLBuffer> srcBuf = (__bridge id<MTLBuffer>)srcState->getNativeObject();
+        id<MTLBuffer> dstBuf = (__bridge id<MTLBuffer>)dstState->getNativeObject();
+        if (srcBuf == nil || dstBuf == nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "copyBuffer : source or destination native MTLBuffer is nil !");
+            return rejectCopyBuf(T3D_ERR_METAL_BUFFER);
+        }
+
+        // 2. 用减法防溢出校验逻辑长度、当前版本基址与真实物理 length
+        const size_t srcPhysLen = static_cast<size_t>(srcBuf.length);
+        const size_t dstPhysLen = static_cast<size_t>(dstBuf.length);
+        const size_t srcBase = srcState->getNativeOffset();
+        const size_t dstBase = dstState->getNativeOffset();
+        const size_t srcCap = (srcState->getLogicalSize() > 0) ? srcState->getLogicalSize() : srcPhysLen;
+        const size_t dstCap = (dstState->getLogicalSize() > 0) ? dstState->getLogicalSize() : dstPhysLen;
 
         if (srcOffset > srcCap || dstOffset > dstCap)
         {
-            return T3D_ERR_OUT_OF_BOUND;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "copyBuffer : offset out of logical bounds (srcOff=%zu/%zu, dstOff=%zu/%zu) !",
+                srcOffset, srcCap, dstOffset, dstCap);
+            return rejectCopyBuf(T3D_ERR_OUT_OF_BOUND);
         }
 
         const size_t copySize = (size == 0) ? (srcCap - srcOffset) : size;
         if (copySize > srcCap - srcOffset || copySize > dstCap - dstOffset
-            || srcBase > static_cast<size_t>(srcBuf.length)
-            || dstBase > static_cast<size_t>(dstBuf.length)
-            || srcOffset + copySize > static_cast<size_t>(srcBuf.length) - srcBase
-            || dstOffset + copySize > static_cast<size_t>(dstBuf.length) - dstBase)
+            || srcBase > srcPhysLen || dstBase > dstPhysLen
+            || srcOffset > srcPhysLen - srcBase || dstOffset > dstPhysLen - dstBase
+            || copySize > srcPhysLen - srcBase - srcOffset
+            || copySize > dstPhysLen - dstBase - dstOffset)
         {
-            return T3D_ERR_OUT_OF_BOUND;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "copyBuffer : copy range out of bounds (copySize=%zu, src=%zu+%zu/%zu, dst=%zu+%zu/%zu) !",
+                copySize, srcBase, srcOffset, srcPhysLen, dstBase, dstOffset, dstPhysLen);
+            return rejectCopyBuf(T3D_ERR_OUT_OF_BOUND);
         }
 
-        memcpy(static_cast<uint8_t *>([dstBuf contents]) + dstBase + dstOffset,
-            static_cast<const uint8_t *>([srcBuf contents]) + srcBase + srcOffset, copySize);
+        // 合法空范围（如 srcOffset == srcCap 且 size == 0）：直接返回成功且不发 GPU 命令
+        if (copySize == 0)
+        {
+            mImpl->diagnostics.copyBufferZeroSizeNoOps++;
+            return T3D_OK;
+        }
+
+        const size_t srcPhysOffset = srcBase + srcOffset;
+        const size_t dstPhysOffset = dstBase + dstOffset;
+
+        // 3. 拒绝同一原生 MTLBuffer 的重叠物理区间
+        if (srcBuf == dstBuf)
+        {
+            const size_t srcEnd = srcPhysOffset + copySize;
+            const size_t dstEnd = dstPhysOffset + copySize;
+            if (srcPhysOffset < dstEnd && dstPhysOffset < srcEnd)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "copyBuffer : overlapping ranges within the same native MTLBuffer [%zu..%zu) vs [%zu..%zu) !",
+                    srcPhysOffset, srcEnd, dstPhysOffset, dstEnd);
+                return rejectCopyBuf(T3D_ERR_INVALID_PARAM);
+            }
+        }
+
+        // 4. 按设备核对偏移与长度对齐（macOS 为 4 字节对齐，绝不无声取整）
+#if TARGET_OS_OSX
+        constexpr size_t kMetalBlitBufferAlignment = 4;
+        if ((srcPhysOffset % kMetalBlitBufferAlignment) != 0
+            || (dstPhysOffset % kMetalBlitBufferAlignment) != 0
+            || (copySize % kMetalBlitBufferAlignment) != 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "copyBuffer : macOS requires 4-byte alignment (srcOff=%zu, dstOff=%zu, size=%zu) !",
+                srcPhysOffset, dstPhysOffset, copySize);
+            return rejectCopyBuf(T3D_ERR_INVALID_PARAM);
+        }
+#endif
+
+        // 5. 使用 MTLBlitCommandEncoder GPU 复制（不触碰 contents，天然支持 MTLStorageModePrivate）
+        auto encodeBufCopy = [&](id<MTLCommandBuffer> targetCmd) -> TResult {
+            id<MTLBlitCommandEncoder> blitEnc = [targetCmd blitCommandEncoder];
+            if (blitEnc == nil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "copyBuffer : failed to create MTLBlitCommandEncoder !");
+                return T3D_ERR_METAL_DEVICE;
+            }
+            [blitEnc copyFromBuffer:srcBuf
+                       sourceOffset:srcPhysOffset
+                           toBuffer:dstBuf
+                  destinationOffset:dstPhysOffset
+                               size:copySize];
+            [blitEnc endEncoding];
+            return T3D_OK;
+        };
+
+        if (mImpl->frameActive)
+        {
+            if (mImpl->cmd == nil)
+            {
+                return rejectCopyBuf(T3D_ERR_METAL_DEVICE);
+            }
+            endEncoder();
+            {
+                TResult flushRet = flushPendingClears();
+                if (T3D_FAILED(flushRet))
+                {
+                    abortCurrentFrame();
+                    return rejectCopyBuf(flushRet);
+                }
+            }
+            TResult encRet = encodeBufCopy(mImpl->cmd);
+            if (T3D_FAILED(encRet))
+            {
+                return rejectCopyBuf(encRet);
+            }
+            // 保活源与目标当前版本的底层缓冲/动态池页至本帧完成
+            mImpl->markBufferUsedInCurrentFrame(*srcState);
+            mImpl->markBufferUsedInCurrentFrame(*dstState);
+        }
+        else
+        {
+            id<MTLCommandBuffer> standaloneCmd = [mImpl->queue commandBuffer];
+            if (standaloneCmd == nil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "copyBuffer : failed to create out-of-frame command buffer !");
+                return rejectCopyBuf(T3D_ERR_METAL_DEVICE);
+            }
+            TResult encRet = encodeBufCopy(standaloneCmd);
+            if (T3D_FAILED(encRet))
+            {
+                return rejectCopyBuf(encRet);
+            }
+            [standaloneCmd commit];
+            [standaloneCmd waitUntilCompleted];
+            if (standaloneCmd.status != MTLCommandBufferStatusCompleted)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "copyBuffer : out-of-frame command buffer did not complete (status=%ld, err=%s) !",
+                    (long)standaloneCmd.status,
+                    standaloneCmd.error != nil ? [[standaloneCmd.error localizedDescription] UTF8String] : "none");
+                return rejectCopyBuf(T3D_ERR_METAL_DEVICE);
+            }
+            mImpl->diagnostics.copyBufferOutOfFrameCommits++;
+        }
+
+        mImpl->diagnostics.copyBufferCalls++;
         return T3D_OK;
     }
 
@@ -6664,6 +7735,33 @@ namespace Tiny3D
                 && sync->totalReleases == sync->totalAcquires;
         });
         return ok ? T3D_OK : T3D_ERR_FAIL;
+    }
+
+    //--------------------------------------------------------------------------
+
+    T3D_METALRENDERER_API TResult replaceMetalBufferWithPrivateForTest(RHIContext *ctx, RenderBuffer *buffer, size_t size)
+    {
+        MetalContext *metalCtx = dynamic_cast<MetalContext *>(ctx);
+        if (metalCtx == nullptr || metalCtx->mImpl == nullptr || metalCtx->mImpl->device == nil
+            || buffer == nullptr || buffer->getRHIResource() == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+        MetalBufferVersionState *verState = GetLinearBufferVersionState(buffer->getRHIResource());
+        if (verState == nullptr || size == 0)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+        id<MTLBuffer> privBuf = [metalCtx->mImpl->device newBufferWithLength:size
+            options:MTLResourceStorageModePrivate];
+        if (privBuf == nil)
+        {
+            return T3D_ERR_METAL_BUFFER;
+        }
+        privBuf.label = @"MetalProbe_PrivateBuffer";
+        verState->switchVersion((__bridge void *)privBuf, 0, nullptr, nullptr);
+        verState->setLogicalSize(size);
+        return T3D_OK;
     }
 
     //--------------------------------------------------------------------------
