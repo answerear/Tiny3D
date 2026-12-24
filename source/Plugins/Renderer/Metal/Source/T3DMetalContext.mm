@@ -51,6 +51,8 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -64,18 +66,365 @@ namespace Tiny3D
 {
     namespace
     {
+        static constexpr size_t kMetalDefaultArenaPageSize = 256 * 1024;
+        static constexpr size_t kMetalMaxFreeArenaPages    = 8;
+
+        inline bool AlignUp256(size_t value, size_t &outAligned)
+        {
+            const size_t mask = kMetalBufferAllocationAlign - 1;
+            if (value > std::numeric_limits<size_t>::max() - mask)
+            {
+                return false;
+            }
+            outAligned = (value + mask) & ~mask;
+            return true;
+        }
+
+        struct DynamicBufferPool;
+
+        struct BufferArenaPage
+        {
+            id<MTLBuffer>                   mtlBuffer {nil};
+            size_t                          capacity {0};
+            size_t                          cursor {0};
+            uint32_t                        liveBufferRefs {0};
+            uint32_t                        inFlightFrameRefs {0};
+            bool                            retiredFromCurrent {false};
+            std::weak_ptr<DynamicBufferPool> pool;
+        };
+
+        struct DynamicBufferPool : public std::enable_shared_from_this<DynamicBufferPool>
+        {
+            std::mutex                                      mutex;
+            std::shared_ptr<BufferArenaPage>                currentPage;
+            std::vector<std::shared_ptr<BufferArenaPage>>   freePages;
+
+            void maybeRecycleLocked(const std::shared_ptr<BufferArenaPage> &page)
+            {
+                if (page == nullptr || !page->retiredFromCurrent
+                    || page->liveBufferRefs != 0 || page->inFlightFrameRefs != 0)
+                {
+                    return;
+                }
+
+                page->cursor = 0;
+                page->retiredFromCurrent = false;
+                if (freePages.size() < kMetalMaxFreeArenaPages
+                    && page->capacity <= kMetalDefaultArenaPageSize * 4)
+                {
+                    freePages.push_back(page);
+                }
+            }
+
+            bool allocate(id<MTLDevice> device, size_t requestedSize,
+                std::shared_ptr<BufferArenaPage> &outPage, size_t &outOffset)
+            {
+                outPage.reset();
+                outOffset = 0;
+
+                if (device == nil || requestedSize == 0)
+                {
+                    return false;
+                }
+
+                size_t allocSize = 0;
+                if (!AlignUp256(requestedSize, allocSize) || allocSize == 0)
+                {
+                    return false;
+                }
+
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    if (currentPage != nullptr && allocSize <= currentPage->capacity - currentPage->cursor)
+                    {
+                        outOffset = currentPage->cursor;
+                        currentPage->cursor += allocSize;
+                        currentPage->liveBufferRefs++;
+                        outPage = currentPage;
+                        return true;
+                    }
+
+                    // 当前页空间不足：退役旧页（若已无引用立即回收），绝不回绕覆盖
+                    if (currentPage != nullptr)
+                    {
+                        auto retired = currentPage;
+                        currentPage.reset();
+                        retired->retiredFromCurrent = true;
+                        maybeRecycleLocked(retired);
+                    }
+
+                    // 优先复用已排空的空闲页
+                    for (auto it = freePages.begin(); it != freePages.end(); ++it)
+                    {
+                        const auto &candidate = *it;
+                        if (candidate != nullptr && candidate->capacity >= allocSize
+                            && candidate->capacity <= std::max(kMetalDefaultArenaPageSize, allocSize * 4))
+                        {
+                            auto reused = candidate;
+                            freePages.erase(it);
+                            reused->cursor = allocSize;
+                            reused->retiredFromCurrent = false;
+                            reused->liveBufferRefs = 1;
+                            if (reused->capacity <= kMetalDefaultArenaPageSize * 2)
+                            {
+                                currentPage = reused;
+                            }
+                            else
+                            {
+                                reused->retiredFromCurrent = true;
+                            }
+                            outPage = reused;
+                            outOffset = 0;
+                            return true;
+                        }
+                    }
+                }
+
+                // 池中无适配空闲页：新分配原生共享缓冲（锁外调用 Metal 分配）
+                const size_t pageCapacity = std::max(kMetalDefaultArenaPageSize, allocSize);
+                id<MTLBuffer> newBuf = [device newBufferWithLength:pageCapacity
+                    options:MTLResourceStorageModeShared];
+                if (newBuf == nil)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "DynamicBufferPool: failed to allocate MTLBuffer page (%zu bytes) !", pageCapacity);
+                    return false;
+                }
+
+                auto page = std::make_shared<BufferArenaPage>();
+                page->mtlBuffer = newBuf;
+                page->capacity = pageCapacity;
+                page->cursor = allocSize;
+                page->liveBufferRefs = 1;
+                page->inFlightFrameRefs = 0;
+                page->pool = weak_from_this();
+
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    if (pageCapacity == kMetalDefaultArenaPageSize && currentPage == nullptr)
+                    {
+                        page->retiredFromCurrent = false;
+                        currentPage = page;
+                    }
+                    else
+                    {
+                        page->retiredFromCurrent = true;
+                    }
+                }
+
+                outPage = page;
+                outOffset = 0;
+                return true;
+            }
+
+            void addInFlightFrameRef(const std::shared_ptr<BufferArenaPage> &page)
+            {
+                if (page == nullptr)
+                {
+                    return;
+                }
+                std::lock_guard<std::mutex> lock(mutex);
+                page->inFlightFrameRefs++;
+            }
+
+            void releaseLiveBufferRef(const std::shared_ptr<BufferArenaPage> &page)
+            {
+                if (page == nullptr)
+                {
+                    return;
+                }
+                std::lock_guard<std::mutex> lock(mutex);
+                if (page->liveBufferRefs > 0)
+                {
+                    page->liveBufferRefs--;
+                }
+                maybeRecycleLocked(page);
+            }
+
+            void releaseInFlightFrameRef(const std::shared_ptr<BufferArenaPage> &page)
+            {
+                if (page == nullptr)
+                {
+                    return;
+                }
+                std::lock_guard<std::mutex> lock(mutex);
+                if (page->inFlightFrameRefs > 0)
+                {
+                    page->inFlightFrameRefs--;
+                }
+                maybeRecycleLocked(page);
+            }
+        };
+
+        struct BufferPoolToken
+        {
+            std::shared_ptr<BufferArenaPage> page;
+        };
+
+        void ReleaseBufferPoolToken(void *rawToken)
+        {
+            std::unique_ptr<BufferPoolToken> token(static_cast<BufferPoolToken *>(rawToken));
+            if (token != nullptr && token->page != nullptr)
+            {
+                if (auto pool = token->page->pool.lock())
+                {
+                    pool->releaseLiveBufferRef(token->page);
+                }
+            }
+        }
+
+        struct FrameSlotData
+        {
+            bool                                            inUse {false};
+            uint64_t                                        generation {0};
+            std::vector<id<MTLBuffer>>                      retainedBuffers;
+            std::vector<std::shared_ptr<BufferArenaPage>>   referencedPages;
+        };
+
+        /// 独立于 MetalContext::Impl 存活的三帧同步状态，供 addCompletedHandler 安全捕获
+        struct FrameSyncState
+        {
+            dispatch_semaphore_t    semaphore {nil};
+            std::mutex              mutex;
+            std::condition_variable idleCV;
+            FrameSlotData           slots[kMetalMaxFramesInFlight];
+            uint32_t                availableSlotCount {kMetalMaxFramesInFlight};
+            uint64_t                totalAcquires {0};
+            uint64_t                totalReleases {0};
+            uint64_t                completedCallbacks {0};
+            uint64_t                completedErrorCallbacks {0};
+
+            FrameSyncState()
+            {
+                semaphore = dispatch_semaphore_create(kMetalMaxFramesInFlight);
+            }
+
+            int32_t acquireFreeSlot()
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                for (uint32_t i = 0; i < kMetalMaxFramesInFlight; ++i)
+                {
+                    if (!slots[i].inUse)
+                    {
+                        slots[i].inUse = true;
+                        slots[i].generation++;
+                        slots[i].retainedBuffers.clear();
+                        slots[i].referencedPages.clear();
+                        if (availableSlotCount > 0)
+                        {
+                            --availableSlotCount;
+                        }
+                        return static_cast<int32_t>(i);
+                    }
+                }
+                return -1;
+            }
+
+            void releaseSlotAndTicket(uint32_t slotIndex, bool fromCompletionHandler, bool hadGpuError)
+            {
+                std::vector<id<MTLBuffer>> buffersToRelease;
+                std::vector<std::shared_ptr<BufferArenaPage>> pagesToRelease;
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    if (slotIndex < kMetalMaxFramesInFlight && slots[slotIndex].inUse)
+                    {
+                        buffersToRelease.swap(slots[slotIndex].retainedBuffers);
+                        pagesToRelease.swap(slots[slotIndex].referencedPages);
+                        slots[slotIndex].inUse = false;
+                        ++availableSlotCount;
+                    }
+                    if (fromCompletionHandler)
+                    {
+                        ++completedCallbacks;
+                        if (hadGpuError)
+                        {
+                            ++completedErrorCallbacks;
+                        }
+                    }
+                }
+
+                // 在锁外释放在途页与缓冲引用，避免持锁析构或嵌套锁
+                for (const auto &page : pagesToRelease)
+                {
+                    if (page != nullptr)
+                    {
+                        if (auto pool = page->pool.lock())
+                        {
+                            pool->releaseInFlightFrameRef(page);
+                        }
+                    }
+                }
+                pagesToRelease.clear();
+                buffersToRelease.clear();
+
+                // 先 signal 信号量，再递增 totalReleases 并唤醒等待排空者
+                if (semaphore != nil)
+                {
+                    dispatch_semaphore_signal(semaphore);
+                }
+
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    ++totalReleases;
+                }
+                idleCV.notify_all();
+            }
+
+            void releaseTicketWithoutSlot()
+            {
+                if (semaphore != nil)
+                {
+                    dispatch_semaphore_signal(semaphore);
+                }
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    ++totalReleases;
+                }
+                idleCV.notify_all();
+            }
+        };
+
+        bool ConsumeFault(bool &flag)
+        {
+            if (flag)
+            {
+                flag = false;
+                return true;
+            }
+            return false;
+        }
+
+        MetalBufferVersionState *GetLinearBufferVersionState(const RHIResourcePtr &res)
+        {
+            if (res == nullptr)
+            {
+                return nullptr;
+            }
+            switch (res->getResourceType())
+            {
+            case RHIResource::ResourceType::kVertexBuffer:
+                return &static_cast<MetalVertexBuffer *>(res.get())->getVersionState();
+            case RHIResource::ResourceType::kIndexBuffer:
+                return &static_cast<MetalIndexBuffer *>(res.get())->getVersionState();
+            case RHIResource::ResourceType::kConstantBuffer:
+                return &static_cast<MetalConstantBuffer *>(res.get())->getVersionState();
+            default:
+                return nullptr;
+            }
+        }
+
         struct VBSlot
         {
-            id<MTLBuffer> buffer {nil};
-            uint32_t      stride {0};
-            uint32_t      offset {0};
+            MetalVertexBufferPtr resource;
+            uint32_t             stride {0};
+            uint32_t             offset {0};
         };
 
         struct CBSlot
         {
-            id<MTLBuffer>       buffer {nil};
-            ConstantBufferRange range {};
-            uint32_t            offset {0};
+            MetalConstantBufferPtr resource;
+            ConstantBufferRange    range {};
+            uint32_t               offset {0};
         };
 
         struct StageBindings
@@ -111,7 +460,7 @@ namespace Tiny3D
                 cbDirtyMask = 0;
                 for (uint32_t i = 0; i < kMetalMaxConstantBufferSlots; ++i)
                 {
-                    if (cb[i].buffer != nil)
+                    if (cb[i].resource != nullptr)
                     {
                         cbDirtyMask |= (1u << i);
                     }
@@ -539,9 +888,13 @@ namespace Tiny3D
 
         PrimitiveType               primitive {PrimitiveType::kTriangleList};
         Viewport                    viewport {};
-        MTLScissorRect              scissor {};
+        int32_t                     scissorX {0};
+        int32_t                     scissorY {0};
+        uint32_t                    scissorWidth {0};
+        uint32_t                    scissorHeight {0};
         bool                        hasScissor {false};
-        /// setBlendConstant 设置的混合常量，每个新 encoder 都要重新设置
+        bool                        scissorEmpty {false};
+        /// setBlendConstant 设置的混合常量，每个新 encoder 都要重新设置，reset() 不清空
         float                       blendConstant[4] {0.0f, 0.0f, 0.0f, 0.0f};
 
         MTLClearColor               clearColors[T3D_MAX_RENDER_TARGET] {};
@@ -556,6 +909,20 @@ namespace Tiny3D
         MTLPixelFormat              depthFormat {MTLPixelFormatInvalid};
         MTLPixelFormat              stencilFormat {MTLPixelFormatInvalid};
         uint32_t                    activeSampleCount {1};
+        uint32_t                    activeTargetWidth {0};
+        uint32_t                    activeTargetHeight {0};
+
+        /// 三帧同步与动态缓冲版本池（独立 shared_ptr 存活以供异步完成回调安全访问）
+        std::shared_ptr<FrameSyncState>     frameSync {std::make_shared<FrameSyncState>()};
+        std::shared_ptr<DynamicBufferPool>  dynamicPool {std::make_shared<DynamicBufferPool>()};
+        bool                                frameActive {false};
+        bool                                frameTicketHeld {false};
+        int32_t                             activeFrameSlot {-1};
+
+        /// 测试侧故障注入与 present 前采集钩子（仅限 Metal 探针配置）
+        MetalFaultInjectionConfig           faultInject {};
+        MetalPrePresentCallback             prePresentCallback {nullptr};
+        void                                *prePresentUserData {nullptr};
 
         bool hasPendingColorClear() const
         {
@@ -567,6 +934,11 @@ namespace Tiny3D
             return false;
         }
 
+        bool hasAnyPendingClear() const
+        {
+            return hasPendingColorClear() || pendingDepthClear || pendingStencilClear;
+        }
+
         void clearPendingColorFlags()
         {
             for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
@@ -575,15 +947,90 @@ namespace Tiny3D
             }
         }
 
+        void clearAllPendingClears()
+        {
+            clearPendingColorFlags();
+            pendingDepthClear = false;
+            pendingStencilClear = false;
+        }
+
         void markBoundVBDirty()
         {
             vbDirtyMask = 0;
             for (uint32_t i = 0; i < kMetalMaxVertexBufferSlots; ++i)
             {
-                if (vb[i].buffer != nil)
+                if (vb[i].resource != nullptr)
                 {
                     vbDirtyMask |= (1u << i);
                 }
+            }
+        }
+
+        void markBufferUsedInCurrentFrame(MetalBufferVersionState &verState)
+        {
+            if (!frameActive || activeFrameSlot < 0 || frameSync == nullptr)
+            {
+                return;
+            }
+
+            const uint32_t slotIdx = static_cast<uint32_t>(activeFrameSlot);
+            std::shared_ptr<BufferArenaPage> newPageToTrack;
+
+            {
+                std::lock_guard<std::mutex> lock(frameSync->mutex);
+                FrameSlotData &slot = frameSync->slots[slotIdx];
+                if (!slot.inUse)
+                {
+                    return;
+                }
+                verState.markUsedInSlot(slotIdx, slot.generation);
+
+                if (verState.getPoolToken() != nullptr)
+                {
+                    BufferPoolToken *tok = static_cast<BufferPoolToken *>(verState.getPoolToken());
+                    if (tok->page != nullptr)
+                    {
+                        bool alreadyTracked = false;
+                        for (const auto &p : slot.referencedPages)
+                        {
+                            if (p.get() == tok->page.get())
+                            {
+                                alreadyTracked = true;
+                                break;
+                            }
+                        }
+                        if (!alreadyTracked)
+                        {
+                            slot.referencedPages.push_back(tok->page);
+                            newPageToTrack = tok->page;
+                        }
+                    }
+                }
+                else if (verState.getNativeObject() != nullptr)
+                {
+                    id<MTLBuffer> buf = (__bridge id<MTLBuffer>)verState.getNativeObject();
+                    if (buf != nil)
+                    {
+                        bool alreadyRetained = false;
+                        for (id<MTLBuffer> existing : slot.retainedBuffers)
+                        {
+                            if (existing == buf)
+                            {
+                                alreadyRetained = true;
+                                break;
+                            }
+                        }
+                        if (!alreadyRetained)
+                        {
+                            slot.retainedBuffers.push_back(buf);
+                        }
+                    }
+                }
+            }
+
+            if (newPageToTrack != nullptr && dynamicPool != nullptr)
+            {
+                dynamicPool->addInFlightFrameRef(newPageToTrack);
             }
         }
 
@@ -843,11 +1290,18 @@ namespace Tiny3D
     {
         if (mImpl != nullptr)
         {
+            // 先回收任何未提交的活跃帧（不持锁等待异步 GPU 回调）
+            if (mImpl->frameActive || mImpl->frameTicketHeld || mImpl->cmd != nil)
+            {
+                abortCurrentFrame();
+            }
+
             if (mImpl->callbackGuard != nullptr)
             {
                 std::lock_guard<std::mutex> lock(mImpl->callbackGuard->mutex);
                 mImpl->callbackGuard->alive = false;
             }
+
             mImpl->encoder = nil;
             mImpl->cmd = nil;
             mImpl->psoCache.clear();
@@ -1013,25 +1467,141 @@ namespace Tiny3D
         width = 0;
         height = 0;
 
-        if (mImpl->currentColorCount > 0 && mImpl->currentColors[0] != nil)
+        if (mImpl->encoder != nil && mImpl->activeTargetWidth > 0 && mImpl->activeTargetHeight > 0)
         {
-            width = (uint32_t)mImpl->currentColors[0].width;
-            height = (uint32_t)mImpl->currentColors[0].height;
+            width = mImpl->activeTargetWidth;
+            height = mImpl->activeTargetHeight;
+            return;
+        }
+
+        for (uint32_t i = 0; i < mImpl->currentColorCount && i < T3D_MAX_RENDER_TARGET; ++i)
+        {
+            if (mImpl->currentColors[i] != nil)
+            {
+                width = static_cast<uint32_t>(mImpl->currentColors[i].width);
+                height = static_cast<uint32_t>(mImpl->currentColors[i].height);
+                return;
+            }
+        }
+
+        if (mImpl->currentRT != nullptr && mImpl->currentRT->getType() == RenderTarget::Type::E_RT_WINDOW
+            && mImpl->window != nullptr)
+        {
+            id<CAMetalDrawable> drawable = (__bridge id<CAMetalDrawable>)mImpl->window->getDrawable();
+            if (drawable != nil && drawable.texture != nil)
+            {
+                width = static_cast<uint32_t>(drawable.texture.width);
+                height = static_cast<uint32_t>(drawable.texture.height);
+                return;
+            }
+            width = mImpl->window->getWidth();
+            height = mImpl->window->getHeight();
             return;
         }
 
         if (mImpl->currentDepth != nil)
         {
-            width = (uint32_t)mImpl->currentDepth.width;
-            height = (uint32_t)mImpl->currentDepth.height;
+            width = static_cast<uint32_t>(mImpl->currentDepth.width);
+            height = static_cast<uint32_t>(mImpl->currentDepth.height);
             return;
         }
 
         if (mImpl->window != nullptr)
         {
+            id<CAMetalDrawable> drawable = (__bridge id<CAMetalDrawable>)mImpl->window->getDrawable();
+            if (drawable != nil && drawable.texture != nil)
+            {
+                width = static_cast<uint32_t>(drawable.texture.width);
+                height = static_cast<uint32_t>(drawable.texture.height);
+                return;
+            }
             width = mImpl->window->getWidth();
             height = mImpl->window->getHeight();
         }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void MetalContext::abortCurrentFrame()
+    {
+        if (mImpl == nullptr)
+        {
+            return;
+        }
+
+        // 1. 结束活跃编码器并补齐未弹出的命令缓冲调试分组
+        endEncoder();
+        if (mImpl->cmd != nil)
+        {
+            for (auto itr = mImpl->debugGroups.rbegin(); itr != mImpl->debugGroups.rend(); ++itr)
+            {
+                if (!itr->onEncoder)
+                {
+                    [mImpl->cmd popDebugGroup];
+                }
+            }
+        }
+        mImpl->debugGroups.clear();
+        mImpl->deferredCmdPops = 0;
+
+        // 2. 清除挂起的清屏标志，防止残留污染后续目标或下一帧
+        mImpl->clearAllPendingClears();
+
+        // 3. 释放本帧命令缓冲与已获取的 drawable
+        mImpl->cmd = nil;
+        if (mImpl->window != nullptr)
+        {
+            mImpl->window->releaseDrawable();
+        }
+
+        // 4. 归还本帧持有的槽与信号量票（确保恰好归还一次）
+        mImpl->frameActive = false;
+        if (mImpl->frameTicketHeld)
+        {
+            mImpl->frameTicketHeld = false;
+            const int32_t slot = mImpl->activeFrameSlot;
+            mImpl->activeFrameSlot = -1;
+            if (mImpl->frameSync != nullptr)
+            {
+                if (slot >= 0)
+                {
+                    mImpl->frameSync->releaseSlotAndTicket(static_cast<uint32_t>(slot), false, false);
+                }
+                else
+                {
+                    mImpl->frameSync->releaseTicketWithoutSlot();
+                }
+            }
+        }
+        else
+        {
+            mImpl->activeFrameSlot = -1;
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult MetalContext::flushPendingClears()
+    {
+        if (mImpl == nullptr || !mImpl->hasAnyPendingClear())
+        {
+            return T3D_OK;
+        }
+
+        if (mImpl->encoder != nil)
+        {
+            endEncoder();
+        }
+
+        TResult ret = ensureEncoder();
+        if (T3D_FAILED(ret))
+        {
+            return ret;
+        }
+
+        mImpl->diagnostics.clearOnlyPasses++;
+        endEncoder();
+        return T3D_OK;
     }
 
     //--------------------------------------------------------------------------
@@ -1082,12 +1652,18 @@ namespace Tiny3D
         }
 
         bool hasAnyColor = false;
+        uint32_t passTargetW = 0;
+        uint32_t passTargetH = 0;
         for (uint32_t i = 0; i < colorCount && i < T3D_MAX_RENDER_TARGET; ++i)
         {
             if (colorTexs[i] != nil)
             {
                 hasAnyColor = true;
-                break;
+                if (passTargetW == 0 && passTargetH == 0)
+                {
+                    passTargetW = static_cast<uint32_t>(colorTexs[i].width);
+                    passTargetH = static_cast<uint32_t>(colorTexs[i].height);
+                }
             }
         }
         if (!hasAnyColor && depthTex == nil)
@@ -1095,24 +1671,46 @@ namespace Tiny3D
             return T3D_ERR_INVALID_POINTER;
         }
 
+        // 窗口无显式深度附件时，按实际 drawable 尺寸与采样数创建或重建 Depth32Float_Stencil8
         if (depthTex == nil && mImpl->window != nullptr && mImpl->currentRT != nullptr
             && mImpl->currentRT->getType() == RenderTarget::Type::E_RT_WINDOW
             && colorTexs[0] != nil)
         {
-            const uint32_t w = (uint32_t)colorTexs[0].width;
-            const uint32_t h = (uint32_t)colorTexs[0].height;
+            const uint32_t w = static_cast<uint32_t>(colorTexs[0].width);
+            const uint32_t h = static_cast<uint32_t>(colorTexs[0].height);
+            const uint32_t sc = std::max<uint32_t>(1u, static_cast<uint32_t>(colorTexs[0].sampleCount));
             if (mImpl->windowDepthTex == nil
                 || mImpl->windowDepthTex.width != w
-                || mImpl->windowDepthTex.height != h)
+                || mImpl->windowDepthTex.height != h
+                || mImpl->windowDepthTex.sampleCount != sc
+                || mImpl->windowDepthTex.pixelFormat != MTLPixelFormatDepth32Float_Stencil8)
             {
-                MTLTextureDescriptor *depthDesc = [MTLTextureDescriptor
-                    texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
-                    width:w height:h mipmapped:NO];
+                MTLTextureDescriptor *depthDesc = [[MTLTextureDescriptor alloc] init];
+                depthDesc.textureType = (sc > 1) ? MTLTextureType2DMultisample : MTLTextureType2D;
+                depthDesc.pixelFormat = MTLPixelFormatDepth32Float_Stencil8;
+                depthDesc.width = w;
+                depthDesc.height = h;
+                depthDesc.mipmapLevelCount = 1;
+                depthDesc.sampleCount = sc;
                 depthDesc.storageMode = MTLStorageModePrivate;
                 depthDesc.usage = MTLTextureUsageRenderTarget;
-                mImpl->windowDepthTex = [mImpl->device newTextureWithDescriptor:depthDesc];
+                id<MTLTexture> newWindowDepth = [mImpl->device newTextureWithDescriptor:depthDesc];
+                if (newWindowDepth == nil)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "ensureEncoder: failed to create window Depth32Float_Stencil8 texture (%ux%u, samples=%u) !",
+                        w, h, sc);
+                    return T3D_ERR_METAL_TEXTURE;
+                }
+                mImpl->windowDepthTex = newWindowDepth;
             }
             depthTex = mImpl->windowDepthTex;
+        }
+
+        if (passTargetW == 0 && passTargetH == 0 && depthTex != nil)
+        {
+            passTargetW = static_cast<uint32_t>(depthTex.width);
+            passTargetH = static_cast<uint32_t>(depthTex.height);
         }
 
         // 校验所有有效颜色和深度附件的 sampleCount 一致性
@@ -1151,22 +1749,37 @@ namespace Tiny3D
                 return T3D_ERR_INVALID_PARAM;
             }
         }
-        mImpl->activeSampleCount = (detectedSampleCount > 0) ? detectedSampleCount : 1u;
+        const uint32_t resolvedSampleCount = (detectedSampleCount > 0) ? detectedSampleCount : 1u;
 
         MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-        mImpl->activeColorAttachmentCount = colorCount;
+        MTLPixelFormat resolvedColorFormats[T3D_MAX_RENDER_TARGET];
         for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
         {
-            mImpl->colorFormats[i] = MTLPixelFormatInvalid;
+            resolvedColorFormats[i] = MTLPixelFormatInvalid;
         }
+
+        bool consumedAnyClear = false;
+        bool consumedColorClears[T3D_MAX_RENDER_TARGET] {};
+        bool consumedDepthClear = false;
+        bool consumedStencilClear = false;
+
         for (uint32_t i = 0; i < colorCount && i < T3D_MAX_RENDER_TARGET; ++i)
         {
             if (colorTexs[i] == nil)
                 continue;
             pass.colorAttachments[i].texture = colorTexs[i];
-            pass.colorAttachments[i].loadAction = mImpl->pendingColorClears[i]
-                ? MTLLoadActionClear : MTLLoadActionLoad;
-            pass.colorAttachments[i].clearColor = mImpl->clearColors[i];
+            if (mImpl->pendingColorClears[i])
+            {
+                pass.colorAttachments[i].loadAction = MTLLoadActionClear;
+                pass.colorAttachments[i].clearColor = mImpl->clearColors[i];
+                consumedColorClears[i] = true;
+                consumedAnyClear = true;
+            }
+            else
+            {
+                pass.colorAttachments[i].loadAction = MTLLoadActionLoad;
+            }
+
             if (resolveTexs[i] != nil && colorTexs[i].sampleCount > 1)
             {
                 pass.colorAttachments[i].storeAction = MTLStoreActionMultisampleResolve;
@@ -1176,49 +1789,93 @@ namespace Tiny3D
             {
                 pass.colorAttachments[i].storeAction = MTLStoreActionStore;
             }
-            mImpl->colorFormats[i] = colorTexs[i].pixelFormat;
+            resolvedColorFormats[i] = colorTexs[i].pixelFormat;
         }
 
+        MTLPixelFormat resolvedDepthFormat = MTLPixelFormatInvalid;
+        MTLPixelFormat resolvedStencilFormat = MTLPixelFormatInvalid;
         if (depthTex != nil)
         {
+            const MTLStoreAction dsStore = (depthTex.sampleCount > 1)
+                ? MTLStoreActionDontCare : MTLStoreActionStore;
+
             pass.depthAttachment.texture = depthTex;
-            pass.depthAttachment.loadAction = mImpl->pendingDepthClear
-                ? MTLLoadActionClear : MTLLoadActionLoad;
-            pass.depthAttachment.storeAction = MTLStoreActionDontCare;
-            pass.depthAttachment.clearDepth = mImpl->clearDepth;
-            mImpl->depthFormat = depthTex.pixelFormat;
+            if (mImpl->pendingDepthClear)
+            {
+                pass.depthAttachment.loadAction = MTLLoadActionClear;
+                pass.depthAttachment.clearDepth = mImpl->clearDepth;
+                consumedDepthClear = true;
+                consumedAnyClear = true;
+            }
+            else
+            {
+                pass.depthAttachment.loadAction = MTLLoadActionLoad;
+            }
+            pass.depthAttachment.storeAction = dsStore;
+            resolvedDepthFormat = depthTex.pixelFormat;
 
             if (HasStencil(depthTex.pixelFormat))
             {
                 pass.stencilAttachment.texture = depthTex;
-                pass.stencilAttachment.loadAction = mImpl->pendingStencilClear
-                    ? MTLLoadActionClear : MTLLoadActionLoad;
-                pass.stencilAttachment.storeAction = MTLStoreActionDontCare;
-                pass.stencilAttachment.clearStencil = mImpl->clearStencil;
-                mImpl->stencilFormat = depthTex.pixelFormat;
-            }
-            else
-            {
-                mImpl->stencilFormat = MTLPixelFormatInvalid;
+                if (mImpl->pendingStencilClear)
+                {
+                    pass.stencilAttachment.loadAction = MTLLoadActionClear;
+                    pass.stencilAttachment.clearStencil = mImpl->clearStencil;
+                    consumedStencilClear = true;
+                    consumedAnyClear = true;
+                }
+                else
+                {
+                    pass.stencilAttachment.loadAction = MTLLoadActionLoad;
+                }
+                pass.stencilAttachment.storeAction = dsStore;
+                resolvedStencilFormat = depthTex.pixelFormat;
             }
         }
-        else
+
+        id<MTLRenderCommandEncoder> newEncoder = nil;
+        if (!ConsumeFault(mImpl->faultInject.failRenderEncoder))
         {
-            mImpl->depthFormat = MTLPixelFormatInvalid;
-            mImpl->stencilFormat = MTLPixelFormatInvalid;
+            newEncoder = [mImpl->cmd renderCommandEncoderWithDescriptor:pass];
         }
-
-        mImpl->clearPendingColorFlags();
-        mImpl->pendingDepthClear = false;
-        mImpl->pendingStencilClear = false;
-
-        mImpl->encoder = [mImpl->cmd renderCommandEncoderWithDescriptor:pass];
-        if (mImpl->encoder == nil)
+        if (newEncoder == nil)
         {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "ensureEncoder: renderCommandEncoderWithDescriptor returned nil !");
             return T3D_ERR_METAL_DEVICE;
         }
+
+        // 仅在 encoder 创建成功后才提交状态并清除已消费的 pending 标志
+        mImpl->encoder = newEncoder;
+        mImpl->activeColorAttachmentCount = colorCount;
+        for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
+        {
+            mImpl->colorFormats[i] = resolvedColorFormats[i];
+            if (consumedColorClears[i])
+            {
+                mImpl->pendingColorClears[i] = false;
+            }
+        }
+        if (consumedDepthClear)
+        {
+            mImpl->pendingDepthClear = false;
+        }
+        if (consumedStencilClear)
+        {
+            mImpl->pendingStencilClear = false;
+        }
+        mImpl->depthFormat = resolvedDepthFormat;
+        mImpl->stencilFormat = resolvedStencilFormat;
+        mImpl->activeSampleCount = resolvedSampleCount;
+        mImpl->activeTargetWidth = passTargetW;
+        mImpl->activeTargetHeight = passTargetH;
+
         mImpl->encoderGen++;
         mImpl->diagnostics.encoderCreations++;
+        if (consumedAnyClear)
+        {
+            mImpl->diagnostics.clearPasses++;
+        }
 
         // 新 encoder 创建时将所有当前已绑定的有效槽标脏，供绘制前统一重放
         mImpl->markBoundVBDirty();
@@ -1227,6 +1884,65 @@ namespace Tiny3D
 
         applyEncoderState();
         return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void MetalContext::updateScissorState()
+    {
+        uint32_t w = 0;
+        uint32_t h = 0;
+        getCurrentTargetSize(w, h);
+
+        const bool scissorEnabled = (mImpl->rasterState != nullptr
+            && mImpl->rasterState->getDesc().ScissorEnable
+            && mImpl->hasScissor);
+
+        if (!scissorEnabled)
+        {
+            mImpl->scissorEmpty = false;
+            if (mImpl->encoder != nil && w > 0 && h > 0)
+            {
+                MTLScissorRect fullRect = { 0, 0, static_cast<NSUInteger>(w), static_cast<NSUInteger>(h) };
+                [mImpl->encoder setScissorRect:fullRect];
+            }
+            return;
+        }
+
+        if (w == 0 || h == 0)
+        {
+            mImpl->scissorEmpty = true;
+            return;
+        }
+
+        // 用有符号 64 位计算 [x, x+w) x [y, y+h) 与 [0, targetW) x [0, targetH) 的交集
+        const int64_t sx0 = static_cast<int64_t>(mImpl->scissorX);
+        const int64_t sy0 = static_cast<int64_t>(mImpl->scissorY);
+        const int64_t sx1 = sx0 + static_cast<int64_t>(mImpl->scissorWidth);
+        const int64_t sy1 = sy0 + static_cast<int64_t>(mImpl->scissorHeight);
+
+        const int64_t ix0 = std::max<int64_t>(0, sx0);
+        const int64_t iy0 = std::max<int64_t>(0, sy0);
+        const int64_t ix1 = std::min<int64_t>(static_cast<int64_t>(w), sx1);
+        const int64_t iy1 = std::min<int64_t>(static_cast<int64_t>(h), sy1);
+
+        if (ix1 <= ix0 || iy1 <= iy0)
+        {
+            // 空交集：禁止向 Metal 提交零面积或越界矩形，后续绘制跳过原生 Draw
+            mImpl->scissorEmpty = true;
+            return;
+        }
+
+        mImpl->scissorEmpty = false;
+        if (mImpl->encoder != nil)
+        {
+            MTLScissorRect clipped;
+            clipped.x = static_cast<NSUInteger>(ix0);
+            clipped.y = static_cast<NSUInteger>(iy0);
+            clipped.width = static_cast<NSUInteger>(ix1 - ix0);
+            clipped.height = static_cast<NSUInteger>(iy1 - iy0);
+            [mImpl->encoder setScissorRect:clipped];
+        }
     }
 
     //--------------------------------------------------------------------------
@@ -1255,10 +1971,7 @@ namespace Tiny3D
         vp.zfar = mImpl->viewport.MaxDepth;
         [mImpl->encoder setViewport:vp];
 
-        if (mImpl->hasScissor)
-        {
-            [mImpl->encoder setScissorRect:mImpl->scissor];
-        }
+        updateScissorState();
 
         if (mImpl->rasterState != nullptr)
         {
@@ -1324,7 +2037,8 @@ namespace Tiny3D
                         slot, kMetalMaxVertexBufferSlots);
                     return T3D_ERR_OUT_OF_BOUND;
                 }
-                if (mImpl->vb[slot].buffer == nil)
+                if (mImpl->vb[slot].resource == nullptr
+                    || mImpl->vb[slot].resource->getNativeObject() == nullptr)
                 {
                     T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                         "draw rejected: vertex declaration requires VB slot %u, which is unbound !", slot);
@@ -1347,7 +2061,7 @@ namespace Tiny3D
 
         id<MTLRenderCommandEncoder> enc = mImpl->encoder;
 
-        // 顶点缓冲统一映射至 Metal buffer 23..30
+        // 顶点缓冲统一映射至 Metal buffer 23..30，实际偏移 = 版本分配基址 + VB offset
         if (mImpl->vbDirtyMask != 0)
         {
             for (uint32_t slot = 0; slot < kMetalMaxVertexBufferSlots; ++slot)
@@ -1358,13 +2072,45 @@ namespace Tiny3D
                     continue;
                 }
                 const VBSlot &vbs = mImpl->vb[slot];
-                const NSUInteger offset = (vbs.buffer != nil) ? static_cast<NSUInteger>(vbs.offset) : 0;
-                [enc setVertexBuffer:vbs.buffer offset:offset atIndex:(kMetalVertexBufferIndexBase + slot)];
+                if (vbs.resource == nullptr)
+                {
+                    [enc setVertexBuffer:nil offset:0 atIndex:(kMetalVertexBufferIndexBase + slot)];
+                    mImpl->vbDirtyMask &= ~bit;
+                    continue;
+                }
+
+                void *native = vbs.resource->getNativeObject();
+                if (native == nullptr)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "flushGraphicsBindings: VB slot %u native buffer is null !", slot);
+                    return T3D_ERR_METAL_BUFFER;
+                }
+                id<MTLBuffer> buf = (__bridge id<MTLBuffer>)native;
+                const size_t baseOffset = vbs.resource->getNativeOffset();
+                const size_t logicalSize = vbs.resource->getLogicalSize();
+                const size_t nativeLen = static_cast<size_t>(buf.length);
+                const size_t userOffset = static_cast<size_t>(vbs.offset);
+
+                if ((logicalSize > 0 && userOffset > logicalSize)
+                    || baseOffset > nativeLen
+                    || userOffset > nativeLen - baseOffset)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "flushGraphicsBindings: VB slot %u offset %zu (base %zu) exceeds buffer size (logical=%zu, native=%zu) !",
+                        slot, userOffset, baseOffset, logicalSize, nativeLen);
+                    return T3D_ERR_OUT_OF_BOUND;
+                }
+
+                [enc setVertexBuffer:buf
+                              offset:static_cast<NSUInteger>(baseOffset + userOffset)
+                             atIndex:(kMetalVertexBufferIndexBase + slot)];
+                mImpl->markBufferUsedInCurrentFrame(vbs.resource->getVersionState());
                 mImpl->vbDirtyMask &= ~bit;
             }
         }
 
-        // VS 常量缓冲 / 纹理 / 采样器（CB 占 0..22）
+        // VS 常量缓冲 / 纹理 / 采样器（CB 占 0..22，实际偏移 = 版本分配基址 + CB range offset，须满足 256 字节对齐）
         if (mImpl->vsBindings.cbDirtyMask != 0)
         {
             for (uint32_t i = 0; i < kMetalMaxConstantBufferSlots; ++i)
@@ -1375,8 +2121,50 @@ namespace Tiny3D
                     continue;
                 }
                 const CBSlot &cbs = mImpl->vsBindings.cb[i];
-                const NSUInteger offset = (cbs.buffer != nil) ? static_cast<NSUInteger>(cbs.offset) : 0;
-                [enc setVertexBuffer:cbs.buffer offset:offset atIndex:i];
+                if (cbs.resource == nullptr)
+                {
+                    [enc setVertexBuffer:nil offset:0 atIndex:i];
+                    mImpl->vsBindings.cbDirtyMask &= ~bit;
+                    continue;
+                }
+
+                void *native = cbs.resource->getNativeObject();
+                if (native == nullptr)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "flushGraphicsBindings: VS CB slot %u native buffer is null !", i);
+                    return T3D_ERR_METAL_BUFFER;
+                }
+                id<MTLBuffer> buf = (__bridge id<MTLBuffer>)native;
+                const size_t baseOffset = cbs.resource->getNativeOffset();
+                const size_t logicalSize = cbs.resource->getLogicalSize();
+                const size_t nativeLen = static_cast<size_t>(buf.length);
+                const size_t rangeOffset = static_cast<size_t>(cbs.offset);
+                const size_t rangeSize = static_cast<size_t>(cbs.range.size);
+
+                if ((baseOffset % kMetalBufferAllocationAlign) != 0
+                    || (rangeOffset % kMetalBufferAllocationAlign) != 0)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "flushGraphicsBindings: VS CB slot %u offset (base=%zu + range=%zu) is not %zu-byte aligned !",
+                        i, baseOffset, rangeOffset, kMetalBufferAllocationAlign);
+                    return T3D_ERR_INVALID_PARAM;
+                }
+                if ((logicalSize > 0 && (rangeOffset > logicalSize || rangeSize > logicalSize - rangeOffset))
+                    || baseOffset > nativeLen
+                    || rangeOffset > nativeLen - baseOffset
+                    || rangeSize > nativeLen - baseOffset - rangeOffset)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "flushGraphicsBindings: VS CB slot %u range [%zu, +%zu) (base=%zu) exceeds buffer size (logical=%zu, native=%zu) !",
+                        i, rangeOffset, rangeSize, baseOffset, logicalSize, nativeLen);
+                    return T3D_ERR_OUT_OF_BOUND;
+                }
+
+                [enc setVertexBuffer:buf
+                              offset:static_cast<NSUInteger>(baseOffset + rangeOffset)
+                             atIndex:i];
+                mImpl->markBufferUsedInCurrentFrame(cbs.resource->getVersionState());
                 mImpl->vsBindings.cbDirtyMask &= ~bit;
             }
         }
@@ -1418,8 +2206,50 @@ namespace Tiny3D
                     continue;
                 }
                 const CBSlot &cbs = mImpl->psBindings.cb[i];
-                const NSUInteger offset = (cbs.buffer != nil) ? static_cast<NSUInteger>(cbs.offset) : 0;
-                [enc setFragmentBuffer:cbs.buffer offset:offset atIndex:i];
+                if (cbs.resource == nullptr)
+                {
+                    [enc setFragmentBuffer:nil offset:0 atIndex:i];
+                    mImpl->psBindings.cbDirtyMask &= ~bit;
+                    continue;
+                }
+
+                void *native = cbs.resource->getNativeObject();
+                if (native == nullptr)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "flushGraphicsBindings: PS CB slot %u native buffer is null !", i);
+                    return T3D_ERR_METAL_BUFFER;
+                }
+                id<MTLBuffer> buf = (__bridge id<MTLBuffer>)native;
+                const size_t baseOffset = cbs.resource->getNativeOffset();
+                const size_t logicalSize = cbs.resource->getLogicalSize();
+                const size_t nativeLen = static_cast<size_t>(buf.length);
+                const size_t rangeOffset = static_cast<size_t>(cbs.offset);
+                const size_t rangeSize = static_cast<size_t>(cbs.range.size);
+
+                if ((baseOffset % kMetalBufferAllocationAlign) != 0
+                    || (rangeOffset % kMetalBufferAllocationAlign) != 0)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "flushGraphicsBindings: PS CB slot %u offset (base=%zu + range=%zu) is not %zu-byte aligned !",
+                        i, baseOffset, rangeOffset, kMetalBufferAllocationAlign);
+                    return T3D_ERR_INVALID_PARAM;
+                }
+                if ((logicalSize > 0 && (rangeOffset > logicalSize || rangeSize > logicalSize - rangeOffset))
+                    || baseOffset > nativeLen
+                    || rangeOffset > nativeLen - baseOffset
+                    || rangeSize > nativeLen - baseOffset - rangeOffset)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "flushGraphicsBindings: PS CB slot %u range [%zu, +%zu) (base=%zu) exceeds buffer size (logical=%zu, native=%zu) !",
+                        i, rangeOffset, rangeSize, baseOffset, logicalSize, nativeLen);
+                    return T3D_ERR_OUT_OF_BOUND;
+                }
+
+                [enc setFragmentBuffer:buf
+                                offset:static_cast<NSUInteger>(baseOffset + rangeOffset)
+                               atIndex:i];
+                mImpl->markBufferUsedInCurrentFrame(cbs.resource->getVersionState());
                 mImpl->psBindings.cbDirtyMask &= ~bit;
             }
         }
@@ -1723,10 +2553,16 @@ namespace Tiny3D
         {
             return nullptr;
         }
-        MetalPixelBuffer2DPtr metalBuffer = MetalPixelBuffer2D::create();
 
         const PixelBuffer2DDesc &desc = buffer->getDescriptor();
         const MTLPixelFormat format = MetalMapPixelFormat(desc.format);
+        if (format == MTLPixelFormatInvalid)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createRenderTexture: unsupported pixel format (%d) !", static_cast<int>(desc.format));
+            return nullptr;
+        }
+
         const uint32_t width = std::max(1u, desc.width);
         const uint32_t height = std::max(1u, desc.height);
         const uint32_t samples = ClampSampleCount(mImpl->device, desc.sampleDesc.Count);
@@ -1751,6 +2587,8 @@ namespace Tiny3D
                 "MSAA sample count %u is not supported, clamped to %u",
                 desc.sampleDesc.Count, samples);
         }
+
+        MetalPixelBuffer2DPtr metalBuffer = MetalPixelBuffer2D::create();
 
         MTLTextureDescriptor *td = [[MTLTextureDescriptor alloc] init];
         td.pixelFormat = format;
@@ -1814,55 +2652,106 @@ namespace Tiny3D
 
     TResult MetalContext::setRenderTarget(RenderTarget *renderTarget)
     {
-        // Metal 后端没有实现只读深度（supportsReadOnlyDepthStencil = false），这里统一拒绝
+        // 1. 先校验候选目标，合法后才结束旧 encoder 并落实旧目标的 pending 清屏
         if (!mCapabilities.checkReadOnlyDepthStencil(LOG_TAG_METALRENDERER, "setRenderTarget", renderTarget))
         {
             return T3D_ERR_INVALID_PARAM;
         }
 
-        endEncoder();
+        MetalWindowPtr nextWindow = mImpl->window;
+        id<MTLTexture> nextColors[T3D_MAX_RENDER_TARGET] {nil};
+        id<MTLTexture> nextResolves[T3D_MAX_RENDER_TARGET] {nil};
+        uint32_t nextColorCount = 0;
+        id<MTLTexture> nextDepth = nil;
 
-        mImpl->currentRT = renderTarget;
-        for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
+        if (renderTarget != nullptr)
         {
-            mImpl->currentColors[i] = nil;
-            mImpl->currentResolves[i] = nil;
-        }
-        mImpl->currentColorCount = 0;
-        mImpl->currentDepth = nil;
-
-        if (renderTarget == nullptr)
-        {
-            return T3D_OK;
-        }
-
-        if (renderTarget->getType() == RenderTarget::Type::E_RT_WINDOW
-            && renderTarget->getRenderWindow() != nullptr)
-        {
-            mImpl->window = static_cast<MetalWindow *>(
-                renderTarget->getRenderWindow()->getRHIRenderWindow());
-        }
-        else if (renderTarget->getNumOfRenderTextures() > 0)
-        {
-            const uint32_t numRT = std::min<uint32_t>(renderTarget->getNumOfRenderTextures(), T3D_MAX_RENDER_TARGET);
-            mImpl->currentColorCount = numRT;
-            for (uint32_t i = 0; i < numRT; ++i)
+            if (renderTarget->getType() == RenderTarget::Type::E_RT_WINDOW)
             {
-                RenderTexture *color = renderTarget->getRenderTexture(i);
-                mImpl->currentColors[i] = GetNativeTexture(color);
-                MetalPixelBuffer2D *pb = GetMetalPB2D(color);
-                if (pb != nullptr && pb->getResolveNative() != nullptr)
+                if (renderTarget->getRenderWindow() == nullptr
+                    || renderTarget->getRenderWindow()->getRHIRenderWindow() == nullptr)
                 {
-                    mImpl->currentResolves[i] = (__bridge id<MTLTexture>)pb->getResolveNative();
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "setRenderTarget: window render target has no valid RHI render window !");
+                    return T3D_ERR_INVALID_POINTER;
+                }
+                nextWindow = static_cast<MetalWindow *>(
+                    renderTarget->getRenderWindow()->getRHIRenderWindow());
+            }
+            else if (renderTarget->getNumOfRenderTextures() > 0)
+            {
+                if (renderTarget->getNumOfRenderTextures() > T3D_MAX_RENDER_TARGET)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "setRenderTarget: color attachment count %u exceeds max %u !",
+                        renderTarget->getNumOfRenderTextures(), T3D_MAX_RENDER_TARGET);
+                    return T3D_ERR_OUT_OF_BOUND;
+                }
+                nextColorCount = renderTarget->getNumOfRenderTextures();
+                for (uint32_t i = 0; i < nextColorCount; ++i)
+                {
+                    RenderTexture *color = renderTarget->getRenderTexture(i);
+                    if (color == nullptr)
+                    {
+                        continue;
+                    }
+                    id<MTLTexture> tex = GetNativeTexture(color);
+                    if (tex == nil)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "setRenderTarget: color attachment %u has no valid native MTLTexture !", i);
+                        return T3D_ERR_INVALID_POINTER;
+                    }
+                    nextColors[i] = tex;
+                    MetalPixelBuffer2D *pb = GetMetalPB2D(color);
+                    if (pb != nullptr && pb->getResolveNative() != nullptr)
+                    {
+                        nextResolves[i] = (__bridge id<MTLTexture>)pb->getResolveNative();
+                    }
+                }
+            }
+
+            if (renderTarget->getDepthStencil() != nullptr)
+            {
+                nextDepth = GetNativeTexture(renderTarget->getDepthStencil());
+                if (nextDepth == nil)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "setRenderTarget: depth-stencil attachment has no valid native MTLTexture !");
+                    return T3D_ERR_INVALID_POINTER;
                 }
             }
         }
 
-        if (renderTarget->getDepthStencil() != nullptr)
+        // 2. 在替换旧 RT、附件或窗口之前完成旧 encoder 与 pending 清屏
+        endEncoder();
+        TResult flushRet = flushPendingClears();
+        if (T3D_FAILED(flushRet))
         {
-            mImpl->currentDepth = GetNativeTexture(renderTarget->getDepthStencil());
+            // 失败时不切到新目标、不带走旧标志，中止无法继续的帧并归还资源
+            abortCurrentFrame();
+            return flushRet;
         }
 
+        // 3. 切换到新目标
+        mImpl->currentRT = renderTarget;
+        mImpl->window = nextWindow;
+        for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
+        {
+            mImpl->currentColors[i] = nextColors[i];
+            mImpl->currentResolves[i] = nextResolves[i];
+            mImpl->colorFormats[i] = MTLPixelFormatInvalid;
+        }
+        mImpl->currentColorCount = nextColorCount;
+        mImpl->currentDepth = nextDepth;
+        mImpl->activeColorAttachmentCount = 0;
+        mImpl->depthFormat = MTLPixelFormatInvalid;
+        mImpl->stencilFormat = MTLPixelFormatInvalid;
+        mImpl->activeSampleCount = 1;
+        mImpl->activeTargetWidth = 0;
+        mImpl->activeTargetHeight = 0;
+
+        updateScissorState();
         return T3D_OK;
     }
 
@@ -1871,14 +2760,30 @@ namespace Tiny3D
     TResult MetalContext::resetRenderTarget()
     {
         endEncoder();
+        TResult flushRet = flushPendingClears();
+        if (T3D_FAILED(flushRet))
+        {
+            abortCurrentFrame();
+            return flushRet;
+        }
+
         mImpl->currentRT = nullptr;
         for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
         {
             mImpl->currentColors[i] = nil;
             mImpl->currentResolves[i] = nil;
+            mImpl->colorFormats[i] = MTLPixelFormatInvalid;
         }
         mImpl->currentColorCount = 0;
         mImpl->currentDepth = nil;
+        mImpl->activeColorAttachmentCount = 0;
+        mImpl->depthFormat = MTLPixelFormatInvalid;
+        mImpl->stencilFormat = MTLPixelFormatInvalid;
+        mImpl->activeSampleCount = 1;
+        mImpl->activeTargetWidth = 0;
+        mImpl->activeTargetHeight = 0;
+
+        updateScissorState();
         return T3D_OK;
     }
 
@@ -1898,15 +2803,12 @@ namespace Tiny3D
 
     TResult MetalContext::setScissorRect(int32_t x, int32_t y, uint32_t width, uint32_t height)
     {
-        mImpl->scissor.x = (NSUInteger)std::max(0, x);
-        mImpl->scissor.y = (NSUInteger)std::max(0, y);
-        mImpl->scissor.width = width;
-        mImpl->scissor.height = height;
+        mImpl->scissorX = x;
+        mImpl->scissorY = y;
+        mImpl->scissorWidth = width;
+        mImpl->scissorHeight = height;
         mImpl->hasScissor = true;
-        if (mImpl->encoder != nil)
-        {
-            [mImpl->encoder setScissorRect:mImpl->scissor];
-        }
+        updateScissorState();
         return T3D_OK;
     }
 
@@ -1914,16 +2816,36 @@ namespace Tiny3D
 
     TResult MetalContext::clearColor(const ColorRGBA &color)
     {
-        const uint32_t count = (mImpl->currentRT != nullptr)
-            ? std::min<uint32_t>(RHICapabilities::getColorOutputCount(mImpl->currentRT), T3D_MAX_RENDER_TARGET)
-            : 1u;
+        if (mImpl->currentRT == nullptr)
+        {
+            return T3D_OK;
+        }
+
+        const uint32_t count = std::min<uint32_t>(
+            RHICapabilities::getColorOutputCount(mImpl->currentRT), T3D_MAX_RENDER_TARGET);
+        if (count == 0)
+        {
+            return T3D_OK;
+        }
+
+        // 先全量校验附件有效性，避免部分修改或错误排队
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const TResult checkRet = RHICapabilities::checkClearColorAttachment(
+                LOG_TAG_METALRENDERER, "clearColor", mImpl->currentRT, i);
+            if (T3D_FAILED(checkRet))
+            {
+                return checkRet;
+            }
+        }
+
+        endEncoder();
         const MTLClearColor mtlColor = MTLClearColorMake(color.red(), color.green(), color.blue(), color.alpha());
         for (uint32_t i = 0; i < count; ++i)
         {
             mImpl->clearColors[i] = mtlColor;
             mImpl->pendingColorClears[i] = true;
         }
-        endEncoder();
         return T3D_OK;
     }
 
@@ -1943,9 +2865,9 @@ namespace Tiny3D
             return checkRet;
         }
 
+        endEncoder();
         mImpl->clearColors[attachmentIndex] = MTLClearColorMake(color.red(), color.green(), color.blue(), color.alpha());
         mImpl->pendingColorClears[attachmentIndex] = true;
-        endEncoder();
         return T3D_OK;
     }
 
@@ -1976,22 +2898,86 @@ namespace Tiny3D
             }
         }
 
+        endEncoder();
         for (uint32_t i = 0; i < colorCount; ++i)
         {
             mImpl->clearColors[i] = MTLClearColorMake(colors[i].red(), colors[i].green(), colors[i].blue(), colors[i].alpha());
             mImpl->pendingColorClears[i] = true;
         }
-        endEncoder();
         return T3D_OK;
     }
 
     //--------------------------------------------------------------------------
 
+    static TResult validateDepthStencilTargetForClear(const RenderTarget *rt, const MetalWindowPtr &window,
+        const char *funcName, bool &outHasDepth, bool &outHasStencil)
+    {
+        outHasDepth = false;
+        outHasStencil = false;
+        if (rt == nullptr)
+        {
+            return T3D_OK;
+        }
+
+        if (rt->getDepthStencil() != nullptr)
+        {
+            id<MTLTexture> dsTex = GetNativeTexture(rt->getDepthStencil().get());
+            if (dsTex == nil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "%s: depth-stencil attachment has no valid native MTLTexture !", funcName);
+                return T3D_ERR_INVALID_POINTER;
+            }
+            outHasDepth = true;
+            outHasStencil = HasStencil(dsTex.pixelFormat);
+            return T3D_OK;
+        }
+
+        if (rt->getType() == RenderTarget::Type::E_RT_WINDOW)
+        {
+            if (window == nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "%s: window render target has no valid MetalWindow !", funcName);
+                return T3D_ERR_INVALID_POINTER;
+            }
+            // 窗口默认隐式创建 Depth32Float_Stencil8
+            outHasDepth = true;
+            outHasStencil = true;
+        }
+        return T3D_OK;
+    }
+
     TResult MetalContext::clearDepth(Real depth)
     {
+        if (mImpl->currentRT == nullptr)
+        {
+            return T3D_OK;
+        }
+
+        const uint32_t parts = RHICapabilities::filterDepthStencilClear(
+            LOG_TAG_METALRENDERER, "clearDepth", mImpl->currentRT, kReadOnlyDepth);
+        if ((parts & kReadOnlyDepth) == 0)
+        {
+            return T3D_OK;
+        }
+
+        bool hasDepth = false;
+        bool hasStencil = false;
+        const TResult valRet = validateDepthStencilTargetForClear(
+            mImpl->currentRT, mImpl->window, "clearDepth", hasDepth, hasStencil);
+        if (T3D_FAILED(valRet))
+        {
+            return valRet;
+        }
+        if (!hasDepth)
+        {
+            return T3D_OK;
+        }
+
+        endEncoder();
         mImpl->clearDepth = depth;
         mImpl->pendingDepthClear = true;
-        endEncoder();
         return T3D_OK;
     }
 
@@ -1999,11 +2985,45 @@ namespace Tiny3D
 
     TResult MetalContext::clearDepthStencil(Real depth, uint32_t stencil)
     {
-        mImpl->clearDepth = depth;
-        mImpl->clearStencil = stencil;
-        mImpl->pendingDepthClear = true;
-        mImpl->pendingStencilClear = true;
+        if (mImpl->currentRT == nullptr)
+        {
+            return T3D_OK;
+        }
+
+        const uint32_t parts = RHICapabilities::filterDepthStencilClear(
+            LOG_TAG_METALRENDERER, "clearDepthStencil", mImpl->currentRT, kReadOnlyDepthStencil);
+        if (parts == 0)
+        {
+            return T3D_OK;
+        }
+
+        bool hasDepth = false;
+        bool hasStencil = false;
+        const TResult valRet = validateDepthStencilTargetForClear(
+            mImpl->currentRT, mImpl->window, "clearDepthStencil", hasDepth, hasStencil);
+        if (T3D_FAILED(valRet))
+        {
+            return valRet;
+        }
+
+        const bool wantDepth = ((parts & kReadOnlyDepth) != 0) && hasDepth;
+        const bool wantStencil = ((parts & kReadOnlyStencil) != 0) && hasStencil;
+        if (!wantDepth && !wantStencil)
+        {
+            return T3D_OK;
+        }
+
         endEncoder();
+        if (wantDepth)
+        {
+            mImpl->clearDepth = depth;
+            mImpl->pendingDepthClear = true;
+        }
+        if (wantStencil)
+        {
+            mImpl->clearStencil = stencil;
+            mImpl->pendingStencilClear = true;
+        }
         return T3D_OK;
     }
 
@@ -2011,9 +3031,34 @@ namespace Tiny3D
 
     TResult MetalContext::clearStencil(uint32_t stencil)
     {
+        if (mImpl->currentRT == nullptr)
+        {
+            return T3D_OK;
+        }
+
+        const uint32_t parts = RHICapabilities::filterDepthStencilClear(
+            LOG_TAG_METALRENDERER, "clearStencil", mImpl->currentRT, kReadOnlyStencil);
+        if ((parts & kReadOnlyStencil) == 0)
+        {
+            return T3D_OK;
+        }
+
+        bool hasDepth = false;
+        bool hasStencil = false;
+        const TResult valRet = validateDepthStencilTargetForClear(
+            mImpl->currentRT, mImpl->window, "clearStencil", hasDepth, hasStencil);
+        if (T3D_FAILED(valRet))
+        {
+            return valRet;
+        }
+        if (!hasStencil)
+        {
+            return T3D_OK;
+        }
+
+        endEncoder();
         mImpl->clearStencil = stencil;
         mImpl->pendingStencilClear = true;
-        endEncoder();
         return T3D_OK;
     }
 
@@ -2191,6 +3236,10 @@ namespace Tiny3D
         {
             applyEncoderState();
         }
+        else
+        {
+            updateScissorState();
+        }
         return T3D_OK;
     }
 
@@ -2225,13 +3274,15 @@ namespace Tiny3D
             return nullptr;
         }
 
-        id<MTLBuffer> native = mImpl->createMTLBuffer(buffer->getBufferSize(), buffer->getBuffer().Data);
+        const size_t bufSize = buffer->getBufferSize();
+        id<MTLBuffer> native = mImpl->createMTLBuffer(bufSize, buffer->getBuffer().Data);
         if (native == nil)
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "Failed to create MTLBuffer for vertex buffer !");
             return nullptr;
         }
         MetalVertexBufferPtr metalBuffer = MetalVertexBuffer::create();
+        metalBuffer->setLogicalSize(bufSize);
         metalBuffer->setNativeObject((__bridge void *)native);
         return metalBuffer;
     }
@@ -2276,7 +3327,7 @@ namespace Tiny3D
             else
             {
                 MetalVertexBufferPtr vb = smart_pointer_cast<MetalVertexBuffer>(buffers[i]->getRHIResource());
-                mImpl->vb[slot].buffer = (__bridge id<MTLBuffer>)vb->getNativeObject();
+                mImpl->vb[slot].resource = vb;
                 mImpl->vb[slot].stride = (i < strides.size()) ? strides[i] : 0;
                 mImpl->vb[slot].offset = (i < offsets.size()) ? offsets[i] : 0;
             }
@@ -2295,13 +3346,15 @@ namespace Tiny3D
             return nullptr;
         }
 
-        id<MTLBuffer> native = mImpl->createMTLBuffer(buffer->getBufferSize(), buffer->getBuffer().Data);
+        const size_t bufSize = buffer->getBufferSize();
+        id<MTLBuffer> native = mImpl->createMTLBuffer(bufSize, buffer->getBuffer().Data);
         if (native == nil)
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "Failed to create MTLBuffer for index buffer !");
             return nullptr;
         }
         MetalIndexBufferPtr metalBuffer = MetalIndexBuffer::create();
+        metalBuffer->setLogicalSize(bufSize);
         metalBuffer->setNativeObject((__bridge void *)native);
         metalBuffer->setIndexType(buffer->getIndexType());
         return metalBuffer;
@@ -2326,13 +3379,15 @@ namespace Tiny3D
             return nullptr;
         }
 
-        id<MTLBuffer> native = mImpl->createMTLBuffer(buffer->getBufferSize(), buffer->getBuffer().Data);
+        const size_t bufSize = buffer->getBufferSize();
+        id<MTLBuffer> native = mImpl->createMTLBuffer(bufSize, buffer->getBuffer().Data);
         if (native == nil)
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "Failed to create MTLBuffer for constant buffer !");
             return nullptr;
         }
         MetalConstantBufferPtr metalBuffer = MetalConstantBuffer::create();
+        metalBuffer->setLogicalSize(bufSize);
         metalBuffer->setNativeObject((__bridge void *)native);
         return metalBuffer;
     }
@@ -2379,8 +3434,16 @@ namespace Tiny3D
         }
 
         const PixelBuffer1DDesc &desc = buffer->getDescriptor();
+        const MTLPixelFormat format = MetalMapPixelFormat(desc.format);
+        if (format == MTLPixelFormatInvalid)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBuffer1D: unsupported pixel format (%d) !", static_cast<int>(desc.format));
+            return nullptr;
+        }
+
         MTLTextureDescriptor *td = [MTLTextureDescriptor
-            texture2DDescriptorWithPixelFormat:MetalMapPixelFormat(desc.format)
+            texture2DDescriptorWithPixelFormat:format
             width:std::max(1u, desc.width) height:1 mipmapped:desc.mipmaps > 1];
         td.textureType = MTLTextureType1D;
         td.usage = MTLTextureUsageShaderRead;
@@ -2405,6 +3468,14 @@ namespace Tiny3D
         }
 
         const PixelBuffer2DDesc &desc = buffer->getDescriptor();
+        const MTLPixelFormat format = MetalMapPixelFormat(desc.format);
+        if (format == MTLPixelFormatInvalid)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBuffer2D: unsupported pixel format (%d) !", static_cast<int>(desc.format));
+            return nullptr;
+        }
+
         if (!mCapabilities.checkCompressedTextureFormat(LOG_TAG_METALRENDERER, "createPixelBuffer2D", desc.format,
             2, desc.width, desc.height, desc.sampleDesc.Count, (buffer->getGPUAccess() & kGPUUnorderedAccess) != 0))
         {
@@ -2412,7 +3483,7 @@ namespace Tiny3D
         }
 
         MTLTextureDescriptor *td = [MTLTextureDescriptor
-            texture2DDescriptorWithPixelFormat:MetalMapPixelFormat(desc.format)
+            texture2DDescriptorWithPixelFormat:format
             width:std::max(1u, desc.width) height:std::max(1u, desc.height)
             mipmapped:desc.mipmaps > 1];
         td.usage = MTLTextureUsageShaderRead;
@@ -2447,8 +3518,16 @@ namespace Tiny3D
         }
 
         const PixelBuffer3DDesc &desc = buffer->getDescriptor();
+        const MTLPixelFormat format = MetalMapPixelFormat(desc.format);
+        if (format == MTLPixelFormatInvalid)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBuffer3D: unsupported pixel format (%d) !", static_cast<int>(desc.format));
+            return nullptr;
+        }
+
         MTLTextureDescriptor *td = [MTLTextureDescriptor
-            texture2DDescriptorWithPixelFormat:MetalMapPixelFormat(desc.format)
+            texture2DDescriptorWithPixelFormat:format
             width:std::max(1u, desc.width) height:std::max(1u, desc.height) mipmapped:NO];
         td.textureType = MTLTextureType3D;
         td.depth = std::max(1u, desc.depth);
@@ -2474,6 +3553,14 @@ namespace Tiny3D
         }
 
         const PixelBuffer2DDesc &desc = buffer->getDescriptor();
+        const MTLPixelFormat format = MetalMapPixelFormat(desc.format);
+        if (format == MTLPixelFormatInvalid)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createPixelBufferCubemap: unsupported pixel format (%d) !", static_cast<int>(desc.format));
+            return nullptr;
+        }
+
         if (!mCapabilities.checkCompressedTextureFormat(LOG_TAG_METALRENDERER, "createPixelBufferCubemap", desc.format,
             2, desc.width, desc.height, 1, (buffer->getGPUAccess() & kGPUUnorderedAccess) != 0))
         {
@@ -2481,7 +3568,7 @@ namespace Tiny3D
         }
 
         MTLTextureDescriptor *td = [MTLTextureDescriptor
-            textureCubeDescriptorWithPixelFormat:MetalMapPixelFormat(desc.format)
+            textureCubeDescriptorWithPixelFormat:format
             size:std::max(1u, desc.width) mipmapped:desc.mipmaps > 1];
         td.usage = MTLTextureUsageShaderRead;
         id<MTLTexture> tex = [mImpl->device newTextureWithDescriptor:td];
@@ -2554,8 +3641,8 @@ namespace Tiny3D
             {
                 continue;
             }
-            RHIResourcePtr res = buffers[i]->getRHIResource();
-            if (res == nullptr || res->getNativeObject() == nullptr)
+            MetalConstantBufferPtr cb = smart_pointer_cast<MetalConstantBuffer>(buffers[i]->getRHIResource());
+            if (cb == nullptr || cb->getNativeObject() == nullptr)
             {
                 T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                     "%s: constant buffer at slot %u has no valid native MTLBuffer !",
@@ -2573,7 +3660,7 @@ namespace Tiny3D
             }
             else
             {
-                bindings.cb[slot].buffer = (__bridge id<MTLBuffer>)buffers[i]->getRHIResource()->getNativeObject();
+                bindings.cb[slot].resource = smart_pointer_cast<MetalConstantBuffer>(buffers[i]->getRHIResource());
                 if (i < ranges.size())
                 {
                     bindings.cb[slot].range = ranges[i];
@@ -2968,11 +4055,18 @@ namespace Tiny3D
             return ret;
         }
 
+        // 先确保 encoder 创建（消费挂起清屏并按实际附件尺寸重算裁剪），不能因空裁剪丢弃整附件清屏
         ret = ensureEncoder();
         if (T3D_FAILED(ret))
         {
             mImpl->diagnostics.rejectedDraws++;
             return ret;
+        }
+
+        if (mImpl->scissorEmpty)
+        {
+            mImpl->diagnostics.skippedScissorDraws++;
+            return T3D_OK;
         }
 
         ret = bindCurrentPipeline();
@@ -2989,16 +4083,43 @@ namespace Tiny3D
             return ret;
         }
 
-        id<MTLBuffer> indexBuffer = (__bridge id<MTLBuffer>)mImpl->ib->getNativeObject();
+        // 每次索引绘制实时解析 IB 最新版本、分配基址与字节范围
+        void *nativeIB = mImpl->ib->getNativeObject();
+        if (nativeIB == nullptr)
+        {
+            mImpl->diagnostics.rejectedDraws++;
+            return T3D_ERR_METAL_BUFFER;
+        }
+        id<MTLBuffer> indexBuffer = (__bridge id<MTLBuffer>)nativeIB;
         const MTLIndexType indexType = (mImpl->ib->getIndexType() == IndexType::E_IT_32BITS)
             ? MTLIndexTypeUInt32 : MTLIndexTypeUInt16;
-        const NSUInteger indexSize = (indexType == MTLIndexTypeUInt32) ? 4 : 2;
+        const uint64_t indexSize = (indexType == MTLIndexTypeUInt32) ? 4u : 2u;
+        const uint64_t startByteOffset = static_cast<uint64_t>(startIndex) * indexSize;
+        const uint64_t spanBytes = static_cast<uint64_t>(indexCount) * indexSize;
+        const size_t baseOffset = mImpl->ib->getNativeOffset();
+        const size_t logicalSize = mImpl->ib->getLogicalSize();
+        const size_t nativeLen = static_cast<size_t>(indexBuffer.length);
+
+        if ((logicalSize > 0 && (startByteOffset > logicalSize || spanBytes > logicalSize - startByteOffset))
+            || baseOffset > nativeLen
+            || startByteOffset > nativeLen - baseOffset
+            || spanBytes > nativeLen - baseOffset - startByteOffset)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "renderIndexedInstanced: index range [byte %llu, +%llu) (base %zu) exceeds IB size (logical=%zu, native=%zu) !",
+                (unsigned long long)startByteOffset, (unsigned long long)spanBytes,
+                baseOffset, logicalSize, nativeLen);
+            mImpl->diagnostics.rejectedDraws++;
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        mImpl->markBufferUsedInCurrentFrame(mImpl->ib->getVersionState());
 
         [mImpl->encoder drawIndexedPrimitives:MetalMapPrimitive(mImpl->primitive)
             indexCount:indexCount
             indexType:indexType
             indexBuffer:indexBuffer
-            indexBufferOffset:(NSUInteger)startIndex * indexSize
+            indexBufferOffset:static_cast<NSUInteger>(baseOffset + startByteOffset)
             instanceCount:instanceCount
             baseVertex:baseVertex
             baseInstance:startInstance];
@@ -3016,11 +4137,18 @@ namespace Tiny3D
             return ret;
         }
 
+        // 先确保 encoder 创建（消费挂起清屏并按实际附件尺寸重算裁剪），不能因空裁剪丢弃整附件清屏
         ret = ensureEncoder();
         if (T3D_FAILED(ret))
         {
             mImpl->diagnostics.rejectedDraws++;
             return ret;
+        }
+
+        if (mImpl->scissorEmpty)
+        {
+            mImpl->diagnostics.skippedScissorDraws++;
+            return T3D_OK;
         }
 
         ret = bindCurrentPipeline();
@@ -3048,6 +4176,32 @@ namespace Tiny3D
 
     TResult MetalContext::reset()
     {
+        // 1. 先按 2.1 落实旧目标清屏与旧 encoder；不在 reset 中提交整帧或提前释放在途数据
+        endEncoder();
+        TResult flushRet = flushPendingClears();
+        if (T3D_FAILED(flushRet))
+        {
+            abortCurrentFrame();
+        }
+
+        // 2. 解除目标、附件、格式与采样状态
+        mImpl->currentRT = nullptr;
+        for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
+        {
+            mImpl->currentColors[i] = nil;
+            mImpl->currentResolves[i] = nil;
+            mImpl->colorFormats[i] = MTLPixelFormatInvalid;
+        }
+        mImpl->currentColorCount = 0;
+        mImpl->currentDepth = nil;
+        mImpl->activeColorAttachmentCount = 0;
+        mImpl->depthFormat = MTLPixelFormatInvalid;
+        mImpl->stencilFormat = MTLPixelFormatInvalid;
+        mImpl->activeSampleCount = 1;
+        mImpl->activeTargetWidth = 0;
+        mImpl->activeTargetHeight = 0;
+
+        // 3. 清空管线状态、着色器、顶点声明、VB/IB 与 VS/PS Pending 绑定及 dirty mask
         mImpl->blendState = nullptr;
         mImpl->rasterState = nullptr;
         mImpl->depthState = nullptr;
@@ -3062,7 +4216,21 @@ namespace Tiny3D
         mImpl->vbDirtyMask = 0;
         mImpl->vsBindings.clearAll();
         mImpl->psBindings.clearAll();
-        return T3D_OK;
+
+        // 4. 恢复图元、视口、裁剪与 pending 清除标志；按 RHIContext::setBlendConstant 契约保留 blendConstant
+        mImpl->primitive = PrimitiveType::kTriangleList;
+        mImpl->viewport = Viewport{};
+        mImpl->scissorX = 0;
+        mImpl->scissorY = 0;
+        mImpl->scissorWidth = 0;
+        mImpl->scissorHeight = 0;
+        mImpl->hasScissor = false;
+        mImpl->scissorEmpty = false;
+        mImpl->clearAllPendingClears();
+        mImpl->clearDepth = 1.0;
+        mImpl->clearStencil = 0;
+
+        return flushRet;
     }
 
     //--------------------------------------------------------------------------
@@ -3103,16 +4271,16 @@ namespace Tiny3D
             return checkRet;
         }
 
-        // blit 前必须结束当前 render encoder，否则源纹理仍被绑定为 color attachment
-        if (mImpl->hasPendingColorClear() || mImpl->pendingDepthClear || mImpl->pendingStencilClear)
+        // blit 前必须结束当前 render encoder 并提交挂起清屏，否则源纹理仍被绑定或未落实清屏
+        endEncoder();
         {
-            TResult ret = ensureEncoder();
-            if (T3D_FAILED(ret))
+            TResult flushRet = flushPendingClears();
+            if (T3D_FAILED(flushRet))
             {
-                return ret;
+                abortCurrentFrame();
+                return flushRet;
             }
         }
-        endEncoder();
 
         id<MTLTexture> srcTex = GetBlitSourceTexture(src);
         id<MTLTexture> dstTex = nil;
@@ -3240,6 +4408,14 @@ namespace Tiny3D
         }
 
         endEncoder();
+        {
+            TResult flushRet = flushPendingClears();
+            if (T3D_FAILED(flushRet))
+            {
+                abortCurrentFrame();
+                return flushRet;
+            }
+        }
         id<MTLTexture> srcTex = GetBlitSourceTexture(src);
         id<MTLTexture> dstTex = GetBlitSourceTexture(dst);
         if (srcTex == nil || dstTex == nil)
@@ -3326,6 +4502,16 @@ namespace Tiny3D
             return T3D_ERR_METAL_DEVICE;
         }
 
+        endEncoder();
+        {
+            TResult flushRet = flushPendingClears();
+            if (T3D_FAILED(flushRet))
+            {
+                abortCurrentFrame();
+                return flushRet;
+            }
+        }
+
         id<MTLTexture> srcTex = (__bridge id<MTLTexture>)src->getRHIResource()->getNativeObject();
         id<MTLTexture> dstTex = (__bridge id<MTLTexture>)dst->getRHIResource()->getNativeObject();
         if (srcTex == nil || dstTex == nil)
@@ -3377,6 +4563,8 @@ namespace Tiny3D
             return T3D_ERR_INVALID_POINTER;
         }
 
+        MetalBufferVersionState *srcState = GetLinearBufferVersionState(src->getRHIResource());
+        MetalBufferVersionState *dstState = GetLinearBufferVersionState(dst->getRHIResource());
         id<MTLBuffer> srcBuf = (__bridge id<MTLBuffer>)src->getRHIResource()->getNativeObject();
         id<MTLBuffer> dstBuf = (__bridge id<MTLBuffer>)dst->getRHIResource()->getNativeObject();
         if (srcBuf == nil || dstBuf == nil)
@@ -3384,14 +4572,30 @@ namespace Tiny3D
             return T3D_ERR_METAL_BUFFER;
         }
 
-        const size_t copySize = (size == 0) ? (srcBuf.length - srcOffset) : size;
-        if (srcOffset + copySize > srcBuf.length || dstOffset + copySize > dstBuf.length)
+        const size_t srcBase = (srcState != nullptr) ? srcState->getNativeOffset() : 0;
+        const size_t dstBase = (dstState != nullptr) ? dstState->getNativeOffset() : 0;
+        const size_t srcCap = (srcState != nullptr && srcState->getLogicalSize() > 0)
+            ? srcState->getLogicalSize() : static_cast<size_t>(srcBuf.length);
+        const size_t dstCap = (dstState != nullptr && dstState->getLogicalSize() > 0)
+            ? dstState->getLogicalSize() : static_cast<size_t>(dstBuf.length);
+
+        if (srcOffset > srcCap || dstOffset > dstCap)
         {
-            return T3D_ERR_INVALID_PARAM;
+            return T3D_ERR_OUT_OF_BOUND;
         }
 
-        memcpy((uint8_t *)[dstBuf contents] + dstOffset,
-            (const uint8_t *)[srcBuf contents] + srcOffset, copySize);
+        const size_t copySize = (size == 0) ? (srcCap - srcOffset) : size;
+        if (copySize > srcCap - srcOffset || copySize > dstCap - dstOffset
+            || srcBase > static_cast<size_t>(srcBuf.length)
+            || dstBase > static_cast<size_t>(dstBuf.length)
+            || srcOffset + copySize > static_cast<size_t>(srcBuf.length) - srcBase
+            || dstOffset + copySize > static_cast<size_t>(dstBuf.length) - dstBase)
+        {
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        memcpy(static_cast<uint8_t *>([dstBuf contents]) + dstBase + dstOffset,
+            static_cast<const uint8_t *>([srcBuf contents]) + srcBase + srcOffset, copySize);
         return T3D_OK;
     }
 
@@ -3417,33 +4621,170 @@ namespace Tiny3D
             return T3D_ERR_INVALID_POINTER;
         }
 
+        if (buffer.DataSize == 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "writeBuffer: source buffer DataSize is 0 !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         const RenderResource::Type type = renderBuffer->getType();
         if (type == RenderResource::Type::kPixelBuffer1D
             || type == RenderResource::Type::kPixelBuffer2D
             || type == RenderResource::Type::kPixelBuffer3D
             || type == RenderResource::Type::kPixelBufferCubemap)
         {
-            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "writeBuffer : texture resources are not supported, use updateTexture() instead !");
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "writeBuffer: texture resources are not supported, use updateTexture() instead !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        RHIResourcePtr rhiRes = renderBuffer->getRHIResource();
+        const RHIResource::ResourceType resType = rhiRes->getResourceType();
+        MetalBufferVersionState *verState = GetLinearBufferVersionState(rhiRes);
+        if (verState == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "writeBuffer: unsupported non-linear resource type (%u) !", static_cast<uint32_t>(resType));
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (renderBuffer->getUsage() == Usage::kImmutable)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "writeBuffer: cannot write to Usage::kImmutable buffer !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if ((renderBuffer->getCPUAccessMode() & kCPUWrite) == 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "writeBuffer: buffer does not have kCPUWrite access !");
             return T3D_ERR_INVALID_PARAM;
         }
 
         if (discardWholeBuffer && dstOffset != 0)
         {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "writeBuffer: discardWholeBuffer requires dstOffset == 0 (got %zu) !", dstOffset);
             return T3D_ERR_INVALID_PARAM;
         }
 
-        void *native = renderBuffer->getRHIResource()->getNativeObject();
+        void *native = verState->getNativeObject();
         if (native == nullptr)
         {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "writeBuffer: native MTLBuffer is null !");
             return T3D_ERR_METAL_BUFFER;
         }
 
-        id<MTLBuffer> mtlBuffer = (__bridge id<MTLBuffer>)native;
-        if (dstOffset + buffer.DataSize > (size_t)mtlBuffer.length)
+        id<MTLBuffer> curBuf = (__bridge id<MTLBuffer>)native;
+        const size_t curBaseOffset = verState->getNativeOffset();
+        const size_t nativeLen = static_cast<size_t>(curBuf.length);
+        const size_t capacity = (verState->getLogicalSize() > 0)
+            ? verState->getLogicalSize() : renderBuffer->getGPUSizeInBytes();
+
+        if (capacity == 0 || curBaseOffset > nativeLen || capacity > nativeLen - curBaseOffset)
         {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "writeBuffer: native buffer length mismatch (capacity=%zu, base=%zu, nativeLen=%zu) !",
+                capacity, curBaseOffset, nativeLen);
+            return T3D_ERR_METAL_BUFFER;
+        }
+
+        // 先查 dstOffset <= capacity，再查 DataSize <= capacity - dstOffset，防止无符号加法溢出
+        if (dstOffset > capacity || buffer.DataSize > capacity - dstOffset)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "writeBuffer: range [%zu, +%zu) exceeds buffer capacity %zu !",
+                dstOffset, buffer.DataSize, capacity);
             return T3D_ERR_OUT_OF_BOUND;
         }
-        memcpy(static_cast<uint8_t *>([mtlBuffer contents]) + dstOffset, buffer.Data, buffer.DataSize);
+
+        // 检查当前版本是否已被本帧或任一在途帧引用
+        bool currentInUse = false;
+        if (mImpl->frameSync != nullptr)
+        {
+            std::lock_guard<std::mutex> lock(mImpl->frameSync->mutex);
+            for (uint32_t s = 0; s < kMetalMaxFramesInFlight; ++s)
+            {
+                const uint64_t usedGen = verState->getUsedSlotGeneration(s);
+                if (usedGen != 0
+                    && mImpl->frameSync->slots[s].inUse
+                    && mImpl->frameSync->slots[s].generation == usedGen)
+                {
+                    currentInUse = true;
+                    break;
+                }
+            }
+        }
+
+        // discard 始终取未被引用的新区；局部写若旧版本正在本帧或在途帧使用，先复制完整有效内容到新版本再覆写区间
+        if (discardWholeBuffer || currentInUse)
+        {
+            std::shared_ptr<BufferArenaPage> newPage;
+            size_t newOffset = 0;
+            if (mImpl->dynamicPool == nullptr
+                || !mImpl->dynamicPool->allocate(mImpl->device, capacity, newPage, newOffset)
+                || newPage == nullptr || newPage->mtlBuffer == nil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "writeBuffer: failed to allocate new buffer version (%zu bytes) !", capacity);
+                return T3D_ERR_METAL_BUFFER;
+            }
+
+            uint8_t *dstPtr = static_cast<uint8_t *>([newPage->mtlBuffer contents]) + newOffset;
+            if (!discardWholeBuffer)
+            {
+                const uint8_t *srcPtr = static_cast<const uint8_t *>([curBuf contents]) + curBaseOffset;
+                memcpy(dstPtr, srcPtr, capacity);
+                memcpy(dstPtr + dstOffset, buffer.Data, buffer.DataSize);
+                mImpl->diagnostics.bufferPartialCopies++;
+            }
+            else
+            {
+                memcpy(dstPtr, buffer.Data, buffer.DataSize);
+                if (buffer.DataSize < capacity)
+                {
+                    memset(dstPtr + buffer.DataSize, 0, capacity - buffer.DataSize);
+                }
+            }
+
+            BufferPoolToken *newToken = new BufferPoolToken{newPage};
+            verState->switchVersion((__bridge void *)newPage->mtlBuffer, newOffset,
+                newToken, &ReleaseBufferPoolToken);
+            mImpl->diagnostics.bufferVersionAllocations++;
+        }
+        else
+        {
+            // 非 discard 且当前版本未被任何活跃/在途帧引用，可直接原地写入并递增代次
+            uint8_t *dstPtr = static_cast<uint8_t *>([curBuf contents]) + curBaseOffset;
+            memcpy(dstPtr + dstOffset, buffer.Data, buffer.DataSize);
+            verState->bumpVersion();
+        }
+
+        // 写成功后立即给已绑定的 VB / VS CB / PS CB Pending 槽位置脏，确保绑定后再写无需重调 setter
+        if (resType == RHIResource::ResourceType::kVertexBuffer)
+        {
+            for (uint32_t slot = 0; slot < kMetalMaxVertexBufferSlots; ++slot)
+            {
+                if (mImpl->vb[slot].resource.get() == rhiRes.get())
+                {
+                    mImpl->vbDirtyMask |= (1u << slot);
+                }
+            }
+        }
+        else if (resType == RHIResource::ResourceType::kConstantBuffer)
+        {
+            for (uint32_t slot = 0; slot < kMetalMaxConstantBufferSlots; ++slot)
+            {
+                if (mImpl->vsBindings.cb[slot].resource.get() == rhiRes.get())
+                {
+                    mImpl->vsBindings.cbDirtyMask |= (1u << slot);
+                }
+                if (mImpl->psBindings.cb[slot].resource.get() == rhiRes.get())
+                {
+                    mImpl->psBindings.cbDirtyMask |= (1u << slot);
+                }
+            }
+        }
+
         return T3D_OK;
     }
 
@@ -3494,34 +4835,88 @@ namespace Tiny3D
 
     TResult MetalContext::beginRender()
     {
-        if (mImpl->window == nullptr || mImpl->queue == nil)
+        // 拒绝重入，避免在途帧票与命令缓冲混乱
+        if (mImpl->frameActive || mImpl->frameTicketHeld || mImpl->cmd != nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "beginRender: re-entrant call while a frame is already active !");
+            return T3D_ERR_FAIL;
+        }
+
+        if (mImpl->window == nullptr || mImpl->queue == nil || mImpl->frameSync == nullptr)
         {
             return T3D_ERR_INVALID_POINTER;
         }
 
-        if (mImpl->window->acquireDrawable() == nullptr)
+        // 获取三帧限流票据
+        dispatch_semaphore_wait(mImpl->frameSync->semaphore, DISPATCH_TIME_FOREVER);
         {
-            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "Failed to acquire CAMetalDrawable !");
+            std::lock_guard<std::mutex> lock(mImpl->frameSync->mutex);
+            mImpl->frameSync->totalAcquires++;
+        }
+        mImpl->frameTicketHeld = true;
+
+        // 按真实空闲状态分配帧槽，不依赖帧号取模
+        const int32_t slot = mImpl->frameSync->acquireFreeSlot();
+        if (slot < 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "beginRender: no free frame slot available !");
+            abortCurrentFrame();
+            return T3D_ERR_FAIL;
+        }
+        mImpl->activeFrameSlot = slot;
+
+        void *rawDrawable = nullptr;
+        if (!ConsumeFault(mImpl->faultInject.failAcquireDrawable))
+        {
+            rawDrawable = mImpl->window->acquireDrawable();
+        }
+        if (rawDrawable == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "beginRender: Failed to acquire CAMetalDrawable !");
+            abortCurrentFrame();
             return T3D_ERR_METAL_DRAWABLE;
         }
 
-        mImpl->cmd = [mImpl->queue commandBuffer];
+        id<MTLCommandBuffer> cmd = nil;
+        if (!ConsumeFault(mImpl->faultInject.failCommandBuffer))
+        {
+            cmd = [mImpl->queue commandBuffer];
+        }
+        if (cmd == nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "beginRender: Failed to create MTLCommandBuffer !");
+            abortCurrentFrame();
+            return T3D_ERR_METAL_DEVICE;
+        }
+
+        mImpl->cmd = cmd;
         mImpl->encoder = nil;
-        mImpl->clearPendingColorFlags();
-        mImpl->pendingDepthClear = false;
-        mImpl->pendingStencilClear = false;
+        mImpl->frameActive = true;
+        mImpl->debugGroups.clear();
+        mImpl->deferredCmdPops = 0;
         return T3D_OK;
     }
 
     TResult MetalContext::endRender()
     {
-        endEncoder();
-
-        if (mImpl->cmd == nil)
+        // beginRender 失败或本帧已中止后，Agent::renderOneFrame 仍可能调用 endRender：
+        // 必须安全报错，绝不能二次 signal 信号量
+        if (!mImpl->frameActive || mImpl->cmd == nil)
         {
             mImpl->debugGroups.clear();
             mImpl->deferredCmdPops = 0;
             return T3D_ERR_INVALID_POINTER;
+        }
+
+        endEncoder();
+
+        // present / commit 前必须把所有挂起清屏落实到原目标
+        TResult flushRet = flushPendingClears();
+        if (T3D_FAILED(flushRet))
+        {
+            abortCurrentFrame();
+            return flushRet;
         }
 
         // 没配对的命令缓冲分组在提交前补齐
@@ -3533,52 +4928,77 @@ namespace Tiny3D
             }
         }
         mImpl->debugGroups.clear();
+        mImpl->deferredCmdPops = 0;
 
         id<CAMetalDrawable> drawable = (mImpl->window != nullptr)
             ? (__bridge id<CAMetalDrawable>)mImpl->window->getDrawable() : nil;
+
+        // 测试侧 present 前像素采集钩子（仅 Metal 探针使用，在 presentDrawable 前于同一命令缓冲上执行）
+        if (mImpl->prePresentCallback != nullptr && drawable != nil && drawable.texture != nil)
+        {
+            MetalPrePresentCallback cb = mImpl->prePresentCallback;
+            void *userData = mImpl->prePresentUserData;
+            cb((__bridge void *)mImpl->cmd, (__bridge void *)drawable.texture, userData);
+        }
+
         if (drawable != nil)
         {
             [mImpl->cmd presentDrawable:drawable];
         }
 
-        if (!isDeviceLost() && mImpl->callbackGuard != nullptr)
-        {
-            std::shared_ptr<Impl::CallbackGuard> guard = mImpl->callbackGuard;
-            MetalContext *self = this;
-            [mImpl->cmd addCompletedHandler:^(id<MTLCommandBuffer> cb) {
-                if (cb.status != MTLCommandBufferStatusError)
-                {
-                    return;
-                }
-                NSError *err = cb.error;
-                const NSInteger code = (err != nil) ? err.code : 0;
-                DeviceLostReason reason = DeviceLostReason::kNone;
-                switch (code)
-                {
-                case MTLCommandBufferErrorTimeout:
-                    reason = DeviceLostReason::kDeviceHung;
-                    break;
-                case MTLCommandBufferErrorInternal:
-                case MTLCommandBufferErrorPageFault:
-                    reason = DeviceLostReason::kDriverInternal;
-                    break;
-                case MTLCommandBufferErrorBlacklisted:
-                case MTLCommandBufferErrorNotPermitted:
-                    reason = DeviceLostReason::kDeviceRemoved;
-                    break;
-                case MTLCommandBufferErrorOutOfMemory:
-                    reason = DeviceLostReason::kOutOfMemory;
-                    break;
-                default:
-                    return;
-                }
+        id<MTLCommandBuffer> commitCmd = mImpl->cmd;
+        const uint32_t committedSlot = static_cast<uint32_t>(mImpl->activeFrameSlot);
+        std::shared_ptr<FrameSyncState> syncState = mImpl->frameSync;
+        std::shared_ptr<Impl::CallbackGuard> guard = mImpl->callbackGuard;
+        MetalContext *self = this;
+        const bool simulateCompletedError = ConsumeFault(mImpl->faultInject.simulateCompletedHandlerError);
 
-                std::lock_guard<std::mutex> lock(guard->mutex);
-                if (!guard->alive)
-                {
-                    return;
-                }
+        // 成功提交后，无论是否已设备丢失或 GPU 报错，addCompletedHandler 都恰好归还一次槽、在途引用与票
+        [commitCmd addCompletedHandler:^(id<MTLCommandBuffer> cb) {
+            const bool realError = (cb.status == MTLCommandBufferStatusError);
+            const bool hadError = realError || simulateCompletedError;
 
+            if (syncState != nullptr)
+            {
+                syncState->releaseSlotAndTicket(committedSlot, true, hadError);
+            }
+
+            if (!realError || guard == nullptr)
+            {
+                return;
+            }
+
+            NSError *err = cb.error;
+            const NSInteger code = (err != nil) ? err.code : 0;
+            DeviceLostReason reason = DeviceLostReason::kNone;
+            switch (code)
+            {
+            case MTLCommandBufferErrorTimeout:
+                reason = DeviceLostReason::kDeviceHung;
+                break;
+            case MTLCommandBufferErrorInternal:
+            case MTLCommandBufferErrorPageFault:
+                reason = DeviceLostReason::kDriverInternal;
+                break;
+            case MTLCommandBufferErrorBlacklisted:
+            case MTLCommandBufferErrorNotPermitted:
+                reason = DeviceLostReason::kDeviceRemoved;
+                break;
+            case MTLCommandBufferErrorOutOfMemory:
+                reason = DeviceLostReason::kOutOfMemory;
+                break;
+            default:
+                return;
+            }
+
+            std::lock_guard<std::mutex> lock(guard->mutex);
+            if (!guard->alive)
+            {
+                return;
+            }
+
+            if (!self->isDeviceLost())
+            {
                 DeviceLostInfo info;
                 info.reason = reason;
                 info.nativeCode = static_cast<int64_t>(code);
@@ -3588,26 +5008,42 @@ namespace Tiny3D
                     ? String([err.localizedDescription UTF8String])
                     : String("MTLCommandBuffer completed with fatal GPU error");
                 self->reportDeviceLost(info);
-            }];
-        }
+            }
+        }];
 
-        [mImpl->cmd commit];
+        // 帧槽与票的所有权已移交至 GPU 完成回调
+        mImpl->frameActive = false;
+        mImpl->frameTicketHeld = false;
+        mImpl->activeFrameSlot = -1;
         mImpl->cmd = nil;
         if (mImpl->window != nullptr)
         {
             mImpl->window->releaseDrawable();
         }
+
+        [commitCmd commit];
         return T3D_OK;
     }
 
     TResult MetalContext::beginPass()
     {
+        mImpl->diagnostics.beginPassCalls++;
         return ensureEncoder();
     }
 
     TResult MetalContext::endPass()
     {
-        endEncoder();
+        if (mImpl->encoder != nil)
+        {
+            endEncoder();
+            return T3D_OK;
+        }
+        TResult flushRet = flushPendingClears();
+        if (T3D_FAILED(flushRet))
+        {
+            abortCurrentFrame();
+            return flushRet;
+        }
         return T3D_OK;
     }
 
@@ -3752,6 +5188,15 @@ namespace Tiny3D
         }
         MetalDiagnostics diag = metalCtx->mImpl->diagnostics;
         diag.psoCacheSize = metalCtx->mImpl->psoCache.size();
+        if (metalCtx->mImpl->frameSync != nullptr)
+        {
+            std::lock_guard<std::mutex> lock(metalCtx->mImpl->frameSync->mutex);
+            diag.frameTicketAcquires = metalCtx->mImpl->frameSync->totalAcquires;
+            diag.frameTicketReleases = metalCtx->mImpl->frameSync->totalReleases;
+            diag.completedCallbacks = metalCtx->mImpl->frameSync->completedCallbacks;
+            diag.completedErrorCallbacks = metalCtx->mImpl->frameSync->completedErrorCallbacks;
+            diag.availableFrameSlots = metalCtx->mImpl->frameSync->availableSlotCount;
+        }
         return diag;
     }
 
@@ -3774,6 +5219,44 @@ namespace Tiny3D
             return nullptr;
         }
         return (__bridge void *)metalCtx->mImpl->queue;
+    }
+
+    T3D_METALRENDERER_API void setMetalFaultInjection(RHIContext *ctx, const MetalFaultInjectionConfig &config)
+    {
+        MetalContext *metalCtx = dynamic_cast<MetalContext *>(ctx);
+        if (metalCtx == nullptr || metalCtx->mImpl == nullptr)
+        {
+            return;
+        }
+        metalCtx->mImpl->faultInject = config;
+    }
+
+    T3D_METALRENDERER_API void setMetalPrePresentCallback(RHIContext *ctx, MetalPrePresentCallback callback, void *userData)
+    {
+        MetalContext *metalCtx = dynamic_cast<MetalContext *>(ctx);
+        if (metalCtx == nullptr || metalCtx->mImpl == nullptr)
+        {
+            return;
+        }
+        metalCtx->mImpl->prePresentCallback = callback;
+        metalCtx->mImpl->prePresentUserData = userData;
+    }
+
+    T3D_METALRENDERER_API TResult waitForMetalFramesIdle(RHIContext *ctx, uint32_t timeoutMs)
+    {
+        MetalContext *metalCtx = dynamic_cast<MetalContext *>(ctx);
+        if (metalCtx == nullptr || metalCtx->mImpl == nullptr || metalCtx->mImpl->frameSync == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+        auto sync = metalCtx->mImpl->frameSync;
+        std::unique_lock<std::mutex> lock(sync->mutex);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        const bool ok = sync->idleCV.wait_until(lock, deadline, [&sync]() {
+            return sync->availableSlotCount == kMetalMaxFramesInFlight
+                && sync->totalReleases == sync->totalAcquires;
+        });
+        return ok ? T3D_OK : T3D_ERR_FAIL;
     }
 
     //--------------------------------------------------------------------------

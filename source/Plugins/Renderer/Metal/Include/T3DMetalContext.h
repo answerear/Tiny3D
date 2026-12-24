@@ -659,11 +659,14 @@ namespace Tiny3D
         void fillCapabilities();
 
         TResult ensureEncoder();
+        TResult flushPendingClears();
+        void abortCurrentFrame();
         TResult bindCurrentPipeline();
         TResult flushGraphicsBindings();
         TResult validateDrawPreconditions(bool indexed) const;
         void endEncoder();
         void applyEncoderState();
+        void updateScissorState();
         void getCurrentTargetSize(uint32_t &width, uint32_t &height) const;
 
         struct Impl;
@@ -672,12 +675,18 @@ namespace Tiny3D
         friend T3D_METALRENDERER_API MetalDiagnostics getMetalDiagnostics(RHIContext *ctx);
         friend T3D_METALRENDERER_API void resetMetalDiagnostics(RHIContext *ctx);
         friend T3D_METALRENDERER_API void *getMetalCommandQueue(RHIContext *ctx);
+        friend T3D_METALRENDERER_API void setMetalFaultInjection(RHIContext *ctx, const MetalFaultInjectionConfig &config);
+        friend T3D_METALRENDERER_API void setMetalPrePresentCallback(RHIContext *ctx, MetalPrePresentCallback callback, void *userData);
+        friend T3D_METALRENDERER_API TResult waitForMetalFramesIdle(RHIContext *ctx, uint32_t timeoutMs);
     };
 
-    /// Metal 后端诊断与队列查询接口（仅限 Metal 插件与 Metal 探针使用，不修改 Core）
+    /// Metal 后端诊断、故障注入与队列查询接口（仅限 Metal 插件与 Metal 探针使用，不修改 Core）
     T3D_METALRENDERER_API MetalDiagnostics getMetalDiagnostics(RHIContext *ctx);
     T3D_METALRENDERER_API void resetMetalDiagnostics(RHIContext *ctx);
     T3D_METALRENDERER_API void *getMetalCommandQueue(RHIContext *ctx);
+    T3D_METALRENDERER_API void setMetalFaultInjection(RHIContext *ctx, const MetalFaultInjectionConfig &config);
+    T3D_METALRENDERER_API void setMetalPrePresentCallback(RHIContext *ctx, MetalPrePresentCallback callback, void *userData);
+    T3D_METALRENDERER_API TResult waitForMetalFramesIdle(RHIContext *ctx, uint32_t timeoutMs);
 }
 
 
