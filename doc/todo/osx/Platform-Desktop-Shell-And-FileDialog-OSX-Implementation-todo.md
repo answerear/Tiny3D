@@ -1,9 +1,9 @@
-# Platform 桌面 Shell、系统文件对话框与路径解析 — macOS (OSX) 实现计划
+# Platform 桌面 Shell、文件对话框、路径、受控进程与文件拖放 — macOS (OSX) 实现计划
 
 > **对应接口设计**：`doc/todo/platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md`  
-> **归属模块**：`source/Platform/Include/Adapter/OSX/` & `source/Platform/Source/Adapter/OSX/`  
-> **编码规范**：Objective-C++ 源文件统一 `.mm` 扩展名并使用 **UTF-8 BOM** 编码；所有 Cocoa/AppKit 头文件仅在 `.mm` 中 `#import`，严禁泄漏到 `.h` 头文件。  
-> **预估工作量**：0.8 人日  
+> **归属模块**：`source/Platform/{Include,Source}/Adapter/OSX/` 及与 Linux 共用的 `Adapter/Unix/`
+> **编码规范**：所有新增/修改的 `.h` / `.cpp` / `.mm` 均使用 **UTF-8 BOM** 编码；Objective-C++ 使用 `.mm`，Cocoa/AppKit 头文件仅在 `.mm` 中 `#import`。
+> **预估工作量**：原 0.8 人日不含受控进程及新增测试，需另估。
 > **文档状态**：待实施
 
 ---
@@ -16,9 +16,10 @@
 | `source/Platform/Source/Adapter/OSX/T3DOSXDesktopShell.mm` | 新增 | Cocoa `NSWorkspace` / `NSFileManager` / `NSTask` 实现 |
 | `source/Platform/Include/Adapter/OSX/T3DOSXFileDialog.h` | 新增 | `OSXFileDialog : public IPlatformFileDialog` |
 | `source/Platform/Source/Adapter/OSX/T3DOSXFileDialog.mm` | 新增 | Cocoa `NSOpenPanel` / `NSSavePanel` 实现 |
-| `source/Platform/Include/Adapter/OSX/T3DOSXDir.h` & `Source/.../T3DOSXDir.mm` | 修改 | 实现 `isCaseSensitiveFileSystem()` 与 `resolveExecutablePath()`（支持 `.app` Bundle 优先探测） |
-| `source/Platform/Include/Adapter/OSX/T3DOSXFactory.h` & `Source/.../T3DOSXFactory.cpp` | 修改 | 实现 `createPlatformDesktopShell()` 与 `createPlatformFileDialog()` |
-| `source/Platform/CMakeLists.txt` | 修改 | macOS 分支加入 `.mm` 文件，确认链接 `AppKit`、`Foundation`、`UniformTypeIdentifiers`（macOS 11+） |
+| `source/Platform/Include/Adapter/OSX/T3DOSXDir.h` & `Source/Adapter/OSX/T3DOSXDir.mm` | 修改 | 实现 `isCaseSensitiveFileSystem()` 与 `resolveExecutablePath()`（支持 `.app` Bundle 优先探测） |
+| `source/Platform/Include/Adapter/Unix/T3DPosixProcess.h` & `Source/Adapter/Unix/T3DPosixProcess.cpp` | 修改（与 Linux 共用） | 实现公共设计 §5.2 的 `PosixProcess` 扩展，不新增 `OSXProcess` |
+| `source/Platform/Include/Adapter/OSX/T3DOSXFactory.h` & `Source/Adapter/OSX/T3DOSXFactory.cpp` | 修改 | 新增 Shell、对话框工厂，沿用 `createPlatformProcess()` |
+| `source/Platform/CMakeLists.txt` | 核对 | 已有 OSX `.mm` 与 Unix `.cpp` 分组，确认链接 `AppKit`、`Foundation`、`UniformTypeIdentifiers`（macOS 11+） |
 
 ---
 
@@ -45,8 +46,14 @@
    - `BOOL ok = [[NSFileManager defaultManager] trashItemAtURL:fileUrl resultingItemURL:nil error:&error];`
    - 返回 `ok ? T3D_OK : T3D_ERR_FAIL`。
 5. **`launchDetached(const String &exePath, const TArray<String> &args, const String &workingDir)`**：
-   - 若目标是 `.app` Bundle 目录，使用 `[[NSWorkspace sharedWorkspace] openApplicationAtURL:configuration:completionHandler:]`（macOS 10.15+）传入 `configuration.arguments`；
-   - 若目标是普通 Mach-O 二进制可执行文件，使用 `NSTask`（设置 `executableURL`、`arguments`、`currentDirectoryURL`，并将 `standardInput/Output/Error` 设为 `[NSFileHandle fileHandleWithNullDevice]` 后调用 `launchAndReturnError:`，不调 `waitUntilExit`），或使用 `posix_spawn` + `setsid` 脱离父进程会话。
+   - 传入 §4 解析出的 Bundle 内可执行文件或裸二进制，不能把 `.app` 目录交给执行接口。需要新编辑器实例时，不以 `NSWorkspace` 打开已有应用或异步提交成功替代新进程创建。
+   - 使用 `NSTask`，设置 `executableURL`、逐项转换的 `arguments` 和非空时的 `currentDirectoryURL`，标准流重定向到 `[NSFileHandle fileHandleWithNullDevice]`。检查 `launchAndReturnError:`，失败记录 `NSError` 并返回错误；成功由 Foundation 管理退出通知和回收，不在 UI 线程 `waitUntilExit`，不纳入受控任务进程组。
+
+### 2.1 `PosixProcess` 受控启动与回收
+
+1. 复用 `Adapter/Unix/T3DPosixProcess.cpp` 的单次 `fork` + `execve` 路径。父端根据有效环境的 `PATH` 或指定的完整路径解析工具，准备 UTF-8 `argv`、`envp` 及工作目录，不使用旧字符串解析器。Bundle 工具必须执行内部二进制，不通过 `open`、`NSWorkspace` 或 Shell 间接启动，否则等待和取消的对象会变成启动器。
+2. macOS 不依赖 Linux 的 `pipe2`：用 `pipe` + `fcntl(FD_CLOEXEC)` 建立启动错误管道与所需数据管道，串行保护创建、设置标志和派生阶段以免并发继承。子进程在 `execve` 前仅执行异步信号安全操作（`setpgid`、`chdir`、`dup2`、`close` 等），不得进入 Foundation、分配内存或调用日志系统。失败通过独立管道写回阶段和 `errno` 后 `_exit`，父端回收；成功执行自动关闭写端，真实退出 127 仍是工具结果。
+3. 父端关闭冗余写端，独立 I/O 线程 `poll` 非阻塞读端并发排空 stdout / stderr，增量解码供 `takeOutput` 取走，不依赖 AppKit 主循环。用单调时钟及 `waitpid` 处理短等待、`EINTR` 和退出状态，信号退出按 `128 + 信号号` 记录。取消或任务总超时向已确认的独立进程组发 `SIGTERM`，宽限期后按需 `SIGKILL`；回收直属子进程、限时收尾读端并关闭描述符，保留退出码与尾部日志。
 
 ---
 
@@ -90,6 +97,7 @@ AppKit 的 `NSOpenPanel` / `NSSavePanel` **必须在主线程运行**：
 2. **`T3DOSXFactory.cpp`**：
    - `createPlatformDesktopShell()` → `return T3D_NEW OSXDesktopShell();`
    - `createPlatformFileDialog()` → `return T3D_NEW OSXFileDialog();`
+   - 已有 `createPlatformProcess()` 继续创建 `PosixProcess`。Finder 拖放由公共设计 §5.3 的 SDL 事件泵处理，不额外注册 AppKit 拖放接收器。
 
 ---
 
@@ -102,3 +110,6 @@ AppKit 的 `NSOpenPanel` / `NSSavePanel` **必须在主线程运行**：
 | **M3** | `openFile` / `openFiles` / `saveFile` / `openFolder` | `NSOpenPanel`/`NSSavePanel` 正常弹出、初始目录准确、扩展名过滤生效、返回 UTF-8 绝对路径 |
 | **M4** | `Dir::getAppExecutablePath("scc")` | 当存在 `scc.app` Bundle 时返回 `.../scc.app/Contents/MacOS/scc`，不存在时回退 `.../scc` |
 | **M5** | Apple Silicon (arm64) 与 Intel (x86_64) 编译验证（参考 `Apple-Universal-Support-Plan-todo.md`） | 零 ARC/MRC 泄漏、零弃用 API 编译报错 |
+| **M6** | Bundle 内工具和裸工具回显中文、空参数、引号、反斜杠、工作目录及环境 | `argv` 逐项一致，父进程状态不变；无执行权限、无效目录与程序实际退出 127 可区分 |
+| **M7** | 两路同时写入超过管道容量的数据，短等待后继续或取消，另测带后代的任务总超时 | UI 可响应，输出尾部可取或有截断标记，活动监视器及 `lsof` 检查无残留受控进程或描述符增长 |
+| **M8** | 用 `launchDetached` 拉起 Bundle 内的新编辑器，分别模拟就绪与超时；Finder 多文件拖入后延迟导入 | 新实例独立存活，原实例只在匹配 `Ready` 后退出；拖放路径副本有效，无重复导入或重复释放 |

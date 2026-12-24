@@ -24,9 +24,9 @@
 2. **零鼠标键盘交互**：无相机漫游、无左键点选、无 Gizmo、无辅助网格与选中高亮。
 3. **源码核验出的 3 个必须规避的引擎坑点**：
    - **坑点 A：Reversed-Z 投影矩阵（`source/Core/Include/Component/T3DCamera.h:250-255`）**  
-     `Camera::isReversedZActive()` 在支持 Reversed-Z 的后端（D3D11/Vulkan/Metal/GL4）上默认激活，此时 `getProjectionMatrix()` 输出 `[0, 1]` 裁剪深度（近平面 $z=1$，远平面 $z=0$），而非 OpenGL 经典的 `[-1, 1]`！
-     - **射线反投影**：若直接套用 `zNear = -1, zFar = 1` 做 `(P * V)^{-1}`，射线方向会彻底错乱；应采用**基于相机世界基向量与 `fovY` / `aspect` 的几何射线构造法**（彻底免疫 Reversed-Z 与不同 RHI NDC 深度约定差异）。
-     - **`ImGuizmo` 矩阵喂入**：`ImGuizmo::Manipulate` 内部假定 OpenGL 标准列主序右/左手透视投影矩阵（非 Reversed-Z）；给 `ImGuizmo` 传参时，必须按当前相机参数生成一份标准非 Reversed-Z 投影矩阵并做必要的行列主序转置，绝不能把 Reversed-Z 的 `mProjectMatrix` 直接喂给 `ImGuizmo`。
+     `T3DSettings.h` 中 `RenderSettings::useReversedZ = false`，新相机继承工程设置。仅当相机请求开启且活动 RHI 的 `supportsReversedZ` 为真时，`Camera::isReversedZActive()` 才为真；此时相机投影近平面 $z=1$、远平面 $z=0$，否则使用标准深度。不能根据后端名称推断。
+     - **射线反投影**：用相机世界基向量及投影参数构造射线，不硬编码 NDC 近远值。辅助线裁剪按实际相机投影判断。
+     - **`ImGuizmo` 矩阵桥接**：按相机手性和透视/正交参数构造非反转投影副本，适配列主序；不修改相机或渲染管线深度状态。
    - **坑点 B：Scene RT 帧中重建 RHI 线程风险**  
      当用户拖拽改变 Scene 面板尺寸时，每帧都在 `onGUI()` 里立刻 `releaseAllResources()` 重建 RT 极易引起 RHI 纹理悬空或严重卡顿。应做**防抖 + 帧末安全重建**（在 `UISceneWindow` 记录期望尺寸 `mDesiredRTSize`，当尺寸变化超过 1px 且不在高频抖动或投递至 `T3D_AGENT.postFrameEndTask` 重建，本帧先复用旧 RT）。
    - **坑点 C：Gizmo 与射线拾取/快捷键冲突**  
@@ -54,8 +54,8 @@
 
 1. **`EditorSceneImpl::requestSceneRenderTargetResize(uint32_t width, uint32_t height)`**：
    - 将宽高夹取在 `[64, 4096]`；
-   - 若尺寸发生变化，记录待重建尺寸并投递 `T3D_AGENT.postFrameEndTask` 在帧末释放旧 `mSceneTarget` 并创建新尺寸 RT，同时更新 `mSceneCamera->setAspectRatio(Real(width) / Real(height))`；
-   - `UISceneWindow::onGUI()` 绘制 `ImGui::Image(EDITOR_SCENE.getSceneRT(), avail, ImVec2(0, 0), ImVec2(1, 1))`（按需适配 OpenGL 后端 Y 翻转），不再使用旧的居中裁剪越界 UV。
+   - 若尺寸发生变化，合并待重建尺寸并投递 `T3D_AGENT.postFrameEndTask`，在帧末安全重建 `mSceneTarget`，同步 `mSceneCamera->setAspectRatio(Real(width) / Real(height))`；
+   - `UISceneWindow::onGUI()` 按已生效 RT 的宽高比在可用区内绘制完整图像，使用 `[0,1]` UV（按需适配后端 Y 翻转）。重建前允许临时留边，拾取、叠加层与 Gizmo 共用实际图像矩形。
 2. **Scene 顶部工具栏**：
    - 左侧 Gizmo 工具切换按钮组：`[View (Q)]` `[Move (W)]` `[Rotate (E)]` `[Scale (R)]`
    - 坐标系切换：`[Local / World]`
@@ -65,7 +65,7 @@
 
 ### 3.2 编辑器相机漫游控制（对齐 Unity Scene View）
 
-在 `UISceneWindow` 记录 `mViewportMin`、`mViewportMax`、`mIsViewportHovered`。鼠标在视口内按下时置 `mActiveDragMode`，松开前即使鼠标移出视口也持续捕获：
+在 `UISceneWindow` 记录实际图像矩形 `mViewportMin`、`mViewportMax`、`mIsViewportHovered`。鼠标在视口内按下时置 `mActiveDragMode`，松开前即使鼠标移出视口也持续捕获。相机运动与聚焦插值使用未缩放时间，ED-07 暂停时仍可操作：
 
 | 操作 | 触发条件 | 行为 |
 |------|----------|------|
@@ -83,15 +83,18 @@
      - 透视相机：
        $$\text{dir} = \text{normalize}\big(\text{forward} + x_{\text{ndc}} \cdot \text{aspect} \cdot \tan(\tfrac{\text{fovY}}{2}) \cdot \text{right} + y_{\text{ndc}} \cdot \tan(\tfrac{\text{fovY}}{2}) \cdot \text{up}\big)$$
        `Ray(eye, dir)`；
-     - 正交相机：由 `orthoHeight` 偏移射线起点，方向恒为 `forward`。
-   - **完全绕过 `mProjectMatrix` 的 Reversed-Z 与深度范围差异**，在 D3D11 / Vulkan / GL4 / Metal 上结果 100% 一致！
-2. **场景包围体求交**：
-   - 左键抬起时检查：`mIsViewportHovered && !ImGuizmo::IsOver() && !mWasDraggingGizmo && mouseDownMoveDist < 4.0f`；
-   - 遍历 `EDITOR_SCENE.getRootGameObject()` 下所有激活节点（`visitActive`），跳过场景根节点与非渲染隐藏节点；
-   - 优先使用节点 `AabbBound` / `ObbBound` / `SphereBound`（世界空间包围体）调用 `Math::intersects(ray, bound)` 求最小正距离 $t_{\min}$；
+     - 正交相机：`h = camera->getOrthographicSize()` 为半高，起点为 `eye + right * (xNdc * aspect * h) + up * (yNdc * h)`，方向恒为单位 `forward`。
+   - 以实际显示的 RT 与相机宽高比为准，统一处理 UV 翻转；零尺寸、图像外和工具栏上的点击均不构造射线。
+2. **场景包围体求交（近似拾取，不做逐像素可见性测试）**：
+   - 左键在图像内按下并抬起、位移小于 4px 且未参与 Pan / Orbit / Gizmo 操作才触发；按下到释放期间任一帧 `IsOver()` 或 `IsUsing()` 均拦截本次点选。
+   - 由 `EDITOR_SCENE.getRootGameObject()` 的 `TransformNode::visitActive` 遍历，跳过根、隐藏及不在相机掩码内的物体。通过 `getAabb()` / `getObb()` / `getSphere()` 读取更新后的世界包围体。
+   - 在 `SceneViewHelper` 为 `IntrRayAabb`、`IntrRayObb`、`IntrRaySphere` 提供统一适配，统一按世界射线 `O + tD`（`|D|=1`）的非负首交参数排序。现有 `test` 重载不保证这一语义，不以未经验证的结果剔除候选：
+     - 盒体按三轴 slab 区间求交，平行轴需检查起点是否在区间内；OBB 先将 `O - center` 与 `D` 分别投影到各单位轴，区间取 `±getExtent(i)`（已经是半长）。当前 `IntrRayAabb` 距离重载存在 Z 分支读取 Y 边界等问题，`IntrRayObb` 距离重载也不能直接用于世界距离排序；修正并通过回归前由适配层计算区间。
+     - `IntrRaySphere::test(distance)` 返回球心到射线所在直线的偏距，非首交 `t`；现有交点重载也不能替代求根。令 `L = center - O`、`p = dot(L,D)`、`q = r² - (dot(L,L) - p²)`，`q` 小于负容差时无交，否则两根为 `p ± sqrt(max(0,q))`。勿用 `p < 0` 排除球内起点。
+     - 取区间内第一个非负边界（起点在体内取出口，相切计一次，出口在后方则舍弃），按相机前向深度过滤裁剪面外的交点，等距按 UUID 稳定排序。包围体空隙、透明和遮挡均可能与可见像素不同。
    - 对无 `Bound` 的节点（如空节点、`Camera`、`Light`），可按其屏幕图标半径做兜底球体求交（半径随相机距离缩放，便于点选光源和相机）；
    - 若多次在同一点点击且存在多个重叠命中，支持按命中距离循环切换（第二次点击切到后面被遮挡的物体）；
-   - 派发 `kEvtGameObjectSelected`，同步驱动 `UIHierarchyWindow` 展开定位选中行与 `UIInspectorWindow` 刷新。
+   - 无候选时清空选择；通过现有选择事件同步 Hierarchy 与 Inspector，ED-15 接入后统一由 `SelectionManager` 更新选择并通知，不双发。
 
 ### 3.4 3D 变换手柄（`ImGuizmo`）与 `ED-03` Undo 联动
 
@@ -106,9 +109,9 @@
                        mViewportMax.y - mViewportMin.y);
      ```
 2. **矩阵转换桥接**：
-   - `buildGuizmoViewMatrix(camera, float outView[16])` 与 `buildGuizmoProjMatrix(camera, float outProj[16])`：输出列主序标准 OpenGL 视图与透视矩阵；
+   - `buildGuizmoViewMatrix(camera, float outView[16])` 与 `buildGuizmoProjMatrix(camera, float outProj[16])`：输出列主序视图矩阵和对应的标准透视或正交投影；
    - 读取选中节点 `Transform3D` 的世界矩阵转成 `float worldMat[16]` 传入 `ImGuizmo::Manipulate(...)`；
-   - 若返回值 `true`（本帧有变换）：将新世界矩阵乘以父节点世界矩阵逆矩阵得到新局部矩阵，分解出 `localPos`、`localRot`、`localScale` 写回 `Transform3D`。
+   - 编辑态若返回值为 `true`：按 `local = inverse(parentWorld) * newWorld` 反算局部矩阵，分解后写回 `Transform3D`；父矩阵不可逆时取消写入。Play（含暂停）只保留观察和选择。
 3. **与 `ED-03` `UndoManager` 无缝衔接**：
    - 检测 `bool isUsing = ImGuizmo::IsUsing();`：
      - `false -> true`（按下 Gizmo 手柄瞬间）：缓存选中节点的旧局部 `(pos, rot, scale)`；
@@ -124,7 +127,7 @@
 
 ## 4. 对应缺失菜单项逐项实现指导
 
-所有 5 项均同步注册进 `ED-01` 的 `EditorCommandManager`：
+5 项菜单与 Q/W/E/R 工具命令统一交给 ED-01 唯一的 `ImShortcutManager`，工具栏与快捷键复用启用条件和执行回调；右键飞行时屏蔽工具切换，不另注册全局按键监听。Gizmo 与菜单写入均遵守 ED-07 编辑守卫，事务成功后经 ED-19 `EditorDocumentManager` 标记对应文档已修改，纯视图操作不标脏。
 
 | 菜单项 & ID | 启用条件 | 实现细节 | Undo 行为 |
 |-------------|----------|----------|-----------|
@@ -144,7 +147,7 @@
 | `source/Editor/TinyEditor/SceneView/SceneCameraController.h` / `.cpp` | 新增 | Fly/Pan/Orbit/Zoom、平滑 Frame、Lock View 跟随 |
 | `source/Editor/TinyEditor/SceneView/SceneViewHelper.h` / `.cpp` | 新增 | 解析射线构造、包围体拾取、Grid 与选中/相机/灯光辅助线框绘制 |
 | `source/Editor/TinyEditor/UISceneWindow.h` / `.cpp` | 修改 | 工具栏、自适应 RT、`ImGuizmo` 绘制与 Undo 联动、响应 `kEvtFrameSelected` |
-| `source/Editor/TinyEditor/EditorSceneImpl.h` / `.cpp` | 修改 | 增加 `requestSceneRenderTargetResize`（帧末安全重建）与 `getSceneCamera()` 访问器 |
+| `source/Editor/TinyEditor/EditorSceneImpl.h` / `.cpp` | 修改 | 增加 `requestSceneRenderTargetResize`（帧末安全重建），相机读取复用 `EditorScene::getEditorCamera()` |
 | `source/Editor/TinyEditor/EditorEventDefine.h` | 修改 | 新增 `kEvtFrameSelected`、`kEvtSceneViewCommand` |
 | `source/Editor/TinyEditor/UIMainWindow.cpp` | 修改 | 接通 5 个视图/对齐菜单项 |
 | `source/Editor/TinyEditor/CMakeLists.txt` | 修改 | 加入 `ImGuizmo` 与 `SceneView/*.cpp` |
@@ -157,6 +160,8 @@
 |------|----------|----------|
 | **V1** | 任意拖拽改变 `Scene` 面板宽高与长宽比 | 画面比例始终正确无拉伸、无黑边越界、无 RHI 校验错误 |
 | **V2** | 右键 + WASD/QE 飞行、中键 Pan、Alt+左键 Orbit、滚轮 Zoom | 在 D3D11 / GL4 后端均流畅可控；右键飞行时按 `W/E/R` 不误切 Gizmo 模式 |
-| **V3** | 在 D3D11（Reversed-Z 启用）下左键点击场景中不同深度的多个 Cube/Sphere | 射线拾取像素级精准，点击空白取消选中，Hierarchy 与 Inspector 同步高亮 |
+| **V3** | 透视与正交下分别测试默认关闭、开启且支持、请求开启但不支持 Reversed-Z | 中心及四角射线对应相同目标，Gizmo 对齐；无候选时清空，Hierarchy 与 Inspector 同步 |
+| **V3a** | 沿 +Z 点选球心 `(0,0,10)`、半径 1 与球心 `(0.6,0,4)`、半径 1 的重叠球 | 按 `t=3.2`、`9` 从近到远循环，不能按偏距 `0`、`0.6` 排序 |
+| **V3b** | 测试远处非对称 AABB、平移旋转 OBB、体内起点、相切、背后物体及中空网格 | 首交符合解析值，背后无命中；网格孔洞允许命中包围体，拖拽手柄不改变选择 |
 | **V4** | 按 `W/E/R` 拖拽 Gizmo 移动/旋转/缩放父子节点，松手后按 `Ctrl+Z` / `Ctrl+Y` | 局部/世界模式均准确变换且无父节点偏移错位；整次拖拽只记 1 条 Undo 历史 |
-| **V5** | 依次测试 `Frame Selected (F)`、`Lock View to Selected (Shift+F)`、`Move To View`、`Align With View`、`Align View to Selected` | 5 项菜单与快捷键全部精准生效，后两项写物体变换的操作支持 Undo/Redo |
+| **V5** | 依次测试 `Frame Selected (F)`、`Lock View to Selected (Shift+F)`、`Move To View`、`Align With View`、`Align View to Selected` | 每次命令只执行一次；仅 `Move To View`、`Align With View` 写物体变换并支持 Undo/Redo |

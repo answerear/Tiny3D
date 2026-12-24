@@ -1,154 +1,90 @@
-# ED-12 设计与实现计划：Project Settings 窗口与 Build & Run 发布打包闭环
+# ED-12 设计与实现计划：Project Settings 与独立发布
 
-> **对应任务**：`ED-12`（`T5` 未覆盖的 P1 发布闭环缺口）  
-> **前置依赖**：
-> - `ED-00`（`doc/todo/platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md`：`T3D_FILE_DIALOG.openFolder()`、`T3D_DESKTOP_SHELL.launchDetached()`、`Dir::getAppExecutablePath()`）
-> - `ED-05`（`UIConsoleWindow` 实时输出构建与打包日志）  
-> **覆盖缺失菜单项**：
-> - `File -> Save Project`（`ID_MENU_ITEM_SAVE_PROJECT`）
-> - `File -> Build Settings...`（`ID_MENU_ITEM_BUILD_SETTINGS`，`Ctrl+Shift+B`）
-> - `File -> Build And Run`（`ID_MENU_ITEM_BUILD_AND_RUN`，`Ctrl+B`）
-> - `Edit -> Project Settings...`（`ID_MENU_ITEM_PROJECT_SETTINGS`）  
-> **涉及模块**：`source/Editor/TinyEditor/`（复用引擎已有 `ProjectSettings`、`RenderSettings`、`CppBuildSystem` Runtime、`BundleBuilder` 与 `TinyPlayer`）  
-> **预估工作量**：4.0 人日  
-> **文档状态**：待实施
+> 状态：待实施。工程设置、Runtime 编译检查和资产包验证可先独立完成；**可分发 Build 和 Build And Run 依赖 [TinyPlayer 独立模式](../player/TinyPlayer-Standalone-Bundle-todo.md) 实现并通过脱离工程验收**。`TinyPlayer --project <工程根>` 仅用于开发调试，不是发布或降级路径。
 
----
+## 1. 现状与交付范围
 
-## 1. 现状分析与发布底座核验
+- `source/Editor/TinyEditor/UIMainWindow.cpp` 的 Save Project、Build Settings、Build And Run、Project Settings 为禁用项；`Validate Runtime Build` 已接到 `PlayModeController::validateRuntimeBuild()`。`CppBuildSystem::Variant::kRuntime` 验证的是业务库能否构建，不能证明发布目录能独立运行。
+- `ProjectSettings.h/.cpp` 已保存 `StartupSceneUUID`、`GamePluginName`、`CppSourceRelativePath`。`ProjectSettings::save()` 已调用 `saveGameSettings()`，但后者失败目前只告警。`ProjectManager::saveProject()` 当前处理已修改场景及相关 Prefab，不等于“保存工程配置”。
+- `ProjectManager.cpp` 在 `Temp/builtin` 准备内置资源，将内置和工程 Shader 编译到 `Temp/shaders`。`compileShader` 按当前编辑器后端选择单个 `hlsl` 或 `glsl`，不保证发布语言齐全。`source/Tools/BundleBuilder/Source/T3DBundleBuilderApp.cpp` 支持多输入根和语言裁剪，不会补编译缺失语言，也不把 `Tiny3D.cfg` 写入包。
+- `source/Player/PlayerApp.cpp::go()` 当前无条件注入开发用 `Settings`，不会读取旁边的 cfg。无 `--project` 时，`applicationDidFinishLaunching()` 第 168–181 行在插件名为空时报参数错误，否则返回 `T3D_ERR_NOT_IMPLEMENT`。不能以头文件注释、复制宿主或进程创建成功判定发布已打通。
 
-Tiny3D 的**整个发布工具链底层已经完备**，唯独缺编辑器里的图形化入口与串接编排：
+首期仅开放已验证的当前桌面平台、架构及渲染插件组合。若宿主不支持独立模式，Build Settings 展示阻断原因，最多提供明确标为“仅验证 Runtime / 仅构建资产包”的操作，不生成宣称可运行的分发目录。
 
-1. **配置数据层已就绪**：
-   - `ProjectSettings`（`source/Editor/TinyEditor/ProjectSettings.h`）：已包含 `StartupSceneUUID`、`GamePluginName`、`CppSourceRelativePath`，以及同时写出给 `TinyPlayer` 读取的 `saveGameSettings()`（`Game.tasset`）；
-   - `RenderSettings`（`source/Core/Include/Kernel/T3DSettings.h:40-88`）：已完整反射 `fullscreen`、`resizable`、`width`、`height`、`title`、`vsync`、`renderer`、`maxShaderLOD`、`enableDynamicBatch`、`defaultTransparentMode`、`useReversedZ`。
-2. **业务 C++ Runtime 编译已就绪**：
-   - `CppBuildSystem`（`PlayModeController::validateRuntimeBuild()` 已验证）已完整支持构建 `CppBuildSystem::Variant::kRuntime` 无编辑器依赖的发布版业务动态库。
-3. **资产打包工具已就绪**：
-   - `BundleBuilder`（`source/Tools/BundleBuilder/Source/T3DBundleBuilderApp.cpp:55-75`）真实 CLI：
-     ```bash
-     bundlebuilder --assets <Project/Assets> --assets <Project/Temp/Shaders> \
-                   --out <OutDir/Data> \
-                   [--keep-languages hlsl,glsl,spirv,msl] \
-                   [--binary] [--verify]
-     ```
-4. **独立 Runtime 宿主已就绪**：
-   - `TinyPlayer`（`source/Player/PlayerApp.h`）：开发期支持 `--project <dir>`，导出发布后直接读取同目录 `Tiny3D.cfg` 与 `Data/` Bundle 运行。
+## 2. 命令、设置与脏文档
 
----
+所有菜单、窗口按钮、工具栏及快捷键经 ED-01 `ImShortcutManager` 共享命令与启用条件。没有打开工程、正在播放、工程切换或存在冲突写任务时禁止相应写操作；即使从快捷键触发也必须重新校验。
 
-## 2. `Edit -> Project Settings...` 与 `File -> Save Project` 设计
+### 2.1 Edit → Project Settings（`ID_MENU_ITEM_PROJECT_SETTINGS`）
 
-### 2.1 新增窗口 `UIProjectSettingsWindow`（`source/Editor/TinyEditor/UIProjectSettingsWindow.h/.cpp`）
-参考现有的 `UIPreferencesWindow`（左右分栏布局：左侧分类树 + 右侧表单），支持工程级配置可视化编辑：
+`UIProjectSettingsWindow` 采用分类表单，编辑工程级草稿，不直接将编辑器当前 `Agent` 的全部设置当作游戏配置。
 
-| 左侧分类 | 可编辑项 | 底层落盘目标 |
-|----------|----------|--------------|
-| **General / Player** | • **Startup Scene**（资产选择器槽，支持拖入 `.tscene` 或下拉挑选工程内全部场景，写入 `ProjectSettings::StartupSceneUUID`）<br/>• **Product / Window Title**（`RenderSettings::title`）<br/>• **Game Plugin Name**（`ProjectSettings::GamePluginName`）<br/>• **C++ Source Path**（只读或可配 `CppSourceRelativePath`） | `ProjectSettings/ProjectSettings.tasset` + `Game.tasset` + 导出模板 `Tiny3D.cfg` |
-| **Graphics / Quality** | • **Default Renderer**（下拉：`Direct3D11` / `OpenGL4` / `Vulkan` / `Metal`，写入 `RenderSettings::renderer`）<br/>• **Max Shader LOD / Graphics Tier**（与 `Edit -> Graphics Tier` 双向同步）<br/>• **Enable Dynamic Batching**（`enableDynamicBatch`，勾选时实时同步当前渲染管线）<br/>• **Default Transparent Mode**（`kSortedAlpha` / `kOIT` 等）<br/>• **Use Reversed-Z**（`useReversedZ`） | 工程级 `ProjectSettings/RenderSettings.tasset`（导出时合并入 `Tiny3D.cfg`） |
-| **Window / Resolution** | • **Default Width / Height**（`1280x720` / `1920x1080` 等）<br/>• **Fullscreen / Resizable / VSync** | 同上 |
+- **General / Player**：选择工程内已保存的 `.tscene`，按 `.meta` 记录启动 UUID；提供 Use Current Scene，未命名场景先经 ED-04 另存。展示业务插件逻辑名与 C++ 源码相对路径；检查与实际构建目标一致，不能仅改字段就假设库名已变更。
+- **Graphics / Quality**：按目标实际能力选择 `RenderSettings::renderer`，设置 `maxShaderLOD`、`enableDynamicBatch`、`defaultTransparentMode`、`useReversedZ`。Graphics Tier 与同一份草稿同步。区分预览可立即生效与下次启动生效的字段，标记后端能力限制。
+- **Window**：配置 `title`、正数 `width` / `height`、`fullscreen`、`resizable`、`vsync`。按 `source/Core/Include/Kernel/T3DSettings.h` 的真实字段序列化，不为未被运行时采用的选项承诺生效。
 
-### 2.2 菜单项接线
-- **`Edit -> Project Settings...`**（`ID_MENU_ITEM_PROJECT_SETTINGS`）：
-  - 启用条件：`PROJECT_MGR.isProjectOpened()`；
-  - 回调：打开并聚焦 `UIProjectSettingsWindow`（若已打开则置顶）。
-- **`File -> Save Project`**（`ID_MENU_ITEM_SAVE_PROJECT`）：
-  - 启用条件：`PROJECT_MGR.isProjectOpened() && !PLAY_MODE_CTRL.isPlaying()`；
-  - 回调：一次性保存工程级所有非场景配置（`ProjectSettings::save()` + `saveGameSettings()` + `RenderSettings` + 工程内已修改但未保存的脏材质资产），并清除工程设置脏标记。
+### 2.2 File → Save Project（`ID_MENU_ITEM_SAVE_PROJECT`）
 
----
+由 ED-19 `EditorDocumentManager` 管理工程设置、场景、Prefab 和资产的脏状态。Save Project 保存工程级设置文档；场景、Prefab、材质使用各自的保存命令和统一保存流程。拆清现有 `ProjectManager::saveProject()` 的场景职责并保留原调用方的保存保护，不能把旧函数直接接到新菜单，也不在这里遍历并强制写回所有材质。
 
-## 3. `File -> Build Settings...` 与 `File -> Build And Run` 设计
+1. 保存 `ProjectSettings/ProjectSettings.tasset` 并同步派生开发期 `ProjectSettings/Game.tasset`；修正 `saveGameSettings()` 失败的传播和回读校验，避免重复调用或部分成功即清脏。
+2. 拟新增 `ProjectSettings/RenderSettings.tasset` 和 `ProjectSettings/BuildSettings.tasset`，为旧工程提供缺省值和版本迁移。临时路径与本机输出目录偏好不写入发布 cfg。所有设置保存失败均保留对应脏状态并提示具体文件。
+3. 构建前另由 ED-19 列出影响快照的脏文档，确认保存或取消；按 ED-04 场景、ED-10 材质及各文档的保存规则处理。存在保存失败、未解决外部冲突、待提交导入设置时不得继续使用旧磁盘内容。
 
-### 3.1 新增发布配置结构 `BuildProfile`（存入 `ProjectSettings` 或 `ProjectSettings/BuildSettings.tasset`）
+### 2.3 File → Build Settings / Build And Run
 
-```cpp
-enum class BuildTargetPlatform : uint8_t
-{
-    kCurrentDesktop, ///< 当前宿主桌面平台（Windows x64 / macOS Universal / Linux x64）
-};
+- `ID_MENU_ITEM_BUILD_SETTINGS`（`Ctrl+Shift+B`）打开 `UIBuildSettingsWindow`。`BuildProfile` 记录目标平台和架构、目标渲染后端集合、选用的 Runtime 配置、语言策略、二进制与校验选项。`--verify` 隐含 `--binary`。首期全量打包经过筛选的运行时资源，启动场景必须在内，不提供尚未实现依赖分析的场景剔除开关。
+- 展示宿主版本及独立模式支持状态、必需插件、目标语言、输出目录和阻断项。通过 [ED-00](../platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md) 选择目录和显示导出结果；未配置目录时先选择，取消不创建任务。
+- `ID_MENU_ITEM_BUILD_AND_RUN`（`Ctrl+B`）与 Build 共用同一管线，只增加成功后的独立启动动作。开发期运行工程应另设明确的调试入口，不能复用该命令冒充发布成功。
 
-TSTRUCT()
-struct BuildProfile
-{
-    TPROPERTY() BuildTargetPlatform targetPlatform {BuildTargetPlatform::kCurrentDesktop};
-    TPROPERTY() String              outputDir      {};           ///< 上次导出目录（UTF-8）
-    TPROPERTY() TArray<String>      shaderLanguages{"hlsl", "glsl"}; ///< 传给 bundlebuilder --keep-languages
-    TPROPERTY() bool                binaryFormat   {true};       ///< 传给 bundlebuilder --binary (T3DB)
-    TPROPERTY() bool                verifyBinary   {false};      ///< 传给 bundlebuilder --verify
-    TPROPERTY() bool                developmentBuild{false};     ///< Debug/Release 业务插件选择
-    TPROPERTY() bool                compileAllShaders{true};     ///< 打包前强制全量编齐所有目标后端 Shader
-};
+## 3. 发布管线与失败边界
+
+拟新增 `source/Editor/TinyEditor/Build/ProjectBuildPipeline`，只负责构建计划和阶段依赖。ED-20 `EditorTaskManager` 统一管理互斥、进度、日志、超时、取消、收尾和工程代次，协调 Play、C++ 构建与 [ED-11 导入](ED-11-Editor-Asset-Import-And-Reimport-Pipeline-Design-todo.md)。主线程处理文档和 UI，工作线程仅操作快照、工具及暂存文件。`ImProgressDialog` 显示阶段和可取消状态，ED-05 Console 展示工具、工作目录、退出码与诊断。
+
+受控的 CMake、构建器、`scc`、`bundlebuilder` 等统一走 ED-00 拟新增的 `Process::start(ProcessStartInfo)`，从参数生成开始使用独立 argv、显式工作目录、stdout/stderr 捕获与取消回收。用 `Dir::getAppExecutablePath` 等平台接口定位工具并检查存在性。迁移 `CppBuildSystem` 及 `ProjectManager` 的旧命令字符串调用，不另开等待线程或使用脱离启动执行工具。以下命令仅表示参数顺序，不是待拼接的 shell 字符串。
+
+### 阶段 1：保存、校验和冻结输入
+
+完成第 2 节保存检查。验证启动场景 UUID 非空、非 `UUID::INVALID`、唯一且对应可读 `.tscene`，业务插件名和源目录有效，宿主、目标插件、工具及运行库齐备。按真实路径拒绝输出与工程、输入根、SDK 或构建目录重叠，防止递归打包或替换原件；非空且不归本工具管理的目录不得直接清空。
+
+冻结工程配置、资源及 `.meta` 清单、依赖摘要和工具版本，在输出同卷建立独立暂存目录。工程输入、工具中间结果和最终 `<AppRoot>` 分开，后续不读取随时变化的编辑器状态。提交前再次检查版本和会话。
+
+### 阶段 2：构建 Runtime 业务插件
+
+按 `CppSourceRelativePath` 定位工程，使用 `CppBuildSystem::Variant::kRuntime`；检查本次实际产物、逻辑库名、架构、构建配置、依赖及与 Runtime `T3DCore` 的兼容性。不得复制 Editor 变体、依赖 `T3DCoreEditor` 的库或上次构建遗留的旧 DLL。首期独立宿主要求业务插件，缺失即阻断。
+
+### 阶段 3：按发布后端编译并验证 Shader
+
+1. 从最终 `renderSettings.renderer` 及包内允许切换的后端推导必需语言，配置不得删掉必需项。按已验证能力映射，例如 Direct3D11 → `hlsl`、OpenGL4 → `glsl`、Vulkan → `spirv`、OpenGL ES → `essl`、macOS Metal → `msl_macos`。有语言枚举不代表有目标插件，无法部署或编译的组合直接报错。
+2. 按 [ED-10](ED-10-Editor-Asset-Creation-And-Asset-Inspector-Design-todo.md) 和 ED-11 校验工程 `Assets` 及 `Temp/builtin` 下全部待发布 `.shader` 及其 `MetaShaderLab`。监控自动创建的 `shaderUUID` 可为 `UUID::INVALID`，须在冻结前由资产流程分配、持久化并回读；快照中仍无效、重复或与已有产物冲突则停止。不得在构建副本中临时换号。
+3. 每个源以一个 CSV 参数执行 `scc <源> -t <csv> -o <本次暂存/Temp/shaders> -u <shaderUUID>`，例如 `-t hlsl,glsl,spirv`。本次产物与编辑器缓存隔离，不按语言多次覆盖同名输出。检查基名碰撞、退出码、`.tshader` 和 `.tshader.meta` 的 UUID、实际需要的 Pass/阶段/变体是否逐一包含全部必需语言；工具未写出配对元数据时需由资产流程按已验证 UUID 补齐后回读。
+4. `T3DShaderCompiler.cpp` 要求 Metal 编译目标区分 `msl_macos` / `msl_ios`，不接受裸 `msl`；BundleBuilder 的保留语言名称则是 `msl`。分别生成编译 CSV 与保留 CSV，不能无条件复制同一字符串。裁剪前后都要检查真实语言覆盖，不能将 `--keep-languages` 当成编译开关。
+
+### 阶段 4：打包和核验 Data/bundle
+
+对快照中的 `Assets`、本次 `Temp/shaders`、`Temp/builtin` 使用重复的 `--assets` 参数。保留必要的 `.meta` 和 ShaderLab 条目以生成别名，过滤业务源码、编辑器专用文件、导入记录及无关缓存；拒绝跨根同路径不同内容、UUID 冲突和缺失必需元数据。
+
+```text
+bundlebuilder --assets <快照/Assets> --assets <本次暂存/Temp/shaders>
+              --assets <快照/Temp/builtin> --out <暂存AppRoot/Data/bundle>
+              --keep-languages <保留语言csv> [--binary] [--verify]
 ```
 
-### 3.2 `UIBuildSettingsWindow` 界面设计（`File -> Build Settings...`, `Ctrl+Shift+B`）
-- **Startup & Included Scenes 区**：清晰显示当前启动场景（若未设置或已失效则以红字警示并提供 `[Use Current Scene]` 一键设为启动场景按钮）；
-- **Target & Options 区**：
-  - 目标平台展示（当前桌面平台）
-  - 保留着色器语言多选框（`HLSL` / `GLSL` / `SPIR-V` / `MSL` / `ESSL`，至少勾选与 `RenderSettings::renderer` 对应的语言，自动防呆校验！）
-  - `Binary Asset Format (T3DB)`、`Verify Binary Round-Trip`、`Development Build` 开关
-  - 输出目录输入框 + `[Browse...]`（调用 `ED-00` 的 `T3D_FILE_DIALOG.openFolder()`）
-- **底部操作栏**：
-  - `[Build]`：执行完整导出，成功后弹出结果摘要并提供 `[Reveal Output Folder]`（调用 `T3D_DESKTOP_SHELL.revealInFileManager(outputDir)`）；
-  - `[Build And Run]`：导出成功后自动拉起独立 `TinyPlayer` 运行！
+`BundleBuilderApp::scanDir` 未汇总每次子调用的错误，缺根或缺 `.meta` 也可能仅告警跳过。除退出码及校验报告外，必须解析 `Data/bundle/bundle.manifest`，与预期运行时清单比对，检查 UUID 文件可读、启动场景与依赖齐全、ShaderLab 逻辑 UUID 能重定向到编译 `shaderUUID`，并重新核验包内语言。二进制往返验证不替代独立启动测试。
 
-### 3.3 后台发布编排器：`ProjectBuildPipeline`（5 阶段状态机）
+### 阶段 5：组装、提交与可选启动
 
-文件：`source/Editor/TinyEditor/Build/ProjectBuildPipeline.h` / `.cpp`（`Singleton`，由 `EditorApp` 启停）
+- 按 [Player 目录契约](../player/TinyPlayer-Standalone-Bundle-todo.md) 向暂存 `<AppRoot>` 部署 `TinyPlayer`、Runtime 核心库、引导用 `FileSystemArchive`、`BundleFSArchive`、目标渲染插件、所需编解码器/UI 插件、Runtime 业务库及传递依赖。校验架构、配置和包内解析路径。
+- 在 `<AppRoot>/Tiny3D.cfg` 序列化完整的 `Settings` 并回读。写入目标 `renderSettings`、`pluginSettings.pluginPath = "."` 和引擎插件列表，设置 `gameSettings.startupSceneUUID`、`gamePluginName`、`bundlePath = "Data/bundle"`。业务插件由 Player 单独加载。cfg 在包外；不依赖 `Game.tasset`、SDK 路径或原工程。
+- 全部检查通过后才切换版本目录，保留上一份成功输出直到切换和复核完成。失败或取消时停止派发、回收进程树并清理本次暂存；替换中延迟取消，切换失败恢复旧版。任何未完成或已取消的构建都不得启动 Player。
+- Build 成功后可显示导出目录。Build And Run 再使用 ED-00 `T3D_DESKTOP_SHELL.launchDetached(完整Player路径, {}, AppRoot)`，**无 `--project` 参数**。这里只报告进程启动请求是否成功；启动失败单独报告并保留构建结果，不将创建进程视为场景已加载。发布验收需实际观察独立启动结果。
 
-点击 `Build` 或 `Build And Run` 时，严格按以下 5 步在后台线程推进，配合 `ImProgressDialog` 展示实时阶段与进度，全部日志实时流向 `Console`：
+## 4. 接线和验收
 
-```
-[Phase 1: 前置校验 & 保存] (主线程)
-   • 若当前场景有未保存修改 → 提示先保存（或自动保存当前场景与 ProjectSettings + Game.tasset）
-   • 校验 StartupSceneUUID 有效、输出目录合法（禁止选在工程 Assets/ 目录内部防止递归自打包！）
+`ProjectSettings`、`ProjectManager` 处理配置及保存边界；`UIProjectSettingsWindow`、`UIBuildSettingsWindow` 和 `UIMainWindow` 接入命令；`Build/ProjectBuildPipeline`、`CppBuildSystem` 接入 ED-20。`EditorApp` 与 `CMakeLists.txt` 管理生命周期和编译。独立模式实现归 `source/Player/` 前置任务，不在编辑器里模拟加载。
 
-[Phase 2: 编译 Runtime 变体业务 C++ 插件] (后台，复用 CppBuildSystem::Variant::kRuntime)
-   • 若工程存在 Assets/Source，编译无编辑器依赖的 Runtime 游戏插件动态库
-   • 失败立即中止并定位日志到 Console
-
-[Phase 3: 编译目标后端 Shader] (后台，按 shaderLanguages 调用 scc)
-   • 确保工程 Assets/ 中所有 .shader 均编译到 Temp/Shaders/ 且包含所选 --keep-languages 变体
-
-[Phase 4: 调用 BundleBuilder 打包资产] (后台)
-   • 通过 Dir::getAppExecutablePath("bundlebuilder") 解析工具路径（零平台宏）
-   • 组装参数：--assets <Assets> --assets <Temp/Shaders> --assets <Temp/Builtin> --out <OutDir/Data>
-              --keep-languages <csv> [--binary] [--verify]
-
-[Phase 5: 组装独立可分发目录 & 可选启动] (后台 → 主线程收尾)
-   • 拷贝 TinyPlayer 可执行文件 + 所需引擎核心动态库与所选渲染插件到 <OutDir>
-   • 拷贝 Phase 2 产物 Runtime 业务动态库与 ProjectSettings/Game.tasset
-   • 根据 ProjectSettings + RenderSettings 生成独立的 <OutDir>/Tiny3D.cfg
-   • 若为 Build And Run → 主线程调用 T3D_DESKTOP_SHELL.launchDetached(
-       Dir::getExecutablePath(outDir, "TinyPlayer"), {}, outDir) 独立拉起运行！
-```
-
-### 3.4 `File -> Build And Run`（`ID_MENU_ITEM_BUILD_AND_RUN`, `Ctrl+B`）快捷行为
-- 启用条件：`PROJECT_MGR.isProjectOpened() && !PLAY_MODE_CTRL.isPlaying() && !PLAY_MODE_CTRL.isBuildInFlight() && !BUILD_PIPELINE.isRunning()`；
-- 若 `BuildProfile::outputDir` 尚未配置或目录不存在：自动先弹出 `T3D_FILE_DIALOG.openFolder()` 让用户选定一次输出目录并记住；
-- 已配置输出目录时：直接按上次配置一键触发 5 阶段打包并启动 `TinyPlayer`！
-
----
-
-## 4. 涉及文件清单
-
-| 文件路径 | 改动性质 | 说明 |
-|----------|----------|------|
-| `source/Editor/TinyEditor/ProjectSettings.h` / `.cpp` | 修改 | 扩展 `BuildProfile` 与工程级 `RenderSettings` 持久化 |
-| `source/Editor/TinyEditor/UIProjectSettingsWindow.h` / `.cpp` | 新增 | `Edit -> Project Settings...` 窗口 |
-| `source/Editor/TinyEditor/UIBuildSettingsWindow.h` / `.cpp` | 新增 | `File -> Build Settings...` 窗口 |
-| `source/Editor/TinyEditor/Build/ProjectBuildPipeline.h` / `.cpp` | 新增 | 5 阶段后台发布编排器（Runtime C++ + Shader + `BundleBuilder` + `TinyPlayer` 组装与脱离启动） |
-| `source/Editor/TinyEditor/UIMainWindow.h` / `.cpp` | 修改 | 接通 `Project Settings...`、`Save Project`、`Build Settings...`、`Build And Run` |
-| `source/Editor/TinyEditor/EditorApp.h` / `.cpp` & `CMakeLists.txt` | 修改 | 管理 `ProjectBuildPipeline` 生命周期与新文件编译 |
-
----
-
-## 5. 验收测试清单
-
-| 编号 | 验收场景 | 预期结果 |
-|------|----------|----------|
-| **V1** | 打开 `Edit -> Project Settings...`，修改启动场景、窗口分辨率与 `Enable Dynamic Batching`，点击 `File -> Save Project` | `ProjectSettings.tasset`、`Game.tasset` 及渲染配置正确落盘，重启编辑器后配置保持不变 |
-| **V2** | 打开 `File -> Build Settings...`，勾选 `Binary (T3DB)` + `Verify`，选择桌面导出目录并点击 `Build` | 进度弹窗依次跑完 5 阶段，输出目录生成完整的 `TinyPlayer` + 动态库 + `Tiny3D.cfg` + `Data/` 二进制资产包 |
-| **V3** | 点击 `File -> Build And Run`（或按 `Ctrl+B`） | 打包完成后自动独立拉起 `TinyPlayer` 窗口并正常加载启动场景与业务 C++ 脚本；关闭编辑器后 `TinyPlayer` 仍独立运行不受影响 |
-| **V4** | 业务 C++ 代码误用 `#ifdef T3D_EDITOR` 编辑器专有符号时点击 `Build` | Phase 2 准确拦截报错并在 Console 高亮显示编译错误，不产出残缺包 |
-| **V5** | 故意将输出目录选在工程 `Assets/` 目录内部 | Phase 1 立即拦截弹窗警告，防止无限递归打包 |
+1. 保存并重开工程，核对启动场景、渲染设置及 BuildProfile。模拟 `Game.tasset` 写失败、材质保存失败或取消场景另存，脏状态与日志准确，构建不继续。
+2. 未实现独立模式的宿主只允许单项验证；Runtime 编译失败、插件架构不符、目标目录重叠或有未解决的导入冲突时不得产生新发布版本。
+3. 编辑器运行在 D3D11，发布目标另需 GLSL。验证工程与内置 Shader 均用 `-t hlsl,glsl`，打包后仍含两种语言；删去任一变体、别名、元数据或启动场景文件，即便工具返回零也须失败。
+4. 覆盖文本与 `--binary --verify` 两种构建，检查 `Tiny3D.cfg` 和 `Data/bundle/bundle.manifest` 的位置。注入中途取消、磁盘错误和目录切换失败，验证旧包完整、不残留进程、不误启动。
+5. 从菜单和 `Ctrl+B` 分别运行，确认只在成功后无参数启动。关闭编辑器，移走原工程并隔离 SDK，搬迁导出目录，从其他工作目录重新启动。按 Player 前置文档逐项验证配置、业务行为、场景画面和缺件失败，不能用开发模式代测。

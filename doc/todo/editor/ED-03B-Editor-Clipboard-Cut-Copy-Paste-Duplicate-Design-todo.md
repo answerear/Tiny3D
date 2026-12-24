@@ -1,300 +1,89 @@
-# ED-03B 系统设计文档：编辑器剪贴板与 Cut / Copy / Paste / Duplicate 体系
+# ED-03B 设计与实现计划：编辑器 Cut / Copy / Paste / Duplicate
 
-> **对应任务**：`ED-03B`（从 `ED-03` 中抽离并升级为独立系统级设计，服务 `Edit` 菜单、Hierarchy 右键菜单与 Inspector 组件菜单）  
-> **前置协同**：
-> - `ED-01`（焦点作用域路由：`Ctrl+X` / `Ctrl+C` / `Ctrl+V` / `Ctrl+D` 尊重 `io.WantTextInput` 与当前聚焦窗口）
-> - `ED-03`（`UndoManager`、`ScopedUndoTransaction`、`UndoSnapshotStream`、`UndoSubtreeBundle`、`GameObjectLifecycleOp`、`ComponentLifecycleOp`、`ComponentSnapshotOp`）  
-> **覆盖缺失菜单项**：
-> - `Edit -> Cut`（`ID_MENU_ITEM_CUT`，`Ctrl+X`）
-> - `Edit -> Copy`（`ID_MENU_ITEM_COPY`，`Ctrl+C`）
-> - `Edit -> Paste`（`ID_MENU_ITEM_PASTE`，`Ctrl+V`）
-> - `Edit -> Duplicate`（`ID_MENU_ITEM_DUPLICATE`，`Ctrl+D`）
-> - 扩展覆盖（同一剪贴板体系自然承载）：
->   - Hierarchy 右键 `Paste As Child`
->   - Inspector 组件右键 `Copy Component` / `Paste Component Values` / `Paste Component As New`  
-> **涉及模块**：`source/Editor/TinyEditor/`（零平台相关代码，复用 `BinSerializer` 与 `RttrArchive`）  
-> **预估工作量**：2.0 人日  
-> **文档状态**：待实施
+> 状态：待实施。范围：同一工程内的场景对象图和 Inspector 组件剪贴板。依赖 [ED-03 文档事务](ED-03-Editor-Undo-Redo-System-Design-todo.md) 和 [Core 对象图与组件生命周期](../core/Core-Editor-Object-Lifecycle-todo.md)。文中提出的快照、批次及剪贴板 API 都是待实现契约。
 
----
+## 1. 安全边界
 
-## 1. 为什么 Cut / Copy / Paste / Duplicate 需要独立做系统设计？
+复制的单位是**一份可以离开原场景存活的纯数据对象图**。Copy 后删除源对象、Cut 后切换场景、连续粘贴以及直接 Duplicate 使用同一种图表示。首次创建副本为整批分配新 ID；回放已经完成的操作必须恢复记录中的 ID。
 
-表面上看，复制粘贴似乎只需要调一次 `GameObject::clone()`，但在真实 3D 场景编辑器中，如果只写简单 `clone()`，会立刻暴露出 **7 个经典工程难题**：
+`T3DGameObject.cpp` 中受管构造会向当前 Scene 注册，`cloneSelf` 会挂载并启动组件；`T3DComponent.cpp` 的构造和 `onPostLoad()` 都会尝试插入全局 `msComponents`，`unregister()` 则按 UUID 擦除。`T3DScene.cpp` 移除 GameObject 也按 UUID 擦除。同场景原件仍存活时，临时副本插入失败不代表隔离成功，释放它可能把原件的键删掉。
 
-1. **原对象已销毁（Cut 后粘贴 / Copy 后删除原物体再粘贴 / 跨场景粘贴）**：若剪贴板只存 `GameObject` 的 `UUID` 或指针，Cut 或切换场景后立刻无法 Paste，更无法连按 5 次 `Ctrl+V` 贴出 5 份。
-2. **UUID 冲突与内部引用断裂**：每次 Paste/Duplicate 必须给整棵子树分配全新的 `GameObject` 与 `Component` UUID，**同时**必须重写子树内部所有指向自身节点的 UUID 引用（如 `TransformNode::mChildrenUUID`、`PrefabInstance::mTemplateToInstanceMap`、以及未来脚本字段中的节点引用），而指向外部**磁盘资产**的 UUID（Mesh / Material / Texture / Prefab 资产）则**绝对不能改动**！
-3. **Prefab 实例复制语义**：
-   - 复制整个 **Prefab 实例根** → 粘贴/Duplicate 后应**保留与源 Prefab 的链接**（仍是同一个 Prefab 的独立实例，同时保留当前的 Override 修改，并将 `TemplateToInstanceMap` 的值全部映射到新实例对象！）；
-   - 仅复制 Prefab 实例内部的**某个局部子节点** → 它不再构成完整 Prefab 实例，粘贴后必须成为普通独立 `GameObject`（剥离失效 Prefab 链接）。
-4. **多选时的祖先-后代重叠（Selection Ancestor Pruning）**：当未来支持多选（`ED-15`）同时选中了父节点 `A` 和其子节点 `B`：
-   - 直接逐个 Copy/Duplicate 会把 `B` 克隆两遍（一遍在 `A` 子树里，一遍独立在外）；
-   - 直接逐个 Cut/Delete 会对 `B` 触发二次销毁崩溃！
-5. **同级命名去重与智能递增**：不能把 `Cube (1)` 复制成 `Cube (1) (1)`，也不能跟目标父节点下已有的兄弟节点重名混乱。
-6. **多上下文焦点路由**：光标在 Inspector 文本输入框里按 `Ctrl+C`/`Ctrl+V` 必须是复制文本，不能把场景里的 3D 物体贴出来；在 Hierarchy 选节点按 `Ctrl+C` 复制物体；在 Inspector 组件头菜单点 `Copy Component` 复制组件。
-7. **与 Undo/Redo、帧末安全点及热重载的强一致性**：Cut = `Copy + Delete` 必须在一次 `Undo` 中原样恢复原 UUID 子树；连续 Paste 3 次必须产生 3 条独立可撤销记录；Game Plugin 热重载后，剪贴板中若含旧 DLL 自定义 `Behaviour` 的未反序列化字节流能天然安全兼容（因为存的是纯 `T3DB` 字节而非旧 DLL 对象指针！）。
+因此禁止按源 UUID 反序列化临时 GameObject/Component 再 clone、destroy 或清键。关闭 serializer 生命周期回调不能消除构造副作用。`BinSerializer::deserialize` 输出 `RTTRVariant`，不是离线图读取器；`RTTRObject` 是反射实例视图，不是快照基类。`Duplicate` 不允许直接克隆活树绕过下述步骤。
 
----
+## 2. 命令入口与职责
 
-## 2. 总体分层架构
+- **ED-01** 是唯一命令、作用域、菜单回调和键位来源。沿用 `ID_MENU_ITEM_CUT`、`ID_MENU_ITEM_COPY`、`ID_MENU_ITEM_PASTE`、`ID_MENU_ITEM_DUPLICATE`（默认 Ctrl+X/C/V/D）。`Paste As Child` 和三个组件菜单项按 ED-01 补上下文命令；同一行为在主菜单、右键和快捷键中共用 `canExecute/execute`。`ClipboardActionRouter` 仅编排业务，不注册第二份命令表、不轮询按键。
+- **文本、录键、模态与游戏输入**由 ED-01 优先仲裁。文本框中的 Ctrl+X/C/V 交给 ImGui，Ctrl+D 不操作场景。**Project 聚焦时不做磁盘剪贴板、资产 Duplicate 或 Ctrl+D，也不回退到悬停 Scene、全局场景命令或上一次场景选集**，即便剪贴板已有内容。菜单打开前保留真实面板上下文；无合法上下文则置灰。
+- Hierarchy / Scene 使用对象命令；非文本 Inspector 仅在 ED-01 显式提供场景对象上下文时允许对象操作。组件头右键必须显式提供 `(ownerUUID, componentUUID)`，不能因剪贴板类型自动猜测目标。按键与菜单执行时再次核验焦点、载荷种类、目标、权限和模式。
+- **ED-15 阶段 A `SelectionManager`** 提前提供有序选集和主选；**ED-19 `EditorDocumentManager`** 提供当前工程、文档身份、版本、编辑许可和恢复；**ED-20 `EditorTaskManager`** 负责互斥、取消、帧末任务和完成通知。写入只通过 ED-03 的一个外层事务调度，不在每个根上另投帧末任务。
+- 本阶段只允许在工程打开、目标编辑文档就绪、非 Play/Pause、无构建替换/切换/恢复或冲突写任务时操作。Copy 也要求稳定可读的编辑图。只支持编辑器内存剪贴板，不修改系统文本剪贴板、Project 文件或 `.meta`。
 
-```
-┌────────────────────────────────────────────────────────────────────────────┐
-│                        焦点敏感命令入口 (ED-01 驱动)                          │
-│   Edit 菜单 (Cut/Copy/Paste/Duplicate) │ Hierarchy 右键 │ Inspector 组件右键  │
-└────────────────────────────────────┬───────────────────────────────────────┘
-                                     ▼
-┌────────────────────────────────────────────────────────────────────────────┐
-│                    ClipboardActionRouter (操作编排器)                        │
-│  1) 上下文判定：TextInput 放行 ImGui │ Hierarchy/Scene 路由对象 │ Inspector  │
-│  2) 祖先剪枝 (pruneNestedSelection)                                         │
-│  3) 封装 ScopedUndoTransaction + 帧末安全点调度                              │
-└──────────────┬───────────────────────────────────────┬─────────────────────┘
-               ▼                                       ▼
-┌──────────────────────────────────────┐ ┌───────────────────────────────────┐
-│   EditorClipboard (Singleton)        │ │    SubtreeCloner & UUIDRemapper   │
-│  • 内存多态载荷 ClipboardPayload      │ │  • 离线序列化 (BinSerializer)     │
-│    1. GameObjectSubtreesPayload      │ │  • 递归重生成 UUID + 构建 Old→New  │
-│    2. ComponentPayload               │ │    UUID 映射表                     │
-│    3. PropertyValuePayload (预留)    │ │  • 修复 mChildrenUUID /           │
-│  • 支持跨场景存活、多次重复 Paste     │ │    PrefabInstanceMap / 内部引用    │
-│  • 记录来源信息 (originScenePath等)  │ │  • 同级智能去重命名 (Name (N))    │
-└──────────────────────────────────────┘ └───────────────────────────────────┘
-```
+## 3. 数据契约与有效期
 
-### 2.1 单例与生命周期规范
-- `EditorClipboard` 继承 `public Allocator, public Singleton<EditorClipboard>`，无 `static` 成员变量；
-- 在 `EditorApp::startup()` 创建，在 `EditorApp::shutdown()` 先 `clear()` 再销毁；
-- **场景切换时不清空**（从而天然支持 **跨场景 Copy → Open Scene B → Paste**！）；
-- **关闭工程（`closeProject()`）时清空**（避免跨工程引用失效的资产 UUID）。
+`TinyEditor/Clipboard/EditorClipboard` 由 `EditorApp` 管理，只有一个有效载荷。拟提供 `getPayloadType()`、`snapshot()`、`replaceIfCurrent(expectedRevision, payload)`、`clear()`；每次替换/失效递增 `revision`。正在执行的请求使用不可变值副本和版本号，不持有可被下一次 Copy 改写的引用。
 
----
+1. **公共头**：格式版本、工程代次、来源文档 ID 与实例代次、可选来源场景资产 UUID、类型/字段/编解码版本、插件代次、载荷种类和大小。来源路径只供提示，不能用来判定身份。
+2. **`GameObjectSubtreesPayload`**：一份 Core `ObjectGraphSnapshot`，含所有有序根、节点/组件表、各根原父级及同级位置、组件原顺序、引用描述、完整 Prefab 实例边界和来源标记。图外指向原件的反向边修复数据仅用于删除历史，不写进可粘贴载荷。`isFromCut` 只用于提示，不表示可以回收旧 UUID。
+3. **`ComponentPayload`**：稳定类型名、版本、来源宿主与组件 UUID、组件记录及允许粘贴的 `propBag`。`propBag` 是字段路径到 `EncodedValue` 的值映射，可从记录派生；不能存 `RTTRVariant`、`rttr::type/property`、对象/智能指针、插件函数或依赖插件释放的内存。属性值、容器及引用均按 Core 的值协议编码。不能无损表示必要数据则 Copy 失败并保留旧载荷。
+4. **失效规则**：同工程切场景保留已完成的纯数据载荷，但取消原文档的一切排队请求。关闭/切换工程、退出或游戏插件卸载前清空并使票据失效；本阶段热更新一律失效，需重新复制。即使是纯字节，也必须在使用前检查格式、类型、字段、引用描述和版本；未来如允许保留，须先有明确的迁移与验证契约。取消、失败和迟到回调不能重新发布旧载荷。
 
-## 3. 核心数据结构设计
+## 4. 多根规划：先完成全部身份与引用改写，再创建对象
 
-文件位置：`source/Editor/TinyEditor/Clipboard/EditorClipboard.h` / `.cpp`
+### 4.1 选择归一化与捕获
 
-### 3.1 多类型剪贴板载荷（统一模型，易扩展）
+从 ED-15 的 `SelectionSnapshot` 读取场景对象键、活动项和 Shift 锚点，在同一文档版本中校验。保留原快照供 Undo 恢复，只对本次操作的副本剪枝：排除编辑器宿主、内建节点及场景根，去重；有选中祖先的后代不再作为独立根。按场景树先序输出，保留主选对应的根。空集不能 Copy / Cut / Duplicate；失效目标、跨文档混选、不可编辑的删除目标或异常环使整批失败，不静默少做一项。
 
-```cpp
-enum class ClipboardPayloadType : uint8_t
-{
-    kNone,
-    kGameObjectSubtrees, ///< 一棵或多棵 GameObject 子树（Hierarchy / Scene Cut & Copy）
-    kComponent,          ///< 单个组件快照（Inspector Copy Component）
-    kPropertyValue,      ///< 单个 RTTR 属性值（预留给 Inspector 属性右键 Copy/Paste）
-};
+`captureGraph(scene, orderedRoots, outSnapshot)` 一次只读捕获，检查闭包、组件可编码性、长度和内存预算。捕获不修改全局表、不持有源对象；Duplicate 使用这一临时**值快照**，不写 `EditorClipboard`。Cut 同时保留恢复所需的外部边与原位置，另作 ED-03 删除前像。
 
-struct SerializedSubtreeEntry
-{
-    UUID            originalRootUUID   {UUID::INVALID};
-    UUID            originalParentUUID {UUID::INVALID};
-    String          rootName           {};
-    bool            wasPrefabRoot      {false};         ///< 原节点是否为 Prefab 实例根
-    TArray<uint8_t> subtreeBin         {};              ///< UndoSubtreeBundle 的 T3DB 二进制字节流
-};
+### 4.2 目标位置、顺序和命名
 
-struct GameObjectSubtreesPayload
-{
-    TArray<SerializedSubtreeEntry> entries;
-    bool   isFromCut         {false};  ///< true 表示来源是 Cut（辅助 UI 虚显/状态提示）
-    String sourceScenePath   {};       ///< 来源场景路径（便于调试与粘贴目标判断）
-};
+- 普通 Paste：主选为普通节点时贴在其后、与它同级；无选中或明确选中场景根时追加到当前编辑场景根。`Paste As Child`：追加到明确右键目标的最后。跨场景也按当前目标放置，不尝试查找来源父级。已选锚点在排队后失效要取消，不偷偷改挂场景根。
+- Duplicate：每个新根紧跟自己的源根，可分属多个父级。根据每个父级的原始有序子列表一次计算最终列表，避免先插入的副本让后续索引偏移。例如同时复制 A、B，得到 A、A 副本、B、B 副本。多根 Paste 在锚点后连续插入，保持根的相对顺序。
+- 每个目标父级维护一份现有及本批已预留名称集合。原名未占用就保留；冲突时仅剥离末尾 ` (数字)`，按 `基础名 (1)`、`基础名 (2)` 找首个空位并立即保留。Redo 使用记录的最终名称和位置，不重复运行命名算法。
 
-struct ComponentPayload
-{
-    String          componentTypeName {}; ///< RTTR 完整类名，如 "Tiny3D::PointLight"
-    bool            isTransform       {false};
-    TArray<uint8_t> componentBin      {}; ///< T3DB 二进制快照（供 Paste Component As New）
-    TMap<String, RTTRVariant> propBag {}; ///< 属性值表（供 Paste Component Values 原地覆写）
-};
-```
+### 4.3 一张共享表、两遍处理
 
-> **为什么剪贴板存 `T3DB` 二进制字节流，而不是存内存 `GameObjectPtr` 副本？**
-> 1. **零引擎表污染**：内存 `GameObjectPtr` 里的所有 `Component` 都会占用全局 `Component::msComponents` 槽位、还会持有 GPU 资源引用；纯字节流在剪贴板里只占几 KB 内存，完全游离于引擎对象图之外；
-> 2. **热重载免疫**：业务 C++ DLL 卸载重编后，字节流里只存着类名与字段值，下次 Paste 时按新 DLL 注册的 RTTR 类型反序列化（自动前向兼容增删字段），绝对不会因旧 DLL 虚表指针失效而崩溃！
-> 3. **与 `ED-03` Undo 完全同构**：直接复用 `UndoSnapshotStream` 与 `UndoSubtreeBundle`，一份序列化代码双处复用！
+通过 Core 拟新增 `prepareGraph(scene, snapshot, RemapIds, placements, referencePolicy, outPlan)`，在纯数据阶段执行：
 
-### 3.2 `EditorClipboard` 公开接口
+1. **建表**：校验所有根和组件的源身份、类型工厂、模式、数量、拓扑和插入许可。遍历整份图，给每个节点与组件分配最终 UUID，生成**一张所有根共享**的 `(对象种类, 源 UUID) → 目标 UUID` 表。避开无效 ID、源 ID、活动 Scene、全局组件表、待销毁和本批保留 ID。不得一棵建完就实例化；A 的组件可以引用 B，B 也可以回指 A。
+2. **重写**：对独立的候选值记录应用完整映射，改写对象身份、宿主、内部父级、子链、组件表、内部引用及 Prefab 实例值。最外层位置用本次目标计划。递归处理数组、映射键值、嵌套结构和有类型的覆盖值，检查改写后键冲突。最后验证所有边与目标种类，确认无指向源图的内部旧 ID。原剪贴板不变。
 
-```cpp
-class EditorClipboard : public Allocator, public Singleton<EditorClipboard>
-{
-public:
-    EditorClipboard() = default;
-    ~EditorClipboard() = default;
+### 4.4 引用判定
 
-    ClipboardPayloadType getPayloadType() const { return mType; }
-    bool isEmpty() const { return mType == ClipboardPayloadType::kNone; }
-    bool hasGameObjects() const { return mType == ClipboardPayloadType::kGameObjectSubtrees && !mSubtrees.entries.empty(); }
-    bool hasComponent() const { return mType == ClipboardPayloadType::kComponent && !mComponent.componentTypeName.empty(); }
+- **GameObject / Component 引用**按显式字段语义重映射，含自引用和跨根边。Transform 的 `mChildrenUUID` 指向子 Transform **组件**；不得换成节点 UUID。图外对象仅在来源与目标为同一文档实例、原目标仍存在且类型匹配时保留。跨场景、重载后或目标已删除时，可空字段明确置空并报告路径；必需引用使整批失败。同 UUID 出现在另一个场景不算原目标。
+- **资产 UUID**（Mesh、Material、Texture、源 Prefab 等）、模板键和普通 UUID 值原样保留，即便数值也出现在映射表。按工程与资源类型验证必需资产。`ImPropertyDrawer::inferAssetType` 的展示推断、字段名、是否命中表或缺少某个元数据都不能作为引用证明；由 Core 结构规则与字段描述分类。未分类的潜在引用或不支持的编码拒绝复制并报告。
+- **完整 Prefab 实例**保留 `SourcePrefabUUID`、`MappedTemplateUUIDs` 和 `PropertyModification::TargetObjectUUID` 模板键；按共享表改写平行的 `MappedInstanceUUIDs` 和覆盖值内明确的对象引用。校验两数组等长、无重复模板键、实例目标可解析。宿主与层级接好后由 Core 调用 `rebuildRuntimeMapFromSerializedUUIDs()` 并逐项核验，不保存 `Object*` 运行时映射，也不只改运行时表。
+- **部分 Prefab 子树**只去掉对未复制外层实例的依赖，作为普通子树粘贴；子树内独立且完整的嵌套实例仍按完整实例处理。若无法证明边界或安全拆分覆盖，整批拒绝。不得通过复制修改源 Prefab 资产或原实例映射。
 
-    void setGameObjectSubtrees(GameObjectSubtreesPayload &&payload);
-    const GameObjectSubtreesPayload &getGameObjectSubtrees() const { return mSubtrees; }
+## 5. 从准备到发布
 
-    void setComponent(ComponentPayload &&payload);
-    const ComponentPayload &getComponent() const { return mComponent; }
+1. **受理**：记录 ED-03 文档/工程/插件代次、源与目标 UUID、位置锚点、选集、历史版本及相关剪贴板 revision。排队不改变场景、历史、剪贴板或选集。选择、目标版本或剪贴板已变且会影响本次操作时拒绝旧请求。
+2. **准备**：主线程安全点复核票据。按 §4 完成纯数据规划，再进入同一 `ObjectGraphEdit`：用最终 ID 隔离构造全体对象，挂组件、连层级和引用、验证资源与 Prefab、准备更新及生命周期。没有最终映射前不得构造任何副本。ED-03 预留历史、选集和待交换载荷；Cut 的删除与剪贴板替换必须在同一提交决策下进行。
+3. **发布**：最后验票，进入不可中断区后一次提交完整批次。Core 维护全局登记、组件队列、层级、活动状态和生命周期，ED-03 才发布历史、游标、选集、剪贴板与文档变更。刷新 Hierarchy、Inspector、Game RT 和 Prefab 一次。复制成功后选中新根集合，并尽量保持主选对应关系。
+4. **失败/取消**：撤回当前步骤的部分写入和所有已准备的根，按 ED-03 逆序回滚。不得残留占用的 ID、临时对象、断开的引用、任务、相机或更新项；原件的键和实例必须仍然匹配。保留旧剪贴板、选择、游标、Redo 分支和脏状态；工程关闭/热更导致的主动失效不得被回滚覆盖。回滚校验失败冻结文档，交 ED-19 恢复。
 
-    void clear();
+## 6. 操作与历史映射
 
-private:
-    ClipboardPayloadType      mType {ClipboardPayloadType::kNone};
-    GameObjectSubtreesPayload mSubtrees {};
-    ComponentPayload          mComponent {};
-};
+- **Copy**：只捕获，在校验通过后一次替换载荷；不入历史、不改选集或 dirty。允许复制后删除原件再粘贴。
+- **Cut**：准备新载荷，帧末提交一个多根 `GameObjectLifecycleOp(Delete)`；成功后才替换剪贴板并移除无效选择。Undo 以 `PreserveIds` 恢复原父级、精确位置、原节点/组件 ID、外部边与选集。Redo 再删同一组，不覆盖后来复制的内容。
+- **Paste / Paste As Child**：每次调用都从不可变载荷生成新的 `RemapIds` 计划，包含来自 Cut 的首次 Paste。一次提交一个多根 `GameObjectLifecycleOp(Create)`；不清空载荷。每次成功产生一条独立历史。
+- **Duplicate**：从当前选集只读捕获，走与 Paste 完全相同的共享映射、引用修复、构造、提交和回滚路径，仅位置策略不同。成功与失败都不改变剪贴板。
+- **回放创建**：Undo 删除这次实际创建的图；Redo 用保存的最终快照 `PreserveIds` 原样恢复，包含最终名称和索引。回放不查源对象、不依赖当前剪贴板，碰到原 ID 已占用必须失败且不移动游标。
 
-#define EDITOR_CLIPBOARD (EditorClipboard::getInstance())
-```
+## 7. Inspector 组件操作
 
----
+1. `Copy Component`：按宿主和组件 UUID 捕获 `ComponentRecord` 和可粘贴字段，编码成功才替换载荷。保留原身份仅供引用判定，不作为目标身份直接写入。
+2. `Paste Component Values`：要求目标具体类型、格式和字段版本兼容。沿用目标宿主和组件 ID；被明确标记为自身/宿主的引用映到目标自身/宿主，其他边遵循 §4.4。只写允许字段，跳过 UUID、宿主、层级、Prefab 身份与缓存；Transform 只贴可编辑局部值。先取前像，再原地提交一条 `ComponentSnapshotOp`，中途失败恢复全部旧值。
+3. `Paste Component As New`：拒绝 Transform、单独的 Prefab 身份组件及违反宿主约束的类型。预分配新组件 ID，按同一引用协议重写自身和宿主，调用 Core 批次精确添加/挂载，记录实际 ID、位置、更新顺序与状态为 `ComponentLifecycleOp(Add)`。Undo 精确移除新增实例，Redo 保留该次 ID，不影响同类型其他组件。
 
-## 4. 四大核心算法详解
+## 8. 落地与验收
 
-### 4.1 算法一：选中集合祖先剪枝（`pruneNestedSelection`）
+`TinyEditor/Clipboard/EditorClipboard` 管值载荷与版本；`SubtreeClipboardUtil` 管剪枝、位置、去重命名和复制策略；`ClipboardActionRouter` 将各入口收敛为 ED-03 事务。`EditorApp` 管启停和失效，`UIMainWindow`、`UIHierarchyWindow`、`UIInspectorWindow` 只接 ED-01 回调。新增文件纳入 TinyEditor 构建，Core 的构造/登记测试在前置任务完成。
 
-在执行 `Copy` / `Cut` / `Duplicate` 前，对输入选中列表 `TArray<GameObject*> selected` 做统一预处理：
-1. 剔除空指针与场景根节点（`EDITOR_SCENE.isSceneRoot(go->getTransformNode())`）；
-2. 将所有选中节点的 `UUID` 存入哈希集 `selectedSet`；
-3. 对每个节点 `go`，沿 `TransformNode::getParent()` 向上追溯到根：若途中遇到任一祖先也在 `selectedSet` 中，则**丢弃** `go`（因为它已随祖先子树被整体包含）；
-4. 按节点在场景树中的先序遍历位置排序输出，保证粘贴后多节点保持原有相对顺序。
-
-### 4.2 算法二：子树反序列化 + 全量 UUID 重映射（`materializeSubtreeWithNewUUIDs`）
-
-这是整个复制粘贴体系最核心、最容易踩坑的环节。将一棵 `SerializedSubtreeEntry` 实例化进当前场景时，**严禁**直接保留原始 UUID 挂入场景，标准流程如下：
-
-1. **离线反序列化为临时隔离对象图**：
-   - 使用 `BinSerializer` 从 `entry.subtreeBin` 反序列化出 `UndoSubtreeBundle`（注意按 `ED-03` 红线 5 清理默认构造产生的临时 `Scene::mGameObjects` 脏键）；
-   - 找到临时子树根 `tempRoot`。
-2. **深拷贝生成全新 UUID + 采集 `OldUUID -> NewObject` 映射表**：
-   - **巧妙复用引擎现成能力**：直接对 `tempRoot` 调用 **`tempRoot->clone(&oldToNewMap)`**（核验 `source/Core/Source/Kernel/T3DGameObject.cpp:194-272`：`GameObject::clone(TemplateInstanceMap *outMap)` 已经完整实现了递归克隆整棵子树、为每个 `GameObject` 与 `Component` 生成全新唯一 UUID、挂载 `mTransformNode`、构建父子链表，并在 `outMap` 中记录了每一个旧 `UUID -> 新 Object*` 的精确映射！）；
-   - 立即销毁并排空 `tempRoot` 临时对象（`GameObject::destroy(tempRoot); GameObject::destroyComponents(); GameObject::destroyGameObjects();`）。
-3. **重修内部引用与 Prefab 关系**：
-   - **Case A：Prefab 实例根（`entry.wasPrefabRoot == true`）**：
-     - 检查新根上的 `PrefabInstance` 组件；
-     - `sourcePrefabUUID` **保持原值不变**（指向磁盘上的 `.tprefab` 资产）；
-     - 遍历原 `TemplateToInstanceMap`（`templateUUID -> oldInstanceUUID`）：对每一项在 `oldToNewMap` 中查到新生成的 `newInstanceObj->getUUID()`，重写 `TemplateToInstanceMap` 为 `templateUUID -> newInstanceUUID`！
-     - 结果：复制出来的 Prefab 实例仍然是 100% 合法的独立 Prefab 实例，Override 高亮、`Apply All`、`Revert All` 全部正常工作！
-   - **Case B：Prefab 内部非根子节点（`entry.wasPrefabRoot == false`）**：
-     - 若新子树根上意外带有 `PrefabInstance`，移除之，使其成为干净的独立普通 `GameObject`。
-   - **Case C：子树内 `Component` 资源与特殊组件后处理**：
-     - 遍历新子树所有组件：
-       - 调用 `comp->onLoadResource(T3D_ASSET_MGR.getArchive())` 确保 `Geometry` / `SkinnedGeometry` / `Skybox` 渲染资源就位；
-       - 若含 `Camera`，登记进 `Scene::addCamera` 并置重绑 Game RT 标志；
-     - 若 `Behaviour` 存在反射字段为 `UUID` 类型且无 `"ASSET_TYPE"` 元数据、且其值命中 `oldToNewMap`（表示脚本引用了同子树内的另一个节点或组件），自动重映射为新 UUID！
-     - 所有带有 `"ASSET_TYPE"` 元数据或未命中 `oldToNewMap` 的 UUID（即资产 UUID 或场景外部对象引用）**保持原样不动**。
-
-> **性能捷径（用于 `Duplicate`）**：`Duplicate`（`Ctrl+D`）时源节点就在当前场景内存中存活，无需先序列化再反序列化，可直接对源节点调 `src->clone(&oldToNewMap)` + 执行步骤 3 重修 Prefab 映射与资源加载，随后为 `Undo` 录制一份 `GameObjectLifecycleOp(kCreate)` 快照即可！
-
-### 4.3 算法三：粘贴目标父节点与兄弟顺序决策（对齐 Unity / Unreal）
-
-| 操作 | 目标父节点 `targetParent` | 插入位置 `siblingIndex` |
-|------|--------------------------|------------------------|
-| **`Duplicate` (`Ctrl+D`)** | 每个源节点各自的 `src->getParent()`（紧跟原物体同级） | 紧排在源节点之后（`srcIndex + 1`） |
-| **`Edit -> Paste` (`Ctrl+V`)**（当选中了普通节点 `S`） | • **Unity 风格（推荐）**：`S->getParent()`（与选中节点同级），且若连续多次 `Ctrl+V` 不会越贴越深嵌套成俄罗斯套娃！<br/>• 若选中了场景根节点或无选中：场景根节点 `EDITOR_SCENE.getRootTransform()` | 紧排在 `S` 之后（若挂根节点则追加末尾） |
-| **Hierarchy 右键 `Paste As Child`** | 当前右键选中的节点 `S` 本身（强制作为子物体贴入） | 追加为 `S` 的最后一个子节点 |
-| **跨场景 Paste（原父节点不存在）** | 当前选中节点父级，否则场景根节点 | 末尾 |
-
-### 4.4 算法四：同级智能去重命名（`makeUniqueSiblingName`）
-
-避免产生丑陋的 `Cube (1) (1)`：
-1. 用正则或简易后缀解析提取名称基干 `baseName`：
-   - 若原名形如 `"<base> (<digits>)"`（如 `"Cube (2)"`），剥离末尾 `" (2)"` 得到 `baseName = "Cube"`；否则 `baseName = name`。
-2. 收集 `targetParent` 下所有现有直接子节点的名称集合 `existingNames`：
-   - 若原 `name` 本身在 `existingNames` 中不存在（例如从场景 A 复制 `"Hero"` 粘贴到空场景 B，或 Cut 后贴到新父节点下），**直接保留原名 `"Hero"`**！
-   - 若已存在冲突，从 `n = 1` 开始依次探测 `"<baseName> (1)"`、`"<baseName> (2)"`... 直到找到第一个不在 `existingNames` 中的名字。
-
----
-
-## 5. 四大主菜单操作 + 组件级复制粘贴完整执行流
-
-所有写操作启用前提：`PROJECT_MGR.isProjectOpened() && !PLAY_MODE_CTRL.isPlaying() && !PLAY_MODE_CTRL.isBuildInFlight()`。
-
-### 5.1 `Edit -> Copy`（`ID_MENU_ITEM_COPY`, `Ctrl+C`）
-- **启用条件**：Hierarchy/Scene 选中至少 1 个非根 `GameObject`（**Play 态也允许 Copy**，与 Unity 一致，方便把 Play 态调试好的物体参数带回编辑态粘贴！）。
-- **流程**：
-  1. `pruneNestedSelection(selected)`；
-  2. 为每棵子树收集 `UndoSubtreeBundle` 并用 `BinSerializer` 写入 `SerializedSubtreeEntry`（同时记录 `wasPrefabRoot`）；
-  3. 存入 `EDITOR_CLIPBOARD.setGameObjectSubtrees(payload)`（`isFromCut = false`）；
-  4. 不修改场景、不入 Undo 栈。
-
-### 5.2 `Edit -> Cut`（`ID_MENU_ITEM_CUT`, `Ctrl+X`）
-- **启用条件**：选中至少 1 个非根 `GameObject` 且非 Play 态。
-- **流程**（投递至 `T3D_AGENT.postFrameEndTask` 安全点）：
-  1. 先执行与 `Copy` 相同的序列化并写入 `EDITOR_CLIPBOARD`（标记 `isFromCut = true`）；
-  2. 开启 `ScopedUndoTransaction("Cut " + summaryName)`；
-  3. 对剪枝后的每棵子树，录制 `GameObjectLifecycleOp(kDelete)` 并执行安全删除 + flush 延迟销毁队列；
-  4. 刷新 Hierarchy 与清空无效选中；
-  5. **用户语义**：此后用户可按 `Ctrl+V` 贴到新父节点下（甚至连续多次 `Ctrl+V`），也可按 `Ctrl+Z` 一键让原物体带原 UUID 回到原处！
-
-### 5.3 `Edit -> Paste`（`ID_MENU_ITEM_PASTE`, `Ctrl+V`）与 `Paste As Child`
-- **启用条件**：`EDITOR_CLIPBOARD.hasGameObjects()` 且非 Play 态。
-- **流程**（投递至 `T3D_AGENT.postFrameEndTask` 安全点）：
-  1. 确定 `targetParent` 与插入位置；
-  2. 开启 `ScopedUndoTransaction("Paste " + summaryName)`；
-  3. 对 `EDITOR_CLIPBOARD` 中每条 `SerializedSubtreeEntry`：
-     - 调用 `materializeSubtreeWithNewUUIDs` 生成全新 UUID 子树并修复 Prefab/内部引用；
-     - 调用 `makeUniqueSiblingName(targetParent, entry.rootName)` 赋新名；
-     - 用 `attachChildAtIndex` 挂入 `targetParent`；
-     - 录制 `GameObjectLifecycleOp(kCreate)`（记录该次新生成的 UUID 与快照，保证后续 Undo/Redo 精确无误！）；
-  4. 若有 `Camera` 调用 `EDITOR_SCENE.bindGameRenderTarget()`；调用 `syncHierarchyActiveState()`；
-  5. 刷新 `UIHierarchyView` 并**自动选中新粘贴出的根节点**；
-  6. **剪贴板保留规则**：Paste 完成后**不清空**剪贴板（无论来源是 Copy 还是 Cut，均支持连续 `Ctrl+V` 贴多份，Cut 标记可在首次 Paste 后复位为 `isFromCut = false`）。
-
-### 5.4 `Edit -> Duplicate`（`ID_MENU_ITEM_DUPLICATE`, `Ctrl+D`）
-- **启用条件**：选中至少 1 个非根 `GameObject` 且非 Play 态。
-- **关键区别**：**绝不覆写 `EDITOR_CLIPBOARD`**！（用户剪贴板里之前 Copy 的内容不能被 `Ctrl+D` 冲掉，这是 Blender / Unity / UE 的统一标准。）
-- **流程**（帧末安全点）：
-  1. `pruneNestedSelection(selected)`；
-  2. 开启 `ScopedUndoTransaction("Duplicate " + summaryName)`；
-  3. 对每个选中节点，直接在内存中 `src->clone(&oldToNewMap)` + 重修 `PrefabInstance` 映射与内部 UUID 引用 + 加载渲染资源；
-  4. 调用 `makeUniqueSiblingName` 重命名并插在 `src` 紧后方的 `siblingIndex + 1`；
-  5. 录制 `GameObjectLifecycleOp(kCreate)`；
-  6. 刷新 Hierarchy 并**将选中切换为新克隆出的节点**（方便用户 `Ctrl+D` 后立刻拖 Gizmo 移开副本！）。
-
-### 5.5 延伸能力：Inspector 组件级 Copy / Paste（同一剪贴板无缝承载）
-在 `UIInspectorWindow` 的组件折叠头右键菜单（已有 `Reset` / `Remove`）中顺手增加 3 项，复用 `EditorClipboard` 的 `ComponentPayload`：
-1. **`Copy Component`**：同时采集 `BinSerializer` 快照与 `UNDO_MGR.captureComponentProperties(comp)` 存入 `EDITOR_CLIPBOARD`；
-2. **`Paste Component Values`**（仅当目标组件与剪贴板组件**RTTR 类型完全一致**时启用）：开启 `ScopedUndoTransaction("Paste Component Values")`，用 `ComponentSnapshotOp` 将 `propBag`（跳过 `"UUID"`）原地写入目标组件并按需重载资产（例如把物体 A 调好的 `Transform3D` 或 `PointLight` 参数一键贴给物体 B！）；
-3. **`Paste Component As New`**（仅当剪贴板为非 `TransformNode` 组件，且目标 `GameObject` 非空时启用）：反序列化并赋予新 UUID 挂载到目标 `GameObject`，录制 `ComponentLifecycleOp(kAdd)`。
-
----
-
-## 6. 与 `ED-01` 快捷键焦点路由的协同规则
-
-为了防止 `Ctrl+C / X / V / D` 误伤文本编辑或错乱触发，严格遵守三级焦点优先级：
-
-1. **最高优先级 — ImGui 文本输入态（`ImGui::GetIO().WantTextInput == true`）**：
-   - `ED-01` 自动放行，完全交由 ImGui 原生 `InputText` 处理文本剪切/复制/粘贴；
-2. **中优先级 — `UIProjectWindow` 聚焦时**：
-   - 本阶段不做磁盘资产 Cut/Copy/Paste（未来若扩展资产复制可在此分支独立路由，当前不误操作场景物体）；
-3. **默认编辑焦点 — `UIHierarchyWindow` / `UISceneWindow` / `UIInspectorWindow`（非文本输入）**：
-   - `Ctrl+X / C / V / D` 统一路由到 `ClipboardActionRouter` 执行场景 `GameObject` 的 Cut / Copy / Paste / Duplicate。
-
----
-
-## 7. 涉及文件清单
-
-| 文件路径 | 改动性质 | 说明 |
-|----------|----------|------|
-| `source/Editor/TinyEditor/Clipboard/EditorClipboard.h` / `.cpp` | 新增 | `EditorClipboard` 单例与多类型 Payload 定义 |
-| `source/Editor/TinyEditor/Clipboard/SubtreeClipboardUtil.h` / `.cpp` | 新增 | `pruneNestedSelection`、`materializeSubtreeWithNewUUIDs`、`remapPrefabInstanceAndInternalRefs`、`makeUniqueSiblingName` |
-| `source/Editor/TinyEditor/Clipboard/ClipboardActionRouter.h` / `.cpp` | 新增 | 统一编排 `cut` / `copy` / `paste` / `pasteAsChild` / `duplicate` 及组件级 Copy/Paste，联动 `UndoManager` 与帧末安全点 |
-| `source/Editor/TinyEditor/EditorApp.h` / `.cpp` & `CMakeLists.txt` | 修改 | 管理 `EditorClipboard` 生命周期（`closeProject` 清空，切换场景保留）并加入编译 |
-| `source/Editor/TinyEditor/UIMainWindow.cpp` | 修改 | 接通 `Edit -> Cut / Copy / Paste / Duplicate` 到 `ClipboardActionRouter` |
-| `source/Editor/TinyEditor/UIHierarchyWindow.cpp` | 修改 | 右键菜单挂接 `Cut / Copy / Paste / Paste As Child / Duplicate` |
-| `source/Editor/TinyEditor/UIInspectorWindow.cpp` | 修改 | 组件头右键增加 `Copy Component` / `Paste Component Values` / `Paste Component As New` |
-
----
-
-## 8. 验收测试清单
-
-| 编号 | 验收场景 | 预期结果 |
-|------|----------|----------|
-| **V1** | 选中含 3 层子物体、带 Mesh+Material 和 Camera 的节点执行 `Copy (Ctrl+C)` → 删除原节点 → 连按 3 次 `Paste (Ctrl+V)` | 连续生成 3 份完全独立的新 UUID 子树，命名自动为 `Name` / `Name (1)` / `Name (2)`，渲染材质与相机完全正常，无任何 `msComponents` UUID 冲突 |
-| **V2** | 在场景 A `Copy` 一个物体 → `File -> Open Scene` 切到场景 B → 按 `Ctrl+V` | 跨场景粘贴成功，原物体完整出现在场景 B 中且可 Undo |
-| **V3** | 选中物体执行 `Cut (Ctrl+X)` → 选另一个父节点右键 `Paste As Child` → 连续按两次 `Ctrl+Z` | 第一次 `Ctrl+Z` 撤销粘贴，第二次 `Ctrl+Z` 将原物体以**原 UUID** 完整还原回原父节点与原位置 |
-| **V4** | 对 `Prefab` 实例根节点执行 `Duplicate (Ctrl+D)` 与 `Copy/Paste`；再对其内部单个子节点执行 `Copy/Paste` | 整棵 Prefab 实例复制后仍保持蓝字 Prefab 链接且 `Apply/Revert` 正常；内部单子节点粘贴后变为普通独立 `GameObject` |
-| **V5** | 先 `Copy` 物体 A，再选物体 B 按 `Ctrl+D` Duplicate，最后按 `Ctrl+V` | Duplicate 产生 `B (1)` 且**未覆盖**剪贴板，随后的 `Ctrl+V` 贴出的依然是物体 A |
-| **V6** | Inspector 中对物体 A 的 `Transform3D` 点 `Copy Component` → 选物体 B 的 `Transform3D` 点 `Paste Component Values` → 按 `Ctrl+Z` | 物体 B 变换值精确同步为 A，且一步 `Ctrl+Z` 完整还原 |
-| **V7** | 在 Inspector 改名输入框聚焦时按 `Ctrl+C` / `Ctrl+V` | 仅复制/粘贴输入框文本，绝不向场景中粘贴 3D 物体 |
-| **V8** | `Copy` 带自定义 C++ `Behaviour` 脚本的物体 → 触发 `Assets -> Compile C++` 热重载 → 按 `Ctrl+V` | 剪贴板字节流按新 DLL RTTR 类型安全反序列化，零崩溃 |
+- **V1** 同场景保留源对象，选中父子重叠和两个跨根互引对象，分别 Paste、Duplicate。规划期对象构造数为零；原表项仍指向原实例，副本内自引用、双向引用、组件引用和 Transform 子序都指向正确新目标。
+- **V2** 资产、模板键及普通 UUID 与某个源对象数值相同，复制后仅对象引用改写。跨场景粘贴无外部依赖的图成功；遇可空外部边置空并提示，必需边或未分类字段拒绝。不能误连目标场景同 UUID 对象。
+- **V3** Copy 后删源，连续成功 Paste 三次；三套不同 ID、三个独立事务、名称不冲突。改变剪贴板后逐步 Undo/Redo，校验三套 ID、同级顺序、材质、相机与后续属性历史。
+- **V4** Cut → Paste As Child → 两次 Undo：先移除新图，再以原 ID 与顺序恢复原图及外部边。模拟第二根构造、资源、字段、引用或注册失败，断言无部分副本、无原表项丢失、无旧载荷覆盖或游标前移。
+- **V5** Copy A 后 Duplicate B，再 Paste 仍得到 A。完整 Prefab、内部片段与嵌套完整实例分别验证链接、覆盖、平行数组和运行时映射；不改变源实例。
+- **V6** Transform 仅允许 Values；同类多组件 As New 后反复回放，校验实例、原有顺序与更新次数。目标字段不兼容或第 N 个 setter 失败，前像完整。
+- **V7** 文本、Project（含鼠标悬停 Scene）、模态及游戏输入不误触场景；重复按键在写入忙时不绕过守卫。跨场景切换取消旧请求，已完成载荷可重新校验粘贴；热更、关闭工程和退出后载荷失效，迟到任务无副作用。
