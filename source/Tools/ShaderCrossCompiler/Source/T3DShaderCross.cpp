@@ -599,6 +599,7 @@ namespace Tiny3D
             ret = ret && reflectShader(pass->getGeometryShaders());
             ret = ret && reflectShader(pass->getHullShaders());
             ret = ret && reflectShader(pass->getDomainShaders());
+            ret = ret && reflectShader(pass->getComputeShaders());
         }
 
         return ret;

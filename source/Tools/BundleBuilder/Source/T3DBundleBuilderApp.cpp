@@ -499,6 +499,7 @@ namespace Tiny3D
                 pruneStage(pass->getGeometryShaders());
                 pruneStage(pass->getHullShaders());
                 pruneStage(pass->getDomainShaders());
+                pruneStage(pass->getComputeShaders());
             }
         }
     }
