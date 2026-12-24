@@ -41,10 +41,14 @@ namespace Tiny3D
         virtual TResult setup(RHIContext *ctx) = 0;
         virtual TResult record(RHIContext *ctx) = 0;
         virtual TResult verify(RHIContext *ctx) = 0;
+        virtual bool isComplete() const { return true; }
+        virtual double getTimeoutSeconds() const { return 30.0; }
         virtual void cleanup() = 0;
     };
 
     std::unique_ptr<IMetalProbeCase> createFirstFrameProbeCase();
+    std::unique_ptr<IMetalProbeCase> createClearSwitchProbeCase();
+    std::unique_ptr<IMetalProbeCase> createDynamicWriteProbeCase();
 }
 
 
@@ -70,10 +74,12 @@ private:
     std::string                               mCaseName;
     std::unique_ptr<Tiny3D::IMetalProbeCase>  mCase;
     bool                                      mCaseRecorded {false};
+    bool                                      mWaitingForVerify {false};
     bool                                      mCaseFinished {false};
     bool                                      mCasePassed {false};
     std::string                               mFailReason;
     uint32_t                                  mFrameCount {0};
+    double                                    mStartTimeSec {0.0};
 };
 
 

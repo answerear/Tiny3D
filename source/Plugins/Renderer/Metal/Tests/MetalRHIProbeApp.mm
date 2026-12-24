@@ -29,6 +29,7 @@
 #error "MetalRHIProbeApp.mm must be compiled with ARC (-fobjc-arc)"
 #endif
 
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 
@@ -37,7 +38,15 @@ using namespace Tiny3D;
 
 MetalRHIProbeApp theApp;
 
-static constexpr uint32_t kMaxProbeFrames = 30;
+namespace
+{
+    double NowMonotonicSeconds()
+    {
+        using Clock = std::chrono::steady_clock;
+        const auto now = Clock::now().time_since_epoch();
+        return std::chrono::duration<double>(now).count();
+    }
+}
 
 
 MetalRHIProbeApp::MetalRHIProbeApp()
@@ -106,6 +115,14 @@ TResult MetalRHIProbeApp::go(int32_t argc, char *argv[])
     if (mCaseName == "first-frame")
     {
         mCase = createFirstFrameProbeCase();
+    }
+    else if (mCaseName == "clear-switch")
+    {
+        mCase = createClearSwitchProbeCase();
+    }
+    else if (mCaseName == "dynamic-write")
+    {
+        mCase = createDynamicWriteProbeCase();
     }
     else
     {
@@ -184,6 +201,7 @@ TResult MetalRHIProbeApp::applicationDidFinishLaunching(int32_t argc, char *argv
         return setupRet;
     }
 
+    mStartTimeSec = NowMonotonicSeconds();
     return T3D_OK;
 }
 
@@ -194,9 +212,11 @@ bool MetalRHIProbeApp::pollEvents()
         return false;
     }
 
-    if (++mFrameCount > kMaxProbeFrames)
+    ++mFrameCount;
+    const double timeoutSec = (mCase != nullptr) ? mCase->getTimeoutSeconds() : 30.0;
+    if (mStartTimeSec > 0.0 && (NowMonotonicSeconds() - mStartTimeSec) > timeoutSec)
     {
-        failCase("probe timed out waiting for frame completion");
+        failCase("probe timed out waiting for case completion");
         return false;
     }
 
@@ -205,7 +225,7 @@ bool MetalRHIProbeApp::pollEvents()
 
 void MetalRHIProbeApp::onRender()
 {
-    if (mCaseFinished || mCaseRecorded || mCase == nullptr)
+    if (mCaseFinished || mWaitingForVerify || mCase == nullptr)
     {
         return;
     }
@@ -220,6 +240,7 @@ void MetalRHIProbeApp::onRender()
 
     const TResult ret = mCase->record(ctx);
     mCaseRecorded = true;
+    mWaitingForVerify = true;
     if (T3D_FAILED(ret))
     {
         failCase("case record failed");
@@ -228,10 +249,11 @@ void MetalRHIProbeApp::onRender()
 
 void MetalRHIProbeApp::onPostRender()
 {
-    if (mCaseFinished || !mCaseRecorded || mCase == nullptr)
+    if (mCaseFinished || !mWaitingForVerify || mCase == nullptr)
     {
         return;
     }
+    mWaitingForVerify = false;
 
     RHIRendererPtr renderer = T3D_AGENT.getActiveRHIRenderer();
     RHIContextPtr ctx = (renderer != nullptr) ? renderer->getContext() : nullptr;
@@ -248,8 +270,11 @@ void MetalRHIProbeApp::onPostRender()
         return;
     }
 
-    mCasePassed = true;
-    mCaseFinished = true;
+    if (mCase->isComplete())
+    {
+        mCasePassed = true;
+        mCaseFinished = true;
+    }
 }
 
 void MetalRHIProbeApp::applicationWillTerminate()
