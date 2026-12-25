@@ -1174,16 +1174,16 @@ namespace Tiny3D
                 {
                     const MetalDiagnostics beforeMismatch = getMetalDiagnostics(ctx);
 
-                    ctx->setRenderTarget(mMismatchSampleRT);
-                    const TResult mismatchSampleRet = ctx->beginPass();
+                    const TResult setSampleRet = ctx->setRenderTarget(mMismatchSampleRT);
+                    const TResult mismatchSampleRet = T3D_SUCCEEDED(setSampleRet) ? ctx->beginPass() : setSampleRet;
                     if (!CheckCond(T3D_FAILED(mismatchSampleRet),
                             "sample-count mismatched RT must fail before encoding"))
                     {
                         return T3D_ERR_FAIL;
                     }
 
-                    ctx->setRenderTarget(mMismatchSizeRT);
-                    const TResult mismatchSizeRet = ctx->beginPass();
+                    const TResult setSizeRet = ctx->setRenderTarget(mMismatchSizeRT);
+                    const TResult mismatchSizeRet = T3D_SUCCEEDED(setSizeRet) ? ctx->beginPass() : setSizeRet;
                     if (!CheckCond(T3D_FAILED(mismatchSizeRet),
                             "size mismatched RT must fail before encoding"))
                     {
@@ -1408,20 +1408,37 @@ namespace Tiny3D
 
             TResult recordMismatchClearIsolationFrame(RHIContext *ctx)
             {
-                // 隔离帧：验证错配 RT 挂 clear 后 beginPass 失败不消耗清除，且切走/中止帧后仍可安全收口
-                ctx->setRenderTarget(mMismatchSampleRT);
+                // 隔离帧：
+                // 1) 错配附件 RT 在 setRenderTarget 阶段即被前置拒绝且不创建 encoder；
+                // 2) 有效 RT 挂 clear 后若 encoder 创建失败，beginPass 不消耗清除，且 resetRenderTarget 安全 abortCurrentFrame 不泄漏信号量票。
+                const MetalDiagnostics beforeMismatch = getMetalDiagnostics(ctx);
+                const TResult setMismatchRet = ctx->setRenderTarget(mMismatchSampleRT);
+                const MetalDiagnostics afterMismatch = getMetalDiagnostics(ctx);
+                const bool mismatchRejected = T3D_FAILED(setMismatchRet)
+                    && (afterMismatch.encoderCreations == beforeMismatch.encoderCreations)
+                    && (afterMismatch.clearPasses == beforeMismatch.clearPasses)
+                    && (afterMismatch.rejectedAttachments >= beforeMismatch.rejectedAttachments + 1);
+
+                const TResult setValidRet = ctx->setRenderTarget(mScratch1xRT);
                 ctx->clearColor(ColorRGBA(0.9f, 0.1f, 0.2f, 1.0f));
                 const MetalDiagnostics before = getMetalDiagnostics(ctx);
+
+                MetalFaultInjectionConfig failEnc {};
+                failEnc.failRenderEncoder = true;
+                setMetalFaultInjection(ctx, failEnc);
                 const TResult fail1 = ctx->beginPass();
+
+                setMetalFaultInjection(ctx, failEnc);
                 const TResult fail2 = ctx->beginPass();
                 const MetalDiagnostics after = getMetalDiagnostics(ctx);
 
-                mIsolationOk = T3D_FAILED(fail1) && T3D_FAILED(fail2)
+                mIsolationOk = mismatchRejected && T3D_SUCCEEDED(setValidRet)
+                    && T3D_FAILED(fail1) && T3D_FAILED(fail2)
                     && (after.encoderCreations == before.encoderCreations)
-                    && (after.clearPasses == before.clearPasses)
-                    && (after.rejectedAttachments >= before.rejectedAttachments + 2);
+                    && (after.clearPasses == before.clearPasses);
 
-                // resetRenderTarget 尝试 flushPendingClears 会再次被错配附件拦截并安全 abortCurrentFrame，验证不泄漏信号量票
+                // resetRenderTarget 尝试 flushPendingClears 时再次遇到 encoder 失败并安全 abortCurrentFrame，验证不泄漏信号量票
+                setMetalFaultInjection(ctx, failEnc);
                 const TResult resetRet = ctx->resetRenderTarget();
                 mIsolationOk = mIsolationOk && T3D_FAILED(resetRet);
                 return mIsolationOk ? T3D_OK : T3D_ERR_FAIL;

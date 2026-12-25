@@ -140,6 +140,10 @@ TResult MetalRHIProbeApp::go(int32_t argc, char *argv[])
     {
         mCase = createTextureUploadProbeCase();
     }
+    else if (mCaseName == "subresources")
+    {
+        mCase = createSubresourcesProbeCase();
+    }
     else
     {
         fprintf(stderr, "MetalRHIProbe: unknown case '%s'\n", mCaseName.c_str());
