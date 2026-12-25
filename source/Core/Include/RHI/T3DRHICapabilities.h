@@ -616,6 +616,8 @@ namespace Tiny3D
          * \param [in] dstOffset : 目标区域偏移
          * \param [in] srcSubresource : 源子资源范围
          * \param [in] dstSubresource : 目标子资源范围
+         * \param [out] outEffectiveSrcSub : 可选，校验通过时输出在提交时刻固化的源子资源（含默认态下从 RenderTarget 解析出的附件选择，即使解析后仍为全零）
+         * \param [out] outEffectiveDstSub : 可选，校验通过时输出在提交时刻固化的目标子资源
          * \return 合法返回 T3D_OK；空指针返回 T3D_ERR_INVALID_POINTER；越界返回 T3D_ERR_OUT_OF_BOUND；
          *         其余非法或不兼容参数返回 T3D_ERR_INVALID_PARAM
          */
@@ -623,7 +625,9 @@ namespace Tiny3D
             const Texture *srcTex, const RenderTarget *srcRT,
             const Texture *dstTex, const RenderTarget *dstRT,
             const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
-            const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource);
+            const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource,
+            TextureSubresource *outEffectiveSrcSub = nullptr,
+            TextureSubresource *outEffectiveDstSub = nullptr);
 
         /**
          * \brief 校验 copyTexture 的源/目标像素缓冲、子资源范围、三维子区域盒、压缩块对齐与同资源重叠

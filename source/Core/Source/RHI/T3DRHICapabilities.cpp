@@ -1471,7 +1471,8 @@ namespace Tiny3D
         const Texture *srcTex, const RenderTarget *srcRT,
         const Texture *dstTex, const RenderTarget *dstRT,
         const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
-        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource,
+        TextureSubresource *outEffectiveSrcSub, TextureSubresource *outEffectiveDstSub)
     {
         struct EndpointMeta
         {
@@ -1706,6 +1707,15 @@ namespace Tiny3D
         {
             T3D_LOG_ERROR(tag, "%s : scaled or cross-format blit cannot use the same texture as both source and destination !", func);
             return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (outEffectiveSrcSub != nullptr)
+        {
+            *outEffectiveSrcSub = effSrcSub;
+        }
+        if (outEffectiveDstSub != nullptr)
+        {
+            *outEffectiveDstSub = effDstSub;
         }
 
         return T3D_OK;
