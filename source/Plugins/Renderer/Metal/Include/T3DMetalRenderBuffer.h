@@ -300,6 +300,17 @@ namespace Tiny3D
         uint64_t getNativeVersion() const { return mNativeVersion; }
         uint64_t getResolveVersion() const { return mResolveVersion; }
 
+        /// 记录或查询最近一次 resize 失败导致的 Core 描述与原生尺寸不一致状态
+        void setDescNativeMismatch(bool mismatch, uint32_t expectedW = 0, uint32_t expectedH = 0)
+        {
+            mDescNativeMismatch = mismatch;
+            mExpectedDescWidth = mismatch ? expectedW : 0u;
+            mExpectedDescHeight = mismatch ? expectedH : 0u;
+        }
+        bool isDescNativeMismatch() const { return mDescNativeMismatch; }
+        uint32_t getExpectedDescWidth() const { return mExpectedDescWidth; }
+        uint32_t getExpectedDescHeight() const { return mExpectedDescHeight; }
+
         MetalTextureAccessTracker &getAccessTracker() { return mAccessTracker; }
         const MetalTextureAccessTracker &getAccessTracker() const { return mAccessTracker; }
 
@@ -314,6 +325,9 @@ namespace Tiny3D
         uint32_t     mSampleCount {1};
         bool         mIsDepth {false};
         bool         mShaderReadable {true};
+        bool         mDescNativeMismatch {false};
+        uint32_t     mExpectedDescWidth {0};
+        uint32_t     mExpectedDescHeight {0};
         uint64_t     mNativeVersion {0};
         uint64_t     mResolveVersion {0};
         MetalTextureAccessTracker mAccessTracker;

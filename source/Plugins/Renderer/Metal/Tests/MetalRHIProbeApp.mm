@@ -31,6 +31,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 
@@ -76,20 +77,20 @@ bool MetalRHIProbeApp::parseCaseName(int32_t argc, char *argv[])
         if (arg.rfind("--case=", 0) == 0)
         {
             mCaseName = arg.substr(7);
-            return !mCaseName.empty();
+            continue;
         }
         if (arg == "--case" && i + 1 < argc && argv[i + 1] != nullptr)
         {
             mCaseName = argv[++i];
-            return !mCaseName.empty();
+            continue;
         }
-        if (!arg.empty() && arg[0] != '-')
+        if (!arg.empty() && arg[0] != '-' && mCaseName.empty())
         {
             mCaseName = arg;
-            return true;
+            continue;
         }
     }
-    return false;
+    return !mCaseName.empty();
 }
 
 void MetalRHIProbeApp::failCase(const std::string &reason)
@@ -147,6 +148,10 @@ TResult MetalRHIProbeApp::go(int32_t argc, char *argv[])
     else if (mCaseName == "readonly-depth")
     {
         mCase = createReadOnlyDepthProbeCase();
+    }
+    else if (mCaseName == "resize")
+    {
+        mCase = createResizeProbeCase();
     }
     else
     {

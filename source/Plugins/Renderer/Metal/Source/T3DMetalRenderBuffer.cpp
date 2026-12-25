@@ -311,15 +311,25 @@ namespace Tiny3D
         MetalAssign(mNative, texture);
         mNativeVersion = 0;
         mResolveVersion = 0;
+        if (texture != nullptr)
+        {
+            mDescNativeMismatch = false;
+            mExpectedDescWidth = 0;
+            mExpectedDescHeight = 0;
+        }
         mViewCache.onNativeReplaced();
         mAccessTracker.clearUsedSlots();
     }
 
     void MetalPixelBuffer2D::setResolveNative(void *texture)
     {
+        const bool changed = (mResolveNative != texture);
         MetalAssign(mResolveNative, texture);
         mResolveVersion = 0;
-        mViewCache.onNativeReplaced();
+        if (changed)
+        {
+            mViewCache.onNativeReplaced();
+        }
     }
 
     //--------------------------------------------------------------------------

@@ -11,6 +11,10 @@ endif ()
 
 add_subdirectory(Runtime)
 
+if (TINY3D_OS_MACOSX AND TINY3D_BUILD_EDITOR AND TARGET T3DCoreEditor)
+    add_subdirectory(Editor)
+endif ()
+
 if (TINY3D_OS_MACOSX AND TINY3D_BUILD_TOOLS AND TARGET T3DCoreEditor)
     add_subdirectory(Console)
 endif ()
