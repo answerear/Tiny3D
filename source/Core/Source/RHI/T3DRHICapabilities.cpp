@@ -1111,9 +1111,14 @@ namespace Tiny3D
                 const PixelBuffer2DDesc &desc = static_cast<const PixelBuffer2D *>(buffer)->getDescriptor();
                 info.format = desc.format;
                 info.dimension = 2;
+                info.isCubemap = desc.cubemap;
                 info.mipLevels = std::max<uint32_t>(1, desc.mipmaps);
-                info.arraySize = std::max<uint32_t>(1, desc.arraySize);
-                info.isArray = (info.arraySize > 1);
+                info.arraySize = desc.cubemap
+                    ? std::max<uint32_t>(PixelBufferCubemap::FACE_COUNT, desc.arraySize)
+                    : std::max<uint32_t>(1, desc.arraySize);
+                info.isArray = desc.cubemap
+                    ? (info.arraySize > PixelBufferCubemap::FACE_COUNT)
+                    : (info.arraySize > 1);
                 width = desc.width;
                 height = desc.height;
                 sampleCount = std::max<uint32_t>(1, desc.sampleDesc.Count);
