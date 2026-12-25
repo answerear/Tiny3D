@@ -7127,123 +7127,73 @@ namespace Tiny3D
 
     TResult D3D11Context::writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer, size_t dstOffset)
     {
-        TResult ret = T3D_OK;
-
-        do
+        TResult ret = mCapabilities.checkWriteBuffer(LOG_TAG_D3D11RENDERER, "writeBuffer",
+            renderBuffer, buffer, discardWholeBuffer, dstOffset, /*requireDynamicUsage=*/true);
+        if (T3D_FAILED(ret))
         {
-            if (renderBuffer == nullptr || renderBuffer->getRHIResource() == nullptr)
-            {
-                ret = T3D_ERR_INVALID_POINTER;
-                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "writeBuffer : renderBuffer or its RHI resource is null !");
-                break;
-            }
+            return ret;
+        }
 
-            const RHIResource::ResourceType resType = renderBuffer->getRHIResource()->getResourceType();
-            if (resType == RHIResource::ResourceType::kPixelBuffer1D
-                || resType == RHIResource::ResourceType::kPixelBuffer2D
-                || resType == RHIResource::ResourceType::kPixelBuffer3D
-                || resType == RHIResource::ResourceType::kPixelBufferCubemap)
-            {
-                ret = T3D_ERR_D3D11_UNSUPPORTED_OPERATION;
-                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "writeBuffer : texture resources are not supported, use updateTexture() instead !");
-                break;
-            }
+        // 入队前在主线程按已校验参数与能力位确定 Map 语义，避免 RHI 线程重读可变能力位
+        const D3D11_MAP d3dMapType = discardWholeBuffer ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE;
 
-            if (buffer.Data == nullptr || buffer.DataSize == 0)
-            {
-                ret = T3D_ERR_INVALID_PARAM;
-                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "writeBuffer : source buffer data is null or empty !");
-                break;
-            }
+        // 多线程模式下，Buffer::Data 指向的内存可能在 RHI 线程执行前被释放
+        // （栈变量超出作用域或堆内存被 caller 主动 delete）。
+        // 因此必须深拷贝数据，让 command 对象持有独立的副本。
+        Buffer ownedBuffer;
+        ownedBuffer.DataSize = buffer.DataSize;
+        ownedBuffer.Data = T3D_POD_NEW_ARRAY(uint8_t, buffer.DataSize);
+        memcpy(ownedBuffer.Data, buffer.Data, buffer.DataSize);
 
-            if (renderBuffer->getUsage() != Usage::kDynamic)
-            {
-                ret = T3D_ERR_D3D11_INVALID_USAGE;
-                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Usage must be kDynamic when write buffer ! Usage [%d]", renderBuffer->getUsage());
-                break;
-            }
+        auto lambda = [this](const RenderBufferPtr &renderBuffer, Buffer &buffer, D3D11_MAP d3dMapType, size_t dstOffset)
+        {
+            TResult ret = T3D_OK;
 
-            if (discardWholeBuffer && dstOffset != 0)
+            do
             {
-                ret = T3D_ERR_INVALID_PARAM;
-                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "writeBuffer : dstOffset [%zu] must be 0 when discardWholeBuffer is true !", dstOffset);
-                break;
-            }
-
-            if (dstOffset + buffer.DataSize > renderBuffer->getGPUSizeInBytes())
-            {
-                ret = T3D_ERR_OUT_OF_BOUND;
-                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "writeBuffer : range [%zu, +%zu) exceeds buffer size [%zu] !",
-                    dstOffset, buffer.DataSize, renderBuffer->getGPUSizeInBytes());
-                break;
-            }
-
-            // 多线程模式下，Buffer::Data 指向的内存可能在 RHI 线程执行前被释放
-            // （栈变量超出作用域或堆内存被 caller 主动 delete）。
-            // 因此必须深拷贝数据，让 command 对象持有独立的副本。
-            Buffer ownedBuffer;
-            ownedBuffer.DataSize = buffer.DataSize;
-            ownedBuffer.Data = T3D_POD_NEW_ARRAY(uint8_t, buffer.DataSize);
-            memcpy(ownedBuffer.Data, buffer.Data, buffer.DataSize);
-
-            auto lambda = [this](const RenderBufferPtr &renderBuffer, Buffer &buffer, bool discardWholeBuffer, size_t dstOffset)
-            {
-                TResult ret = T3D_OK;
-                
-                do
+                ID3D11Resource *pD3DResource = getD3DResource(renderBuffer.get());
+                if (pD3DResource == nullptr)
                 {
-                    ID3D11Resource *pD3DResource = getD3DResource(renderBuffer.get());
-                    if (pD3DResource == nullptr)
+                    T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to retrieve underlying D3D11 resource when write buffer ! Type [%d]",
+                        (int32_t)renderBuffer->getRHIResource()->getResourceType());
+                    ret = T3D_ERR_INVALID_POINTER;
+                    break;
+                }
+
+                D3D11_MAPPED_SUBRESOURCE d3dMapData;
+                memset(&d3dMapData, 0, sizeof(d3dMapData));
+
+                // map buffer
+                HRESULT hr = mD3DDeviceContext->Map(pD3DResource, 0, d3dMapType, 0, &d3dMapData);
+                if (FAILED(hr))
+                {
+                    if (handleDeviceError(hr, "ID3D11DeviceContext::Map(WriteBuffer)"))
                     {
-                        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to retrieve underlying D3D11 resource when write buffer ! Type [%d]",
-                            (int32_t)renderBuffer->getRHIResource()->getResourceType());
-                        ret = T3D_ERR_INVALID_POINTER;
-                        break;
+                        ret = T3D_ERR_RENDER_DEVICE_LOST;
                     }
-
-                    D3D11_MAP d3dMapType = discardWholeBuffer ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE;
-                    D3D11_MAPPED_SUBRESOURCE d3dMapData;
-                    memset(&d3dMapData, 0, sizeof(d3dMapData));
-
-                    // map buffer
-                    HRESULT hr = mD3DDeviceContext->Map(pD3DResource, 0, d3dMapType, 0, &d3dMapData);
-                    if (FAILED(hr))
+                    else
                     {
-                        if (handleDeviceError(hr, "ID3D11DeviceContext::Map(WriteBuffer)"))
-                        {
-                            ret = T3D_ERR_RENDER_DEVICE_LOST;
-                        }
-                        else
-                        {
-                            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to map data when write buffer ! DX ERROR [0x%08lX]",
-                                static_cast<unsigned long>(hr));
-                            ret = T3D_ERR_D3D11_MAP_RESOURCE;
-                        }
-                        break;
+                        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "Failed to map data when write buffer ! DX ERROR [0x%08lX]",
+                            static_cast<unsigned long>(hr));
+                        ret = T3D_ERR_D3D11_MAP_RESOURCE;
                     }
+                    break;
+                }
 
-                    // write data
-                    memcpy(static_cast<uint8_t *>(d3dMapData.pData) + dstOffset, buffer.Data, buffer.DataSize);
-                    
-                    // unmap buffer
-                    mD3DDeviceContext->Unmap(pD3DResource, 0);
-                } while (false);
+                // write data
+                memcpy(static_cast<uint8_t *>(d3dMapData.pData) + dstOffset, buffer.Data, buffer.DataSize);
 
-                // 释放深拷贝的数据（无论 Map 成功与否都需要释放）
-                buffer.release();
+                // unmap buffer
+                mD3DDeviceContext->Unmap(pD3DResource, 0);
+            } while (false);
 
-                return ret;
-            };
+            // 释放深拷贝的数据（无论 Map 成功与否都需要释放）
+            buffer.release();
 
-            ret = ENQUEUE_UNIQUE_COMMAND(lambda, RenderBufferPtr(renderBuffer), ownedBuffer, discardWholeBuffer, dstOffset);
-            
-            if (T3D_FAILED(ret))
-            {
-                break;
-            }
-        } while (false);
-        
-        return ret;
+            return ret;
+        };
+
+        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderBufferPtr(renderBuffer), ownedBuffer, d3dMapType, dstOffset);
     }
 
     //--------------------------------------------------------------------------
