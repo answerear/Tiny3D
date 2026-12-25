@@ -155,6 +155,7 @@ private:
     std::vector<uint8_t>          mVerifyCbV2;
     Tiny3D::VertexBufferPtr       mVerifyVb;
     Tiny3D::IndexBufferPtr        mVerifyIb;
+    Tiny3D::ConstantBufferPtr     mVerifyCbSrc;
     Tiny3D::ConstantBufferPtr     mVerifyCb;
     Tiny3D::VertexBufferPtr       mVerifyNoReadVb;
 
@@ -222,6 +223,7 @@ private:
 
     bool                          mReady {false};
     bool                          mReadbackSupported {false};
+    bool                          mIsOpenGL {false};
     bool                          mNegTestsDone {false};
     CheckStatus                   mStatus {};
 

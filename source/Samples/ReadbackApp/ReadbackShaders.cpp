@@ -114,7 +114,7 @@ float4 main(VSOut input) : SV_TARGET
 
         const char *kSample2DPSHLSL = R"(
 Texture2D<float4> uTex : register(t0);
-SamplerState uSamp : register(s0);
+SamplerState sampleruTex : register(s0);
 struct VSOut
 {
     float4 position : SV_POSITION;
@@ -123,7 +123,7 @@ struct VSOut
 };
 float4 main(VSOut input) : SV_TARGET
 {
-    return uTex.Sample(uSamp, input.uv);
+    return uTex.Sample(sampleruTex, input.uv);
 }
 )";
 
@@ -193,7 +193,7 @@ in vec4 vColor;
 out vec4 fragColor;
 void main()
 {
-    fragColor = texture(uTex, vec2(vUV.x, 1.0 - vUV.y));
+    fragColor = texture(uTex, vUV);
 }
 )";
 
@@ -267,7 +267,7 @@ in vec4 vColor;
 out vec4 fragColor;
 void main()
 {
-    fragColor = texture(uTex, vec2(vUV.x, 1.0 - vUV.y));
+    fragColor = texture(uTex, vUV);
 }
 )";
 
@@ -351,8 +351,8 @@ struct VSOut {
 };
 fragment float4 main0(VSOut in [[stage_in]],
                       texture2d<float> uTex [[texture(0)]],
-                      sampler uSamp [[sampler(0)]]) {
-    return uTex.sample(uSamp, in.uv);
+                      sampler sampleruTex [[sampler(0)]]) {
+    return uTex.sample(sampleruTex, in.uv);
 }
 )";
 

@@ -76,15 +76,17 @@ namespace
     }
 
     VertexBufferPtr makeQuadVB(float x0, float y0, float x1, float y1, float z,
-        float r = 1.0f, float g = 1.0f, float b = 1.0f, float a = 1.0f)
+        float r = 1.0f, float g = 1.0f, float b = 1.0f, float a = 1.0f, bool flipV = false)
     {
+        const float vTop = flipV ? 1.0f : 0.0f;
+        const float vBot = flipV ? 0.0f : 1.0f;
         const PosUVColorVertex verts[6] = {
-            { { x0, y1, z }, { 0.0f, 0.0f }, { r, g, b, a } },
-            { { x1, y1, z }, { 1.0f, 0.0f }, { r, g, b, a } },
-            { { x0, y0, z }, { 0.0f, 1.0f }, { r, g, b, a } },
-            { { x1, y1, z }, { 1.0f, 0.0f }, { r, g, b, a } },
-            { { x1, y0, z }, { 1.0f, 1.0f }, { r, g, b, a } },
-            { { x0, y0, z }, { 0.0f, 1.0f }, { r, g, b, a } },
+            { { x0, y1, z }, { 0.0f, vTop }, { r, g, b, a } },
+            { { x1, y1, z }, { 1.0f, vTop }, { r, g, b, a } },
+            { { x0, y0, z }, { 0.0f, vBot }, { r, g, b, a } },
+            { { x1, y1, z }, { 1.0f, vTop }, { r, g, b, a } },
+            { { x1, y0, z }, { 1.0f, vBot }, { r, g, b, a } },
+            { { x0, y0, z }, { 0.0f, vBot }, { r, g, b, a } },
         };
         return T3D_RENDER_BUFFER_MGR.loadVertexBuffer(
             sizeof(PosUVColorVertex), 6,
@@ -92,14 +94,32 @@ namespace
             MemoryType::kVRAM, Usage::kStatic, kCPUNone);
     }
 
+    void flipRowsRGBA(std::vector<uint8_t> &img, uint32_t w, uint32_t h)
+    {
+        const size_t rowBytes = static_cast<size_t>(w) * 4u;
+        if (h < 2u || rowBytes == 0u || img.size() < rowBytes * h)
+        {
+            return;
+        }
+        std::vector<uint8_t> tmp(rowBytes);
+        for (uint32_t y = 0; y < h / 2u; ++y)
+        {
+            uint8_t *top = &img[static_cast<size_t>(y) * rowBytes];
+            uint8_t *bot = &img[static_cast<size_t>(h - 1u - y) * rowBytes];
+            std::memcpy(tmp.data(), top, rowBytes);
+            std::memcpy(top, bot, rowBytes);
+            std::memcpy(bot, tmp.data(), rowBytes);
+        }
+    }
+
     VertexDeclarationPtr createPosUVColorDecl(ShaderVariant *vs)
     {
         VertexAttributes attrs;
         attrs.emplace_back(0, 0,
             VertexAttribute::Type::E_VAT_FLOAT3, VertexAttribute::Semantic::E_VAS_POSITION, 0);
-        attrs.emplace_back(0, sizeof(float) * 3,
+        attrs.emplace_back(0, static_cast<uint32_t>(sizeof(float) * 3),
             VertexAttribute::Type::E_VAT_FLOAT2, VertexAttribute::Semantic::E_VAS_TEXCOORD, 0);
-        attrs.emplace_back(0, sizeof(float) * 5,
+        attrs.emplace_back(0, static_cast<uint32_t>(sizeof(float) * 5),
             VertexAttribute::Type::E_VAT_FLOAT4, VertexAttribute::Semantic::E_VAS_DIFFUSE, 0);
         return T3D_RENDER_BUFFER_MGR.addVertexDeclaration(attrs, vs);
     }
@@ -428,6 +448,11 @@ bool ReadbackApp::initResources()
         return false;
     }
 
+    RHIRendererPtr activeRenderer = T3D_AGENT.getActiveRHIRenderer();
+    mIsOpenGL = (activeRenderer != nullptr)
+        && (activeRenderer->getName() == RHIRenderer::OPENGL4
+            || activeRenderer->getName() == RHIRenderer::OPENGLES3);
+
     mSolidDecl = createPosUVColorDecl(mShaders.solidVS.get());
     mSpinDecl = createPosUVColorDecl(mShaders.spinVS.get());
     if (mSolidDecl == nullptr || mSpinDecl == nullptr)
@@ -478,19 +503,22 @@ bool ReadbackApp::initResources()
     }
 
     // 常量缓冲池（避免帧内同 CB 多 draw 覆盖）
+    // GL4 / GLES3 按 ConstantBuffer::getName() 与 GLSL uniform block 名匹配绑定，
+    // 必须与着色器内的 `ReadbackDemoCB` 一致；loadConstantBuffer 每次生成独立 UUID 不会复用。
     const DemoCB initCB { { 1.0f, 1.0f, 1.0f, 1.0f }, { 0.0f, 1.0f, 0.0f, 0.0f } };
     for (uint32_t i = 0; i < 16u; ++i)
     {
-        char cbName[64];
-        snprintf(cbName, sizeof(cbName), "ReadbackDemoCB_%u", i);
+        char debugName[64];
+        snprintf(debugName, sizeof(debugName), "ReadbackDemoCB_%u", i);
         mCBs[i] = T3D_RENDER_BUFFER_MGR.loadConstantBuffer(
-            cbName, 0u, makeOwnedBuffer(&initCB, sizeof(initCB)),
+            "ReadbackDemoCB", 0u, makeOwnedBuffer(&initCB, sizeof(initCB)),
             MemoryType::kVRAM, Usage::kDynamic, kCPUWrite);
         if (mCBs[i] == nullptr)
         {
             T3D_LOG_ERROR(LOG_TAG_APP, "ReadbackApp: failed to create ConstantBuffer %u !", i);
             return false;
         }
+        mCBs[i]->setDebugName(debugName);
     }
 
     // 顶部状态条与 6 枚分项状态灯
@@ -502,8 +530,9 @@ bool ReadbackApp::initResources()
         mLedVBs[i] = makeQuadVB(x0, 0.91f, x1, 0.98f, 0.0f);
     }
 
-    // 2x2 四象限布局
-    mQ1VB      = makeQuadVB(-0.98f,  0.03f, -0.02f,  0.88f, 0.0f);
+    // 2x2 四象限布局（Q1 采样离屏 FBO，OpenGL 下 FBO 纹理 v=1 为顶边，需翻转 V；
+    // Q2/Q3/Q4 均为 updateTexture 上传的 top-down CPU 图像，所有后端保持一致无需翻转）
+    mQ1VB      = makeQuadVB(-0.98f,  0.03f, -0.02f,  0.88f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, mIsOpenGL);
     mQ2VB      = makeQuadVB( 0.02f,  0.03f,  0.98f,  0.88f, 0.0f);
     mQ3LeftVB  = makeQuadVB(-0.98f, -0.96f, -0.51f, -0.03f, 0.0f);
     mQ3RightVB = makeQuadVB(-0.49f, -0.96f, -0.02f, -0.03f, 0.0f);
@@ -681,16 +710,20 @@ bool ReadbackApp::initResources()
     mVerifyIb = T3D_RENDER_BUFFER_MGR.loadIndexBuffer(
         IndexType::E_IT_32BITS, 16u, makeOwnedBuffer(mVerifyIbData.data(), mVerifyIbData.size()),
         MemoryType::kVRAM, Usage::kStatic, rtCpuAcc);
+    mVerifyCbSrc = T3D_RENDER_BUFFER_MGR.loadConstantBuffer(
+        "ReadbackApp_VerifyCBSrc", 0u, makeOwnedBuffer(mVerifyCbV1.data(), mVerifyCbV1.size()),
+        MemoryType::kVRAM, Usage::kDynamic, kCPUWrite);
     mVerifyCb = T3D_RENDER_BUFFER_MGR.loadConstantBuffer(
         "ReadbackApp_VerifyCB", 0u, makeOwnedBuffer(mVerifyCbV1.data(), mVerifyCbV1.size()),
-        MemoryType::kVRAM, Usage::kDynamic, rtCpuAcc | kCPUWrite);
+        MemoryType::kVRAM, Usage::kStatic, rtCpuAcc);
     mVerifyNoReadVb = T3D_RENDER_BUFFER_MGR.loadVertexBuffer(
         1u, 32u, makeOwnedBuffer(mVerifyIbData.data(), 32u),
         MemoryType::kVRAM, Usage::kStatic, kCPUNone);
 
     if (mDispMirror == nullptr || mDispSnap1 == nullptr || mDispSnap2 == nullptr
         || mDispRoi == nullptr || mDispMsaa == nullptr
-        || mVerifyVb == nullptr || mVerifyIb == nullptr || mVerifyCb == nullptr || mVerifyNoReadVb == nullptr)
+        || mVerifyVb == nullptr || mVerifyIb == nullptr
+        || mVerifyCbSrc == nullptr || mVerifyCb == nullptr || mVerifyNoReadVb == nullptr)
     {
         T3D_LOG_ERROR(LOG_TAG_APP, "ReadbackApp: failed to create display or verify buffers !");
         return false;
@@ -725,6 +758,7 @@ void ReadbackApp::releaseResources()
 
     mVerifyVb = nullptr;
     mVerifyIb = nullptr;
+    mVerifyCbSrc = nullptr;
     mVerifyCb = nullptr;
     mVerifyNoReadVb = nullptr;
 
@@ -994,8 +1028,9 @@ void ReadbackApp::onRender()
 
             mRecordedRoiX = mRoiX;
             mRecordedRoiY = mRoiY;
+            const uint32_t readbackRoiY = mIsOpenGL ? (kLiveH - mRecordedRoiY - kRoiH) : mRecordedRoiY;
             ReadbackRegion roiReg {};
-            roiReg.offset = Vector3(static_cast<float>(mRecordedRoiX), static_cast<float>(mRecordedRoiY), 0.0f);
+            roiReg.offset = Vector3(static_cast<float>(mRecordedRoiX), static_cast<float>(readbackRoiY), 0.0f);
             roiReg.size   = Vector3(static_cast<float>(kRoiW), static_cast<float>(kRoiH), 0.0f);
             mHRoi = ctx->map(mLiveRT->getPixelBuffer(), roiReg);
         }
@@ -1085,9 +1120,11 @@ void ReadbackApp::onRender()
         Buffer v2View;
         v2View.Data = mVerifyCbV2.data();
         v2View.DataSize = mVerifyCbV2.size();
-        ctx->writeBuffer(mVerifyCb.get(), v1View, true, 0u);
+        ctx->writeBuffer(mVerifyCbSrc.get(), v1View, true, 0u);
+        ctx->copyBuffer(mVerifyCbSrc.get(), mVerifyCb.get(), 0u, mVerifyCbV1.size(), 0u);
         mHCbV1 = ctx->map(mVerifyCb.get(), 16u, 48u);
-        ctx->writeBuffer(mVerifyCb.get(), v2View, true, 0u);
+        ctx->writeBuffer(mVerifyCbSrc.get(), v2View, true, 0u);
+        ctx->copyBuffer(mVerifyCbSrc.get(), mVerifyCb.get(), 0u, mVerifyCbV2.size(), 0u);
         mHCbV2 = ctx->map(mVerifyCb.get(), 128u, 0u);
 
         mHVbSlice = ctx->map(mVerifyVb.get(), 5u, 29u);
@@ -1100,14 +1137,34 @@ void ReadbackApp::onRender()
             neg &= !ctx->map(mVerifyNoReadVb.get(), 0u, 16u).isValid();
             neg &= !ctx->map(mVerifyVb.get(), 70u, 8u).isValid();
 
-            // 提前消费负例：endRender 前 unmap 必须返回 T3D_ERR_FAIL 并清空非空 dst
+            // 提前消费检查：
+            // - Metal / Vulkan 等显式提交命令缓冲的后端在 endRender 前 unmap 必须返回 T3D_ERR_FAIL 并清空 dst；
+            // - D3D11 / GL4 / GLES3 采用即时上下文，允许同步冲刷消费并返回有效数据；
+            // 两种情况下该票据均已被消费，onPostRender 再次 unmap 须返回 T3D_ERR_INVALID_PARAM 并清空 dst。
             mHEarlyNeg = ctx->map(mVerifyVb.get(), 0u, 16u);
             neg &= mHEarlyNeg.isValid();
             if (mHEarlyNeg.isValid())
             {
+                RHIRendererPtr activeRenderer = T3D_AGENT.getActiveRHIRenderer();
+                const bool requiresExplicitSubmit = (activeRenderer != nullptr)
+                    && (activeRenderer->getName() == RHIRenderer::METAL
+                        || activeRenderer->getName() == RHIRenderer::VULKAN);
+
                 Buffer sentinel = makeSentinelBuffer();
                 const TResult rEarly = ctx->unmap(mHEarlyNeg, sentinel);
-                neg &= (rEarly == T3D_ERR_FAIL) && (sentinel.Data == nullptr) && (sentinel.DataSize == 0u);
+                if (requiresExplicitSubmit)
+                {
+                    neg &= (rEarly == T3D_ERR_FAIL) && (sentinel.Data == nullptr) && (sentinel.DataSize == 0u);
+                }
+                else
+                {
+                    const bool syncOk = (rEarly == T3D_OK)
+                        && (sentinel.Data != nullptr) && (sentinel.DataSize == 16u)
+                        && (std::memcmp(sentinel.Data, mVerifyVbData.data(), 16u) == 0);
+                    const bool rejectOk = (rEarly == T3D_ERR_FAIL)
+                        && (sentinel.Data == nullptr) && (sentinel.DataSize == 0u);
+                    neg &= (syncOk || rejectOk);
+                }
                 sentinel.release();
             }
 
@@ -1242,6 +1299,10 @@ void ReadbackApp::onPostRender()
             && fullBuf.Data != nullptr && fullBuf.DataSize == static_cast<size_t>(kLiveW) * kLiveH * 4u)
         {
             mLatestLiveCpu.assign(fullBuf.Data, fullBuf.Data + fullBuf.DataSize);
+            if (mIsOpenGL)
+            {
+                flipRowsRGBA(mLatestLiveCpu, kLiveW, kLiveH);
+            }
 
             // 校验四角锚点色块（验证上下未翻转、非对齐行步距去填充精确、RGBA 通道一致）
             auto pxAt = [&](uint32_t x, uint32_t y) -> const uint8_t * {
@@ -1290,6 +1351,10 @@ void ReadbackApp::onPostRender()
             && roiBuf.Data != nullptr && roiBuf.DataSize == static_cast<size_t>(kRoiW) * kRoiH * 4u)
         {
             mLatestRoiCpu.assign(roiBuf.Data, roiBuf.Data + roiBuf.DataSize);
+            if (mIsOpenGL)
+            {
+                flipRowsRGBA(mLatestRoiCpu, kRoiW, kRoiH);
+            }
             size_t mismatches = 0;
             if (mLatestLiveCpu.size() == static_cast<size_t>(kLiveW) * kLiveH * 4u)
             {
@@ -1329,6 +1394,11 @@ void ReadbackApp::onPostRender()
         {
             mLatestSnap1Cpu.assign(s1Buf.Data, s1Buf.Data + s1Buf.DataSize);
             mLatestSnap2Cpu.assign(s2Buf.Data, s2Buf.Data + s2Buf.DataSize);
+            if (mIsOpenGL)
+            {
+                flipRowsRGBA(mLatestSnap1Cpu, kSnapW, kSnapH);
+                flipRowsRGBA(mLatestSnap2Cpu, kSnapW, kSnapH);
+            }
 
             // 角落背景色：Snap#1 应为暖珊瑚红 (194,56,41)，Snap#2 应为深青蓝 (20,112,158)
             const bool bg1Ok = colorNear(&mLatestSnap1Cpu[0], 194u, 56u, 41u, 10);
@@ -1362,6 +1432,10 @@ void ReadbackApp::onPostRender()
             && msaaBuf.Data != nullptr && msaaBuf.DataSize == static_cast<size_t>(kMsaaW) * kMsaaH * 4u)
         {
             mLatestMsaaCpu.assign(msaaBuf.Data, msaaBuf.Data + msaaBuf.DataSize);
+            if (mIsOpenGL)
+            {
+                flipRowsRGBA(mLatestMsaaCpu, kMsaaW, kMsaaH);
+            }
             const bool bgOk = colorNear(&mLatestMsaaCpu[0], 41u, 18u, 61u, 10);
             uint32_t brightCount = 0;
             uint32_t aaBlendCount = 0;
@@ -1478,7 +1552,25 @@ void ReadbackApp::updateWindowTitle()
         mStatus.linearOk ? "OK" : "ERR",
         mStatus.negOk ? "OK" : "ERR",
         effectName);
-    rw->setTitle(titleBuf);
+    mBaseWindowTitle = titleBuf;
+    mTitleInitialized = true;
+    const FPSStats &stats = T3D_AGENT.getFPSStats();
+    if (stats.sampleCount > 0)
+    {
+        char fullTitle[576];
+        snprintf(fullTitle, sizeof(fullTitle),
+            "%s | FPS: %.1f (Avg: %.1f, Max: %.1f, Min: %.1f)",
+            titleBuf,
+            T3D_AGENT.getCurrentFPS(),
+            T3D_AGENT.getAverageFPS(),
+            T3D_AGENT.getMaxFPS(),
+            T3D_AGENT.getMinFPS());
+        rw->setTitle(fullTitle);
+    }
+    else
+    {
+        rw->setTitle(titleBuf);
+    }
 }
 
 //------------------------------------------------------------------------------
