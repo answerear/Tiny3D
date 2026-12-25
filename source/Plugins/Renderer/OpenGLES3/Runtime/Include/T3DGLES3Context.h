@@ -309,7 +309,7 @@ namespace Tiny3D
         };
 
         TResult resolveBlitEndpoint(Texture *tex, bool asSource, BlitEndpoint &out);
-        TResult resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out, TextureSubresource &subresource);
+        TResult resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out);
         TResult doBlit(const BlitEndpoint &src, const BlitEndpoint &dst,
             const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
             const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource);
