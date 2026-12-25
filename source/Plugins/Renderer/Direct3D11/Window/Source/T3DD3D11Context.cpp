@@ -5922,6 +5922,45 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    namespace
+    {
+        /// 在 blit 全过程临时挂起 D3D11 条件渲染谓词，避免 Copy* / ResolveSubresource / blitRegion Draw
+        /// 被前序遮挡剔除谓词跳过；析构时无条件恢复原谓词，保持与引擎状态缓存 mCurrentPredicate 一致。
+        class ScopedD3D11BlitPredicationGuard
+        {
+        public:
+            explicit ScopedD3D11BlitPredicationGuard(ID3D11DeviceContext *ctx)
+                : mContext(ctx)
+            {
+                if (mContext != nullptr)
+                {
+                    mContext->GetPredication(&mSavedPredicate, &mSavedValue);
+                    if (mSavedPredicate != nullptr)
+                    {
+                        mContext->SetPredication(nullptr, FALSE);
+                    }
+                }
+            }
+
+            ~ScopedD3D11BlitPredicationGuard()
+            {
+                if (mContext != nullptr && mSavedPredicate != nullptr)
+                {
+                    mContext->SetPredication(mSavedPredicate, mSavedValue);
+                }
+                D3D_SAFE_RELEASE(mSavedPredicate);
+            }
+
+            ScopedD3D11BlitPredicationGuard(const ScopedD3D11BlitPredicationGuard &) = delete;
+            ScopedD3D11BlitPredicationGuard &operator=(const ScopedD3D11BlitPredicationGuard &) = delete;
+
+        private:
+            ID3D11DeviceContext *mContext {nullptr};
+            ID3D11Predicate     *mSavedPredicate {nullptr};
+            BOOL                 mSavedValue {FALSE};
+        };
+    }
+
     TResult D3D11Context::blit(RenderTarget *src, RenderTarget *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
         const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
     {
@@ -5931,25 +5970,29 @@ namespace Tiny3D
             return T3D_ERR_INVALID_POINTER;
         }
 
+        TextureSubresource effSrcSub, effDstSub;
         TResult checkRet = RHICapabilities::checkBlitSubresources(LOG_TAG_D3D11RENDERER, "blit",
-            nullptr, src, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+            nullptr, src, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource,
+            &effSrcSub, &effDstSub);
         if (T3D_FAILED(checkRet))
         {
             return checkRet;
         }
 
         auto lambda = [this](const RenderTargetPtr &pSrc, const RenderTargetPtr &pDst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
-            TextureSubresource srcSub, TextureSubresource dstSub)
+            const TextureSubresource &srcSub, const TextureSubresource &dstSub)
         {
+            ScopedD3D11BlitPredicationGuard predGuard(mD3DDeviceContext);
+
             BlitEndpoint srcEndpoint;
-            TResult ret = resolveBlitEndpoint(pSrc.get(), true, srcEndpoint, srcSub);
+            TResult ret = resolveBlitEndpoint(pSrc.get(), true, srcEndpoint);
             if (T3D_FAILED(ret))
             {
                 return ret;
             }
 
             BlitEndpoint dstEndpoint;
-            ret = resolveBlitEndpoint(pDst.get(), false, dstEndpoint, dstSub);
+            ret = resolveBlitEndpoint(pDst.get(), false, dstEndpoint);
             if (T3D_FAILED(ret))
             {
                 return ret;
@@ -5958,7 +6001,7 @@ namespace Tiny3D
             return doBlit(srcEndpoint, dstEndpoint, srcOffset, size, dstOffset, srcSub, dstSub);
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset, effSrcSub, effDstSub);
     }
 
     //--------------------------------------------------------------------------
@@ -5972,16 +6015,20 @@ namespace Tiny3D
             return T3D_ERR_INVALID_POINTER;
         }
 
+        TextureSubresource effSrcSub, effDstSub;
         TResult checkRet = RHICapabilities::checkBlitSubresources(LOG_TAG_D3D11RENDERER, "blit",
-            src, nullptr, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+            src, nullptr, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource,
+            &effSrcSub, &effDstSub);
         if (T3D_FAILED(checkRet))
         {
             return checkRet;
         }
 
         auto lambda = [this](const TexturePtr &pSrc, const RenderTargetPtr &pDst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
-            TextureSubresource srcSub, TextureSubresource dstSub)
+            const TextureSubresource &srcSub, const TextureSubresource &dstSub)
         {
+            ScopedD3D11BlitPredicationGuard predGuard(mD3DDeviceContext);
+
             BlitEndpoint srcEndpoint;
             TResult ret = resolveBlitEndpoint(pSrc.get(), true, srcEndpoint);
             if (T3D_FAILED(ret))
@@ -5990,7 +6037,7 @@ namespace Tiny3D
             }
 
             BlitEndpoint dstEndpoint;
-            ret = resolveBlitEndpoint(pDst.get(), false, dstEndpoint, dstSub);
+            ret = resolveBlitEndpoint(pDst.get(), false, dstEndpoint);
             if (T3D_FAILED(ret))
             {
                 return ret;
@@ -5999,7 +6046,7 @@ namespace Tiny3D
             return doBlit(srcEndpoint, dstEndpoint, srcOffset, size, dstOffset, srcSub, dstSub);
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset, effSrcSub, effDstSub);
     }
 
     //--------------------------------------------------------------------------
@@ -6013,57 +6060,20 @@ namespace Tiny3D
             return T3D_ERR_INVALID_POINTER;
         }
 
+        TextureSubresource effSrcSub, effDstSub;
         TResult checkRet = RHICapabilities::checkBlitSubresources(LOG_TAG_D3D11RENDERER, "blit",
-            nullptr, src, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+            nullptr, src, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource,
+            &effSrcSub, &effDstSub);
         if (T3D_FAILED(checkRet))
         {
             return checkRet;
         }
 
         auto lambda = [this](const RenderTargetPtr &pSrc, const TexturePtr &pDst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
-            TextureSubresource srcSub, TextureSubresource dstSub)
+            const TextureSubresource &srcSub, const TextureSubresource &dstSub)
         {
-            BlitEndpoint srcEndpoint;
-            TResult ret = resolveBlitEndpoint(pSrc.get(), true, srcEndpoint, srcSub);
-            if (T3D_FAILED(ret))
-            {
-                return ret;
-            }
+            ScopedD3D11BlitPredicationGuard predGuard(mD3DDeviceContext);
 
-            BlitEndpoint dstEndpoint;
-            ret = resolveBlitEndpoint(pDst.get(), false, dstEndpoint);
-            if (T3D_FAILED(ret))
-            {
-                return ret;
-            }
-
-            return doBlit(srcEndpoint, dstEndpoint, srcOffset, size, dstOffset, srcSub, dstSub);
-        };
-
-        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), TexturePtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
-    }
-
-    //--------------------------------------------------------------------------
-
-    TResult D3D11Context::blit(Texture *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
-        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
-    {
-        if (src == nullptr || dst == nullptr)
-        {
-            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "blit : source or destination texture is null !");
-            return T3D_ERR_INVALID_POINTER;
-        }
-
-        TResult checkRet = RHICapabilities::checkBlitSubresources(LOG_TAG_D3D11RENDERER, "blit",
-            src, nullptr, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
-        if (T3D_FAILED(checkRet))
-        {
-            return checkRet;
-        }
-
-        auto lambda = [this](const TexturePtr &pSrc, const TexturePtr &pDst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
-            TextureSubresource srcSub, TextureSubresource dstSub)
-        {
             BlitEndpoint srcEndpoint;
             TResult ret = resolveBlitEndpoint(pSrc.get(), true, srcEndpoint);
             if (T3D_FAILED(ret))
@@ -6081,7 +6091,52 @@ namespace Tiny3D
             return doBlit(srcEndpoint, dstEndpoint, srcOffset, size, dstOffset, srcSub, dstSub);
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), TexturePtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), TexturePtr(dst), srcOffset, size, dstOffset, effSrcSub, effDstSub);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult D3D11Context::blit(Texture *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
+    {
+        if (src == nullptr || dst == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "blit : source or destination texture is null !");
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        TextureSubresource effSrcSub, effDstSub;
+        TResult checkRet = RHICapabilities::checkBlitSubresources(LOG_TAG_D3D11RENDERER, "blit",
+            src, nullptr, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource,
+            &effSrcSub, &effDstSub);
+        if (T3D_FAILED(checkRet))
+        {
+            return checkRet;
+        }
+
+        auto lambda = [this](const TexturePtr &pSrc, const TexturePtr &pDst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
+            const TextureSubresource &srcSub, const TextureSubresource &dstSub)
+        {
+            ScopedD3D11BlitPredicationGuard predGuard(mD3DDeviceContext);
+
+            BlitEndpoint srcEndpoint;
+            TResult ret = resolveBlitEndpoint(pSrc.get(), true, srcEndpoint);
+            if (T3D_FAILED(ret))
+            {
+                return ret;
+            }
+
+            BlitEndpoint dstEndpoint;
+            ret = resolveBlitEndpoint(pDst.get(), false, dstEndpoint);
+            if (T3D_FAILED(ret))
+            {
+                return ret;
+            }
+
+            return doBlit(srcEndpoint, dstEndpoint, srcOffset, size, dstOffset, srcSub, dstSub);
+        };
+
+        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), TexturePtr(dst), srcOffset, size, dstOffset, effSrcSub, effDstSub);
     }
 
     //--------------------------------------------------------------------------
@@ -7466,22 +7521,36 @@ namespace Tiny3D
         memcpy(mappedCB.pData, &cbData, sizeof(cbData));
         mD3DDeviceContext->Unmap(mBlitSubresourceCB, 0);
 
-        // current render target
-        ID3D11RenderTargetView *pCurRTV = nullptr;
-        ID3D11DepthStencilView *pCurDSV = nullptr;
-        mD3DDeviceContext->OMGetRenderTargets(1, &pCurRTV, &pCurDSV);
+        // 临时全屏 blit 的状态隔离约定：
+        // 1) 谓词：外层 blit 已通过 ScopedD3D11BlitPredicationGuard 挂起谓词，此处再做防御性守卫，
+        //    确保 blit 不受遮挡剔除条件渲染影响并在退出后原样恢复（与 mCurrentPredicate 一致）；
+        // 2) OM（MRT + DSV + PS UAV）：保存全部 8 个 RTV 与 DSV；blit 期间直接 OMSetRenderTargets(1, ...)
+        //    清空设备侧 PS UAV 但不改动 mBoundPSUAVs / mBoundPSUAVCount；退出时先摘除 PS t0，
+        //    再经 bindOutputMerger 还原全部 RTV、DSV、mBoundRTVCount 与 PS UAV（保留 UAV 计数）；
+        // 3) 全阶段冲突 SRV：扫描 VS/PS/GS/HS/DS/CS 全部槽位，始终保存并暂清 PS t0，对其余任意阶段
+        //    指向目标资源的冲突 SRV 一并保存并暂清；退出时在恢复 OM 之后逐个还原，杜绝 SRV/RTV hazard；
+        // 4) 冲突 CS UAV：扫描 CS UAV 槽位，凡指向目标或源资源的槽位先暂清（保留计数），退出时在摘除
+        //    PS t0 且恢复 OM 之后还原（保留计数），与 mBoundCSUAVs 保持一致；
+        // 5) 着色器阶段与 CB 范围：隔离 GS/HS/DS（含 ClassInstances），PS b0 通过 *ConstantBuffers1 保留偏移与长度；
+        // 6) 多视口与固定管线状态：按全量数组保存/恢复 Viewports 及 Blend/DS/RS/IA/Sampler 状态。
+        ScopedD3D11BlitPredicationGuard predGuard(mD3DDeviceContext);
 
-        // current viewport
-        UINT numOfViewports = 1;
-        D3D11_VIEWPORT originalVP;
-        mD3DDeviceContext->RSGetViewports(&numOfViewports, &originalVP);
+        // current render targets (all MRT slots) & depth-stencil
+        ID3D11RenderTargetView *pCurRTVs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
+        ID3D11DepthStencilView *pCurDSV = nullptr;
+        mD3DDeviceContext->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, pCurRTVs, &pCurDSV);
+
+        // current viewports
+        UINT numOfViewports = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+        D3D11_VIEWPORT originalVPs[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE] = {};
+        mD3DDeviceContext->RSGetViewports(&numOfViewports, originalVPs);
 
         // current blend state
         ID3D11BlendState *pCurBState = nullptr;
-        float curBlendFactor[4];
-        UINT curSampleMask = 0;
+        float curBlendFactor[4] = {};
+        UINT curSampleMask = 0xFFFFFFFFu;
         mD3DDeviceContext->OMGetBlendState(&pCurBState, curBlendFactor, &curSampleMask);
-        
+
         // current depth & stencil state
         ID3D11DepthStencilState *pCurDSState = nullptr;
         UINT curStencilRef = 0;
@@ -7491,8 +7560,7 @@ namespace Tiny3D
         ID3D11RasterizerState *pCurRState = nullptr;
         mD3DDeviceContext->RSGetState(&pCurRState);
 
-        // blit 会改 slot 0 的顶点缓冲、输入布局、图元拓扑、PS 采样器、PS 常量缓冲、着色器和 SRV。
-        // 同时检查当前 PS SRV 0..7 是否有与目标 RTV 同资源的绑定，先暂清以避免 SRV/RTV hazard 警告。
+        // current IA state
         ID3D11Buffer *pCurVB = nullptr;
         UINT curVBStride = 0;
         UINT curVBOffset = 0;
@@ -7504,54 +7572,150 @@ namespace Tiny3D
         D3D11_PRIMITIVE_TOPOLOGY curTopology = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
         mD3DDeviceContext->IAGetPrimitiveTopology(&curTopology);
 
+        // current PS sampler 0
         ID3D11SamplerState *pCurSampler = nullptr;
         mD3DDeviceContext->PSGetSamplers(0, 1, &pCurSampler);
 
+        // current PS constant buffer 0 (preserve offset & count on D3D11.1+)
         ID3D11Buffer *pCurPSCB = nullptr;
-        mD3DDeviceContext->PSGetConstantBuffers(0, 1, &pCurPSCB);
+        UINT curPSCBFirstConst = 0;
+        UINT curPSCBNumConsts = 0;
+        const bool useCB1 = (mD3DDeviceContext1 != nullptr && mCapabilities.supportsConstantBufferOffset);
+        if (useCB1)
+        {
+            mD3DDeviceContext1->PSGetConstantBuffers1(0, 1, &pCurPSCB, &curPSCBFirstConst, &curPSCBNumConsts);
+        }
+        else
+        {
+            mD3DDeviceContext->PSGetConstantBuffers(0, 1, &pCurPSCB);
+        }
 
-        ID3D11VertexShader *pCurVS = nullptr;
-        ID3D11PixelShader *pCurPS = nullptr;
-        mD3DDeviceContext->VSGetShader(&pCurVS, nullptr, nullptr);
-        mD3DDeviceContext->PSGetShader(&pCurPS, nullptr, nullptr);
+        // current graphics shader stages (VS/PS/GS/HS/DS + class instances)
+        ID3D11VertexShader   *pCurVS = nullptr;
+        ID3D11PixelShader    *pCurPS = nullptr;
+        ID3D11GeometryShader *pCurGS = nullptr;
+        ID3D11HullShader     *pCurHS = nullptr;
+        ID3D11DomainShader   *pCurDS = nullptr;
+        ID3D11ClassInstance  *vsInstances[D3D11_SHADER_MAX_INTERFACES] = {};
+        ID3D11ClassInstance  *psInstances[D3D11_SHADER_MAX_INTERFACES] = {};
+        ID3D11ClassInstance  *gsInstances[D3D11_SHADER_MAX_INTERFACES] = {};
+        ID3D11ClassInstance  *hsInstances[D3D11_SHADER_MAX_INTERFACES] = {};
+        ID3D11ClassInstance  *dsInstances[D3D11_SHADER_MAX_INTERFACES] = {};
+        UINT vsInstancesCount = ARRAYSIZE(vsInstances);
+        UINT psInstancesCount = ARRAYSIZE(psInstances);
+        UINT gsInstancesCount = ARRAYSIZE(gsInstances);
+        UINT hsInstancesCount = ARRAYSIZE(hsInstances);
+        UINT dsInstancesCount = ARRAYSIZE(dsInstances);
+        mD3DDeviceContext->VSGetShader(&pCurVS, vsInstances, &vsInstancesCount);
+        mD3DDeviceContext->PSGetShader(&pCurPS, psInstances, &psInstancesCount);
+        mD3DDeviceContext->GSGetShader(&pCurGS, gsInstances, &gsInstancesCount);
+        mD3DDeviceContext->HSGetShader(&pCurHS, hsInstances, &hsInstancesCount);
+        mD3DDeviceContext->DSGetShader(&pCurDS, dsInstances, &dsInstancesCount);
 
-        constexpr UINT kBlitSavedSRVSlots = 8;
-        ID3D11ShaderResourceView *pCurSRVs[kBlitSavedSRVSlots] = {};
-        mD3DDeviceContext->PSGetShaderResources(0, kBlitSavedSRVSlots, pCurSRVs);
-
+        // 全阶段冲突 SRV 与冲突 CS UAV 暂清
         ID3D11Resource *pDstRes = nullptr;
         pD3DRTView->GetResource(&pDstRes);
-        ID3D11ShaderResourceView *nullSRV = nullptr;
-        for (UINT s = 0; s < kBlitSavedSRVSlots; ++s)
+        ID3D11Resource *pSrcRes = nullptr;
+        pD3DSRV->GetResource(&pSrcRes);
+
+        enum class BlitSRVStage : uint8_t { kVS = 0, kPS, kGS, kHS, kDS, kCS };
+        struct SavedSRVSlot
         {
-            if (pCurSRVs[s] == nullptr)
+            BlitSRVStage stage;
+            UINT slot;
+            ID3D11ShaderResourceView *view;
+        };
+        TArray<SavedSRVSlot> savedSRVs;
+        ID3D11ShaderResourceView *pCurPSSRV0 = nullptr;
+        ID3D11ShaderResourceView *nullSRV = nullptr;
+
+        auto unbindConflictingSRVs = [&](BlitSRVStage stage,
+            void (STDMETHODCALLTYPE ID3D11DeviceContext::*getFn)(UINT, UINT, ID3D11ShaderResourceView **),
+            void (STDMETHODCALLTYPE ID3D11DeviceContext::*setFn)(UINT, UINT, ID3D11ShaderResourceView * const *))
+        {
+            ID3D11ShaderResourceView *srvs[D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT] = {};
+            (mD3DDeviceContext->*getFn)(0, D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT, srvs);
+            for (UINT s = 0; s < D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT; ++s)
             {
-                continue;
+                if (srvs[s] == nullptr)
+                {
+                    continue;
+                }
+                if (stage == BlitSRVStage::kPS && s == 0)
+                {
+                    pCurPSSRV0 = srvs[s];
+                    (mD3DDeviceContext->*setFn)(0, 1, &nullSRV);
+                    continue;
+                }
+                ID3D11Resource *srvRes = nullptr;
+                srvs[s]->GetResource(&srvRes);
+                const bool conflicts = (srvRes != nullptr && srvRes == pDstRes);
+                D3D_SAFE_RELEASE(srvRes);
+                if (conflicts)
+                {
+                    savedSRVs.push_back({ stage, s, srvs[s] });
+                    (mD3DDeviceContext->*setFn)(s, 1, &nullSRV);
+                }
+                else
+                {
+                    D3D_SAFE_RELEASE(srvs[s]);
+                }
             }
-            if (s == 0)
+        };
+
+        unbindConflictingSRVs(BlitSRVStage::kVS, &ID3D11DeviceContext::VSGetShaderResources, &ID3D11DeviceContext::VSSetShaderResources);
+        unbindConflictingSRVs(BlitSRVStage::kPS, &ID3D11DeviceContext::PSGetShaderResources, &ID3D11DeviceContext::PSSetShaderResources);
+        unbindConflictingSRVs(BlitSRVStage::kGS, &ID3D11DeviceContext::GSGetShaderResources, &ID3D11DeviceContext::GSSetShaderResources);
+        unbindConflictingSRVs(BlitSRVStage::kHS, &ID3D11DeviceContext::HSGetShaderResources, &ID3D11DeviceContext::HSSetShaderResources);
+        unbindConflictingSRVs(BlitSRVStage::kDS, &ID3D11DeviceContext::DSGetShaderResources, &ID3D11DeviceContext::DSSetShaderResources);
+        unbindConflictingSRVs(BlitSRVStage::kCS, &ID3D11DeviceContext::CSGetShaderResources, &ID3D11DeviceContext::CSSetShaderResources);
+
+        struct SavedCSUAVSlot
+        {
+            UINT slot;
+            ID3D11UnorderedAccessView *view;
+        };
+        TArray<SavedCSUAVSlot> savedCSUAVs;
+        const UINT keepUAVCount = static_cast<UINT>(kKeepUAVCounter);
+        if (mCapabilities.supportsUnorderedAccess && mCapabilities.maxUnorderedAccessSlots > 0)
+        {
+            const UINT uavSlotCount = std::min<UINT>(mCapabilities.maxUnorderedAccessSlots, D3D11_1_UAV_SLOT_COUNT);
+            ID3D11UnorderedAccessView *uavs[D3D11_1_UAV_SLOT_COUNT] = {};
+            mD3DDeviceContext->CSGetUnorderedAccessViews(0, uavSlotCount, uavs);
+            ID3D11UnorderedAccessView *nullUAV = nullptr;
+            for (UINT s = 0; s < uavSlotCount; ++s)
             {
-                mD3DDeviceContext->PSSetShaderResources(0, 1, &nullSRV);
-                continue;
+                if (uavs[s] == nullptr)
+                {
+                    continue;
+                }
+                ID3D11Resource *uavRes = nullptr;
+                uavs[s]->GetResource(&uavRes);
+                const bool conflicts = (uavRes != nullptr && (uavRes == pDstRes || uavRes == pSrcRes));
+                D3D_SAFE_RELEASE(uavRes);
+                if (conflicts)
+                {
+                    savedCSUAVs.push_back({ s, uavs[s] });
+                    mD3DDeviceContext->CSSetUnorderedAccessViews(s, 1, &nullUAV, &keepUAVCount);
+                }
+                else
+                {
+                    D3D_SAFE_RELEASE(uavs[s]);
+                }
             }
-            ID3D11Resource *srvRes = nullptr;
-            pCurSRVs[s]->GetResource(&srvRes);
-            if (srvRes == pDstRes)
-            {
-                mD3DDeviceContext->PSSetShaderResources(s, 1, &nullSRV);
-            }
-            D3D_SAFE_RELEASE(srvRes);
         }
         D3D_SAFE_RELEASE(pDstRes);
+        D3D_SAFE_RELEASE(pSrcRes);
 
-        // set render target
-        bindOutputMerger(1, &pD3DRTView, pD3DDSView);
+        // 直接绑定临时目标 RTV（同时在设备侧清空所有 PS UAV，不动 mBoundPSUAVs / mBoundPSUAVCount）
+        mD3DDeviceContext->OMSetRenderTargets(1, &pD3DRTView, pD3DDSView);
 
         // blend state
-        mD3DDeviceContext->OMSetBlendState(mBlitBState, nullptr, -1);
+        mD3DDeviceContext->OMSetBlendState(mBlitBState, nullptr, 0xFFFFFFFFu);
 
         // depth stencil state
         mD3DDeviceContext->OMSetDepthStencilState(mBlitDSState, 0);
-        
+
         // rasterizer state
         mD3DDeviceContext->RSSetState(mBlitRState);
 
@@ -7580,32 +7744,95 @@ namespace Tiny3D
         mD3DDeviceContext->PSSetShaderResources(0, 1, &pD3DSRV);
         mD3DDeviceContext->PSSetConstantBuffers(0, 1, &mBlitSubresourceCB);
         mD3DDeviceContext->PSSetSamplers(0, 1, &mBlitSamplerState);
-        
-        // 设置顶点和像素着色器
+
+        // 设置顶点和像素着色器，并隔离 GS / HS / DS
         mD3DDeviceContext->VSSetShader(mBlitVS, nullptr, 0);
         mD3DDeviceContext->PSSetShader(targetPS, nullptr, 0);
+        if (pCurGS != nullptr)
+        {
+            mD3DDeviceContext->GSSetShader(nullptr, nullptr, 0);
+        }
+        if (pCurHS != nullptr)
+        {
+            mD3DDeviceContext->HSSetShader(nullptr, nullptr, 0);
+        }
+        if (pCurDS != nullptr)
+        {
+            mD3DDeviceContext->DSSetShader(nullptr, nullptr, 0);
+        }
 
         // 绘制全屏四边形
         mD3DDeviceContext->Draw(4, 0);
 
-        // 还原进入前的管线：先摘除我们绑的 SRV 再恢复 OM，最后恢复原 SRV，杜绝 SRV/RTV hazard。
+        // 还原进入前的管线：先摘除 blit 的 PS SRV t0，再恢复全部 RTV/DSV/PS UAV，
+        // 最后恢复原 SRV 与冲突 CS UAV，严格避免 SRV/RTV/UAV hazard。
         mD3DDeviceContext->PSSetShaderResources(0, 1, &nullSRV);
-        bindOutputMerger(1, &pCurRTV, pCurDSV);
-        mD3DDeviceContext->PSSetShaderResources(0, kBlitSavedSRVSlots, pCurSRVs);
-        mD3DDeviceContext->PSSetConstantBuffers(0, 1, &pCurPSCB);
+        bindOutputMerger(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, pCurRTVs, pCurDSV);
+        mD3DDeviceContext->PSSetShaderResources(0, 1, &pCurPSSRV0);
+        for (auto &entry : savedSRVs)
+        {
+            switch (entry.stage)
+            {
+            case BlitSRVStage::kVS:
+                mD3DDeviceContext->VSSetShaderResources(entry.slot, 1, &entry.view);
+                break;
+            case BlitSRVStage::kPS:
+                mD3DDeviceContext->PSSetShaderResources(entry.slot, 1, &entry.view);
+                break;
+            case BlitSRVStage::kGS:
+                mD3DDeviceContext->GSSetShaderResources(entry.slot, 1, &entry.view);
+                break;
+            case BlitSRVStage::kHS:
+                mD3DDeviceContext->HSSetShaderResources(entry.slot, 1, &entry.view);
+                break;
+            case BlitSRVStage::kDS:
+                mD3DDeviceContext->DSSetShaderResources(entry.slot, 1, &entry.view);
+                break;
+            case BlitSRVStage::kCS:
+                mD3DDeviceContext->CSSetShaderResources(entry.slot, 1, &entry.view);
+                break;
+            }
+            D3D_SAFE_RELEASE(entry.view);
+        }
+        for (auto &entry : savedCSUAVs)
+        {
+            mD3DDeviceContext->CSSetUnorderedAccessViews(entry.slot, 1, &entry.view, &keepUAVCount);
+            D3D_SAFE_RELEASE(entry.view);
+        }
+
+        if (useCB1 && pCurPSCB != nullptr && curPSCBNumConsts > 0)
+        {
+            mD3DDeviceContext1->PSSetConstantBuffers1(0, 1, &pCurPSCB, &curPSCBFirstConst, &curPSCBNumConsts);
+        }
+        else
+        {
+            mD3DDeviceContext->PSSetConstantBuffers(0, 1, &pCurPSCB);
+        }
         mD3DDeviceContext->PSSetSamplers(0, 1, &pCurSampler);
-        mD3DDeviceContext->VSSetShader(pCurVS, nullptr, 0);
-        mD3DDeviceContext->PSSetShader(pCurPS, nullptr, 0);
+        mD3DDeviceContext->VSSetShader(pCurVS, vsInstances, vsInstancesCount);
+        mD3DDeviceContext->PSSetShader(pCurPS, psInstances, psInstancesCount);
+        if (pCurGS != nullptr)
+        {
+            mD3DDeviceContext->GSSetShader(pCurGS, gsInstances, gsInstancesCount);
+        }
+        if (pCurHS != nullptr)
+        {
+            mD3DDeviceContext->HSSetShader(pCurHS, hsInstances, hsInstancesCount);
+        }
+        if (pCurDS != nullptr)
+        {
+            mD3DDeviceContext->DSSetShader(pCurDS, dsInstances, dsInstancesCount);
+        }
         mD3DDeviceContext->IASetVertexBuffers(0, 1, &pCurVB, &curVBStride, &curVBOffset);
         mD3DDeviceContext->IASetInputLayout(pCurLayout);
         mD3DDeviceContext->IASetPrimitiveTopology(curTopology);
-        mD3DDeviceContext->RSSetViewports(1, &originalVP);
+        mD3DDeviceContext->RSSetViewports(numOfViewports, numOfViewports > 0 ? originalVPs : nullptr);
         mD3DDeviceContext->OMSetBlendState(pCurBState, curBlendFactor, curSampleMask);
         mD3DDeviceContext->OMSetDepthStencilState(pCurDSState, curStencilRef);
         mD3DDeviceContext->RSSetState(pCurRState);
 
         D3D_SAFE_RELEASE(pCurDSV);
-        D3D_SAFE_RELEASE(pCurRTV);
+        D3D_SAFE_RELEASE_ARRAY(pCurRTVs);
         D3D_SAFE_RELEASE(pCurBState);
         D3D_SAFE_RELEASE(pCurDSState);
         D3D_SAFE_RELEASE(pCurRState);
@@ -7613,13 +7840,18 @@ namespace Tiny3D
         D3D_SAFE_RELEASE(pCurLayout);
         D3D_SAFE_RELEASE(pCurSampler);
         D3D_SAFE_RELEASE(pCurPSCB);
+        D3D_SAFE_RELEASE(pCurPSSRV0);
         D3D_SAFE_RELEASE(pCurVS);
+        D3D_SAFE_RELEASE_ARRAY(vsInstances);
         D3D_SAFE_RELEASE(pCurPS);
-        for (UINT s = 0; s < kBlitSavedSRVSlots; ++s)
-        {
-            D3D_SAFE_RELEASE(pCurSRVs[s]);
-        }
-        
+        D3D_SAFE_RELEASE_ARRAY(psInstances);
+        D3D_SAFE_RELEASE(pCurGS);
+        D3D_SAFE_RELEASE_ARRAY(gsInstances);
+        D3D_SAFE_RELEASE(pCurHS);
+        D3D_SAFE_RELEASE_ARRAY(hsInstances);
+        D3D_SAFE_RELEASE(pCurDS);
+        D3D_SAFE_RELEASE_ARRAY(dsInstances);
+
         return T3D_OK;
     }
 
@@ -7788,7 +8020,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult D3D11Context::resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out, TextureSubresource &subresource)
+    TResult D3D11Context::resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out)
     {
         if (rt == nullptr)
         {
@@ -7833,30 +8065,31 @@ namespace Tiny3D
             return T3D_OK;
         }
 
-        if (rt->getNumOfRenderTextures() == 0)
+        // 子资源选择已在主线程 blit 入口经 checkBlitSubresources 固化，此处不再重读 rt 上可变子资源
+        if (rt->getNumOfRenderTextures() > 0 && rt->getRenderTexture() != nullptr)
         {
-            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "resolveBlitEndpoint : texture render target has no color attachment !");
-            return T3D_ERR_INVALID_POINTER;
+            TResult ret = resolveBlitEndpoint(rt->getRenderTexture().get(), asSource, out);
+            if (T3D_FAILED(ret))
+            {
+                return ret;
+            }
+
+            RenderTexturePtr depthStencil = rt->getDepthStencil();
+            if (depthStencil != nullptr && depthStencil->getPixelBuffer() != nullptr && depthStencil->getPixelBuffer()->getRHIResource() != nullptr)
+            {
+                out.DSView = static_cast<D3D11PixelBuffer2D *>(depthStencil->getPixelBuffer()->getRHIResource().get())->D3DDSView;
+            }
+
+            return T3D_OK;
         }
 
-        // MRT 场景下 blit 语义上只处理 attachment 0
-        if (subresource.isDefault())
+        if (rt->getDepthStencil() != nullptr)
         {
-            subresource = rt->getColorSubresource(0);
-        }
-        TResult ret = resolveBlitEndpoint(rt->getRenderTexture().get(), asSource, out);
-        if (T3D_FAILED(ret))
-        {
-            return ret;
+            return resolveBlitEndpoint(rt->getDepthStencil().get(), asSource, out);
         }
 
-        RenderTexturePtr depthStencil = rt->getDepthStencil();
-        if (depthStencil != nullptr && depthStencil->getPixelBuffer() != nullptr && depthStencil->getPixelBuffer()->getRHIResource() != nullptr)
-        {
-            out.DSView = static_cast<D3D11PixelBuffer2D *>(depthStencil->getPixelBuffer()->getRHIResource().get())->D3DDSView;
-        }
-
-        return T3D_OK;
+        T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "resolveBlitEndpoint : texture render target has no color or depth attachment !");
+        return T3D_ERR_INVALID_POINTER;
     }
 
     //--------------------------------------------------------------------------

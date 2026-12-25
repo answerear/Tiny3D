@@ -955,14 +955,14 @@ namespace Tiny3D
         TResult resolveBlitEndpoint(Texture *tex, bool asSource, BlitEndpoint &out);
 
         /**
-         * \brief 从渲染目标解析出 blit 端点，纹理型只处理 attachment 0
+         * \brief 从渲染目标解析出 blit 端点，纹理型优先处理 attachment 0，无颜色附件时回退深度附件
          * \param [in] rt : 源或目标渲染目标
          * \param [in] asSource : true 表示作为拷贝源
          * \param [out] out : 解析结果
-         * \param [in,out] subresource : 默认态时由纹理型 RenderTarget 回填 attachment 0 所选子资源
+         * \note 子资源选择已在主线程提交 blit 时固化，本函数不再读取 RenderTarget 上可变的子资源配置
          * \return 底层资源未创建时返回对应错误码
          */
-        TResult resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out, TextureSubresource &subresource);
+        TResult resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out);
 
         /**
          * \brief 判断两个端点能否直接用 D3D11 的拷贝 API 传输
