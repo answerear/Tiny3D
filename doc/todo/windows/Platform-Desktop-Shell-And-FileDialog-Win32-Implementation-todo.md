@@ -13,11 +13,11 @@
 | 文件路径 | 性质 | 职责 |
 |----------|------|------|
 | `source/Platform/Include/Adapter/Windows/T3DWin32DesktopShell.h` | 新增 | `Win32DesktopShell : public IDesktopShell` |
-| `source/Platform/Source/Adapter/Windows/T3DWin32DesktopShell.cpp` | 新增 | Win32 Shell 实现（`ShellExecuteW`、`SHOpenFolderAndSelectItems`、`IFileOperation`、`CreateProcessW`） |
+| `source/Platform/Source/Adapter/Windows/T3DWin32DesktopShell.cpp` | 新增 | Win32 Shell 实现（`ShellExecuteW`、`SHOpenFolderAndSelectItems`、`IFileOperation`） |
 | `source/Platform/Include/Adapter/Windows/T3DWin32FileDialog.h` | 新增 | `Win32FileDialog : public IPlatformFileDialog` |
 | `source/Platform/Source/Adapter/Windows/T3DWin32FileDialog.cpp` | 新增 | Windows COM 现代文件对话框实现（`::IFileOpenDialog` / `::IFileSaveDialog`） |
 | `source/Platform/Include/Adapter/Windows/T3DWin32Dir.h` & `Source/Adapter/Windows/T3DWin32Dir.cpp` | 修改 | 两套目录实现均覆盖路径解析与比较策略 |
-| `source/Platform/Include/Adapter/Windows/T3DWin32Process.h` & `Source/Adapter/Windows/T3DWin32Process.cpp` | 修改 | 扩展 `Win32Process`，实现公共设计 §5.2 的受控启动、取输出与回收 |
+| `source/Platform/Include/Adapter/Windows/T3DWin32Process.h` & `Source/Adapter/Windows/T3DWin32Process.cpp` | 修改 | 扩展 `Win32Process`，实现公共设计 §5.2 的受控启动、取输出、回收与独立脱离启动 |
 | `source/Platform/Include/Adapter/Windows/T3DWin32Factory.h` & `Source/Adapter/Windows/T3DWin32Factory.cpp` | 修改 | 新增 Shell、对话框工厂，沿用 `createPlatformProcess()` |
 | `source/Platform/CMakeLists.txt` | 核对 | 现有 Windows 分组收录新增文件，确认链接 `ole32`、`shell32`、`shlwapi` |
 
@@ -76,17 +76,14 @@ private:
      - `DeleteItem(shellItem, nullptr)` → `PerformOperations()`；
      - 检查 `GetAnyOperationsAborted(&aborted)`，成功且未中止返回 `T3D_OK`。
    - 目标卷不支持回收或无法保证可恢复时返回 `T3D_ERR_NOT_SUPPORT`，操作失败返回错误；不回退可能永久删除的 `SHFileOperationW`。
-4. **`launchDetached(const String &exePath, const TArray<String> &args, const String &workingDir)`**：
-   - 按下节的 Windows 参数编码规则构造独立可写的宽字符命令行，`lpApplicationName` 单独传未加引号的路径；
-   - 调用 `::CreateProcessW(wExePath.c_str(), cmdBuf.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, nullptr, wWorkDirOrNull, &si, &pi)`；
-   - 创建失败立即保存 `GetLastError()` 并返回错误；成功后关闭 `pi.hThread` 与 `pi.hProcess`，不加入构建任务的 Job。若宿主 Job 强制随父退出，需先确认可脱离，否则报告不支持；新进程组本身不能解除 Job 约束。
 
-### 2.3 `Win32Process` 受控启动与回收
+### 2.3 `Win32Process` 受控启动、回收与脱离启动
 
 1. **参数与环境**：新增 `start(const ProcessStartInfo &info)` 不走旧 `UTF8ToANSI` 路径。按有效 `PATH` 解析裸工具名（含 `.exe` 补全），向 `CreateProcessW` 传绝对路径、可写 UTF-16 命令行和 `lpCurrentDirectory`。按 Microsoft CRT 规则单独引用 `argv[0]` 和每个参数，空串编码为 `""`；双引号前的 n 个反斜杠编码为 2n+1 个，结束引号前的尾部反斜杠翻倍。用 `GetEnvironmentStringsW` 获取继承快照，按不区分大小写的键覆盖、排序，构造双 NUL 结尾的环境块并指定 `CREATE_UNICODE_ENVIRONMENT`。
 2. **可控生命周期**：每个任务创建独立 Job Object，设置 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`。用 `CREATE_SUSPENDED` 创建子进程，加入 Job 后才 `ResumeThread`；后台命令行工具可加 `CREATE_NO_WINDOW`。任一步失败均终止并等待已创建的子进程、关闭句柄，不允许无监管地继续运行。
 3. **输出管道**：按需分别建立 stdout / stderr 管道。用 `STARTUPINFOEXW`、`STARTF_USESTDHANDLES` 和 `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` 只允许所需标准句柄继承，读端不可继承，未用的标准句柄指向有效设备。父端创建后立即关闭子端副本，两路读线程并发 `ReadFile`，按流增量解码并供 `takeOutput` 取走。优先让工具输出 UTF-8；仅对明确使用本地代码页的工具在适配器内转码。
 4. **等待与清理**：`WaitForSingleObject` 分开处理 `WAIT_TIMEOUT`、`WAIT_FAILED` 与已退出。退出后在关闭句柄前缓存 `GetExitCodeProcess` 结果，不能只用 `STILL_ACTIVE` 判断存活。取消或总超时通过 `TerminateJobObject` 清理受控后代，等待并收尾读线程；残留写端造成阻塞时有界取消读取并标记截断。进程、线程、Job、管道及属性列表按所有权释放，保留终态供重复查询。
+5. **独立脱离启动（`startDetached`）**：在 `T3DWin32Process.cpp` 内直接复用第 1 条的 UTF-8/NUL 校验、`PATH` 解析与 Microsoft CRT 宽字符参数编码辅助函数，构造独立可写的宽字符命令行，`lpApplicationName` 单独传未加引号的解析后路径；调用 `::CreateProcessW(wExePath.c_str(), cmdBuf.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, nullptr, wWorkDirOrNull, &si, &pi)`。创建失败立即保存 `GetLastError()` 并返回错误；成功后关闭 `pi.hThread` 与 `pi.hProcess`，不写入当前实例成员，不加入构建任务的 Job。若宿主 Job 强制随父退出，需先确认可脱离，否则报告不支持；新进程组本身不能解除 Job 约束。
 
 ---
 
@@ -138,7 +135,7 @@ private:
 | **W1** | 含中文路径与空格的 `.chm` / `.tscene` 调用 `openFile` 与 `revealInFileManager` | 准确打开文件；资源管理器打开对应文件夹并高亮精确选中目标文件（含逗号文件名也不误切参数） |
 | **W2** | 调用 `moveToTrash` 删除单个文件及非空目录 | 原路径消失，打开 Windows 回收站可见对应文件/目录并能一键还原 |
 | **W3** | 调用 `openFile` / `openFiles` / `saveFile` / `openFolder`（初始目录含中文） | 每次均准确落入指定初始目录、返回完整 UTF-8 路径、`saveFile` 自动补全 `.tscene` 且覆盖已存在文件时弹确认框；**对话框关闭前后 `Dir::getCurrentPath()` 字节级一致** |
-| **W4** | 调用 `launchDetached` 启动 `TinyPlayer`（带含空格的工程路径参数），随后关闭编辑器 | `TinyPlayer` 独立正常运行，不随编辑器退出被连带终止 |
+| **W4** | 调用 `Process::startDetached` 启动 `TinyPlayer`（带含空格的工程路径参数），随后关闭编辑器 | `TinyPlayer` 独立正常运行，不随编辑器退出被连带终止 |
 | **W5** | `Dir::getAppExecutablePath("scc")` 与 `Dir::pathsEqual("C:/A/b.exe", "c:\\a\\B.EXE")` | 前者返回 `<AppPath>\scc.exe`，后者返回 `true` |
 | **W6** | UTF-16 测试程序回显非常用汉字、空参数、嵌入引号、带空格且以反斜杠结尾的参数、CWD 及 `Path` 覆盖 | 参数逐项一致，父进程 CWD 和环境不变；不存在的程序、无效目录与工具退出 127 可区分 |
 | **W7** | 两个任务同时持续写满 stdout 和 stderr，轮询后取消其中一个，另一个正常退出；再测任务总超时 | 两路日志无死锁、尾部可取；只清理目标 Job，反复执行无句柄增长，独立 `TinyPlayer` 不受影响 |

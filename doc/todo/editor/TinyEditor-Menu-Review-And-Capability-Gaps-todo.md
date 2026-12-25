@@ -297,7 +297,7 @@ flowchart TB
 
 ### 6.1 模块前置任务
 
-- **ED-00**：[Platform 公共接口](../platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md) 统一定义平台无关契约；[Windows](../windows/Platform-Desktop-Shell-And-FileDialog-Win32-Implementation-todo.md)、[macOS](../osx/Platform-Desktop-Shell-And-FileDialog-OSX-Implementation-todo.md)、[Linux](../linux/Platform-Desktop-Shell-And-FileDialog-Linux-Implementation-todo.md) 各自实现。ED-20 用受控 `Process`，ED-12/14 启动独立应用用 `launchDetached`，两者不混用。
+- **ED-00**：[Platform 公共接口](../platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md) 统一定义平台无关契约；[Windows](../windows/Platform-Desktop-Shell-And-FileDialog-Win32-Implementation-todo.md)、[macOS](../osx/Platform-Desktop-Shell-And-FileDialog-OSX-Implementation-todo.md)、[Linux](../linux/Platform-Desktop-Shell-And-FileDialog-Linux-Implementation-todo.md) 各自实现。ED-20 用受控 `Process::start`，ED-12/14 启动独立应用用 `Process::startDetached`，两者不混用。
 - **Core**：[对象与组件生命周期](../core/Core-Editor-Object-Lifecycle-todo.md) 阻塞结构 Undo、粘贴与回退；[资源热重载](../core/Core-Resource-Hot-Reload-todo.md) 阻塞 ED-04/10/11 的运行中刷新；[Prefab 生命周期](../core/Core-Prefab-Mode-Lifecycle-todo.md) 阻塞 ED-15 隔离保存与退出。ED-07 另需同步改 `Agent` / `Time`，ED-09 需验证组件元数据。
 - **Player**：[独立启动与 Bundle](../player/TinyPlayer-Standalone-Bundle-todo.md) 必须先脱离原始工程跑通，再开放独立发布。开发参数 `--project` 不能作为发布验收。
 

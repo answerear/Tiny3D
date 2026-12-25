@@ -77,7 +77,7 @@ bundlebuilder --assets <快照/Assets> --assets <本次暂存/Temp/shaders>
 - 按 [Player 目录契约](../player/TinyPlayer-Standalone-Bundle-todo.md) 向暂存 `<AppRoot>` 部署 `TinyPlayer`、Runtime 核心库、引导用 `FileSystemArchive`、`BundleFSArchive`、目标渲染插件、所需编解码器/UI 插件、Runtime 业务库及传递依赖。校验架构、配置和包内解析路径。
 - 在 `<AppRoot>/Tiny3D.cfg` 序列化完整的 `Settings` 并回读。写入目标 `renderSettings`、`pluginSettings.pluginPath = "."` 和引擎插件列表，设置 `gameSettings.startupSceneUUID`、`gamePluginName`、`bundlePath = "Data/bundle"`。业务插件由 Player 单独加载。cfg 在包外；不依赖 `Game.tasset`、SDK 路径或原工程。
 - 全部检查通过后才切换版本目录，保留上一份成功输出直到切换和复核完成。失败或取消时停止派发、回收进程树并清理本次暂存；替换中延迟取消，切换失败恢复旧版。任何未完成或已取消的构建都不得启动 Player。
-- Build 成功后可显示导出目录。Build And Run 再使用 ED-00 `T3D_DESKTOP_SHELL.launchDetached(完整Player路径, {}, AppRoot)`，**无 `--project` 参数**。这里只报告进程启动请求是否成功；启动失败单独报告并保留构建结果，不将创建进程视为场景已加载。发布验收需实际观察独立启动结果。
+- Build 成功后可显示导出目录。Build And Run 再使用 ED-00 `Process::startDetached(完整Player路径, {}, AppRoot)`，**无 `--project` 参数**。这里只报告进程启动请求是否成功；启动失败单独报告并保留构建结果，不将创建进程视为场景已加载。发布验收需实际观察独立启动结果。
 
 ## 4. 接线和验收
 

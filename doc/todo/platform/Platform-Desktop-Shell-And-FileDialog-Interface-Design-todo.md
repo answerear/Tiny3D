@@ -45,7 +45,7 @@
 | 系统默认关联打开文件/目录 | `T3D_DESKTOP_SHELL.openFile(path)` | `ED-13`：`Help -> API Document`（`.chm`/`.html`）；`ED-06`：`Assets -> Open` | 消除 `ExternalIDELauncher.cpp` 的 `#include <shellapi.h>` / `ShellExecuteW` |
 | 文件管理器定位并高亮选中 | `T3D_DESKTOP_SHELL.revealInFileManager(path)` | `ED-06`：`Assets -> Show in Explorer` | 新增 |
 | 安全移入系统回收站 | `T3D_DESKTOP_SHELL.moveToTrash(path)` | `ED-06`：`Assets -> Delete`（删除资产及 `.meta`） | 新增 |
-| 独立启动 | `T3D_DESKTOP_SHELL.launchDetached(exe, args, workDir)` | `ED-12` 启动 `TinyPlayer`；`ED-14` 启动 `TinyLauncher` / 新 `TinyEditor`；外部 IDE | 不再通过销毁临时 `Process` 模拟脱离；启动成功不表示工程就绪 |
+| 独立启动 | `Process::startDetached(exe, args, workDir)` | `ED-12` 启动 `TinyPlayer`；`ED-14` 启动 `TinyLauncher` / 新 `TinyEditor`；外部 IDE | 不再通过销毁临时 `Process` 模拟脱离；启动成功不表示工程就绪 |
 | 受控子进程 | `Process::start(const ProcessStartInfo &)` | `ED-20` 的 `EditorTaskManager` 调度 `ED-11` 转换、`ED-12` 构建及 CMake、vswhere 等工具 | 替换命令字符串、`CreateProcessA` / `popen` 和编辑器自管管道 |
 | 系统文件拖入 | 既有 `APP_DROPFILE` / `AppDropEvent` | `EditorApp::processEvents` 复制路径，交给 `ED-11` 导入 | 不新增平台专用拖放接口，平台统一释放 |
 | 系统打开/多选/保存/选目录对话框 | `T3D_FILE_DIALOG.openFile / openFiles / saveFile / openFolder` | `ED-04`：`Open Scene` / `Save As`；`ED-11`：`Import New Asset...` 多选导入；`ED-12`：`Build Settings` 选导出目录 | 彻底消除 `TinyImGui/Source/ImOpenFileDialog.cpp` 中所有 Win32 API、ANSI 260 字节上限与 CWD 篡改缺陷 |
@@ -73,7 +73,7 @@ namespace Tiny3D
 {
     /**
      * \brief 桌面操作系统 Shell 能力的平台适配器接口
-     * \remarks 所有路径、URL 与命令行参数均约定为 UTF-8 编码。
+     * \remarks 所有路径与 URL 均约定为 UTF-8 编码。
      *          移动端（Android / iOS）工厂返回 nullptr，由 DesktopShell 返回 T3D_ERR_NOT_SUPPORT。
      */
     class IDesktopShell : public Allocator
@@ -100,16 +100,6 @@ namespace Tiny3D
          * \brief 将指定文件或目录移入系统回收站（而非直接永久删除）
          */
         virtual TResult moveToTrash(const String &path) = 0;
-
-        /**
-         * \brief 以脱离父进程的方式启动独立外部可执行文件（无需 wait，不随编辑器退出而终止）
-         * \param [in] exePath    : 可执行文件完整路径（UTF-8）
-         * \param [in] args       : 参数数组（由平台适配器安全转义/直传 argv，禁止手工拼命令行防注入）
-         * \param [in] workingDir : 子进程工作目录（空串继承父进程当前目录）
-         */
-        virtual TResult launchDetached(const String &exePath,
-                                       const TArray<String> &args,
-                                       const String &workingDir) = 0;
     };
 }
 
@@ -145,9 +135,6 @@ namespace Tiny3D
         TResult openFile(const String &path);
         TResult revealInFileManager(const String &path);
         TResult moveToTrash(const String &path);
-        TResult launchDetached(const String &exePath,
-                               const TArray<String> &args = {},
-                               const String &workingDir = String());
 
     protected:
         IDesktopShell *mImpl {nullptr};
@@ -164,10 +151,9 @@ namespace Tiny3D
 ### 3.3 `DesktopShell` 门面层统一契约（各平台无需重复实现）
 - 构造时 `mImpl = T3D_PLATFORM_FACTORY.createPlatformDesktopShell();`；析构时 `T3D_SAFE_DELETE(mImpl);`；
 - 任意方法调用时若 `mImpl == nullptr` → 统一返回 `T3D_ERR_NOT_SUPPORT`；
-- 若核心参数 `url` / `path` / `exePath` 为空 → 统一返回 `T3D_ERR_INVALID_PARAM`；
+- 若核心参数 `url` / `path` 为空 → 统一返回 `T3D_ERR_INVALID_PARAM`；
 - `openUrl`：严格校验前缀为 `http://` 或 `https://`（忽略大小写），拒绝 `file://`、任意可执行路径或控制字符，防范命令注入；
-- `openFile` / `revealInFileManager` / `moveToTrash` / `launchDetached`：目标不存在返回 `T3D_ERR_FILE_NOT_EXIST`。`moveToTrash` 不得自行回退永久删除。
-- `launchDetached` 使用可执行文件完整路径；参数及工作目录遵守 §5.2 的传值规则。只报告启动是否成功，不提供等待、输出、退出码或取消，不加入受控任务的终止范围。启动失败必须返回错误；`T3D_OK` 不代表应用就绪、任务完成或工程已打开（见 §7）。
+- `openFile` / `revealInFileManager` / `moveToTrash`：目标不存在返回 `T3D_ERR_FILE_NOT_EXIST`。`moveToTrash` 不得自行回退永久删除。
 
 ---
 
@@ -338,17 +324,23 @@ struct ProcessOutput
 TResult start(const ProcessStartInfo &info);
 TResult takeOutput(ProcessOutput &out);
 
+// 独立脱离启动的静态门面；IProcess 对应增加同签名纯虚方法
+static TResult startDetached(const String &exePath,
+                             const TArray<String> &args = {},
+                             const String &workingDir = String());
+
 // 沿用已有方法
 TResult wait(uint32_t timeout = -1);
 TResult terminate(int32_t exitCode);
 uint32_t getExitCode() const;
 ```
 
-1. **启动输入**：`exePath` 不带引号，优先传绝对路径；受控进程也允许裸工具名（如 `cmake`），仅从子进程有效 `PATH` 的绝对目录解析，找不到即失败。`args` 不含 `argv[0]`，每项一个原始参数，保留空串、空格、引号、反斜杠和特殊字符，不预转义、不经 Shell。`workingDir` 为绝对目录或空串（继承）。环境在启动时复制，`inheritEnvironment=false` 从空环境开始，按系统键名规则覆盖，空值仍为已设置。不得临时修改父进程 CWD 或环境；非法 UTF-8、嵌入 NUL、空环境键或键含 `=` 返回 `T3D_ERR_INVALID_PARAM`。
+1. **启动输入**：`exePath` 不带引号，优先传绝对路径；也允许裸工具名（如 `cmake`、`xdg-open`），仅从子进程有效 `PATH` 的绝对目录解析，找不到即失败。`args` 不含 `argv[0]`，每项一个原始参数，保留空串、空格、引号、反斜杠和特殊字符，不预转义、不经 Shell。`workingDir` 为绝对目录或空串（继承）。环境在启动时复制，`inheritEnvironment=false` 从空环境开始，按系统键名规则覆盖，空值仍为已设置。不得临时修改父进程 CWD 或环境；非法 UTF-8、嵌入 NUL、空环境键或键含 `=` 返回 `T3D_ERR_INVALID_PARAM`。
 2. **启动结果**：一个实例同时只允许一个受控任务。`start` 仅在系统确认启动后返回 `T3D_OK`，不等待工具退出。空 `exePath` 返回 `T3D_ERR_INVALID_PARAM`，目标缺失返回 `T3D_ERR_FILE_NOT_EXIST`；目录设置、权限、管道、创建或执行失败返回 `T3D_ERR_PROCESS_CREATED`，记录失败阶段与系统原因并回收已创建的资源，不生成虚假退出码。运行中重复启动返回 `T3D_ERR_FAIL`，不破坏原任务。
 3. **输出**：从启动起独立、并发排空已启用的 stdout / stderr，禁止先等待退出或读完一路才读另一路。各流按原序增量解码 UTF-8，保留跨块字符，非法序列替换并记录；不承诺跨流顺序。`takeOutput` 非阻塞地取走两路未读文本并清空本批，无新数据或未捕获时返回 `T3D_OK` 和空文本，读取出错返回 `T3D_ERR_FAIL`。每路有界缓存，溢出标记 `truncated` 并继续排空；关键结果被截断不得当成完整数据。终态后仍能取最后一批。
 4. **等待与退出码**：`wait(0)` 非阻塞轮询，正值为毫秒，`(uint32_t)-1` 无限等待。单次 `T3D_ERR_TIMEOUT` 只表示尚未结束，不能丢弃实例；`T3D_OK` 表示已回收、输出已收尾，不等于工具成功。仅此后读取缓存的 `getExitCode()`；正常退出 0 为成功，非零（包括 127）为工具失败。等待系统错误单独上报，不当成超时。
 5. **取消和超时回收**：任务所有者串行调用进程方法，以短时 `wait` 检查取消请求和任务总截止时间。取消、到期或关闭时调用 `terminate(exitCode)`，终止该任务及受控后代，确认退出、回收并结束读端，再取尾部日志；新重载下成功终止后 `wait` 可重复确认终态。自然退出竞态保留实际退出码，终止失败须报告并继续负责回收。后代持有管道时限制收尾时长，必要时标记截断。析构对未回收的新式受控任务兜底清理，不改变旧重载的析构语义。任务层分别记录启动失败、等待失败、非零退出、取消、总超时，不用合成退出码反推原因。
+6. **独立脱离启动（`startDetached`）**：作为 `Process` 的静态门面（不混入 `ProcessStartInfo`，避免受控实例状态机分裂）。门面内部按需调用 `T3D_PLATFORM_FACTORY.createPlatformProcess()` 创建临时 `IProcess`，执行 `startDetached` 后立即释放，不引入散落 `static` 状态变量；工厂返回 `nullptr` 或未支持的移动端返回 `T3D_ERR_NOT_SUPPORT`。`exePath`、`args`、`workingDir` 遵守第 1、2 条的传值、校验与错误码规则（应用层启动器优先传 `Dir::getExecutablePath` 解析出的绝对路径，也允许按有效 `PATH` 解析裸命令名）。只在系统确认启动后返回 `T3D_OK`，随后彻底脱离父进程，不提供等待、输出、退出码或取消，不加入受控任务进程组/Job 终止范围，不随父进程退出而终止；`T3D_OK` 不代表应用就绪、任务完成或工程已打开（见 §7）。
 
 ### 5.3 既有文件拖放事件的所有权
 
@@ -397,10 +389,10 @@ uint32_t getExitCode() const;
 2. **`source/Editor/TinyEditor/ExternalIDELauncher.cpp`**：
    - `openWithShell()` 改调 `T3D_DESKTOP_SHELL.openFile(slnPath)`；
    - `pathsEqual()` 改调 `Dir::pathsEqual(a, b)`；
-   - `findVswhere()` 改调 `Environment::get("ProgramFiles(x86)")`，`discoverVisualStudio` 用受控进程逐项传参并读取 stdout；显式启动 IDE 用 `launchDetached(editorPath, {slnPath})`。
-3. **`ED-11` / `ED-12`**：`ProjectManager.cpp` 用 `Dir::getAppExecutablePath("scc")` 替换平台拼路径与命令字符串。`mconv` / `imgconv` / `scc`、构建与打包均走受控任务；仅在构建成功后用 `launchDetached` 运行 `TinyPlayer`。`EditorApp.cpp` 接收外部拖入按 §5.3 执行。
+   - `findVswhere()` 改调 `Environment::get("ProgramFiles(x86)")`，`discoverVisualStudio` 用受控进程逐项传参并读取 stdout；显式启动 IDE 用 `Process::startDetached(editorPath, {slnPath})`。
+3. **`ED-11` / `ED-12`**：`ProjectManager.cpp` 用 `Dir::getAppExecutablePath("scc")` 替换平台拼路径与命令字符串。`mconv` / `imgconv` / `scc`、构建与打包均走受控任务；仅在构建成功后用 `Process::startDetached` 运行 `TinyPlayer`。`EditorApp.cpp` 接收外部拖入按 §5.3 执行。
 4. **`ED-20` / `EditorTaskManager`**：工作线程持有每个任务的 `Process`，按 §5.2 轮询、取日志、处理取消/超时并回收，主线程只接收进度与终态。`CppBuildSystem.h/.cpp` 从生成 CMake 配置、构建参数开始就传 `ProcessStartInfo`，替换两套 `runCommand(cmdLine, ...)` 及其调用者，不再拼引号、`cd`、`2>&1` 或使用 `CreateProcessA` / `popen`；任一步失败不启动后续阶段。
-5. **`ED-14` 工程切换**：独立启动或唤起 `TinyLauncher`，由启动方通过 `Dir::getAppExecutablePath("TinyEditor")` 与 `launchDetached` 拉起新编辑器。保留解析器已有的 `{"-p", path, "-n", name, "-c" 或 "-o"}` 参数形式，扩展启动参数或现有 `NetworkManager` IPC 传递本次切换请求 ID。
+5. **`ED-14` 工程切换**：独立启动或唤起 `TinyLauncher`，由启动方通过 `Dir::getAppExecutablePath("TinyEditor")` 与 `Process::startDetached` 拉起新编辑器。保留解析器已有的 `{"-p", path, "-n", name, "-c" 或 "-o"}` 参数形式，扩展启动参数或现有 `NetworkManager` IPC 传递本次切换请求 ID。
    - 原编辑器先处理未保存更改，在发起请求前登记等待状态，期间保持当前工程可用。新编辑器完成目标工程加载及主窗口初始化后，通过应用层 IPC 回报 `Ready(请求 ID, 目标工程, 新实例 ID)`；经 Launcher 中转时须将结果送回原实例。
    - 原编辑器仅在匹配本次请求、工程和新实例且确认可关闭后退出。创建进程、Launcher 应答、发现 PID 或建立连接均不等于就绪。启动失败、取消、加载失败、断连或超时均保留原工程并提示；忽略迟到、重复或不匹配的回执。Platform 不解释工程协议。
 
@@ -415,7 +407,7 @@ uint32_t getExitCode() const;
 | `source/Platform/Include/Shell/T3DDesktopShell.h` & `Source/Shell/T3DDesktopShell.cpp` | 新增 | `DesktopShell` (`T3D_DESKTOP_SHELL`) 单例门面与公共校验 |
 | `source/Platform/Include/Shell/T3DFileDialog.h` & `Source/Shell/T3DFileDialog.cpp` | 新增 | `FileDialog` (`T3D_FILE_DIALOG`) 单例门面 |
 | `source/Platform/Include/Adapter/T3DDirInterface.h`、`Include/IO/T3DDir.h`、`Source/IO/T3DDir.cpp`、`Include/Adapter/Unix/T3DUnixDir.h`、`Source/Adapter/Unix/T3DUnixDir.cpp` | 修改 | §5.1 两个虚方法、四个静态方法及 Unix 默认实现 |
-| `source/Platform/Include/Adapter/T3DProcessInterface.h`、`Include/Process/T3DProcess.h`、`Source/Process/T3DProcess.cpp` | 修改 | §5.2 结构体、启动重载、取输出与既有方法契约；具体实现见三端文档，Unix 代码共享 |
+| `source/Platform/Include/Adapter/T3DProcessInterface.h`、`Include/Process/T3DProcess.h`、`Source/Process/T3DProcess.cpp` | 修改 | §5.2 结构体、受控启动重载、取输出、静态 `startDetached` 与既有方法契约；具体实现见三端文档，Unix 代码共享 |
 | `source/Platform/Include/Application/T3DAppEvents.h`、`Source/Adapter/Common/T3DSDLApplication.cpp` | 修改 | 更新借用期注释，在公共事件泵统一释放载荷 |
 | `source/Platform/Include/T3DPlatformErrorDef.h`、`source/Platform/CMakeLists.txt` | 修改 | 在 `PlatformErrorCode` 末尾新增原文引用但尚未定义的 `T3D_ERR_NOT_SUPPORT`，不重排旧值；接入 Shell 分组 |
 | `source/Platform/Include/Adapter/T3DFactoryInterface.h`、`Include/T3DPlatform.h`、`Source/T3DPlatform.cpp`、`Include/T3DPlatformLib.h` | 修改 | 工厂接入、单例生命周期管理与统一导出 |

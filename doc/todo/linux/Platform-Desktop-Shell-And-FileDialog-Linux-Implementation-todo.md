@@ -13,7 +13,7 @@
 | 文件路径 | 性质 | 职责 |
 |----------|------|------|
 | `source/Platform/Include/Adapter/Linux/T3DLinuxDesktopShell.h` | 新增 | `LinuxDesktopShell : public IDesktopShell` |
-| `source/Platform/Source/Adapter/Linux/T3DLinuxDesktopShell.cpp` | 新增 | Linux Desktop Shell 实现（`xdg-open`、D-Bus `FileManager1`、`gio trash`、脱离启动） |
+| `source/Platform/Source/Adapter/Linux/T3DLinuxDesktopShell.cpp` | 新增 | Linux Desktop Shell 实现（`xdg-open`、D-Bus `FileManager1`、`gio trash`） |
 | `source/Platform/Include/Adapter/Linux/T3DLinuxFileDialog.h` | 新增 | `LinuxFileDialog : public IPlatformFileDialog` |
 | `source/Platform/Source/Adapter/Linux/T3DLinuxFileDialog.cpp` | 新增 | Linux 桌面文件对话框实现（优先 `zenity` / `kdialog` 探测，零强制 GTK 编译期依赖） |
 | `source/Platform/Include/Adapter/Linux/T3DLinuxDir.h` & `Source/Adapter/Linux/T3DLinuxDir.cpp` | 修改 | 实现 `isCaseSensitiveFileSystem()` 与 `resolveExecutablePath()` |
@@ -25,34 +25,29 @@
 
 ## 2. `LinuxDesktopShell` 实现细节
 
-头文件依赖（仅 `.cpp`）：`<unistd.h>`、`<sys/types.h>`、`<sys/wait.h>`、`<fcntl.h>`、`<spawn.h>`。
+所有外部工具调用均直接复用 `Process::startDetached` 与受控 `Process`（不单独维护 POSIX 派生代码，不直接引入 `<unistd.h>` / `<sys/wait.h>` / `<spawn.h>`）。
 
-### 2.1 脱离启动辅助 `spawnDetachedArgv(const TArray<String> &argv, const String &workingDir)`
-- 父进程先解析工具路径、准备参数数组和带 `O_CLOEXEC` 的启动错误管道；第一次 `fork()` 后，中间子进程 `setsid()`、重定向标准流到 `/dev/null`，按需 `chdir()`，再做第二次 `fork()`。
-- 孙进程直接 `execve`，中间进程关闭写端并 `_exit`。任何准备、第二次派生或执行失败均通过管道回传阶段和 `errno`。父进程关闭自己的写端，`waitpid` 回收中间进程并检查启动管道；不能仅凭第一次 `fork` 或中间进程退出 0 报成功。不等待目标程序结束。
-
-### 2.2 各方法具体实现
+### 2.1 各方法具体实现
 
 1. **`openUrl(const String &url)`** 与 **`openFile(const String &path)`**：
-   - 构造 `argv = { "xdg-open", target }`，调用 `spawnDetachedArgv(argv, "")`。
+   - 直接调用 `Process::startDetached("xdg-open", {target})`（由 `PosixProcess` 按有效 `PATH` 解析 `xdg-open`）。
 2. **`revealInFileManager(const String &path)`**：
    - **优先方案（支持高亮选中精确文件）**：若系统存在 `dbus-send`（Freedesktop 标准 `org.freedesktop.FileManager1.ShowItems`，GNOME Nautilus / KDE Dolphin / Nemo / Thunar 均支持）：
      - 将绝对路径做最小 percent-encoding 转为 `file://<encodedPath>`；
      - 用受控 `Process` 将 `--session`、`--print-reply`、目标服务、对象路径、`ShowItems` 方法及两个参数逐项交给 `dbus-send`，设定有限等待并检查应答；
-   - **回退方案**：若 D-Bus 调用失败，取文件所在父目录 `parentDir`，调用 `xdg-open <parentDir>`。
+   - **回退方案**：若 D-Bus 调用失败，取文件所在父目录 `parentDir`，调用 `Process::startDetached("xdg-open", {parentDir})`。
 3. **`moveToTrash(const String &path)`**：
    - **优先方案**：用受控 `Process` 启动 `gio`，`args = {"trash", path}`，等待并检查退出码是否为 `0`；
    - **次选方案**：若无 `gio`，尝试 `kioclient5 move <path> trash:/`（KDE 环境）；
    - 均不可用时返回 `T3D_ERR_NOT_SUPPORT`，已执行但失败则报告错误，不回退永久删除。
-4. **`launchDetached(const String &exePath, const TArray<String> &args, const String &workingDir)`**：
-   - 构造 `argv = [exePath, args...]`，直接调用 `spawnDetachedArgv(argv, workingDir)`。
 
-### 2.3 `PosixProcess` 受控启动与回收（与 macOS 共用）
+### 2.2 `PosixProcess` 受控启动、回收与脱离启动（与 macOS 共用）
 
-1. **直接子进程**：`start(const ProcessStartInfo &info)` 在父进程准备稳定的 UTF-8 `argv`、`envp` 和解析后的绝对路径，按子进程有效 `PATH` 查找裸工具名。单次 `fork`，不走 §2.1，不调用旧 `parseCommandLineArgs`。子进程只做异步信号安全操作：建立独立进程组 `setpgid(0, 0)`，按需 `chdir`、`dup2`、关闭无关描述符后 `execve`。
+1. **直接子进程**：`start(const ProcessStartInfo &info)` 在父进程准备稳定的 UTF-8 `argv`、`envp` 和解析后的绝对路径，按子进程有效 `PATH` 查找裸工具名。单次 `fork`，不走脱离启动的双 `fork` 路径，不调用旧 `parseCommandLineArgs`。子进程只做异步信号安全操作：建立独立进程组 `setpgid(0, 0)`，按需 `chdir`、`dup2`、关闭无关描述符后 `execve`。
 2. **启动确认**：Linux 用 `pipe2(O_CLOEXEC)` 建立独立错误管道，子端准备或执行失败写入阶段与 `errno` 后 `_exit(127)`；父端关闭写端，收到错误则 `waitpid` 回收并返回启动失败。正常 `execve` 关闭写端，确认无错误后进入运行态；读取异常也要清理，不把真实工具退出 127 当启动失败。
 3. **输出**：按需建立两条数据管道，仅将父端读描述符设为非阻塞，尽早关闭各自不用的端点。独立 I/O 线程用 `poll` 公平排空两路，处理 `EINTR`、`EAGAIN`、`POLLHUP` 后残余数据及 EOF，按流解码并缓存供 `takeOutput` 使用。对后代持有的写端设置收尾期限，超限关闭并标记截断。
 4. **回收**：使用单调时钟和 `waitpid(pid, ..., WNOHANG)` 实现轮询，`EINTR` 重试，按 `WIFEXITED` / `WIFSIGNALED` 缓存退出码或 `128 + 信号号`。取消或总超时仅向本任务已确认的进程组发 `SIGTERM`，宽限期后必要时 `SIGKILL`；由唯一所有者收割直属子进程，结束读线程并关闭所有描述符。禁止误杀编辑器进程组或回收其他任务的子进程。
+5. **独立脱离启动（`startDetached`）**：复用第 1、2 条的路径解析、参数数组准备和带 `O_CLOEXEC` 的启动错误管道（Linux 用 `pipe2(O_CLOEXEC)`，macOS 用串行保护的 `pipe + fcntl(FD_CLOEXEC)`）。第一次 `fork()` 后，中间子进程 `setsid()`、重定向标准流到 `/dev/null`，按需 `chdir()`，再做第二次 `fork()`；孙进程直接 `execve()`，中间进程关闭写端并 `_exit`。任何准备、第二次派生或执行失败均通过管道回传阶段和 `errno`。父进程关闭自己的写端，`waitpid` 回收中间进程并检查启动管道；不能仅凭第一次 `fork` 或中间进程退出 0 报成功。不等待目标程序结束，不写入当前实例状态，不纳入受控进程组。
 
 ---
 

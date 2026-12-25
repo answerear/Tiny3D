@@ -13,7 +13,7 @@
 | 文件路径 | 性质 | 职责 |
 |----------|------|------|
 | `source/Platform/Include/Adapter/OSX/T3DOSXDesktopShell.h` | 新增 | `OSXDesktopShell : public IDesktopShell` |
-| `source/Platform/Source/Adapter/OSX/T3DOSXDesktopShell.mm` | 新增 | Cocoa `NSWorkspace` / `NSFileManager` / `NSTask` 实现 |
+| `source/Platform/Source/Adapter/OSX/T3DOSXDesktopShell.mm` | 新增 | Cocoa `NSWorkspace` / `NSFileManager` 实现 |
 | `source/Platform/Include/Adapter/OSX/T3DOSXFileDialog.h` | 新增 | `OSXFileDialog : public IPlatformFileDialog` |
 | `source/Platform/Source/Adapter/OSX/T3DOSXFileDialog.mm` | 新增 | Cocoa `NSOpenPanel` / `NSSavePanel` 实现 |
 | `source/Platform/Include/Adapter/OSX/T3DOSXDir.h` & `Source/Adapter/OSX/T3DOSXDir.mm` | 修改 | 实现 `isCaseSensitiveFileSystem()` 与 `resolveExecutablePath()`（支持 `.app` Bundle 优先探测） |
@@ -45,15 +45,13 @@
    - `NSError *error = nil;`
    - `BOOL ok = [[NSFileManager defaultManager] trashItemAtURL:fileUrl resultingItemURL:nil error:&error];`
    - 返回 `ok ? T3D_OK : T3D_ERR_FAIL`。
-5. **`launchDetached(const String &exePath, const TArray<String> &args, const String &workingDir)`**：
-   - 传入 §4 解析出的 Bundle 内可执行文件或裸二进制，不能把 `.app` 目录交给执行接口。需要新编辑器实例时，不以 `NSWorkspace` 打开已有应用或异步提交成功替代新进程创建。
-   - 使用 `NSTask`，设置 `executableURL`、逐项转换的 `arguments` 和非空时的 `currentDirectoryURL`，标准流重定向到 `[NSFileHandle fileHandleWithNullDevice]`。检查 `launchAndReturnError:`，失败记录 `NSError` 并返回错误；成功由 Foundation 管理退出通知和回收，不在 UI 线程 `waitUntilExit`，不纳入受控任务进程组。
 
-### 2.1 `PosixProcess` 受控启动与回收
+### 2.1 `PosixProcess` 受控启动、回收与脱离启动
 
 1. 复用 `Adapter/Unix/T3DPosixProcess.cpp` 的单次 `fork` + `execve` 路径。父端根据有效环境的 `PATH` 或指定的完整路径解析工具，准备 UTF-8 `argv`、`envp` 及工作目录，不使用旧字符串解析器。Bundle 工具必须执行内部二进制，不通过 `open`、`NSWorkspace` 或 Shell 间接启动，否则等待和取消的对象会变成启动器。
 2. macOS 不依赖 Linux 的 `pipe2`：用 `pipe` + `fcntl(FD_CLOEXEC)` 建立启动错误管道与所需数据管道，串行保护创建、设置标志和派生阶段以免并发继承。子进程在 `execve` 前仅执行异步信号安全操作（`setpgid`、`chdir`、`dup2`、`close` 等），不得进入 Foundation、分配内存或调用日志系统。失败通过独立管道写回阶段和 `errno` 后 `_exit`，父端回收；成功执行自动关闭写端，真实退出 127 仍是工具结果。
 3. 父端关闭冗余写端，独立 I/O 线程 `poll` 非阻塞读端并发排空 stdout / stderr，增量解码供 `takeOutput` 取走，不依赖 AppKit 主循环。用单调时钟及 `waitpid` 处理短等待、`EINTR` 和退出状态，信号退出按 `128 + 信号号` 记录。取消或任务总超时向已确认的独立进程组发 `SIGTERM`，宽限期后按需 `SIGKILL`；回收直属子进程、限时收尾读端并关闭描述符，保留退出码与尾部日志。
+4. **独立脱离启动（`startDetached`，与 Linux 共用 `T3DPosixProcess.cpp`）**：传入 §4 解析出的 Bundle 内可执行文件、裸二进制或按有效 `PATH` 解析的命令，不能把 `.app` 目录交给执行接口，也不以 `NSWorkspace` 打开已有应用或异步提交成功替代新进程创建。复用第 1、2 条的路径解析、UTF-8 `argv` 准备与 `pipe + fcntl(FD_CLOEXEC)`（串行保护）启动错误管道，执行双 `fork()`：中间子进程 `setsid()`、将标准流重定向到 `/dev/null`、按需 `chdir()` 后第二次 `fork()`，孙进程仅做异步信号安全操作后直接 `execve()`，中间进程关闭写端并 `_exit`。任何准备、第二次派生或执行失败均经错误管道回传阶段和 `errno`；父进程关闭写端、`waitpid` 回收中间进程并检查错误管道，确认孙进程成功执行后返回 `T3D_OK`。孙进程由 `launchd` 托管独立存活，无僵尸进程，不纳入受控任务进程组。
 
 ---
 
@@ -112,4 +110,4 @@ AppKit 的 `NSOpenPanel` / `NSSavePanel` **必须在主线程运行**：
 | **M5** | Apple Silicon (arm64) 与 Intel (x86_64) 编译验证（参考 `Apple-Universal-Support-Plan-todo.md`） | 零 ARC/MRC 泄漏、零弃用 API 编译报错 |
 | **M6** | Bundle 内工具和裸工具回显中文、空参数、引号、反斜杠、工作目录及环境 | `argv` 逐项一致，父进程状态不变；无执行权限、无效目录与程序实际退出 127 可区分 |
 | **M7** | 两路同时写入超过管道容量的数据，短等待后继续或取消，另测带后代的任务总超时 | UI 可响应，输出尾部可取或有截断标记，活动监视器及 `lsof` 检查无残留受控进程或描述符增长 |
-| **M8** | 用 `launchDetached` 拉起 Bundle 内的新编辑器，分别模拟就绪与超时；Finder 多文件拖入后延迟导入 | 新实例独立存活，原实例只在匹配 `Ready` 后退出；拖放路径副本有效，无重复导入或重复释放 |
+| **M8** | 用 `Process::startDetached` 拉起 Bundle 内的新编辑器，分别模拟就绪与超时；Finder 多文件拖入后延迟导入 | 新实例独立存活，原实例只在匹配 `Ready` 后退出；拖放路径副本有效，无重复导入或重复释放 |
