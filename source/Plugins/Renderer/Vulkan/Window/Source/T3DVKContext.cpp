@@ -1666,8 +1666,11 @@ namespace Tiny3D
 
     TResult VKContext::resizeRenderTexture(RenderTexture *rt, uint32_t w, uint32_t h)
     {
-        // TODO: implement when render texture resize is needed
-        return T3D_OK;
+        (void)rt;
+        (void)w;
+        (void)h;
+        T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "resizeRenderTexture : not implemented on Vulkan yet !");
+        return T3D_ERR_NOT_IMPLEMENT;
     }
 
     //--------------------------------------------------------------------------
@@ -1695,6 +1698,12 @@ namespace Tiny3D
             }
 
             const auto &desc = buffer->getDescriptor();
+            if (desc.width == 0 || desc.height == 0)
+            {
+                T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "createRenderTexture : invalid size [%u x %u] !", desc.width, desc.height);
+                ret = T3D_ERR_INVALID_PARAM;
+                break;
+            }
             if (!mCapabilities.checkRenderTextureFormat(LOG_TAG_VKRENDERER, "createRenderTexture", desc.format,
                 desc.sampleDesc.Count, (buffer->getGPUAccess() & kGPUUnorderedAccess) != 0)
                 || !mCapabilities.checkRenderTextureLayout(LOG_TAG_VKRENDERER, "createRenderTexture", desc, buffer->getGPUAccess()))
@@ -2639,9 +2648,16 @@ namespace Tiny3D
 
     RHIPixelBuffer2DPtr VKContext::createPixelBuffer2D(PixelBuffer2D *buffer)
     {
-        if (!mCapabilities.checkCompressedTextureFormat(LOG_TAG_VKRENDERER, "createPixelBuffer2D",
-            buffer->getDescriptor().format, 2, buffer->getDescriptor().width, buffer->getDescriptor().height,
-            buffer->getDescriptor().sampleDesc.Count, (buffer->getGPUAccess() & kGPUUnorderedAccess) != 0))
+        if (buffer == nullptr)
+        {
+            return nullptr;
+        }
+        const auto &srcDesc = buffer->getDescriptor();
+        if (!RHICapabilities::checkTextureLayout(LOG_TAG_VKRENDERER, "createPixelBuffer2D",
+                2, srcDesc.width, srcDesc.height, 1, srcDesc.arraySize, srcDesc.mipmaps, false, srcDesc.sampleDesc.Count)
+            || !mCapabilities.checkCompressedTextureFormat(LOG_TAG_VKRENDERER, "createPixelBuffer2D",
+                srcDesc.format, 2, srcDesc.width, srcDesc.height,
+                srcDesc.sampleDesc.Count, (buffer->getGPUAccess() & kGPUUnorderedAccess) != 0))
         {
             return nullptr;
         }
@@ -2811,9 +2827,16 @@ namespace Tiny3D
 
     RHIPixelBufferCubemapPtr VKContext::createPixelBufferCubemap(PixelBufferCubemap *buffer)
     {
-        if (!mCapabilities.checkCompressedTextureFormat(LOG_TAG_VKRENDERER, "createPixelBufferCubemap",
-            buffer->getDescriptor().format, 2, buffer->getDescriptor().width, buffer->getDescriptor().height, 1,
-            (buffer->getGPUAccess() & kGPUUnorderedAccess) != 0))
+        if (buffer == nullptr)
+        {
+            return nullptr;
+        }
+        const auto &srcDesc = buffer->getDescriptor();
+        if (!RHICapabilities::checkTextureLayout(LOG_TAG_VKRENDERER, "createPixelBufferCubemap",
+                2, srcDesc.width, srcDesc.height, 1, srcDesc.arraySize, srcDesc.mipmaps, true, srcDesc.sampleDesc.Count)
+            || !mCapabilities.checkCompressedTextureFormat(LOG_TAG_VKRENDERER, "createPixelBufferCubemap",
+                srcDesc.format, 2, srcDesc.width, srcDesc.height, 1,
+                (buffer->getGPUAccess() & kGPUUnorderedAccess) != 0))
         {
             return nullptr;
         }

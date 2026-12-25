@@ -26,6 +26,7 @@
 #include "T3DNullContext.h"
 #include "T3DNullWindow.h"
 #include "T3DNullRenderState.h"
+#include "T3DNullRenderBuffer.h"
 
 
 namespace Tiny3D
@@ -74,7 +75,11 @@ namespace Tiny3D
     
     RHIPixelBuffer2DPtr NullContext::createRenderTexture(PixelBuffer2D *buffer)
     {
-        return nullptr;
+        if (buffer == nullptr)
+        {
+            return nullptr;
+        }
+        return NullPixelBuffer2D::create();
     }
     
     //--------------------------------------------------------------------------
@@ -242,28 +247,44 @@ namespace Tiny3D
     
     RHIPixelBuffer1DPtr NullContext::createPixelBuffer1D(PixelBuffer1D *buffer)
     {
-        return nullptr;
+        if (buffer == nullptr)
+        {
+            return nullptr;
+        }
+        return NullPixelBuffer1D::create();
     }
 
     //--------------------------------------------------------------------------
     
     RHIPixelBuffer2DPtr NullContext::createPixelBuffer2D(PixelBuffer2D *buffer)
     {
-        return nullptr;
+        if (buffer == nullptr)
+        {
+            return nullptr;
+        }
+        return NullPixelBuffer2D::create();
     }
 
     //--------------------------------------------------------------------------
     
     RHIPixelBuffer3DPtr NullContext::createPixelBuffer3D(PixelBuffer3D *buffer)
     {
-        return nullptr;
+        if (buffer == nullptr)
+        {
+            return nullptr;
+        }
+        return NullPixelBuffer3D::create();
     }
 
     //--------------------------------------------------------------------------
 
     RHIPixelBufferCubemapPtr NullContext::createPixelBufferCubemap(PixelBufferCubemap *buffer)
     {
-        return nullptr;
+        if (buffer == nullptr)
+        {
+            return nullptr;
+        }
+        return NullPixelBufferCubemap::create();
     }
 
     //--------------------------------------------------------------------------

@@ -282,7 +282,7 @@ namespace Tiny3D
         TResult attachGraphicsShader(ShaderVariant *shader, ShaderVariantPtr &currentVariant);
 
         void releaseRenderTextureResources(GLES3PixelBuffer2D *pb);
-        TResult buildRenderTextureResources(PixelBuffer2D *buffer, GLES3PixelBuffer2D *glPixelBuffer);
+        TResult buildRenderTextureResources(const PixelBuffer2DDesc &desc, GLES3PixelBuffer2D *glPixelBuffer);
 
         GLuint getGLBufferHandle(RenderBuffer *buffer) const;
         bool getGLImageInfo(RenderBuffer *buffer, GLuint &outTex, GLenum &outFormat, GLboolean &outLayered) const;
