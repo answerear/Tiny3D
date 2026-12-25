@@ -76,6 +76,8 @@ namespace Tiny3D
     class MetalDepthStencilState : public RHIDepthStencilState
     {
     public:
+        static constexpr uint32_t kReadOnlyVariantCount = 4u;
+
         static MetalDepthStencilStatePtr create();
 
         ~MetalDepthStencilState() override;
@@ -84,6 +86,22 @@ namespace Tiny3D
 
         void setNativeObject(void *state);
 
+        void setDesc(const DepthStencilDesc &desc) { mDesc = desc; }
+
+        const DepthStencilDesc &getDesc() const { return mDesc; }
+
+        void setDeviceTag(const void *deviceTag);
+
+        const void *getDeviceTag() const { return mDeviceTag; }
+
+        void *getVariantNative(uint32_t readOnlyMask) const;
+
+        void setVariantNative(uint32_t readOnlyMask, void *state);
+
+        void clearReadOnlyVariants();
+
+        void clearAllVariants();
+
         void setStencilRef(uint32_t ref) { mStencilRef = ref; }
 
         uint32_t getStencilRef() const { return mStencilRef; }
@@ -91,8 +109,10 @@ namespace Tiny3D
     protected:
         MetalDepthStencilState() = default;
 
-        void        *mNative {nullptr};
-        uint32_t    mStencilRef {0};
+        DepthStencilDesc    mDesc {};
+        void               *mVariants[kReadOnlyVariantCount] {nullptr, nullptr, nullptr, nullptr};
+        const void         *mDeviceTag {nullptr};
+        uint32_t            mStencilRef {0};
     };
 
     class MetalSamplerState : public RHISamplerState

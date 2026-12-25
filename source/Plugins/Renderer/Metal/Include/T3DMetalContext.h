@@ -656,8 +656,9 @@ namespace Tiny3D
         TResult flushGraphicsBindings();
         bool hasValidCandidateTarget() const;
         TResult validateDrawPreconditions(bool indexed) const;
+        TResult resolveActiveDepthStencilState(void *&outNativeDSS, uint32_t &outStencilRef);
         void endEncoder();
-        void applyEncoderState();
+        TResult applyEncoderState();
         void updateScissorState();
         void getCurrentTargetSize(uint32_t &width, uint32_t &height) const;
 

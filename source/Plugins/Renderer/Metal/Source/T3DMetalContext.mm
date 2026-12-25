@@ -1324,6 +1324,15 @@ namespace Tiny3D
             return true;
         }
 
+        struct ResolvedTextureRange
+        {
+            id<MTLTexture>  root {nil};
+            uint32_t        mipStart {0};
+            uint32_t        mipCount {0};
+            uint32_t        sliceStart {0};
+            uint32_t        sliceCount {0};
+        };
+
         bool AreTexturesAliased(id<MTLTexture> a, id<MTLTexture> b)
         {
             if (a == nil || b == nil)
@@ -1354,6 +1363,121 @@ namespace Tiny3D
                 return static_cast<uint32_t>(tex.arrayLength * 6);
             }
             return static_cast<uint32_t>(tex.arrayLength);
+        }
+
+        ResolvedTextureRange GetTextureEffectiveRange(id<MTLTexture> tex,
+            uint32_t localMipStart, uint32_t localMipCount,
+            uint32_t localSliceStart, uint32_t localSliceCount)
+        {
+            ResolvedTextureRange r;
+            if (tex == nil || localMipCount == 0 || localSliceCount == 0)
+            {
+                return r;
+            }
+            uint32_t mipOffset = localMipStart;
+            uint32_t sliceOffset = localSliceStart;
+            id<MTLTexture> cur = tex;
+            while (cur.parentTexture != nil)
+            {
+                mipOffset += static_cast<uint32_t>(cur.parentRelativeLevel);
+                sliceOffset += static_cast<uint32_t>(cur.parentRelativeSlice);
+                cur = cur.parentTexture;
+            }
+            r.root = cur;
+            r.mipStart = mipOffset;
+            r.mipCount = localMipCount;
+            r.sliceStart = sliceOffset;
+            r.sliceCount = localSliceCount;
+            return r;
+        }
+
+        bool RangesOverlap(const ResolvedTextureRange &a, const ResolvedTextureRange &b)
+        {
+            if (a.root == nil || b.root == nil || a.root != b.root)
+            {
+                return false;
+            }
+            const bool mipOverlap = (a.mipStart < b.mipStart + b.mipCount)
+                && (b.mipStart < a.mipStart + a.mipCount);
+            const bool sliceOverlap = (a.sliceStart < b.sliceStart + b.sliceCount)
+                && (b.sliceStart < a.sliceStart + a.sliceCount);
+            return mipOverlap && sliceOverlap;
+        }
+
+        bool SupportsReadOnlyDepthStencil(id<MTLDevice> device)
+        {
+            if (device == nil)
+            {
+                return false;
+            }
+#if TARGET_OS_OSX
+            if (@available(macOS 10.15, *))
+            {
+                // macOS Apple7+ (Apple Silicon) 与 Mac2 GPU 家族在单采样 D32 / Depth32Float_Stencil8 上
+                // 支持只读深度模板测试与 PS 同绑采样（仅放行经过验证的安全组合）
+                return [device supportsFamily:MTLGPUFamilyApple7]
+                    || [device supportsFamily:MTLGPUFamilyMac2];
+            }
+            return false;
+#else
+            // iOS 尚未按 16 完成设备验证，保持关闭
+            return false;
+#endif
+        }
+
+        MTLDepthStencilDescriptor *BuildMTLDepthStencilDescriptor(
+            const DepthStencilDesc &desc, uint32_t readOnlyMask)
+        {
+            const bool depthReadOnly = (readOnlyMask & kReadOnlyDepth) != 0;
+            const bool stencilReadOnly = (readOnlyMask & kReadOnlyStencil) != 0;
+
+            MTLDepthStencilDescriptor *dss = [[MTLDepthStencilDescriptor alloc] init];
+            dss.depthCompareFunction = desc.DepthTestEnable
+                ? MetalMapCompare(desc.DepthFunc) : MTLCompareFunctionAlways;
+            dss.depthWriteEnabled = depthReadOnly ? NO : (desc.DepthWriteEnable ? YES : NO);
+
+            if (desc.StencilEnable)
+            {
+                MTLStencilDescriptor *front = [[MTLStencilDescriptor alloc] init];
+                front.stencilCompareFunction = MetalMapCompare(desc.FrontFace.StencilFunc);
+                front.readMask = desc.StencilReadMask;
+                if (stencilReadOnly)
+                {
+                    front.stencilFailureOperation = MTLStencilOperationKeep;
+                    front.depthFailureOperation = MTLStencilOperationKeep;
+                    front.depthStencilPassOperation = MTLStencilOperationKeep;
+                    front.writeMask = 0;
+                }
+                else
+                {
+                    front.stencilFailureOperation = MetalMapStencilOp(desc.FrontFace.StencilFailOp);
+                    front.depthFailureOperation = MetalMapStencilOp(desc.FrontFace.StencilDepthFailOp);
+                    front.depthStencilPassOperation = MetalMapStencilOp(desc.FrontFace.StencilPassOp);
+                    front.writeMask = desc.StencilWriteMask;
+                }
+                dss.frontFaceStencil = front;
+
+                MTLStencilDescriptor *back = [[MTLStencilDescriptor alloc] init];
+                back.stencilCompareFunction = MetalMapCompare(desc.BackFace.StencilFunc);
+                back.readMask = desc.StencilReadMask;
+                if (stencilReadOnly)
+                {
+                    back.stencilFailureOperation = MTLStencilOperationKeep;
+                    back.depthFailureOperation = MTLStencilOperationKeep;
+                    back.depthStencilPassOperation = MTLStencilOperationKeep;
+                    back.writeMask = 0;
+                }
+                else
+                {
+                    back.stencilFailureOperation = MetalMapStencilOp(desc.BackFace.StencilFailOp);
+                    back.depthFailureOperation = MetalMapStencilOp(desc.BackFace.StencilDepthFailOp);
+                    back.depthStencilPassOperation = MetalMapStencilOp(desc.BackFace.StencilPassOp);
+                    back.writeMask = desc.StencilWriteMask;
+                }
+                dss.backFaceStencil = back;
+            }
+
+            return dss;
         }
 
         /// 按 T3DRenderConstant.h 契约计算子资源 SRV 视图目标类型（不合法组合返回 false）
@@ -1721,13 +1845,17 @@ namespace Tiny3D
         MetalPixelBuffer2DPtr       currentDepthPB;
         uint32_t                    currentDepthLevel {0};
         uint32_t                    currentDepthSlice {0};
-        id<MTLDepthStencilState>    defaultDSS {nil};
+        uint32_t                    currentDepthStencilReadOnly {kDepthStencilWritable};
+        MetalDepthStencilStatePtr   defaultDepthState;
 
         MetalWindowPtr              window;
         RenderTarget               *currentRT {nullptr};
         MetalBlendStatePtr          blendState;
         MetalRasterizerStatePtr     rasterState;
         MetalDepthStencilStatePtr   depthState;
+        bool                        depthStateBoundInvalid {false};
+        bool                        encoderDSSValid {false};
+        bool                        currentDrawHasSimultaneousReadOnlyDepthSRV {false};
         MetalVertexDeclarationPtr   vertexDecl;
         MetalVertexShaderPtr        vs;
         MetalPixelShaderPtr         ps;
@@ -1806,6 +1934,12 @@ namespace Tiny3D
             clearPendingColorFlags();
             pendingDepthClear = false;
             pendingStencilClear = false;
+        }
+
+        bool isCurrentReadOnlyMaskDesynced() const
+        {
+            return currentRT != nullptr
+                && currentRT->getDepthStencilReadOnly() != currentDepthStencilReadOnly;
         }
 
         void markBoundVBDirty()
@@ -2293,6 +2427,8 @@ namespace Tiny3D
             mImpl->fallbackResolvePS = nil;
             mImpl->psoCache.clear();
             mImpl->libraryCache.clear();
+            mImpl->depthState = nullptr;
+            mImpl->defaultDepthState = nullptr;
             delete mImpl;
             mImpl = nullptr;
         }
@@ -2322,10 +2458,28 @@ namespace Tiny3D
                 break;
             }
 
-            MTLDepthStencilDescriptor *dssDesc = [[MTLDepthStencilDescriptor alloc] init];
-            dssDesc.depthCompareFunction = MTLCompareFunctionAlways;
-            dssDesc.depthWriteEnabled = NO;
-            mImpl->defaultDSS = [mImpl->device newDepthStencilStateWithDescriptor:dssDesc];
+            DepthStencilDesc defaultDesc {};
+            defaultDesc.DepthTestEnable = false;
+            defaultDesc.DepthWriteEnable = false;
+            defaultDesc.DepthFunc = CompareFunction::kAlwaysPass;
+            defaultDesc.StencilEnable = false;
+            defaultDesc.StencilRef = 0;
+
+            MTLDepthStencilDescriptor *dssDesc = BuildMTLDepthStencilDescriptor(
+                defaultDesc, kDepthStencilWritable);
+            id<MTLDepthStencilState> defaultNative = [mImpl->device newDepthStencilStateWithDescriptor:dssDesc];
+            if (defaultNative == nil)
+            {
+                ret = T3D_ERR_METAL_DEVICE;
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "Failed to create default MTLDepthStencilState !");
+                break;
+            }
+
+            mImpl->defaultDepthState = MetalDepthStencilState::create();
+            mImpl->defaultDepthState->setDesc(defaultDesc);
+            mImpl->defaultDepthState->setDeviceTag((__bridge const void *)mImpl->device);
+            mImpl->defaultDepthState->setNativeObject((__bridge void *)defaultNative);
+            mImpl->defaultDepthState->setStencilRef(0);
 
             collectInformation();
             fillCapabilities();
@@ -2366,6 +2520,9 @@ namespace Tiny3D
         // 分层渲染（单次 Draw 多层输出）保持关闭，多面/数组渲染通过 TextureSubresource::slice 逐层挂载
         mCapabilities.supportsTextureSubresourceViews = (mImpl != nullptr && mImpl->device != nil);
         mCapabilities.supportsLayeredRendering = false;
+        // 仅在已验证支持单采样 D32 / Depth32Float_Stencil8 只读测试+PS 同绑的 macOS Metal GPU 家族声明开启
+        mCapabilities.supportsReadOnlyDepthStencil = (mImpl != nullptr)
+            && SupportsReadOnlyDepthStencil(mImpl->device);
         mCapabilities.supportsDebugAnnotations = true;
         // Source1Color 等双源因子在引擎支持的 macOS 10.12 / iOS 11 以上都可用
         mCapabilities.supportsDualSourceBlend = true;
@@ -2379,6 +2536,12 @@ namespace Tiny3D
         // Metal 原生使用 [0, 1] 裁剪空间深度，直接支持 Reversed-Z
         mClipDepthZeroToOne = true;
         mCapabilities.supportsReversedZ = true;
+
+        T3D_LOG_INFO(LOG_TAG_METALRENDERER,
+            "Metal capabilities: supportsTextureSubresourceViews=%d, supportsReadOnlyDepthStencil=%d, supportsReversedZ=%d",
+            mCapabilities.supportsTextureSubresourceViews ? 1 : 0,
+            mCapabilities.supportsReadOnlyDepthStencil ? 1 : 0,
+            mCapabilities.supportsReversedZ ? 1 : 0);
     }
 
     //--------------------------------------------------------------------------
@@ -2394,8 +2557,20 @@ namespace Tiny3D
     {
         if (mImpl != nullptr && mImpl->device != nil)
         {
-            T3D_LOG_INFO(LOG_TAG_METALRENDERER, "Metal device: %s",
-                [[mImpl->device name] UTF8String]);
+            NSString *osVer = [[NSProcessInfo processInfo] operatingSystemVersionString];
+            bool apple7 = false;
+            bool mac2 = false;
+            if (@available(macOS 10.15, iOS 13.0, *))
+            {
+                apple7 = [mImpl->device supportsFamily:MTLGPUFamilyApple7];
+                mac2 = [mImpl->device supportsFamily:MTLGPUFamilyMac2];
+            }
+            T3D_LOG_INFO(LOG_TAG_METALRENDERER,
+                "Metal device: %s (OS=%s, Apple7=%d, Mac2=%d)",
+                [[mImpl->device name] UTF8String],
+                osVer != nil ? [osVer UTF8String] : "unknown",
+                apple7 ? 1 : 0,
+                mac2 ? 1 : 0);
         }
         return T3D_OK;
     }
@@ -2428,6 +2603,7 @@ namespace Tiny3D
             }
             [mImpl->encoder endEncoding];
             mImpl->encoder = nil;
+            mImpl->encoderDSSValid = false;
 
             // 本 Pass 带有硬件 StoreAndMultisampleResolve 的颜色槽，在 Pass 结束后同步 Resolve 版本
             for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
@@ -2912,13 +3088,29 @@ namespace Tiny3D
 
         MTLPixelFormat resolvedDepthFormat = MTLPixelFormatInvalid;
         MTLPixelFormat resolvedStencilFormat = MTLPixelFormatInvalid;
+        const bool depthReadOnly = (mImpl->currentDepthStencilReadOnly & kReadOnlyDepth) != 0;
+        const bool stencilReadOnly = (mImpl->currentDepthStencilReadOnly & kReadOnlyStencil) != 0;
         if (depthTex != nil)
         {
-            // 外挂深度/模板（含 MSAA）及可能同帧重开的窗口深度/模板均使用 Store，确保拆 Pass 后 Load 与跨 Pass 采样完整
+            if (depthReadOnly && mImpl->pendingDepthClear)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "ensureEncoder: pending depth clear is forbidden while depth attachment is read-only !");
+                return T3D_ERR_INVALID_PARAM;
+            }
+            if (stencilReadOnly && HasStencil(depthTex.pixelFormat) && mImpl->pendingStencilClear)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "ensureEncoder: pending stencil clear is forbidden while stencil attachment is read-only !");
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            // 外挂深度/模板（含 MSAA）及可能同帧重开的窗口深度/模板均使用 Store，确保拆 Pass 后 Load 与跨 Pass 采样完整；
+            // 只读分量强制 Load 禁止 Clear/丢弃或隐式改写
             pass.depthAttachment.texture = depthTex;
             pass.depthAttachment.level = depthLevel;
             pass.depthAttachment.slice = depthSlice;
-            if (mImpl->pendingDepthClear)
+            if (!depthReadOnly && mImpl->pendingDepthClear)
             {
                 pass.depthAttachment.loadAction = MTLLoadActionClear;
                 pass.depthAttachment.clearDepth = mImpl->clearDepth;
@@ -2937,7 +3129,7 @@ namespace Tiny3D
                 pass.stencilAttachment.texture = depthTex;
                 pass.stencilAttachment.level = depthLevel;
                 pass.stencilAttachment.slice = depthSlice;
-                if (mImpl->pendingStencilClear)
+                if (!stencilReadOnly && mImpl->pendingStencilClear)
                 {
                     pass.stencilAttachment.loadAction = MTLLoadActionClear;
                     pass.stencilAttachment.clearStencil = mImpl->clearStencil;
@@ -2967,6 +3159,7 @@ namespace Tiny3D
 
         // 仅在 encoder 创建成功后才提交状态、标记写入版本并清除已消费的 pending 标志
         mImpl->encoder = newEncoder;
+        mImpl->encoderDSSValid = false;
         mImpl->activeColorAttachmentCount = colorCount;
         for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
         {
@@ -2999,6 +3192,14 @@ namespace Tiny3D
         mImpl->encoderGen++;
         mImpl->diagnostics.encoderCreations++;
         mImpl->diagnostics.lastPassSampleCount = resolvedSampleCount;
+        if (depthTex != nil && depthReadOnly)
+        {
+            mImpl->diagnostics.readOnlyDepthPasses++;
+        }
+        if (depthTex != nil && HasStencil(depthTex.pixelFormat) && stencilReadOnly)
+        {
+            mImpl->diagnostics.readOnlyStencilPasses++;
+        }
         if (passStoreAndResolveCount > 0)
         {
             mImpl->diagnostics.storeAndResolvePasses++;
@@ -3013,7 +3214,13 @@ namespace Tiny3D
         mImpl->vsBindings.markBoundDirty();
         mImpl->psBindings.markBoundDirty();
 
-        applyEncoderState();
+        TResult stateRet = applyEncoderState();
+        if (T3D_FAILED(stateRet))
+        {
+            // 不能在只读状态创建失败后留下未绑定安全 DSS 的编码器
+            endEncoder();
+            return stateRet;
+        }
         return T3D_OK;
     }
 
@@ -3078,11 +3285,82 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void MetalContext::applyEncoderState()
+    TResult MetalContext::resolveActiveDepthStencilState(void *&outNativeDSS, uint32_t &outStencilRef)
+    {
+        outNativeDSS = nullptr;
+        outStencilRef = 0;
+
+        if (mImpl == nullptr || mImpl->device == nil)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        MetalDepthStencilState *targetState = (mImpl->depthState != nullptr)
+            ? mImpl->depthState.get()
+            : mImpl->defaultDepthState.get();
+        if (targetState == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "resolveActiveDepthStencilState: neither custom nor default DepthStencilState is available !");
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        const uint32_t mask = mImpl->currentDepthStencilReadOnly & kReadOnlyDepthStencil;
+        const void *curDeviceTag = (__bridge const void *)mImpl->device;
+        if (targetState->getDeviceTag() != curDeviceTag)
+        {
+            targetState->setDeviceTag(curDeviceTag);
+        }
+
+        void *cached = targetState->getVariantNative(mask);
+        if (cached != nullptr)
+        {
+            if (mask != kDepthStencilWritable)
+            {
+                mImpl->diagnostics.dssVariantCacheHits++;
+            }
+            outNativeDSS = cached;
+            outStencilRef = targetState->getStencilRef();
+            return T3D_OK;
+        }
+
+        if (mask != kDepthStencilWritable)
+        {
+            mImpl->diagnostics.dssVariantCacheMisses++;
+        }
+
+        MTLDepthStencilDescriptor *desc = BuildMTLDepthStencilDescriptor(targetState->getDesc(), mask);
+        id<MTLDepthStencilState> native = nil;
+        if (!ConsumeFault(mImpl->faultInject.failDepthStencilStateCreation))
+        {
+            native = [mImpl->device newDepthStencilStateWithDescriptor:desc];
+        }
+        if (native == nil)
+        {
+            mImpl->diagnostics.dssVariantCreationFailures++;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "resolveActiveDepthStencilState: failed to create MTLDepthStencilState variant for readOnlyMask=0x%X (never falling back to writable DSS) !",
+                mask);
+            return T3D_ERR_METAL_PSO;
+        }
+
+        targetState->setVariantNative(mask, (__bridge void *)native);
+        if (mask != kDepthStencilWritable)
+        {
+            mImpl->diagnostics.dssVariantCreations++;
+        }
+        outNativeDSS = targetState->getVariantNative(mask);
+        outStencilRef = targetState->getStencilRef();
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult MetalContext::applyEncoderState()
     {
         if (mImpl->encoder == nil)
         {
-            return;
+            return T3D_OK;
         }
 
         uint32_t w = 0;
@@ -3090,7 +3368,7 @@ namespace Tiny3D
         getCurrentTargetSize(w, h);
         if (w == 0 || h == 0)
         {
-            return;
+            return T3D_OK;
         }
 
         MTLViewport vp;
@@ -3139,17 +3417,22 @@ namespace Tiny3D
             }
         }
 
-        id<MTLDepthStencilState> dss = mImpl->defaultDSS;
+        void *nativeDSS = nullptr;
         uint32_t stencilRef = 0;
-        if (mImpl->depthState != nullptr && mImpl->depthState->getNativeObject() != nullptr)
+        TResult dssRet = resolveActiveDepthStencilState(nativeDSS, stencilRef);
+        if (T3D_FAILED(dssRet) || nativeDSS == nullptr)
         {
-            dss = (__bridge id<MTLDepthStencilState>)mImpl->depthState->getNativeObject();
-            stencilRef = mImpl->depthState->getStencilRef();
+            mImpl->encoderDSSValid = false;
+            return T3D_FAILED(dssRet) ? dssRet : T3D_ERR_METAL_PSO;
         }
+
+        id<MTLDepthStencilState> dss = (__bridge id<MTLDepthStencilState>)nativeDSS;
         [mImpl->encoder setDepthStencilState:dss];
         [mImpl->encoder setStencilReferenceValue:stencilRef];
+        mImpl->encoderDSSValid = true;
         [mImpl->encoder setBlendColorRed:mImpl->blendConstant[0] green:mImpl->blendConstant[1]
             blue:mImpl->blendConstant[2] alpha:mImpl->blendConstant[3]];
+        return T3D_OK;
     }
 
     //--------------------------------------------------------------------------
@@ -3208,6 +3491,22 @@ namespace Tiny3D
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "draw rejected: render target has no valid color or depth attachment !");
             return T3D_ERR_INVALID_POINTER;
+        }
+
+        if (mImpl->isCurrentReadOnlyMaskDesynced())
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "draw rejected: bound RenderTarget depth-stencil read-only flags changed (0x%X -> 0x%X) without rebinding via setRenderTarget !",
+                mImpl->currentDepthStencilReadOnly,
+                mImpl->currentRT->getDepthStencilReadOnly());
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (mImpl->depthStateBoundInvalid)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "draw rejected: active DepthStencilState is invalid or failed read-only variant creation !");
+            return T3D_ERR_METAL_PSO;
         }
 
         if (indexed && (mImpl->ib == nullptr || mImpl->ib->getNativeObject() == nullptr))
@@ -3414,24 +3713,37 @@ namespace Tiny3D
             return T3D_ERR_INVALID_POINTER;
         }
 
-        // 收集当前渲染目标上全部仍可写的原生附件，禁止在同一 Pass 中作为 SRV 采样
-        std::vector<id<MTLTexture>> activeWritableAttachments;
-        activeWritableAttachments.reserve(T3D_MAX_RENDER_TARGET * 2 + 2);
+        mImpl->currentDrawHasSimultaneousReadOnlyDepthSRV = false;
+
+        // 收集当前渲染目标上全部仍可写的颜色/Resolve 附件范围（按底层纹理 + 实际 mip/slice 范围）
+        std::vector<ResolvedTextureRange> activeWritableColorRanges;
+        activeWritableColorRanges.reserve(T3D_MAX_RENDER_TARGET * 2 + 1);
         for (uint32_t i = 0; i < mImpl->currentColorCount && i < T3D_MAX_RENDER_TARGET; ++i)
         {
             if (mImpl->currentColors[i] != nil)
             {
-                activeWritableAttachments.push_back(mImpl->currentColors[i]);
+                activeWritableColorRanges.push_back(GetTextureEffectiveRange(
+                    mImpl->currentColors[i], mImpl->currentColorLevels[i], 1u, mImpl->currentColorSlices[i], 1u));
             }
             if (mImpl->currentResolves[i] != nil)
             {
-                activeWritableAttachments.push_back(mImpl->currentResolves[i]);
+                activeWritableColorRanges.push_back(GetTextureEffectiveRange(
+                    mImpl->currentResolves[i], 0u, 1u, 0u, 1u));
             }
         }
+
+        ResolvedTextureRange activeDepthRange {};
+        bool activeDepthIsWindowImplicit = false;
+        bool activeDepthHasStencil = false;
+        uint32_t activeDepthSampleCount = 1u;
         if (mImpl->currentDepth != nil)
         {
-            activeWritableAttachments.push_back(mImpl->currentDepth);
+            activeDepthRange = GetTextureEffectiveRange(
+                mImpl->currentDepth, mImpl->currentDepthLevel, 1u, mImpl->currentDepthSlice, 1u);
+            activeDepthHasStencil = HasStencil(mImpl->currentDepth.pixelFormat);
+            activeDepthSampleCount = std::max<uint32_t>(1u, static_cast<uint32_t>(mImpl->currentDepth.sampleCount));
         }
+
         if (mImpl->currentColorCount == 0
             && (mImpl->currentRT == nullptr || mImpl->currentRT->getType() == RenderTarget::Type::E_RT_WINDOW)
             && mImpl->window != nullptr)
@@ -3439,23 +3751,22 @@ namespace Tiny3D
             id<CAMetalDrawable> drawable = (__bridge id<CAMetalDrawable>)mImpl->window->getDrawable();
             if (drawable != nil && drawable.texture != nil)
             {
-                activeWritableAttachments.push_back(drawable.texture);
+                activeWritableColorRanges.push_back(GetTextureEffectiveRange(drawable.texture, 0u, 1u, 0u, 1u));
             }
-            if (mImpl->windowDepthTex != nil)
+            if (activeDepthRange.root == nil && mImpl->windowDepthTex != nil)
             {
-                activeWritableAttachments.push_back(mImpl->windowDepthTex);
+                activeDepthRange = GetTextureEffectiveRange(mImpl->windowDepthTex, 0u, 1u, 0u, 1u);
+                activeDepthIsWindowImplicit = true;
+                activeDepthHasStencil = HasStencil(mImpl->windowDepthTex.pixelFormat);
+                activeDepthSampleCount = std::max<uint32_t>(1u, static_cast<uint32_t>(mImpl->windowDepthTex.sampleCount));
             }
         }
 
-        auto isActiveWritable = [&activeWritableAttachments](id<MTLTexture> tex) -> bool
+        auto overlapsWritableColor = [&activeWritableColorRanges](const ResolvedTextureRange &r) -> bool
         {
-            if (tex == nil)
+            for (const ResolvedTextureRange &att : activeWritableColorRanges)
             {
-                return false;
-            }
-            for (id<MTLTexture> att : activeWritableAttachments)
-            {
-                if (AreTexturesAliased(tex, att))
+                if (RangesOverlap(r, att))
                 {
                     return true;
                 }
@@ -3463,7 +3774,31 @@ namespace Tiny3D
             return false;
         };
 
-        auto resolveStage = [&](StageBindings &bindings, const MetalShader *shader, const char *stageLabel) -> TResult
+        auto aliasesAnyWritableColorRoot = [&activeWritableColorRanges](id<MTLTexture> tex) -> bool
+        {
+            if (tex == nil)
+            {
+                return false;
+            }
+            const ResolvedTextureRange full = GetTextureEffectiveRange(
+                tex, 0u, static_cast<uint32_t>(tex.mipmapLevelCount), 0u, GetTextureTotalSlices(tex));
+            for (const ResolvedTextureRange &att : activeWritableColorRanges)
+            {
+                if (RangesOverlap(full, att))
+                {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        const bool depthReadOnly = (mImpl->currentDepthStencilReadOnly & kReadOnlyDepth) != 0;
+        const bool stencilReadOnly = (mImpl->currentDepthStencilReadOnly & kReadOnlyStencil) != 0;
+        const bool readOnlyCapEnabled = mCapabilities.supportsReadOnlyDepthStencil
+            && !mImpl->faultInject.forceDisableReadOnlyDepthStencil;
+
+        auto resolveStage = [&](StageBindings &bindings, const MetalShader *shader,
+            const char *stageLabel, bool isPixelStage) -> TResult
         {
             if (shader == nullptr)
             {
@@ -3513,20 +3848,10 @@ namespace Tiny3D
                     id<MTLTexture> resolveTex = (pb2d->getResolveNative() != nullptr)
                         ? (__bridge id<MTLTexture>)pb2d->getResolveNative() : nil;
 
-                    // 1. 禁止在同一 Pass 中采样仍可写的颜色/Resolve/深度附件
-                    if (isActiveWritable(nativeTex) || isActiveWritable(resolveTex))
-                    {
-                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                            "SRV rejected (%s slot %u): cannot sample texture that is currently bound as a writable render attachment !",
-                            stageLabel, slot);
-                        mImpl->diagnostics.rejectedSrvBindings++;
-                        return T3D_ERR_INVALID_PARAM;
-                    }
-
                     const uint32_t sc = std::max<uint32_t>(1u, static_cast<uint32_t>(nativeTex.sampleCount));
                     texIsDepth = pb2d->isDepth() || IsDepthPixelFormat(nativeTex.pixelFormat);
 
-                    // 2. 按着色器反射类型选择单采样 Resolve 或可读的多采样原纹理
+                    // 1. 按着色器反射类型选择单采样 Resolve 或可读的多采样原纹理
                     if (slotInfo.bound && slotInfo.isMultisample)
                     {
                         if (sc <= 1)
@@ -3572,6 +3897,15 @@ namespace Tiny3D
                                     stageLabel, slot);
                                 return failAndClearSlot(T3D_ERR_INVALID_PARAM);
                             }
+                            // 活跃可写 MSAA 颜色附件在触发独立 Resolve 前就必须被拦截
+                            if (aliasesAnyWritableColorRoot(nativeTex) || aliasesAnyWritableColorRoot(resolveTex))
+                            {
+                                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                                    "SRV rejected (%s slot %u): cannot sample MSAA color texture that is currently bound as a writable render attachment !",
+                                    stageLabel, slot);
+                                mImpl->diagnostics.rejectedSrvBindings++;
+                                return T3D_ERR_INVALID_PARAM;
+                            }
                             if (pb2d->isResolveDirty())
                             {
                                 TResult resRet = ensureResolveUpToDate(pb2d);
@@ -3607,14 +3941,6 @@ namespace Tiny3D
                 }
                 else
                 {
-                    if (isActiveWritable(nativeTex))
-                    {
-                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                            "SRV rejected (%s slot %u): cannot sample active writable attachment !",
-                            stageLabel, slot);
-                        mImpl->diagnostics.rejectedSrvBindings++;
-                        return T3D_ERR_INVALID_PARAM;
-                    }
                     if ((nativeTex.usage & MTLTextureUsageShaderRead) == 0)
                     {
                         T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
@@ -3626,7 +3952,7 @@ namespace Tiny3D
                     targetSlot = 0;
                 }
 
-                // 3. 按当前资源代次与基础纹理核对/重新解析子资源视图（底层替换/Resolve 切换自动失效重建）
+                // 2. 按当前资源代次与基础纹理核对/重新解析子资源视图（底层替换/Resolve 切换自动失效重建）
                 const MetalTextureViewCache *viewCache = GetTextureViewCache(ts.resource);
                 const uint64_t curGen = (viewCache != nullptr) ? viewCache->getResourceGeneration() : 0;
                 const void *curBasePtr = (__bridge const void *)chosenBaseTex;
@@ -3641,6 +3967,85 @@ namespace Tiny3D
                     {
                         return failAndClearSlot(viewRet);
                     }
+                }
+
+                // 3. 按底层纹理、实际 mip/slice 范围与分量校验附件别名与同绑安全
+                const ResolvedTextureRange srvRange = GetTextureEffectiveRange(
+                    chosenView, 0u,
+                    static_cast<uint32_t>(chosenView.mipmapLevelCount),
+                    0u,
+                    GetTextureTotalSlices(chosenView));
+
+                if (overlapsWritableColor(srvRange))
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "SRV rejected (%s slot %u): subresource range [mip %u+%u, slice %u+%u] overlaps active writable color/resolve attachment !",
+                        stageLabel, slot,
+                        srvRange.mipStart, srvRange.mipCount, srvRange.sliceStart, srvRange.sliceCount);
+                    mImpl->diagnostics.rejectedSrvBindings++;
+                    return T3D_ERR_INVALID_PARAM;
+                }
+
+                if (activeDepthRange.root != nil && RangesOverlap(srvRange, activeDepthRange))
+                {
+                    if (!readOnlyCapEnabled)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "SRV rejected (%s slot %u): simultaneous depth attachment & SRV sampling requires supportsReadOnlyDepthStencil !",
+                            stageLabel, slot);
+                        mImpl->diagnostics.rejectedSrvBindings++;
+                        return T3D_ERR_INVALID_PARAM;
+                    }
+                    if (activeDepthIsWindowImplicit)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "SRV rejected (%s slot %u): window implicit depth attachment cannot be sampled simultaneously !",
+                            stageLabel, slot);
+                        mImpl->diagnostics.rejectedSrvBindings++;
+                        return T3D_ERR_INVALID_PARAM;
+                    }
+                    if (!depthReadOnly)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "SRV rejected (%s slot %u): cannot sample depth attachment while depth component is writable !",
+                            stageLabel, slot);
+                        mImpl->diagnostics.rejectedSrvBindings++;
+                        return T3D_ERR_INVALID_PARAM;
+                    }
+                    if (activeDepthHasStencil && !stencilReadOnly)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "SRV rejected (%s slot %u): packed depth-stencil attachment with writable stencil cannot be sampled simultaneously in Metal !",
+                            stageLabel, slot);
+                        mImpl->diagnostics.rejectedSrvBindings++;
+                        return T3D_ERR_INVALID_PARAM;
+                    }
+                    if (!isPixelStage)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "SRV rejected (%s slot %u): simultaneous read-only depth attachment sampling is only permitted in pixel shader !",
+                            stageLabel, slot);
+                        mImpl->diagnostics.rejectedSrvBindings++;
+                        return T3D_ERR_INVALID_PARAM;
+                    }
+                    if (activeDepthSampleCount > 1u || chosenView.sampleCount > 1u)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "SRV rejected (%s slot %u): simultaneous read-only depth sampling is not permitted on MSAA (%ux) depth attachment !",
+                            stageLabel, slot, activeDepthSampleCount);
+                        mImpl->diagnostics.rejectedSrvBindings++;
+                        return T3D_ERR_INVALID_PARAM;
+                    }
+                    if (!IsDepthPixelFormat(chosenView.pixelFormat)
+                        || (chosenView.usage & MTLTextureUsageShaderRead) == 0)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "SRV rejected (%s slot %u): read-only depth SRV requires depth pixel format and MTLTextureUsageShaderRead !",
+                            stageLabel, slot);
+                        mImpl->diagnostics.rejectedSrvBindings++;
+                        return T3D_ERR_INVALID_PARAM;
+                    }
+                    mImpl->currentDrawHasSimultaneousReadOnlyDepthSRV = true;
                 }
 
                 // 4. 核对视图维度与 MSL 着色器槽位反射是否一致，冲突时清除槽位并拒绝，不退回整图
@@ -3671,14 +4076,14 @@ namespace Tiny3D
             return T3D_OK;
         };
 
-        TResult vsRet = resolveStage(mImpl->vsBindings, mImpl->vs.get(), "VS");
+        TResult vsRet = resolveStage(mImpl->vsBindings, mImpl->vs.get(), "VS", false);
         if (T3D_FAILED(vsRet))
         {
             return vsRet;
         }
         if (mImpl->ps != nullptr)
         {
-            TResult psRet = resolveStage(mImpl->psBindings, mImpl->ps.get(), "PS");
+            TResult psRet = resolveStage(mImpl->psBindings, mImpl->ps.get(), "PS", true);
             if (T3D_FAILED(psRet))
             {
                 return psRet;
@@ -5079,6 +5484,26 @@ namespace Tiny3D
         };
 
         // 1. 先全量校验候选目标（含只读深度、单层子资源、所选级尺寸、样本数与写入别名），失败绝不修改旧绑定
+        const uint32_t requestedReadOnly = (renderTarget != nullptr)
+            ? renderTarget->getDepthStencilReadOnly()
+            : kDepthStencilWritable;
+
+        if ((requestedReadOnly & ~kReadOnlyDepthStencil) != 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "setRenderTarget: unknown depth-stencil read-only flags 0x%X !", requestedReadOnly);
+            return rejectAttach(T3D_ERR_INVALID_PARAM);
+        }
+
+        if (requestedReadOnly != kDepthStencilWritable
+            && mImpl != nullptr
+            && mImpl->faultInject.forceDisableReadOnlyDepthStencil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "setRenderTarget: read-only depth stencil is disabled by fault injection !");
+            return rejectAttach(T3D_ERR_INVALID_PARAM);
+        }
+
         if (!mCapabilities.checkReadOnlyDepthStencil(LOG_TAG_METALRENDERER, "setRenderTarget", renderTarget))
         {
             return rejectAttach(T3D_ERR_INVALID_PARAM);
@@ -5335,6 +5760,24 @@ namespace Tiny3D
                 nextDepthPB = GetMetalPB2D(renderTarget->getDepthStencil().get());
             }
 
+            if (requestedReadOnly != kDepthStencilWritable)
+            {
+                if (nextDepth == nil)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "setRenderTarget: read-only depth-stencil flags 0x%X require an attached depth-stencil render texture !",
+                        requestedReadOnly);
+                    return rejectAttach(T3D_ERR_INVALID_PARAM);
+                }
+                if ((requestedReadOnly & kReadOnlyStencil) != 0 && !HasStencil(nextDepth.pixelFormat))
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "setRenderTarget: kReadOnlyStencil requested on depth-only format (mtlFormat=%lu) without stencil !",
+                        (unsigned long)nextDepth.pixelFormat);
+                    return rejectAttach(T3D_ERR_INVALID_PARAM);
+                }
+            }
+
             if (refSamples > 1 && ![mImpl->device supportsTextureSampleCount:refSamples])
             {
                 T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
@@ -5353,7 +5796,7 @@ namespace Tiny3D
             return flushRet;
         }
 
-        // 3. 切换到新目标（含附件 level / slice 选择）
+        // 3. 切换到新目标（含附件 level / slice 选择与只读位快照；同一 RT 改位后也会重绑）
         mImpl->currentRT = renderTarget;
         mImpl->window = nextWindow;
         for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
@@ -5371,6 +5814,8 @@ namespace Tiny3D
         mImpl->currentDepthPB = nextDepthPB;
         mImpl->currentDepthLevel = nextDepthLevel;
         mImpl->currentDepthSlice = nextDepthSlice;
+        mImpl->currentDepthStencilReadOnly = (nextDepth != nil) ? requestedReadOnly : kDepthStencilWritable;
+        mImpl->encoderDSSValid = false;
         mImpl->activeColorAttachmentCount = 0;
         mImpl->depthFormat = MTLPixelFormatInvalid;
         mImpl->stencilFormat = MTLPixelFormatInvalid;
@@ -5410,6 +5855,8 @@ namespace Tiny3D
         mImpl->currentDepthPB = nullptr;
         mImpl->currentDepthLevel = 0;
         mImpl->currentDepthSlice = 0;
+        mImpl->currentDepthStencilReadOnly = kDepthStencilWritable;
+        mImpl->encoderDSSValid = false;
         mImpl->activeColorAttachmentCount = 0;
         mImpl->depthFormat = MTLPixelFormatInvalid;
         mImpl->stencilFormat = MTLPixelFormatInvalid;
@@ -5428,7 +5875,7 @@ namespace Tiny3D
         mImpl->viewport = viewport;
         if (mImpl->encoder != nil)
         {
-            applyEncoderState();
+            return applyEncoderState();
         }
         return T3D_OK;
     }
@@ -5453,6 +5900,12 @@ namespace Tiny3D
         if (mImpl->currentRT == nullptr)
         {
             return T3D_OK;
+        }
+        if (mImpl->isCurrentReadOnlyMaskDesynced())
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "clearColor: bound RenderTarget depth-stencil read-only flags changed without rebinding via setRenderTarget !");
+            return T3D_ERR_INVALID_PARAM;
         }
 
         const uint32_t count = std::min<uint32_t>(
@@ -5491,6 +5944,12 @@ namespace Tiny3D
         {
             return T3D_OK;
         }
+        if (mImpl->isCurrentReadOnlyMaskDesynced())
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "clearColor: bound RenderTarget depth-stencil read-only flags changed without rebinding via setRenderTarget !");
+            return T3D_ERR_INVALID_PARAM;
+        }
 
         const TResult checkRet = RHICapabilities::checkClearColorAttachment(
             LOG_TAG_METALRENDERER, "clearColor", mImpl->currentRT, attachmentIndex);
@@ -5512,6 +5971,12 @@ namespace Tiny3D
         if (mImpl->currentRT == nullptr || colors.empty())
         {
             return T3D_OK;
+        }
+        if (mImpl->isCurrentReadOnlyMaskDesynced())
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "clearColor: bound RenderTarget depth-stencil read-only flags changed without rebinding via setRenderTarget !");
+            return T3D_ERR_INVALID_PARAM;
         }
 
         const uint32_t colorCount = static_cast<uint32_t>(colors.size());
@@ -5588,11 +6053,18 @@ namespace Tiny3D
         {
             return T3D_OK;
         }
+        if (mImpl->isCurrentReadOnlyMaskDesynced())
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "clearDepth: bound RenderTarget depth-stencil read-only flags changed without rebinding via setRenderTarget !");
+            return T3D_ERR_INVALID_PARAM;
+        }
 
         const uint32_t parts = RHICapabilities::filterDepthStencilClear(
             LOG_TAG_METALRENDERER, "clearDepth", mImpl->currentRT, kReadOnlyDepth);
         if ((parts & kReadOnlyDepth) == 0)
         {
+            mImpl->diagnostics.skippedReadOnlyDepthClears++;
             return T3D_OK;
         }
 
@@ -5623,9 +6095,23 @@ namespace Tiny3D
         {
             return T3D_OK;
         }
+        if (mImpl->isCurrentReadOnlyMaskDesynced())
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "clearDepthStencil: bound RenderTarget depth-stencil read-only flags changed without rebinding via setRenderTarget !");
+            return T3D_ERR_INVALID_PARAM;
+        }
 
         const uint32_t parts = RHICapabilities::filterDepthStencilClear(
             LOG_TAG_METALRENDERER, "clearDepthStencil", mImpl->currentRT, kReadOnlyDepthStencil);
+        if ((parts & kReadOnlyDepth) == 0)
+        {
+            mImpl->diagnostics.skippedReadOnlyDepthClears++;
+        }
+        if ((parts & kReadOnlyStencil) == 0)
+        {
+            mImpl->diagnostics.skippedReadOnlyStencilClears++;
+        }
         if (parts == 0)
         {
             return T3D_OK;
@@ -5669,11 +6155,18 @@ namespace Tiny3D
         {
             return T3D_OK;
         }
+        if (mImpl->isCurrentReadOnlyMaskDesynced())
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "clearStencil: bound RenderTarget depth-stencil read-only flags changed without rebinding via setRenderTarget !");
+            return T3D_ERR_INVALID_PARAM;
+        }
 
         const uint32_t parts = RHICapabilities::filterDepthStencilClear(
             LOG_TAG_METALRENDERER, "clearStencil", mImpl->currentRT, kReadOnlyStencil);
         if ((parts & kReadOnlyStencil) == 0)
         {
+            mImpl->diagnostics.skippedReadOnlyStencilClears++;
             return T3D_OK;
         }
 
@@ -5718,46 +6211,29 @@ namespace Tiny3D
 
     RHIDepthStencilStatePtr MetalContext::createDepthStencilState(DepthStencilState *state)
     {
-        if (state == nullptr || mImpl->device == nil)
+        if (state == nullptr || mImpl == nullptr || mImpl->device == nil)
         {
             return nullptr;
         }
 
         const DepthStencilDesc &desc = state->getStateDesc();
-        MTLDepthStencilDescriptor *dss = [[MTLDepthStencilDescriptor alloc] init];
-        dss.depthCompareFunction = desc.DepthTestEnable
-            ? MetalMapCompare(desc.DepthFunc) : MTLCompareFunctionAlways;
-        dss.depthWriteEnabled = desc.DepthWriteEnable;
+        MTLDepthStencilDescriptor *dss = BuildMTLDepthStencilDescriptor(desc, kDepthStencilWritable);
 
-        if (desc.StencilEnable)
+        id<MTLDepthStencilState> native = nil;
+        if (!ConsumeFault(mImpl->faultInject.failDepthStencilStateCreation))
         {
-            MTLStencilDescriptor *front = [[MTLStencilDescriptor alloc] init];
-            front.stencilCompareFunction = MetalMapCompare(desc.FrontFace.StencilFunc);
-            front.stencilFailureOperation = MetalMapStencilOp(desc.FrontFace.StencilFailOp);
-            front.depthFailureOperation = MetalMapStencilOp(desc.FrontFace.StencilDepthFailOp);
-            front.depthStencilPassOperation = MetalMapStencilOp(desc.FrontFace.StencilPassOp);
-            front.readMask = desc.StencilReadMask;
-            front.writeMask = desc.StencilWriteMask;
-            dss.frontFaceStencil = front;
-
-            MTLStencilDescriptor *back = [[MTLStencilDescriptor alloc] init];
-            back.stencilCompareFunction = MetalMapCompare(desc.BackFace.StencilFunc);
-            back.stencilFailureOperation = MetalMapStencilOp(desc.BackFace.StencilFailOp);
-            back.depthFailureOperation = MetalMapStencilOp(desc.BackFace.StencilDepthFailOp);
-            back.depthStencilPassOperation = MetalMapStencilOp(desc.BackFace.StencilPassOp);
-            back.readMask = desc.StencilReadMask;
-            back.writeMask = desc.StencilWriteMask;
-            dss.backFaceStencil = back;
+            native = [mImpl->device newDepthStencilStateWithDescriptor:dss];
         }
-
-        id<MTLDepthStencilState> native = [mImpl->device newDepthStencilStateWithDescriptor:dss];
         if (native == nil)
         {
+            mImpl->diagnostics.dssVariantCreationFailures++;
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "Failed to create MTLDepthStencilState !");
             return nullptr;
         }
 
         MetalDepthStencilStatePtr metalState = MetalDepthStencilState::create();
+        metalState->setDesc(desc);
+        metalState->setDeviceTag((__bridge const void *)mImpl->device);
         metalState->setNativeObject((__bridge void *)native);
         metalState->setStencilRef(desc.StencilRef);
         return metalState;
@@ -5935,12 +6411,36 @@ namespace Tiny3D
 
     TResult MetalContext::setDepthStencilState(DepthStencilState *state)
     {
-        mImpl->depthState = (state != nullptr)
-            ? smart_pointer_cast<MetalDepthStencilState>(state->getRHIResource())
-            : nullptr;
+        if (state == nullptr)
+        {
+            mImpl->depthState = nullptr;
+            mImpl->depthStateBoundInvalid = false;
+        }
+        else
+        {
+            MetalDepthStencilStatePtr metalState = smart_pointer_cast<MetalDepthStencilState>(state->getRHIResource());
+            if (metalState == nullptr || metalState->getNativeObject() == nullptr)
+            {
+                mImpl->depthState = nullptr;
+                mImpl->depthStateBoundInvalid = true;
+                mImpl->encoderDSSValid = false;
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "setDepthStencilState: depth-stencil state has no valid RHI resource !");
+                return T3D_ERR_INVALID_PARAM;
+            }
+            mImpl->depthState = metalState;
+            mImpl->depthStateBoundInvalid = false;
+        }
+
         if (mImpl->encoder != nil)
         {
-            applyEncoderState();
+            mImpl->encoderDSSValid = false;
+            TResult ret = applyEncoderState();
+            if (T3D_FAILED(ret))
+            {
+                mImpl->depthStateBoundInvalid = true;
+                return ret;
+            }
         }
         return T3D_OK;
     }
@@ -7630,12 +8130,34 @@ namespace Tiny3D
             return ret;
         }
 
+        // 在打开编码器前先解析当前只读掩码对应的原生 DSS 变体，失败直接拒绝绘制，不回退可写 DSS
+        {
+            void *resolvedDSS = nullptr;
+            uint32_t resolvedStencilRef = 0;
+            ret = resolveActiveDepthStencilState(resolvedDSS, resolvedStencilRef);
+            if (T3D_FAILED(ret) || resolvedDSS == nullptr)
+            {
+                mImpl->diagnostics.rejectedDraws++;
+                return T3D_FAILED(ret) ? ret : T3D_ERR_METAL_PSO;
+            }
+        }
+
         // 再确保 encoder 创建（消费挂起清屏并按实际附件尺寸重算裁剪），不能因空裁剪丢弃整附件清屏
         ret = ensureEncoder();
         if (T3D_FAILED(ret))
         {
             mImpl->diagnostics.rejectedDraws++;
             return ret;
+        }
+
+        if (!mImpl->encoderDSSValid)
+        {
+            ret = applyEncoderState();
+            if (T3D_FAILED(ret))
+            {
+                mImpl->diagnostics.rejectedDraws++;
+                return ret;
+            }
         }
 
         if (mImpl->scissorEmpty)
@@ -7699,6 +8221,10 @@ namespace Tiny3D
             baseVertex:baseVertex
             baseInstance:startInstance];
         mImpl->diagnostics.drawCalls++;
+        if (mImpl->currentDrawHasSimultaneousReadOnlyDepthSRV)
+        {
+            mImpl->diagnostics.readOnlyDepthSimultaneousDraws++;
+        }
         return T3D_OK;
     }
 
@@ -7720,12 +8246,34 @@ namespace Tiny3D
             return ret;
         }
 
+        // 在打开编码器前先解析当前只读掩码对应的原生 DSS 变体，失败直接拒绝绘制，不回退可写 DSS
+        {
+            void *resolvedDSS = nullptr;
+            uint32_t resolvedStencilRef = 0;
+            ret = resolveActiveDepthStencilState(resolvedDSS, resolvedStencilRef);
+            if (T3D_FAILED(ret) || resolvedDSS == nullptr)
+            {
+                mImpl->diagnostics.rejectedDraws++;
+                return T3D_FAILED(ret) ? ret : T3D_ERR_METAL_PSO;
+            }
+        }
+
         // 再确保 encoder 创建（消费挂起清屏并按实际附件尺寸重算裁剪），不能因空裁剪丢弃整附件清屏
         ret = ensureEncoder();
         if (T3D_FAILED(ret))
         {
             mImpl->diagnostics.rejectedDraws++;
             return ret;
+        }
+
+        if (!mImpl->encoderDSSValid)
+        {
+            ret = applyEncoderState();
+            if (T3D_FAILED(ret))
+            {
+                mImpl->diagnostics.rejectedDraws++;
+                return ret;
+            }
         }
 
         if (mImpl->scissorEmpty)
@@ -7754,6 +8302,10 @@ namespace Tiny3D
             instanceCount:instanceCount
             baseInstance:startInstance];
         mImpl->diagnostics.drawCalls++;
+        if (mImpl->currentDrawHasSimultaneousReadOnlyDepthSRV)
+        {
+            mImpl->diagnostics.readOnlyDepthSimultaneousDraws++;
+        }
         return T3D_OK;
     }
 
@@ -7784,6 +8336,9 @@ namespace Tiny3D
         mImpl->currentDepthPB = nullptr;
         mImpl->currentDepthLevel = 0;
         mImpl->currentDepthSlice = 0;
+        mImpl->currentDepthStencilReadOnly = kDepthStencilWritable;
+        mImpl->encoderDSSValid = false;
+        mImpl->currentDrawHasSimultaneousReadOnlyDepthSRV = false;
         mImpl->activeColorAttachmentCount = 0;
         mImpl->depthFormat = MTLPixelFormatInvalid;
         mImpl->stencilFormat = MTLPixelFormatInvalid;
@@ -7795,6 +8350,7 @@ namespace Tiny3D
         mImpl->blendState = nullptr;
         mImpl->rasterState = nullptr;
         mImpl->depthState = nullptr;
+        mImpl->depthStateBoundInvalid = false;
         mImpl->vertexDecl = nullptr;
         mImpl->vs = nullptr;
         mImpl->ps = nullptr;

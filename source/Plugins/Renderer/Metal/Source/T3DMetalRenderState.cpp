@@ -64,17 +64,55 @@ namespace Tiny3D
 
     MetalDepthStencilState::~MetalDepthStencilState()
     {
-        MetalRelease(mNative);
+        clearAllVariants();
     }
 
     void *MetalDepthStencilState::getNativeObject() const
     {
-        return mNative;
+        return mVariants[kDepthStencilWritable];
     }
 
     void MetalDepthStencilState::setNativeObject(void *state)
     {
-        MetalAssign(mNative, state);
+        MetalAssign(mVariants[kDepthStencilWritable], state);
+        clearReadOnlyVariants();
+    }
+
+    void MetalDepthStencilState::setDeviceTag(const void *deviceTag)
+    {
+        if (mDeviceTag != deviceTag)
+        {
+            clearAllVariants();
+            mDeviceTag = deviceTag;
+        }
+    }
+
+    void *MetalDepthStencilState::getVariantNative(uint32_t readOnlyMask) const
+    {
+        const uint32_t index = readOnlyMask & kReadOnlyDepthStencil;
+        return mVariants[index];
+    }
+
+    void MetalDepthStencilState::setVariantNative(uint32_t readOnlyMask, void *state)
+    {
+        const uint32_t index = readOnlyMask & kReadOnlyDepthStencil;
+        MetalAssign(mVariants[index], state);
+    }
+
+    void MetalDepthStencilState::clearReadOnlyVariants()
+    {
+        for (uint32_t i = 1u; i < kReadOnlyVariantCount; ++i)
+        {
+            MetalRelease(mVariants[i]);
+        }
+    }
+
+    void MetalDepthStencilState::clearAllVariants()
+    {
+        for (uint32_t i = 0u; i < kReadOnlyVariantCount; ++i)
+        {
+            MetalRelease(mVariants[i]);
+        }
     }
 
     MetalSamplerStatePtr MetalSamplerState::create()
