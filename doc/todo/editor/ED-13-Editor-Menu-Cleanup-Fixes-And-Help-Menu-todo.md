@@ -102,8 +102,8 @@
 
 #### 实现路径
 1. **调用 `T3DPlatform` 平台无关接口**（由 `ED-00` 提供，编辑器层零 `#if defined(T3D_OS_*)` 平台代码）：
-   - 打开在线文档 / 官网链接：直接调用 `T3D_DESKTOP_SHELL.openUrl(url)`；
-   - 打开本地手册或 `Tiny3D-API.chm` / `index.html`：直接调用 `T3D_DESKTOP_SHELL.openFile(localDocPath)`；
+   - 打开在线文档 / 官网链接：直接调用 `T3D_SYSTEM_SERVICES.openUrl(url)`；
+   - 打开本地手册或 `Tiny3D-API.chm` / `index.html`：直接调用 `T3D_SYSTEM_SERVICES.openFile(localDocPath)`；
    - 若返回错误（如文件缺失或当前平台不支持），弹出 `ImMessageBox` 友好提示。
 2. **菜单绑定**（`UIMainWindow.cpp:844-846`）：
    - 启用条件均改为 `queryEnableDefault`；
@@ -186,7 +186,7 @@
 | `source/Editor/TinyEditor/UIPreferencesWindow.cpp` | 修改 | 补齐主题/染色标签国际化 |
 | `source/Editor/TinyEditor/Language/Language.h` 及语言资源文件 | 修改 | 补充新增多语言键 |
 
-> **注**：打开本地文档与浏览器 URL 直接复用 `ED-00` 下沉至 `T3DPlatform` 的 `T3D_DESKTOP_SHELL.openFile()` / `openUrl()`，无需在 `TinyEditor` 中新增任何平台相关代码。
+> **注**：打开本地文档与浏览器 URL 直接复用 `ED-00` 下沉至 `T3DPlatform` 的 `T3D_SYSTEM_SERVICES.openFile()` / `openUrl()`，无需在 `TinyEditor` 中新增任何平台相关代码。
 
 ---
 

@@ -73,17 +73,17 @@ namespace Tiny3D
 
         /**
          * \brief 按纹理列表创建带多张颜色附件的渲染目标
-         * \param [in] renderTextures : 按顺序写入 mRenderTextures。元素可以为 nullptr
+         * \param [in] renderTextures : 按顺序写入 mRenderTextures。长度不得超过 T3D_MAX_RENDER_TARGET，且不得包含 nullptr 空槽
          * \param [in] depthStencil : 深度/模板纹理。可以为 nullptr
-         * \return 新建的 RenderTarget。颜色附件数量等于 renderTextures.size()
-         * \remarks 循环不把数量截断到 T3D_MAX_RENDER_TARGET
+         * \return 新建的 RenderTarget；当数量超过 T3D_MAX_RENDER_TARGET 或存在空槽时打错误日志并返回 nullptr
+         * \remarks 传入空列表（size == 0）时允许创建（如配合非空 depthStencil 作为 depth-only RT）
          */
         static RenderTargetPtr create(const RenderTextures &renderTextures, RenderTexture *depthStencil = nullptr);
 
         /**
          * \brief 创建单颜色纹理渲染目标，并写入颜色与深度的子资源
          * \param [in] renderTexture : 颜色附件。可以为 nullptr
-         * \param [in] colorSubresource : 写入 mColorSubresources[0]，不看 renderTexture 是否为空
+         * \param [in] colorSubresource : renderTexture 非空时写入 mColorSubresources[0]
          * \param [in] depthStencil : 深度/模板纹理。可以为 nullptr
          * \param [in] depthSubresource : 写入 mDepthSubresource
          * \return 新建的 RenderTarget。颜色附件数量与只传纹理的 create 相同
@@ -103,8 +103,8 @@ namespace Tiny3D
         /// 返回 mRenderWindow。窗口构造未传入或传入空指针时为 nullptr
         const RenderWindowPtr &getRenderWindow() const { return mRenderWindow; }
 
-        /// 返回 mRenderTextures[index]。不检查 index 是否小于 T3D_MAX_RENDER_TARGET
-        const RenderTexturePtr &getRenderTexture(uint32_t index) const { return mRenderTextures[index]; }
+        /// 返回 mRenderTextures[index]。index 越界（>= mNumOfTextures 或 >= T3D_MAX_RENDER_TARGET）时打错误日志并返回空指针引用
+        const RenderTexturePtr &getRenderTexture(uint32_t index) const;
 
         /// 返回 mRenderTextures[0]。槽位未写入时为 nullptr
         const RenderTexturePtr &getRenderTexture() const { return mRenderTextures[0];}
@@ -115,19 +115,20 @@ namespace Tiny3D
         /// 返回已写入的颜色附件个数 mNumOfTextures
         uint32_t getNumOfRenderTextures() const { return mNumOfTextures; }
 
-        /// 返回 mRenderTextures 数组首地址。指针指向成员数组，元素可以为 nullptr
+        /// 返回 mRenderTextures 数组首地址。指针指向成员数组，前 mNumOfTextures 项为有效颜色附件
         const RenderTexturePtr *getRenderTextures() const { return mRenderTextures; }
 
         /**
          * \brief 把颜色附件子资源写入 mColorSubresources
-         * \param [in] index : 数组下标。不检查是否小于 T3D_MAX_RENDER_TARGET
+         * \param [in] index : 颜色附件下标，须小于 mNumOfTextures 且小于 T3D_MAX_RENDER_TARGET
          * \param [in] subresource : 要保存的子资源
-         * \remarks 本函数只赋值。D3D11 的纹理型 setRenderTarget 与 OpenGL 4 的 setRenderTarget 按颜色附件个数读取 getColorSubresource。Vulkan 的 getOrCreateFramebuffer 读取下标 0
+         * \return 成功返回 T3D_OK；index 越界时打错误日志并返回 T3D_ERR_OUT_OF_BOUND，不修改已有子资源
+         * \remarks D3D11 的纹理型 setRenderTarget 与 OpenGL 4 的 setRenderTarget 按颜色附件个数读取 getColorSubresource
          */
-        void setColorSubresource(uint32_t index, const TextureSubresource &subresource) { mColorSubresources[index] = subresource; }
+        TResult setColorSubresource(uint32_t index, const TextureSubresource &subresource);
 
-        /// 返回 mColorSubresources[index]。不检查 index 是否小于 T3D_MAX_RENDER_TARGET
-        const TextureSubresource &getColorSubresource(uint32_t index) const { return mColorSubresources[index]; }
+        /// 返回 mColorSubresources[index]。index 越界（>= mNumOfTextures 或 >= T3D_MAX_RENDER_TARGET）时打错误日志并返回默认子资源引用
+        const TextureSubresource &getColorSubresource(uint32_t index) const;
 
         /// 把 subresource 写入 mDepthSubresource，不检查是否已有深度纹理
         void setDepthStencilSubresource(const TextureSubresource &subresource) { mDepthSubresource = subresource; }
@@ -234,9 +235,8 @@ namespace Tiny3D
 
         /**
          * \brief 按列表保存颜色纹理和深度纹理
-         * \param [in] renderTextures : 按下标写入 mRenderTextures，mNumOfTextures 设为 size()
+         * \param [in] renderTextures : 按下标写入 mRenderTextures，最多写入 T3D_MAX_RENDER_TARGET 项
          * \param [in] depthStencil : 写入 mDepthStencil。可以为 nullptr
-         * \remarks 不把数量截断到 T3D_MAX_RENDER_TARGET
          */
         RenderTarget(const RenderTextures &renderTextures, RenderTexture *depthStencil);
 

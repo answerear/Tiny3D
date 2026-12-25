@@ -1,7 +1,7 @@
 # ED-06 设计与实现计划：Hierarchy & Project 面板断点接线与 Assets 文件操作菜单
 
 > **对应任务**：`ED-06`（深化并大幅扩展旧草案 `doc/todo/T5-3-Editor-Hierarchy-Project-Wiring-Plan-todo.md`）  
-> **前置与协同任务**：`ED-00`（`doc/todo/platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md`：`T3D_DESKTOP_SHELL` 跨平台资源管理器定位/打开/回收站）、`ED-01`（`F2` 重命名 / `Del` 删除 / `Ctrl+R` 刷新）、`ED-03`（Hierarchy 重命名/Reparent/创建/删除走 `UndoManager`）、`ED-04`（双击 `.tscene` 走 `PROJECT_MGR.openScene`）  
+> **前置与协同任务**：`ED-00`（`doc/todo/platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md`：`T3D_SYSTEM_SERVICES` 跨平台资源管理器定位/打开、`Dir::moveToTrash` 跨平台回收站）、`ED-01`（`F2` 重命名 / `Del` 删除 / `Ctrl+R` 刷新）、`ED-03`（Hierarchy 重命名/Reparent/创建/删除走 `UndoManager`）、`ED-04`（双击 `.tscene` 走 `PROJECT_MGR.openScene`）  
 > **覆盖缺失菜单项**：
 > - `Assets -> Show in Explorer`（`ID_MENU_ITEM_SHOW_IN_EXPLORER`）
 > - `Assets -> Open`（`ID_MENU_ITEM_OPEN`）
@@ -163,16 +163,16 @@ if (meta != nullptr && meta->getType() != Meta::Type::kFolder)
 
 ### 5.1 `Assets -> Show in Explorer`（`ID_MENU_ITEM_SHOW_IN_EXPLORER`）
 - **启用条件**：选中任意有效 `AssetNode`（文件夹或文件均可，含根目录）。
-- **实现**：直接调用 `ED-00` 提供的平台无关接口 `T3D_DESKTOP_SHELL.revealInFileManager(node->getFullPath())`，由 `T3DPlatform` 底层在对应操作系统文件管理器中高亮选中目标文件/目录（编辑器层零平台分支）。
+- **实现**：直接调用 `ED-00` 提供的平台无关接口 `T3D_SYSTEM_SERVICES.revealInFileManager(node->getFullPath())`，由 `T3DPlatform` 底层在对应操作系统文件管理器中高亮选中目标文件/目录（编辑器层零平台分支）。
 
 ### 5.2 `Assets -> Open`（`ID_MENU_ITEM_OPEN`）
 - **启用条件**：选中存在且可读的真实资产或目录。
 - **按 `Meta::Type` 路由**：
   - `kFolder`：进入该子目录（同步左侧树、面包屑与右侧列表）；
   - `kScene`：复用 ED-04 拟新增的 Open 流程 `PROJECT_MGR.openScene(relPath)`，由 ED-19 统一守卫未保存文档，取消或失败保持原文档，不重复弹窗；
-  - `.h` / `.cpp` / `.shader` / `.txt` / `.json` / `.rml` / `.rcss`：与 ED-05 共用待扩展的 `ExternalIDELauncher` 文件打开接口，当前 `openSolution` 不是通用文件 API；未配置 IDE 时回退 `T3D_DESKTOP_SHELL.openFile(fullPath)`；
+  - `.h` / `.cpp` / `.shader` / `.txt` / `.json` / `.rml` / `.rcss`：与 ED-05 共用待扩展的 `ExternalIDELauncher` 文件打开接口，当前 `openSolution` 不是通用文件 API；未配置 IDE 时回退 `T3D_SYSTEM_SERVICES.openFile(fullPath)`；
   - `kPrefab`：当前提示或跳转选中；待 `ED-15` 落地后进入 Prefab 隔离编辑模式；
-  - 其他未知类型：直接调用 `T3D_DESKTOP_SHELL.openFile(fullPath)`。
+  - 其他未知类型：直接调用 `T3D_SYSTEM_SERVICES.openFile(fullPath)`。
 
 ### 5.3 `Assets -> Rename`（`ID_MENU_ITEM_RENAME_ASSET`，Project 焦点 `F2`）
 - 按 §5.0 预检。内联预选文件主体并保留扩展名，文件夹编辑完整名称；拒绝空名、`.`、`..`、分隔符、保留名、非法字符、与本体或旁置文件冲突的名字。仅大小写变化使用唯一中间名并纳入监控范围；平台无法保证时明确拒绝。`Esc` 取消，同名不提交。
@@ -181,7 +181,7 @@ if (meta != nullptr && meta->getType() != Meta::Type::kFolder)
 
 ### 5.4 `Assets -> Delete`（`ID_MENU_ITEM_DELETE_ASSET`，Project 焦点 `Delete`）
 - §5.0 外，禁止删除当前或其他打开文档、启动场景、被任务占用的资产及**包含任一受保护目标的父目录**。按 UUID 和路径双重核对；发现受保护依赖无法确认时阻止。列出递归范围、旁置文件及引用影响，说明不进入场景 Undo，显式确认后再复核。
-- 先把资产及旁置 `.meta` 移入同一个可恢复暂存包；验证映射、重建结果和关联变更后，使用 ED-00 `T3D_DESKTOP_SHELL.moveToTrash(packagePath)` 对完整包执行一次回收，作为最后的不可逆步骤。不得分两次独立回收。取消、不支持或失败时从暂存/备份还原并提示，禁止静默永久删除。成功后清理 Recent、失效选择和缓存，浏览位置回到最近有效父目录；不能顺带删除其他文档的引用。
+- 先把资产及旁置 `.meta` 移入同一个可恢复暂存包；验证映射、重建结果和关联变更后，使用 ED-00 `Dir::moveToTrash(packagePath)` 对完整包执行一次回收，作为最后的不可逆步骤。不得分两次独立回收。取消、不支持或失败时从暂存/备份还原并提示，禁止静默永久删除。成功后清理 Recent、失效选择和缓存，浏览位置回到最近有效父目录；不能顺带删除其他文档的引用。
 
 ### 5.5 `Assets -> Copy Path`（`ID_MENU_ITEM_COPY_PATH`，`Alt+Ctrl+C`）
 - **启用条件**：选中工程 `Assets/` 内可解析的真实节点。

@@ -1,4 +1,4 @@
-# Platform 桌面 Shell、文件对话框、路径、受控进程与文件拖放设计
+# Platform 系统服务、文件对话框、路径与回收站、受控进程与文件拖放设计
 
 > **任务编号**：`ED-00`（`ED-04` / `ED-06` / `ED-11` / `ED-12` / `ED-13` / `ED-14` / `ED-20` 的统一前置基础设施）
 > **归属模块**：`source/Platform/`（由 `platform-implementer` 落地）  
@@ -7,7 +7,7 @@
 > - **Windows 实现**：`doc/todo/windows/Platform-Desktop-Shell-And-FileDialog-Win32-Implementation-todo.md`
 > - **macOS 实现**：`doc/todo/osx/Platform-Desktop-Shell-And-FileDialog-OSX-Implementation-todo.md`
 > - **Linux 实现**：`doc/todo/linux/Platform-Desktop-Shell-And-FileDialog-Linux-Implementation-todo.md`
-> - **Android / iOS**：仅新增 Shell、对话框工厂返回 `nullptr`；不移除既有进程和事件能力。
+> - **Android / iOS**：仅新增系统服务、对话框工厂返回 `nullptr`（后续移动端可按需在 `ISystemServices` 中补齐 `openUrl`），`UnixDir::moveToTrash` 默认返回 `T3D_ERR_NOT_SUPPORT`；不移除既有进程和事件能力。
 > **预估工作量**：原接口与门面层 0.5 人日不含受控进程、拖放及调用方迁移，需另估。
 > **文档状态**：待实施
 
@@ -15,7 +15,7 @@
 
 ## 1. 设计原则与架构铁律
 
-1. **上层零平台分支**：`TinyEditor`、`TinyImGui`、`TinyLauncher` 不按 OS 分支调用 Shell、文件对话框、进程/管道、文件拖放 API 或拼接可执行文件后缀；不为此引入原生头文件、访问平台句柄或管理事件内存。
+1. **上层零平台分支**：`TinyEditor`、`TinyImGui`、`TinyLauncher` 不按 OS 分支调用系统打开/文件管理器、回收站、文件对话框、进程/管道、文件拖放 API 或拼接可执行文件后缀；不为此引入原生头文件、访问平台句柄或管理事件内存。
 2. **严格对齐 `T3DPlatform` 既有架构模式**：
    遵循 `IZipAssetManager`/`ZipAssetManager` 的 **Interface → Wrapper → `IFactory` → Adapter** 分层。只有新增的两项全局服务使用 Singleton；复用已有 `Dir`、`Process` 和应用事件分发链。
    ```
@@ -24,11 +24,11 @@
       │  严禁 include Adapter/* 头文件
       ▼
    Wrapper（通过 IFactory 创建对应实现）
-      ├── DesktopShell (T3D_DESKTOP_SHELL) ──► IDesktopShell
-      ├── FileDialog   (T3D_FILE_DIALOG)   ──► IPlatformFileDialog
-      ├── Dir          (静态门面扩展)       ──► IDir
-      ├── Process      (每个任务独立持有)   ──► IProcess
-      └── WindowApplication (已有事件链)    ──► IApplication
+      ├── SystemServices (T3D_SYSTEM_SERVICES) ──► ISystemServices
+      ├── FileDialog     (T3D_FILE_DIALOG)     ──► IPlatformFileDialog
+      ├── Dir            (静态门面扩展)         ──► IDir
+      ├── Process        (实例 + 静态脱离启动)  ──► IProcess
+      └── WindowApplication (已有事件链)        ──► IApplication
    ```
 3. **全链路 UTF-8 约定**：路径、URL、标题、过滤器、参数、环境及日志文本均为 **UTF-8**；原生编码转换只在适配器内进行。
 4. **编码规范**：`source/Platform/` 下所有新增和修改的 C++ 源码文件均使用 **UTF-8 BOM** 编码；Singleton Wrapper 仅使用普通成员变量，不引入额外散落的 `static` 状态变量。
@@ -41,10 +41,10 @@
 
 | 下沉能力 | Platform 门面 API | 主要消费场景（编辑器菜单/功能） | 顺带消除的现有泄漏 |
 |----------|-------------------|-------------------------------|-------------------|
-| 打开浏览器 URL | `T3D_DESKTOP_SHELL.openUrl(url)` | `ED-13`：`Help -> User Manual`、`About` 仓库链接 | 新增 |
-| 系统默认关联打开文件/目录 | `T3D_DESKTOP_SHELL.openFile(path)` | `ED-13`：`Help -> API Document`（`.chm`/`.html`）；`ED-06`：`Assets -> Open` | 消除 `ExternalIDELauncher.cpp` 的 `#include <shellapi.h>` / `ShellExecuteW` |
-| 文件管理器定位并高亮选中 | `T3D_DESKTOP_SHELL.revealInFileManager(path)` | `ED-06`：`Assets -> Show in Explorer` | 新增 |
-| 安全移入系统回收站 | `T3D_DESKTOP_SHELL.moveToTrash(path)` | `ED-06`：`Assets -> Delete`（删除资产及 `.meta`） | 新增 |
+| 打开浏览器 URL | `T3D_SYSTEM_SERVICES.openUrl(url)` | `ED-13`：`Help -> User Manual`、`About` 仓库链接 | 新增 |
+| 系统默认关联打开文件/目录 | `T3D_SYSTEM_SERVICES.openFile(path)` | `ED-13`：`Help -> API Document`（`.chm`/`.html`）；`ED-06`：`Assets -> Open` | 消除 `ExternalIDELauncher.cpp` 的 `#include <shellapi.h>` / `ShellExecuteW` |
+| 文件管理器定位并高亮选中 | `T3D_SYSTEM_SERVICES.revealInFileManager(path)` | `ED-06`：`Assets -> Show in Explorer` | 新增 |
+| 安全移入系统回收站 | `Dir::moveToTrash(path)` | `ED-06`：`Assets -> Delete`（删除资产及 `.meta`） | 新增 |
 | 独立启动 | `Process::startDetached(exe, args, workDir)` | `ED-12` 启动 `TinyPlayer`；`ED-14` 启动 `TinyLauncher` / 新 `TinyEditor`；外部 IDE | 不再通过销毁临时 `Process` 模拟脱离；启动成功不表示工程就绪 |
 | 受控子进程 | `Process::start(const ProcessStartInfo &)` | `ED-20` 的 `EditorTaskManager` 调度 `ED-11` 转换、`ED-12` 构建及 CMake、vswhere 等工具 | 替换命令字符串、`CreateProcessA` / `popen` 和编辑器自管管道 |
 | 系统文件拖入 | 既有 `APP_DROPFILE` / `AppDropEvent` | `EditorApp::processEvents` 复制路径，交给 `ED-11` 导入 | 不新增平台专用拖放接口，平台统一释放 |
@@ -56,13 +56,13 @@
 
 ---
 
-## 3. 接口一：`IDesktopShell` 与 `DesktopShell`（`T3D_DESKTOP_SHELL`）
+## 3. 接口一：`ISystemServices` 与 `SystemServices`（`T3D_SYSTEM_SERVICES`）
 
-### 3.1 纯虚接口：`source/Platform/Include/Adapter/T3DDesktopShellInterface.h`
+### 3.1 纯虚接口：`source/Platform/Include/Adapter/T3DSystemServicesInterface.h`
 
 ```cpp
-#ifndef __T3D_DESKTOP_SHELL_INTERFACE_H__
-#define __T3D_DESKTOP_SHELL_INTERFACE_H__
+#ifndef __T3D_SYSTEM_SERVICES_INTERFACE_H__
+#define __T3D_SYSTEM_SERVICES_INTERFACE_H__
 
 #include "T3DPlatformPrerequisites.h"
 #include "T3DType.h"
@@ -72,13 +72,14 @@
 namespace Tiny3D
 {
     /**
-     * \brief 桌面操作系统 Shell 能力的平台适配器接口
+     * \brief 操作系统外部打开与文件管理器定位服务的平台适配器接口
      * \remarks 所有路径与 URL 均约定为 UTF-8 编码。
-     *          移动端（Android / iOS）工厂返回 nullptr，由 DesktopShell 返回 T3D_ERR_NOT_SUPPORT。
+     *          移动端（Android / iOS）当前工厂返回 nullptr，由 SystemServices 返回 T3D_ERR_NOT_SUPPORT；
+     *          后续移动端按需实现适配器时可支持 openUrl，其余桌面能力返回 T3D_ERR_NOT_SUPPORT。
      */
-    class IDesktopShell : public Allocator
+    class ISystemServices : public Allocator
     {
-        T3D_DECLARE_INTERFACE(IDesktopShell);
+        T3D_DECLARE_INTERFACE(ISystemServices);
 
     public:
         /**
@@ -95,22 +96,17 @@ namespace Tiny3D
          * \brief 在系统文件管理器中打开所在目录并高亮选中该文件或目录
          */
         virtual TResult revealInFileManager(const String &path) = 0;
-
-        /**
-         * \brief 将指定文件或目录移入系统回收站（而非直接永久删除）
-         */
-        virtual TResult moveToTrash(const String &path) = 0;
     };
 }
 
-#endif  /*__T3D_DESKTOP_SHELL_INTERFACE_H__*/
+#endif  /*__T3D_SYSTEM_SERVICES_INTERFACE_H__*/
 ```
 
-### 3.2 门面包装类：`source/Platform/Include/Shell/T3DDesktopShell.h` & `Source/Shell/T3DDesktopShell.cpp`
+### 3.2 门面包装类：`source/Platform/Include/System/T3DSystemServices.h` & `Source/System/T3DSystemServices.cpp`
 
 ```cpp
-#ifndef __T3D_DESKTOP_SHELL_H__
-#define __T3D_DESKTOP_SHELL_H__
+#ifndef __T3D_SYSTEM_SERVICES_H__
+#define __T3D_SYSTEM_SERVICES_H__
 
 #include "T3DSingleton.h"
 #include "T3DPlatformPrerequisites.h"
@@ -118,42 +114,41 @@ namespace Tiny3D
 
 namespace Tiny3D
 {
-    class IDesktopShell;
+    class ISystemServices;
 
     /**
-     * \brief 平台无关的桌面 Shell 服务单例
+     * \brief 平台无关的系统外部打开与文件管理器定位服务单例
      */
-    class T3D_PLATFORM_API DesktopShell : public Allocator, public Singleton<DesktopShell>
+    class T3D_PLATFORM_API SystemServices : public Allocator, public Singleton<SystemServices>
     {
     public:
-        DesktopShell();
-        virtual ~DesktopShell();
+        SystemServices();
+        virtual ~SystemServices();
 
         bool isSupported() const { return mImpl != nullptr; }
 
         TResult openUrl(const String &url);
         TResult openFile(const String &path);
         TResult revealInFileManager(const String &path);
-        TResult moveToTrash(const String &path);
 
     protected:
-        IDesktopShell *mImpl {nullptr};
+        ISystemServices *mImpl {nullptr};
     };
 
-    #define T3D_DESKTOP_SHELL   (Tiny3D::DesktopShell::getInstance())
+    #define T3D_SYSTEM_SERVICES     (Tiny3D::SystemServices::getInstance())
 
-    T3D_EXTERN_SINGLETON(DesktopShell)
+    T3D_EXTERN_SINGLETON(SystemServices)
 }
 
-#endif  /*__T3D_DESKTOP_SHELL_H__*/
+#endif  /*__T3D_SYSTEM_SERVICES_H__*/
 ```
 
-### 3.3 `DesktopShell` 门面层统一契约（各平台无需重复实现）
-- 构造时 `mImpl = T3D_PLATFORM_FACTORY.createPlatformDesktopShell();`；析构时 `T3D_SAFE_DELETE(mImpl);`；
+### 3.3 `SystemServices` 门面层统一契约（各平台无需重复实现）
+- 构造时 `mImpl = T3D_PLATFORM_FACTORY.createPlatformSystemServices();`；析构时 `T3D_SAFE_DELETE(mImpl);`；
 - 任意方法调用时若 `mImpl == nullptr` → 统一返回 `T3D_ERR_NOT_SUPPORT`；
 - 若核心参数 `url` / `path` 为空 → 统一返回 `T3D_ERR_INVALID_PARAM`；
 - `openUrl`：严格校验前缀为 `http://` 或 `https://`（忽略大小写），拒绝 `file://`、任意可执行路径或控制字符，防范命令注入；
-- `openFile` / `revealInFileManager` / `moveToTrash`：目标不存在返回 `T3D_ERR_FILE_NOT_EXIST`。`moveToTrash` 不得自行回退永久删除。
+- `openFile` / `revealInFileManager`：目标不存在返回 `T3D_ERR_FILE_NOT_EXIST`。
 
 ---
 
@@ -223,7 +218,7 @@ namespace Tiny3D
 #endif  /*__T3D_FILE_DIALOG_INTERFACE_H__*/
 ```
 
-### 4.2 门面包装类：`source/Platform/Include/Shell/T3DFileDialog.h` & `Source/Shell/T3DFileDialog.cpp`
+### 4.2 门面包装类：`source/Platform/Include/Dialog/T3DFileDialog.h` & `Source/Dialog/T3DFileDialog.cpp`
 
 ```cpp
 #ifndef __T3D_FILE_DIALOG_H__
@@ -273,9 +268,9 @@ namespace Tiny3D
 
 ## 5. 复用既有路径、进程与事件接口
 
-### 5.1 接口三：`IDir` / `Dir` 跨平台路径增强
+### 5.1 接口三：`IDir` / `Dir` 跨平台路径增强与回收站
 
-1. **`IDir` 新增 2 个纯虚方法**（桌面实现见各自文档；`UnixDir` 为移动派生类提供默认实现：区分大小写、按原生分隔符拼接裸文件名）：
+1. **`IDir` 新增 3 个纯虚方法**（桌面实现见各自文档；`UnixDir` 为移动派生类提供默认实现：区分大小写、按原生分隔符拼接裸文件名、`moveToTrash` 默认返回 `T3D_ERR_NOT_SUPPORT`）：
    ```cpp
    /// 当前平台默认文件系统是否大小写敏感（Windows/macOS APFS 默认 false，Linux true）
    virtual bool isCaseSensitiveFileSystem() const = 0;
@@ -286,6 +281,9 @@ namespace Tiny3D
    ///  - macOS   → 优先探测 "/bin/scc.app/Contents/MacOS/scc"，不存在则回退 "/bin/scc"
    ///  - Linux   → "/bin/scc"
    virtual String resolveExecutablePath(const String &baseDir, const String &appName) const = 0;
+
+   /// 将指定文件或目录移入系统回收站（而非直接永久删除）；不支持的环境返回 T3D_ERR_NOT_SUPPORT
+   virtual TResult moveToTrash(const String &path) = 0;
    ```
 2. **`Dir` 静态门面新增**：
    ```cpp
@@ -293,8 +291,9 @@ namespace Tiny3D
    static String getExecutablePath(const String &baseDir, const String &appName);
    static String getAppExecutablePath(const String &appName); // 便捷重载：以 Dir::getAppPath() 为 baseDir
    static bool pathsEqual(const String &lhs, const String &rhs);
+   static TResult moveToTrash(const String &path);
    ```
-   `getExecutablePath` 委托 `IDir::resolveExecutablePath`，返回候选路径，不保证可运行。`pathsEqual` 先按平台规则规范分隔符和路径，再依据 `isCaseSensitiveFileSystem()` 比较；不据此判断符号链接的文件身份。
+   `getExecutablePath` 委托 `IDir::resolveExecutablePath`，返回候选路径，不保证可运行。`pathsEqual` 先按平台规则规范分隔符和路径，再依据 `isCaseSensitiveFileSystem()` 比较；不据此判断符号链接的文件身份。`moveToTrash` 在门面层统一校验：`path` 为空返回 `T3D_ERR_INVALID_PARAM`，目标不存在返回 `T3D_ERR_FILE_NOT_EXIST`，平台 `IDir` 未创建返回 `T3D_ERR_NOT_SUPPORT`；任何平台实现均**不得**自行回退为永久删除。
 
 ### 5.2 接口四：扩展已有 `IProcess` / `Process`，不另建进程单例
 
@@ -353,29 +352,29 @@ uint32_t getExitCode() const;
 ## 6. `IFactory`、`Platform` 与 `T3DPlatformLib.h` 集成规范
 
 1. **`source/Platform/Include/Adapter/T3DFactoryInterface.h`**：
-   - 前向声明 `class IDesktopShell;`、`class IPlatformFileDialog;`；
+   - 前向声明 `class ISystemServices;`、`class IPlatformFileDialog;`；
    - 在 `IFactory` 中新增：
      ```cpp
-     virtual IDesktopShell *createPlatformDesktopShell() = 0;
+     virtual ISystemServices *createPlatformSystemServices() = 0;
      virtual IPlatformFileDialog *createPlatformFileDialog() = 0;
      ```
 2. **各平台 Factory 职责**：
    - `Win32Factory` / `OSXFactory` / `LinuxFactory`：分别构造对应桌面平台 Adapter（详见对应平台文档）；
-   - `AndroidFactory` / `iOSFactory`：两个新增工厂方法均返回 `nullptr`。
+   - `AndroidFactory` / `iOSFactory`：两个新增工厂方法当前均返回 `nullptr`（后续移动端按需补齐 `ISystemServices::openUrl` 时再接入对应适配器）。
    - `Process` 仍由实例构造时调用已有 `createPlatformProcess()`。Windows、macOS 沿用原实现，Linux 补接 `PosixProcess`。保留 Android 的 `PosixProcess` 旧能力；iOS 缺失的进程工厂补空实现。未支持新重载的移动端返回 `T3D_ERR_NOT_SUPPORT`，不得退回字符串执行。
 3. **`source/Platform/Include/T3DPlatform.h` & `Source/T3DPlatform.cpp`**：
-   - 新增私有成员：`DesktopShell *mDesktopShell {nullptr};`、`FileDialog *mFileDialog {nullptr};`；
+   - 新增私有成员：`SystemServices *mSystemServices {nullptr};`、`FileDialog *mFileDialog {nullptr};`；
    - 构造顺序：置于 `mLocale = T3D_NEW Locale();` **之后**（Windows 实现依赖 `T3D_LOCALE` 做 UTF-8/UTF-16 转换）；
    - 析构顺序：置于 `T3D_SAFE_DELETE(mLocale);` **之前**。
 4. **`source/Platform/Include/T3DPlatformLib.h`**：
    新增公开导出头文件：
    ```cpp
-   #include <Shell/T3DDesktopShell.h>
-   #include <Shell/T3DFileDialog.h>
+   #include <System/T3DSystemServices.h>
+   #include <Dialog/T3DFileDialog.h>
    ```
    已导出 `Process/T3DProcess.h`、`Application/T3DAppEvents.h`、`IO/T3DDir.h` 及错误定义；不公开具体适配器。两项单例在各自 `.cpp` 中用 `T3D_INSTANTIATE_SINGLETON` 实例化。
 5. **`source/Platform/CMakeLists.txt`**：
-   新增 `Include/Shell/*.h` 与 `Source/Shell/*.cpp` 分组；各平台具体 Adapter 源文件接入方式见对应平台实现文档。
+   新增 `Include/System/*.h`、`Source/System/*.cpp` 与 `Include/Dialog/*.h`、`Source/Dialog/*.cpp` 分组；各平台具体 Adapter 源文件接入方式见对应平台实现文档。
 
 ---
 
@@ -387,7 +386,7 @@ uint32_t getExitCode() const;
    - 彻底删除全部 `#if defined(T3D_OS_*)` 与 `<windows.h>` / `<commdlg.h>` / `<shlobj.h>` / `<shellapi.h>`；
    - 内部改为一行转发给 `T3D_FILE_DIALOG.openFolder(...)` / `openFile(...)`；新代码统一直接调用 `T3D_FILE_DIALOG`。
 2. **`source/Editor/TinyEditor/ExternalIDELauncher.cpp`**：
-   - `openWithShell()` 改调 `T3D_DESKTOP_SHELL.openFile(slnPath)`；
+   - `openWithShell()` 改调 `T3D_SYSTEM_SERVICES.openFile(slnPath)`；
    - `pathsEqual()` 改调 `Dir::pathsEqual(a, b)`；
    - `findVswhere()` 改调 `Environment::get("ProgramFiles(x86)")`，`discoverVisualStudio` 用受控进程逐项传参并读取 stdout；显式启动 IDE 用 `Process::startDetached(editorPath, {slnPath})`。
 3. **`ED-11` / `ED-12`**：`ProjectManager.cpp` 用 `Dir::getAppExecutablePath("scc")` 替换平台拼路径与命令字符串。`mconv` / `imgconv` / `scc`、构建与打包均走受控任务；仅在构建成功后用 `Process::startDetached` 运行 `TinyPlayer`。`EditorApp.cpp` 接收外部拖入按 §5.3 执行。
@@ -402,14 +401,14 @@ uint32_t getExitCode() const;
 
 | 文件路径 | 类型 | 说明 |
 |----------|------|------|
-| `source/Platform/Include/Adapter/T3DDesktopShellInterface.h` | 新增 | `IDesktopShell` 纯虚接口 |
+| `source/Platform/Include/Adapter/T3DSystemServicesInterface.h` | 新增 | `ISystemServices` 纯虚接口 |
 | `source/Platform/Include/Adapter/T3DFileDialogInterface.h` | 新增 | `FileDialogFilter`、`FileDialogOptions`、`IPlatformFileDialog` |
-| `source/Platform/Include/Shell/T3DDesktopShell.h` & `Source/Shell/T3DDesktopShell.cpp` | 新增 | `DesktopShell` (`T3D_DESKTOP_SHELL`) 单例门面与公共校验 |
-| `source/Platform/Include/Shell/T3DFileDialog.h` & `Source/Shell/T3DFileDialog.cpp` | 新增 | `FileDialog` (`T3D_FILE_DIALOG`) 单例门面 |
-| `source/Platform/Include/Adapter/T3DDirInterface.h`、`Include/IO/T3DDir.h`、`Source/IO/T3DDir.cpp`、`Include/Adapter/Unix/T3DUnixDir.h`、`Source/Adapter/Unix/T3DUnixDir.cpp` | 修改 | §5.1 两个虚方法、四个静态方法及 Unix 默认实现 |
+| `source/Platform/Include/System/T3DSystemServices.h` & `Source/System/T3DSystemServices.cpp` | 新增 | `SystemServices` (`T3D_SYSTEM_SERVICES`) 单例门面与公共校验 |
+| `source/Platform/Include/Dialog/T3DFileDialog.h` & `Source/Dialog/T3DFileDialog.cpp` | 新增 | `FileDialog` (`T3D_FILE_DIALOG`) 单例门面 |
+| `source/Platform/Include/Adapter/T3DDirInterface.h`、`Include/IO/T3DDir.h`、`Source/IO/T3DDir.cpp`、`Include/Adapter/Unix/T3DUnixDir.h`、`Source/Adapter/Unix/T3DUnixDir.cpp` | 修改 | §5.1 三个虚方法、五个静态方法（含 `moveToTrash`）及 Unix 默认实现 |
 | `source/Platform/Include/Adapter/T3DProcessInterface.h`、`Include/Process/T3DProcess.h`、`Source/Process/T3DProcess.cpp` | 修改 | §5.2 结构体、受控启动重载、取输出、静态 `startDetached` 与既有方法契约；具体实现见三端文档，Unix 代码共享 |
 | `source/Platform/Include/Application/T3DAppEvents.h`、`Source/Adapter/Common/T3DSDLApplication.cpp` | 修改 | 更新借用期注释，在公共事件泵统一释放载荷 |
-| `source/Platform/Include/T3DPlatformErrorDef.h`、`source/Platform/CMakeLists.txt` | 修改 | 在 `PlatformErrorCode` 末尾新增原文引用但尚未定义的 `T3D_ERR_NOT_SUPPORT`，不重排旧值；接入 Shell 分组 |
+| `source/Platform/Include/T3DPlatformErrorDef.h`、`source/Platform/CMakeLists.txt` | 修改 | 在 `PlatformErrorCode` 末尾新增原文引用但尚未定义的 `T3D_ERR_NOT_SUPPORT`，不重排旧值；接入 System / Dialog 分组 |
 | `source/Platform/Include/Adapter/T3DFactoryInterface.h`、`Include/T3DPlatform.h`、`Source/T3DPlatform.cpp`、`Include/T3DPlatformLib.h` | 修改 | 工厂接入、单例生命周期管理与统一导出 |
 | `source/Platform/{Include,Source}/Adapter/Android/T3DAndroidFactory.{h,cpp}`、`{Include,Source}/Adapter/iOS/T3DiOSFactory.{h,cpp}` | 修改 | 移动端工厂按 §6 降级 |
 | `source/Editor/TinyImGui/Source/ImOpenFileDialog.cpp`、`TinyEditor/ExternalIDELauncher.cpp`、`TinyEditor/ProjectManager.cpp`、`TinyEditor/CppBuildSystem.h/.cpp` | 迁移 | 对话框、路径、工具执行和 IDE 启动 |
@@ -417,8 +416,8 @@ uint32_t getExitCode() const;
 
 ### 通用验收标准
 - `TinyEditor` 与 `TinyImGui` 中检索 `<commdlg.h>` / `<shlobj.h>` / `<shellapi.h>` 零命中；
-- `T3D_DESKTOP_SHELL.openUrl("cmd.exe")` 等非 HTTP/HTTPS 字符串在门面层被统一拦截并返回 `T3D_ERR_INVALID_PARAM`；
-- Android / iOS 新增 Shell 和对话框工厂返回 `nullptr` 时相应门面返回 `T3D_ERR_NOT_SUPPORT` 或空值；旧 `Process` 调用仍可编译；
+- `T3D_SYSTEM_SERVICES.openUrl("cmd.exe")` 等非 HTTP/HTTPS 字符串在门面层被统一拦截并返回 `T3D_ERR_INVALID_PARAM`；
+- Android / iOS 新增系统服务和对话框工厂返回 `nullptr` 时相应门面返回 `T3D_ERR_NOT_SUPPORT` 或空值，`Dir::moveToTrash` 默认返回 `T3D_ERR_NOT_SUPPORT`；旧 `Process` 调用仍可编译；
 - 三端用同一测试子程序回显参数、CWD 与环境，覆盖中文、空格、空参数、引号、反斜杠、环境继承/清空/覆盖和父进程不变。双流并发输出远超管道容量且跨块拆分 UTF-8，慢消费者不死锁，尾部可取、截断可见；
 - 区分不存在、无权限、无效工作目录、正常退出 0 / 127；依次验证短等待超时后继续、取消、总超时、编辑器关闭及带后代进程的回收。独立应用在原编辑器退出后仍可运行；
 - `ED-14` 验证正确就绪、错误工程、过期回执和超时；只有匹配就绪才允许关闭原工程。多文件拖放在派发后异步使用副本仍有效，忽略、提前退出及文本拖放均无泄漏或二次释放；

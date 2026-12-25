@@ -1,4 +1,4 @@
-# Platform 桌面 Shell、文件对话框、路径、受控进程与文件拖放 — Linux 实现计划
+# Platform 系统服务、文件对话框、路径与回收站、受控进程与文件拖放 — Linux 实现计划
 
 > **对应接口设计**：`doc/todo/platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md`  
 > **归属模块**：`source/Platform/{Include,Source}/Adapter/Linux/` 及与 macOS 共用的 `Adapter/Unix/`
@@ -12,18 +12,18 @@
 
 | 文件路径 | 性质 | 职责 |
 |----------|------|------|
-| `source/Platform/Include/Adapter/Linux/T3DLinuxDesktopShell.h` | 新增 | `LinuxDesktopShell : public IDesktopShell` |
-| `source/Platform/Source/Adapter/Linux/T3DLinuxDesktopShell.cpp` | 新增 | Linux Desktop Shell 实现（`xdg-open`、D-Bus `FileManager1`、`gio trash`） |
+| `source/Platform/Include/Adapter/Linux/T3DLinuxSystemServices.h` | 新增 | `LinuxSystemServices : public ISystemServices` |
+| `source/Platform/Source/Adapter/Linux/T3DLinuxSystemServices.cpp` | 新增 | Linux 系统服务实现（`xdg-open`、D-Bus `FileManager1`） |
 | `source/Platform/Include/Adapter/Linux/T3DLinuxFileDialog.h` | 新增 | `LinuxFileDialog : public IPlatformFileDialog` |
 | `source/Platform/Source/Adapter/Linux/T3DLinuxFileDialog.cpp` | 新增 | Linux 桌面文件对话框实现（优先 `zenity` / `kdialog` 探测，零强制 GTK 编译期依赖） |
-| `source/Platform/Include/Adapter/Linux/T3DLinuxDir.h` & `Source/Adapter/Linux/T3DLinuxDir.cpp` | 修改 | 实现 `isCaseSensitiveFileSystem()` 与 `resolveExecutablePath()` |
+| `source/Platform/Include/Adapter/Linux/T3DLinuxDir.h` & `Source/Adapter/Linux/T3DLinuxDir.cpp` | 修改 | 实现 `isCaseSensitiveFileSystem()`、`resolveExecutablePath()` 与 Freedesktop 回收站（`gio trash` / `kioclient5`） |
 | `source/Platform/Include/Adapter/Unix/T3DPosixProcess.h` & `Source/Adapter/Unix/T3DPosixProcess.cpp` | 修改（与 macOS 共用） | 扩展 `PosixProcess`，实现公共设计 §5.2，不新增 `LinuxProcess` |
 | `source/Platform/Include/Adapter/Linux/T3DLinuxFactory.h` & `Source/Adapter/Linux/T3DLinuxFactory.cpp` | 修改 | 实现两个新增工厂方法并补接已有 `createPlatformProcess()` |
 | `source/Platform/CMakeLists.txt` | 核对 | 已有 Linux 和 Unix 分组，确保共享源只编译一次 |
 
 ---
 
-## 2. `LinuxDesktopShell` 实现细节
+## 2. `LinuxSystemServices` 实现细节
 
 所有外部工具调用均直接复用 `Process::startDetached` 与受控 `Process`（不单独维护 POSIX 派生代码，不直接引入 `<unistd.h>` / `<sys/wait.h>` / `<spawn.h>`）。
 
@@ -36,10 +36,6 @@
      - 将绝对路径做最小 percent-encoding 转为 `file://<encodedPath>`；
      - 用受控 `Process` 将 `--session`、`--print-reply`、目标服务、对象路径、`ShowItems` 方法及两个参数逐项交给 `dbus-send`，设定有限等待并检查应答；
    - **回退方案**：若 D-Bus 调用失败，取文件所在父目录 `parentDir`，调用 `Process::startDetached("xdg-open", {parentDir})`。
-3. **`moveToTrash(const String &path)`**：
-   - **优先方案**：用受控 `Process` 启动 `gio`，`args = {"trash", path}`，等待并检查退出码是否为 `0`；
-   - **次选方案**：若无 `gio`，尝试 `kioclient5 move <path> trash:/`（KDE 环境）；
-   - 均不可用时返回 `T3D_ERR_NOT_SUPPORT`，已执行但失败则报告错误，不回退永久删除。
 
 ### 2.2 `PosixProcess` 受控启动、回收与脱离启动（与 macOS 共用）
 
@@ -78,8 +74,12 @@
 1. **`T3DLinuxDir.cpp`**：
    - `isCaseSensitiveFileSystem()`：返回 `true`（Linux ext4/xfs/btrfs 默认大小写敏感）；
    - `resolveExecutablePath(const String &baseDir, const String &appName)`：返回 `baseDir + "/" + appName`。
+   - `moveToTrash(const String &path)`：
+     - **优先方案**：用受控 `Process` 启动 `gio`，`args = {"trash", path}`，等待并检查退出码是否为 `0`；
+     - **次选方案**：若 `gio` 缺失（返回 `T3D_ERR_FILE_NOT_EXIST`），尝试用受控 `Process` 启动 `kioclient5`，`args = {"move", path, "trash:/"}`（KDE 环境）；
+     - 两个工具均不可用时返回 `T3D_ERR_NOT_SUPPORT`，已执行但失败则报告错误，不回退永久删除。
 2. **`T3DLinuxFactory.cpp`**：
-   - `createPlatformDesktopShell()` → `return T3D_NEW LinuxDesktopShell();`
+   - `createPlatformSystemServices()` → `return T3D_NEW LinuxSystemServices();`
    - `createPlatformFileDialog()` → `return T3D_NEW LinuxFileDialog();`
    - 补齐 `createPlatformProcess()` → `return T3D_NEW PosixProcess();`，并在头文件声明 `override`。当前 Linux 工厂还缺少其他既有纯虚方法，整库编译验收须单独核对该前置条件。
    - 拖放按公共设计 §5.3 走已有 SDL 事件泵，不增加 X11 / Wayland 原生文件回调。
@@ -90,8 +90,8 @@
 
 | 编号 | 测试项 | 预期结果 |
 |------|--------|----------|
-| **L1** | 含空格、引号及中文路径调用 `openUrl` / `openFile` / `revealInFileManager` | 无 Shell 解析错误、无僵尸进程残留；支持 `FileManager1` 的桌面环境下高亮选中目标文件 |
-| **L2** | `moveToTrash` 删除测试文件与目录 | 优先进入 Freedesktop Trash，无 `gio` 时测试 KDE 回退，两个工具均缺失时返回 `T3D_ERR_NOT_SUPPORT` |
+| **L1** | 含空格、引号及中文路径调用 `T3D_SYSTEM_SERVICES.openUrl` / `openFile` / `revealInFileManager` | 无 Shell 解析错误、无僵尸进程残留；支持 `FileManager1` 的桌面环境下高亮选中目标文件 |
+| **L2** | `Dir::moveToTrash` 删除测试文件与目录 | 优先进入 Freedesktop Trash，无 `gio` 时测试 KDE 回退，两个工具均缺失时返回 `T3D_ERR_NOT_SUPPORT` |
 | **L3** | `openFile` / `openFiles` / `saveFile` / `openFolder` | `zenity`（或 `kdialog`）准确弹窗、支持多选与中文路径、`saveFile` 自动补齐 `defaultExt` |
 | **L4** | `Dir::getAppExecutablePath("scc")` 与 `Dir::pathsEqual("/a/B", "/a/b")` | 前者返回 `<AppPath>/scc`，后者返回 `false`（区分大小写） |
 | **L5** | 无桌面环境（Headless CI）编译并验证工厂接线 | 不依赖 GTK/Qt 开发库，`createPlatformProcess()` 返回 `PosixProcess`；记录既有工厂缺项造成的阻塞 |

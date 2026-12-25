@@ -30,6 +30,7 @@
 #include "RHI/T3DRHIContext.h"
 #include "RHI/T3DRHIRenderTarget.h"
 #include "Resource/T3DTextureManager.h"
+#include <algorithm>
 
 
 namespace Tiny3D
@@ -52,6 +53,24 @@ namespace Tiny3D
 
     RenderTargetPtr RenderTarget::create(const RenderTextures &renderTextures, RenderTexture *depthStencil)
     {
+        if (renderTextures.size() > T3D_MAX_RENDER_TARGET)
+        {
+            T3D_LOG_ERROR(LOG_TAG_RENDER,
+                "RenderTarget::create : color attachment count %zu exceeds T3D_MAX_RENDER_TARGET (%u) !",
+                renderTextures.size(), T3D_MAX_RENDER_TARGET);
+            return nullptr;
+        }
+
+        for (size_t i = 0; i < renderTextures.size(); ++i)
+        {
+            if (renderTextures[i] == nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_RENDER,
+                    "RenderTarget::create : color attachment at slot %zu is null (sparse MRT is not supported) !", i);
+                return nullptr;
+            }
+        }
+
         return T3D_NEW RenderTarget(renderTextures, depthStencil);
     }
     
@@ -61,7 +80,10 @@ namespace Tiny3D
         RenderTexture *depthStencil, const TextureSubresource &depthSubresource)
     {
         RenderTargetPtr rt = T3D_NEW RenderTarget(renderTexture, depthStencil);
-        rt->mColorSubresources[0] = colorSubresource;
+        if (renderTexture != nullptr)
+        {
+            rt->mColorSubresources[0] = colorSubresource;
+        }
         rt->mDepthSubresource = depthSubresource;
         return rt;
     }
@@ -96,12 +118,13 @@ namespace Tiny3D
     RenderTarget::RenderTarget(const RenderTextures &renderTextures, RenderTexture *depthStencil)
         : mDepthStencil(depthStencil)
     {
-        for (size_t i = 0; i < renderTextures.size(); ++i)
+        const size_t count = std::min<size_t>(renderTextures.size(), T3D_MAX_RENDER_TARGET);
+        for (size_t i = 0; i < count; ++i)
         {
             mRenderTextures[i] = renderTextures[i];
         }
 
-        mNumOfTextures = static_cast<uint32_t>(renderTextures.size());
+        mNumOfTextures = static_cast<uint32_t>(count);
     }
     
     //--------------------------------------------------------------------------
@@ -113,9 +136,56 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    const RenderTexturePtr &RenderTarget::getRenderTexture(uint32_t index) const
+    {
+        static const RenderTexturePtr kNullTexture;
+        if (index >= mNumOfTextures || index >= T3D_MAX_RENDER_TARGET)
+        {
+            T3D_LOG_ERROR(LOG_TAG_RENDER,
+                "RenderTarget::getRenderTexture : index %u out of range (color attachment count = %u, max = %u) !",
+                index, mNumOfTextures, T3D_MAX_RENDER_TARGET);
+            return kNullTexture;
+        }
+        return mRenderTextures[index];
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult RenderTarget::setColorSubresource(uint32_t index, const TextureSubresource &subresource)
+    {
+        if (index >= mNumOfTextures || index >= T3D_MAX_RENDER_TARGET)
+        {
+            T3D_LOG_ERROR(LOG_TAG_RENDER,
+                "RenderTarget::setColorSubresource : index %u out of range (color attachment count = %u, max = %u) !",
+                index, mNumOfTextures, T3D_MAX_RENDER_TARGET);
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        mColorSubresources[index] = subresource;
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    const TextureSubresource &RenderTarget::getColorSubresource(uint32_t index) const
+    {
+        static const TextureSubresource kDefaultSubresource;
+        if (index >= mNumOfTextures || index >= T3D_MAX_RENDER_TARGET)
+        {
+            T3D_LOG_ERROR(LOG_TAG_RENDER,
+                "RenderTarget::getColorSubresource : index %u out of range (color attachment count = %u, max = %u) !",
+                index, mNumOfTextures, T3D_MAX_RENDER_TARGET);
+            return kDefaultSubresource;
+        }
+        return mColorSubresources[index];
+    }
+
+    //--------------------------------------------------------------------------
+
     bool RenderTarget::hasSubresources() const
     {
-        for (uint32_t i = 0; i < mNumOfTextures; ++i)
+        const uint32_t count = std::min<uint32_t>(mNumOfTextures, T3D_MAX_RENDER_TARGET);
+        for (uint32_t i = 0; i < count; ++i)
         {
             if (!mColorSubresources[i].isDefault())
             {

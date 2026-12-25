@@ -141,10 +141,19 @@ namespace Tiny3D
             GLint uboAlign = 256;
             glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &uboAlign);
             mCapabilities.constantBufferOffsetAlignment = (uboAlign > 0) ? static_cast<uint32_t>(uboAlign) : 1u;
+
+            GLint maxColorAtt = 0;
+            GLint maxDrawBufs = 0;
+            glGetIntegerv(GL_MAX_COLOR_ATTACHMENTS, &maxColorAtt);
+            glGetIntegerv(GL_MAX_DRAW_BUFFERS, &maxDrawBufs);
+            const uint32_t glMaxRTs = (maxColorAtt > 0 && maxDrawBufs > 0)
+                ? static_cast<uint32_t>(std::min(maxColorAtt, maxDrawBufs)) : 4u;
+            mCapabilities.maxColorAttachments = std::min<uint32_t>(glMaxRTs, T3D_MAX_RENDER_TARGET);
         }
         else
         {
             mCapabilities.constantBufferOffsetAlignment = 256u;
+            mCapabilities.maxColorAttachments = 4u;
         }
 
         mSupportsIndexedBlend = has32;
@@ -668,11 +677,15 @@ namespace Tiny3D
 
     TResult GLES3Context::setRenderTarget(RenderTarget *renderTarget)
     {
-        TResult ret = T3D_OK;
-
-        if (!mCapabilities.checkReadOnlyDepthStencil(LOG_TAG_GLES3RENDERER, "setRenderTarget", renderTarget))
+        if (renderTarget == nullptr)
         {
-            return T3D_ERR_INVALID_PARAM;
+            return resetRenderTarget();
+        }
+
+        TResult ret = mCapabilities.checkRenderTarget(LOG_TAG_GLES3RENDERER, "setRenderTarget", renderTarget);
+        if (T3D_FAILED(ret))
+        {
+            return ret;
         }
 
         auto lambda = [this](RenderTargetPtr renderTarget, uint32_t depthReadOnly)
@@ -1723,6 +1736,12 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_GLES3RENDERER, "setBlendState",
+            state->getStateDesc(), mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         GLES3BlendState *glState = static_cast<GLES3BlendState*>(state->getRHIState().get());
         const auto &d = glState->data;
 
@@ -1794,7 +1813,12 @@ namespace Tiny3D
             return ret;
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, d);
+        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, d);
+        if (T3D_SUCCEEDED(ret))
+        {
+            mCurrentBlendUsesDualSource = RHICapabilities::usesDualSourceBlend(state->getStateDesc());
+        }
+        return ret;
     }
 
     //--------------------------------------------------------------------------
@@ -3168,6 +3192,12 @@ namespace Tiny3D
 
     TResult GLES3Context::render(uint32_t indexCount, uint32_t startIndex, uint32_t baseVertex)
     {
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_GLES3RENDERER, "render",
+            mCurrentBlendUsesDualSource, mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         auto lambda = [this](uint32_t indexCount, uint32_t startIndex, uint32_t baseVertex)
         {
             TResult ret = T3D_OK;
@@ -3211,6 +3241,12 @@ namespace Tiny3D
 
     TResult GLES3Context::render(uint32_t vertexCount, uint32_t startVertex)
     {
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_GLES3RENDERER, "render",
+            mCurrentBlendUsesDualSource, mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         auto lambda = [this](uint32_t vertexCount, uint32_t startVertex)
         {
             TResult ret = T3D_OK;
@@ -3237,6 +3273,12 @@ namespace Tiny3D
     TResult GLES3Context::renderIndexedInstanced(uint32_t indexCount, uint32_t instanceCount,
         uint32_t startIndex, int32_t baseVertex, uint32_t startInstance)
     {
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_GLES3RENDERER, "renderIndexedInstanced",
+            mCurrentBlendUsesDualSource, mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         if (startInstance != 0)
         {
             // GLES3 无 base instance 支持，只能由上层改用偏移后的实例缓冲
@@ -3295,6 +3337,12 @@ namespace Tiny3D
     TResult GLES3Context::renderInstanced(uint32_t vertexCount, uint32_t instanceCount,
         uint32_t startVertex, uint32_t startInstance)
     {
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_GLES3RENDERER, "renderInstanced",
+            mCurrentBlendUsesDualSource, mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         if (startInstance != 0)
         {
             T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER,
@@ -3933,6 +3981,12 @@ namespace Tiny3D
             T3D_RHI_UNSUPPORTED(supportsIndirectDraw);
         }
 
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_GLES3RENDERER, "renderIndexedIndirect",
+            mCurrentBlendUsesDualSource, mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         TResult ret = validateIndirectArgs(argsBuffer, argsOffset, sizeof(DrawIndexedIndirectArgs));
         if (T3D_FAILED(ret))
         {
@@ -3971,6 +4025,12 @@ namespace Tiny3D
             T3D_RHI_UNSUPPORTED(supportsIndirectDraw);
         }
 
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_GLES3RENDERER, "renderIndirect",
+            mCurrentBlendUsesDualSource, mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         TResult ret = validateIndirectArgs(argsBuffer, argsOffset, sizeof(DrawIndirectArgs));
         if (T3D_FAILED(ret))
         {
@@ -4007,6 +4067,7 @@ namespace Tiny3D
     TResult GLES3Context::reset()
     {
         mCurrentRenderTarget = nullptr;
+        mCurrentBlendUsesDualSource = false;
         mRenderingToFBO = false;
         mProjectionFlipped = false;
 

@@ -1,4 +1,4 @@
-# Platform 桌面 Shell、文件对话框、路径、受控进程与文件拖放 — macOS (OSX) 实现计划
+# Platform 系统服务、文件对话框、路径与回收站、受控进程与文件拖放 — macOS (OSX) 实现计划
 
 > **对应接口设计**：`doc/todo/platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md`  
 > **归属模块**：`source/Platform/{Include,Source}/Adapter/OSX/` 及与 Linux 共用的 `Adapter/Unix/`
@@ -12,20 +12,20 @@
 
 | 文件路径 | 性质 | 职责 |
 |----------|------|------|
-| `source/Platform/Include/Adapter/OSX/T3DOSXDesktopShell.h` | 新增 | `OSXDesktopShell : public IDesktopShell` |
-| `source/Platform/Source/Adapter/OSX/T3DOSXDesktopShell.mm` | 新增 | Cocoa `NSWorkspace` / `NSFileManager` 实现 |
+| `source/Platform/Include/Adapter/OSX/T3DOSXSystemServices.h` | 新增 | `OSXSystemServices : public ISystemServices` |
+| `source/Platform/Source/Adapter/OSX/T3DOSXSystemServices.mm` | 新增 | Cocoa `NSWorkspace` 实现 |
 | `source/Platform/Include/Adapter/OSX/T3DOSXFileDialog.h` | 新增 | `OSXFileDialog : public IPlatformFileDialog` |
 | `source/Platform/Source/Adapter/OSX/T3DOSXFileDialog.mm` | 新增 | Cocoa `NSOpenPanel` / `NSSavePanel` 实现 |
-| `source/Platform/Include/Adapter/OSX/T3DOSXDir.h` & `Source/Adapter/OSX/T3DOSXDir.mm` | 修改 | 实现 `isCaseSensitiveFileSystem()` 与 `resolveExecutablePath()`（支持 `.app` Bundle 优先探测） |
+| `source/Platform/Include/Adapter/OSX/T3DOSXDir.h` & `Source/Adapter/OSX/T3DOSXDir.mm` | 修改 | 实现 `isCaseSensitiveFileSystem()`、`resolveExecutablePath()`（支持 `.app` Bundle 优先探测）与 `NSFileManager` 回收站 |
 | `source/Platform/Include/Adapter/Unix/T3DPosixProcess.h` & `Source/Adapter/Unix/T3DPosixProcess.cpp` | 修改（与 Linux 共用） | 实现公共设计 §5.2 的 `PosixProcess` 扩展，不新增 `OSXProcess` |
-| `source/Platform/Include/Adapter/OSX/T3DOSXFactory.h` & `Source/Adapter/OSX/T3DOSXFactory.cpp` | 修改 | 新增 Shell、对话框工厂，沿用 `createPlatformProcess()` |
+| `source/Platform/Include/Adapter/OSX/T3DOSXFactory.h` & `Source/Adapter/OSX/T3DOSXFactory.cpp` | 修改 | 新增系统服务、对话框工厂，沿用 `createPlatformProcess()` |
 | `source/Platform/CMakeLists.txt` | 核对 | 已有 OSX `.mm` 与 Unix `.cpp` 分组，确认链接 `AppKit`、`Foundation`、`UniformTypeIdentifiers`（macOS 11+） |
 
 ---
 
-## 2. `OSXDesktopShell` 实现细节（`.mm`）
+## 2. `OSXSystemServices` 实现细节（`.mm`）
 
-仅在 `T3DOSXDesktopShell.mm` 中 `#import <Cocoa/Cocoa.h>`，全程包裹 `@autoreleasepool { ... }` 防止内存驻留：
+仅在 `T3DOSXSystemServices.mm` 中 `#import <Cocoa/Cocoa.h>`，全程包裹 `@autoreleasepool { ... }` 防止内存驻留：
 
 1. **`openUrl(const String &url)`**：
    - `NSString *nsUrl = [NSString stringWithUTF8String:url.c_str()];`
@@ -40,11 +40,6 @@
    - `NSURL *fileUrl = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path.c_str()]];`
    - `[[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[fileUrl]];`（macOS 原生 Finder 定位并高亮选中目标文件或文件夹）；
    - 返回 `T3D_OK`。
-4. **`moveToTrash(const String &path)`**：
-   - `NSURL *fileUrl = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path.c_str()]];`
-   - `NSError *error = nil;`
-   - `BOOL ok = [[NSFileManager defaultManager] trashItemAtURL:fileUrl resultingItemURL:nil error:&error];`
-   - 返回 `ok ? T3D_OK : T3D_ERR_FAIL`。
 
 ### 2.1 `PosixProcess` 受控启动、回收与脱离启动
 
@@ -92,8 +87,13 @@ AppKit 的 `NSOpenPanel` / `NSSavePanel` **必须在主线程运行**：
    - `resolveExecutablePath(const String &baseDir, const String &appName)`：
      - 先探测 macOS Bundle 路径：`baseDir + "/" + appName + ".app/Contents/MacOS/" + appName`（对应现有 `ProjectManager.cpp:1013` 的 `scc.app/Contents/MacOS/scc` 惯例）；
      - 若存在则返回该路径；否则回退裸二进制路径 `baseDir + "/" + appName`。
+   - `moveToTrash(const String &path)`（包裹 `@autoreleasepool`）：
+     - `NSURL *fileUrl = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path.c_str()]];`
+     - `NSError *error = nil;`
+     - `BOOL ok = [[NSFileManager defaultManager] trashItemAtURL:fileUrl resultingItemURL:nil error:&error];`
+     - 返回 `ok ? T3D_OK : T3D_ERR_FAIL`（不回退永久删除）。
 2. **`T3DOSXFactory.cpp`**：
-   - `createPlatformDesktopShell()` → `return T3D_NEW OSXDesktopShell();`
+   - `createPlatformSystemServices()` → `return T3D_NEW OSXSystemServices();`
    - `createPlatformFileDialog()` → `return T3D_NEW OSXFileDialog();`
    - 已有 `createPlatformProcess()` 继续创建 `PosixProcess`。Finder 拖放由公共设计 §5.3 的 SDL 事件泵处理，不额外注册 AppKit 拖放接收器。
 
@@ -103,8 +103,8 @@ AppKit 的 `NSOpenPanel` / `NSSavePanel` **必须在主线程运行**：
 
 | 编号 | 测试项 | 预期结果 |
 |------|--------|----------|
-| **M1** | `openUrl` / `openFile` / `revealInFileManager`（含中文文件名） | 默认浏览器打开 URL；默认应用打开文档；Finder 激活并准确选中目标文件 |
-| **M2** | `moveToTrash` 删除测试文件与文件夹 | 目标进入 macOS 废纸篓，可在废纸篓中“放回原处” |
+| **M1** | `T3D_SYSTEM_SERVICES.openUrl` / `openFile` / `revealInFileManager`（含中文文件名） | 默认浏览器打开 URL；默认应用打开文档；Finder 激活并准确选中目标文件 |
+| **M2** | `Dir::moveToTrash` 删除测试文件与文件夹 | 目标进入 macOS 废纸篓，可在废纸篓中“放回原处” |
 | **M3** | `openFile` / `openFiles` / `saveFile` / `openFolder` | `NSOpenPanel`/`NSSavePanel` 正常弹出、初始目录准确、扩展名过滤生效、返回 UTF-8 绝对路径 |
 | **M4** | `Dir::getAppExecutablePath("scc")` | 当存在 `scc.app` Bundle 时返回 `.../scc.app/Contents/MacOS/scc`，不存在时回退 `.../scc` |
 | **M5** | Apple Silicon (arm64) 与 Intel (x86_64) 编译验证（参考 `Apple-Universal-Support-Plan-todo.md`） | 零 ARC/MRC 泄漏、零弃用 API 编译报错 |
