@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -29,6 +29,8 @@
 #include "IO/T3DDir.h"
 #include "Console/T3DConsole.h"
 #include "Asset/T3DZipAssetManager.h"
+#include "System/T3DSystemServices.h"
+#include "Dialog/T3DFileDialog.h"
 #include "Locale/T3DLocale.h"
 #include "Device/T3DDeviceInfo.h"
 #include "Thread/T3DRunnableThread.h"
@@ -50,6 +52,8 @@ namespace Tiny3D
         mThreadMgr = T3D_NEW ThreadManager();
         mConsole = T3D_NEW Console();
         mLocale = T3D_NEW Locale();
+        mSystemServices = T3D_NEW SystemServices();
+        mFileDialog = T3D_NEW FileDialog();
         mDeviceInfo = T3D_NEW DeviceInfo();
         mTimerMgr = T3D_NEW TimerManager();
         mAssetMgr = T3D_NEW ZipAssetManager();
@@ -61,6 +65,8 @@ namespace Tiny3D
     {
         T3D_SAFE_DELETE(mTimerMgr);
         T3D_SAFE_DELETE(mDeviceInfo);
+        T3D_SAFE_DELETE(mFileDialog);
+        T3D_SAFE_DELETE(mSystemServices);
         T3D_SAFE_DELETE(mConsole);
         T3D_SAFE_DELETE(mLocale);
         T3D_SAFE_DELETE(mAssetMgr);

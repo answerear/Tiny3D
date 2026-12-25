@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -27,6 +27,8 @@
 #include "Adapter/T3DDeviceInfoInterface.h"
 #include "Adapter/T3DDirInterface.h"
 #include "Adapter/T3DFactoryInterface.h"
+#include "Adapter/T3DFileDialogInterface.h"
+#include "Adapter/T3DSystemServicesInterface.h"
 #include "Adapter/T3DTimeInterface.h"
 #include "Adapter/T3DTimerInterface.h"
 #include "Adapter/T3DWindowInterface.h"

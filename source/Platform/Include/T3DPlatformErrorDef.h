@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -97,6 +97,8 @@ namespace Tiny3D
         T3D_ERR_SHAREDLIB_SYMBOL,
         /// SharedLibrary::open 在 flags 含未知位，或同时带 Now 与 Lazy，或同时带 Local 与 Global 时写 mLastError 并返回
         T3D_ERR_SHAREDLIB_FLAGS,
+        /// 当前平台或运行环境不支持该操作时返回
+        T3D_ERR_NOT_SUPPORT,
     };
 };
 

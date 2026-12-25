@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * This file is part of Tiny3D (Tiny 3D Graphic Rendering Engine)
  * Copyright (C) 2015-2017  Answer Wong
  * For latest info, see https://github.com/asnwerear/Tiny3D
@@ -22,10 +22,13 @@
 #include "Adapter/Common/T3DTimerService.h"
 #include "Adapter/Desktop/T3DSDLDesktopWindow.h"
 #include "Adapter/Unix/T3DUnixTime.h"
+#include "Adapter/Unix/T3DPosixProcess.h"
 #include "Adapter/Unix/T3DUnixSharedLibrary.h"
 #include "Adapter/Linux/T3DLinuxDir.h"
 #include "Adapter/Linux/T3DLinuxConsole.h"
 #include "Adapter/Linux/T3DLinuxDeviceInfo.h"
+#include "Adapter/Linux/T3DLinuxSystemServices.h"
+#include "Adapter/Linux/T3DLinuxFileDialog.h"
 
 namespace Tiny3D
 {
@@ -74,6 +77,11 @@ namespace Tiny3D
         return new LinuxConsole();
     }
 
+    IProcess *LinuxFactory::createPlatformProcess()
+    {
+        return T3D_NEW PosixProcess();
+    }
+
     IZipAssetManager *LinuxFactory::createPlatformZipAssetManager()
     {
         return nullptr;
@@ -82,6 +90,16 @@ namespace Tiny3D
     ISharedLibrary *LinuxFactory::createPlatformSharedLibrary()
     {
         return new UnixSharedLibrary();
+    }
+
+    ISystemServices *LinuxFactory::createPlatformSystemServices()
+    {
+        return T3D_NEW LinuxSystemServices();
+    }
+
+    IPlatformFileDialog *LinuxFactory::createPlatformFileDialog()
+    {
+        return T3D_NEW LinuxFileDialog();
     }
 
     EPlatform LinuxFactory::getPlatform()

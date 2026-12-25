@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -38,6 +38,8 @@
 #include "Adapter/Windows/T3DWin32FSMonitor.h"
 #include "Adapter/Windows/T3DWin32AssetManager.h"
 #include "Adapter/Windows/T3DWin32SharedLibrary.h"
+#include "Adapter/Windows/T3DWin32SystemServices.h"
+#include "Adapter/Windows/T3DWin32FileDialog.h"
 
 
 namespace Tiny3D
@@ -180,6 +182,20 @@ namespace Tiny3D
     ISharedLibrary *Win32Factory::createPlatformSharedLibrary()
     {
         return T3D_NEW Win32SharedLibrary();
+    }
+
+    //--------------------------------------------------------------------------
+
+    ISystemServices *Win32Factory::createPlatformSystemServices()
+    {
+        return T3D_NEW Win32SystemServices();
+    }
+
+    //--------------------------------------------------------------------------
+
+    IPlatformFileDialog *Win32Factory::createPlatformFileDialog()
+    {
+        return T3D_NEW Win32FileDialog();
     }
 
     //--------------------------------------------------------------------------
