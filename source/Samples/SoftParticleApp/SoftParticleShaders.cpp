@@ -380,7 +380,252 @@ void main()
 }
 )";
 
-        bool resolveRendererLanguage(bool &outIsD3D11, SHADER_LANGUAGE &outLang)
+        // =====================================================================
+        // macOS Metal MSL 着色器（矩阵行主序上传，采用 vec4 * mat4）
+        // =====================================================================
+
+        const char *kCampVSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct Tiny3DPerDraw
+{
+    float4x4 tiny3d_ObjectToWorld;
+    float4x4 tiny3d_WorldToObject;
+};
+
+struct Tiny3DPerFrame
+{
+    float4x4 tiny3d_MatrixV;
+    float4x4 tiny3d_MatrixP;
+    float4x4 tiny3d_MatrixVP;
+    float4x4 tiny3d_MatrixLightSpaceVP;
+};
+
+struct VSIn
+{
+    float3 position [[attribute(0)]];
+    float3 normal   [[attribute(1)]];
+    float3 color    [[attribute(2)]];
+};
+
+struct VSOut
+{
+    float4 position [[position]];
+    float3 world;
+    float3 normal;
+    float3 color;
+};
+
+vertex VSOut main0(
+    VSIn in [[stage_in]],
+    constant Tiny3DPerDraw &perDraw [[buffer(0)]],
+    constant Tiny3DPerFrame &perFrame [[buffer(1)]])
+{
+    VSOut o;
+    float4 worldPos = float4(in.position, 1.0f) * perDraw.tiny3d_ObjectToWorld;
+    o.position = worldPos * perFrame.tiny3d_MatrixVP;
+    o.world = worldPos.xyz;
+    float3x3 nmat = float3x3(
+        perDraw.tiny3d_ObjectToWorld[0].xyz,
+        perDraw.tiny3d_ObjectToWorld[1].xyz,
+        perDraw.tiny3d_ObjectToWorld[2].xyz);
+    o.normal = in.normal * nmat;
+    o.color = in.color;
+    return o;
+}
+)";
+
+        const char *kCampPSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct type_SPSceneParams
+{
+    float4 gFirePosRange;
+    float4 gFireColor;
+    float4 gMoonDir;
+    float4 gMoonColor;
+    float4 gAmbient;
+    float4 gEyeFog;
+    float4 gFogColor;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float3 world;
+    float3 normal;
+    float3 color;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant type_SPSceneParams &SPSceneParams [[buffer(0)]])
+{
+    if (dot(in.normal, in.normal) < 0.01f)
+    {
+        return float4(in.color, 1.0f);
+    }
+
+    float3 n = normalize(in.normal);
+    float3 toFire = SPSceneParams.gFirePosRange.xyz - in.world;
+    float dist = max(length(toFire), 1e-4f);
+    float ndl = saturate(dot(n, toFire / dist) * 0.85f + 0.15f);
+    float atten = saturate(1.0f - dist / SPSceneParams.gFirePosRange.w);
+    atten *= atten;
+    float moon = saturate(dot(n, SPSceneParams.gMoonDir.xyz));
+
+    float3 color = in.color * (SPSceneParams.gAmbient.rgb
+        + SPSceneParams.gMoonColor.rgb * moon
+        + SPSceneParams.gFireColor.rgb * ndl * atten);
+    float fog = 1.0f - exp(-SPSceneParams.gEyeFog.w * length(in.world - SPSceneParams.gEyeFog.xyz));
+    return float4(mix(color, SPSceneParams.gFogColor.rgb, fog), 1.0f);
+}
+)";
+
+        const char *kParticleVSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct Tiny3DPerDraw
+{
+    float4x4 tiny3d_ObjectToWorld;
+    float4x4 tiny3d_WorldToObject;
+};
+
+struct Tiny3DPerFrame
+{
+    float4x4 tiny3d_MatrixV;
+    float4x4 tiny3d_MatrixP;
+    float4x4 tiny3d_MatrixVP;
+    float4x4 tiny3d_MatrixLightSpaceVP;
+};
+
+struct VSIn
+{
+    float3 position [[attribute(0)]];
+    float4 color    [[attribute(1)]];
+    float3 params   [[attribute(2)]];
+};
+
+struct VSOut
+{
+    float4 position [[position]];
+    float4 color;
+    float3 params;
+    float  viewZ;
+};
+
+vertex VSOut main0(
+    VSIn in [[stage_in]],
+    constant Tiny3DPerDraw &perDraw [[buffer(0)]],
+    constant Tiny3DPerFrame &perFrame [[buffer(1)]])
+{
+    VSOut o;
+    float4 worldPos = float4(in.position, 1.0f) * perDraw.tiny3d_ObjectToWorld;
+    o.position = worldPos * perFrame.tiny3d_MatrixVP;
+    o.color = in.color;
+    o.params = in.params;
+    o.viewZ = o.position.w;
+    return o;
+}
+)";
+
+        // Metal 直接通过 texture2d<float>::read 按像素坐标读取只读深度缓冲，无需采样器，与 D3D11 Load 逐像素对齐
+        const char *kParticlePSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct type_SPParticleParams
+{
+    float4 gSoftParams;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float4 color;
+    float3 params;
+    float  viewZ;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant type_SPParticleParams &SPParticleParams [[buffer(0)]],
+    texture2d<float> gSceneDepth [[texture(0)]])
+{
+    float2 d = in.params.xy * 2.0f - 1.0f;
+    float r2 = dot(d, d);
+    if (r2 >= 1.0f)
+    {
+        discard_fragment();
+    }
+    float shape = 1.0f - r2;
+    float alpha = in.color.a * shape * shape;
+
+    if (fabs(SPParticleParams.gSoftParams.z) > 0.5f)
+    {
+        float raw = gSceneDepth.read(uint2(in.position.xy), 0).x;
+        float n = SPParticleParams.gSoftParams.x;
+        float f = SPParticleParams.gSoftParams.y;
+        float sceneZ = (SPParticleParams.gSoftParams.z < 0.0f)
+            ? (n * f / (n + raw * (f - n)))
+            : (n * f / (f - raw * (f - n)));
+        alpha *= saturate((sceneZ - in.viewZ) / in.params.z);
+    }
+    alpha *= saturate((in.viewZ - SPParticleParams.gSoftParams.x) / SPParticleParams.gSoftParams.w);
+    return float4(in.color.rgb, alpha);
+}
+)";
+
+        const char *kPresentVSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct VSIn
+{
+    float3 position [[attribute(0)]];
+};
+
+struct VSOut
+{
+    float4 position [[position]];
+    float2 uv;
+};
+
+vertex VSOut main0(VSIn in [[stage_in]])
+{
+    VSOut o;
+    o.position = float4(in.position.xy, 0.5f, 1.0f);
+    // Metal RT 与 D3D11 一致：NDC y=+1 对应纹理 v=0（顶部）
+    o.uv = float2(in.position.x * 0.5f + 0.5f, 0.5f - in.position.y * 0.5f);
+    return o;
+}
+)";
+
+        const char *kPresentPSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct PSIn
+{
+    float4 position [[position]];
+    float2 uv;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    texture2d<float> gSceneColor [[texture(0)]],
+    sampler samplergSceneColor [[sampler(0)]])
+{
+    float4 col = gSceneColor.sample(samplergSceneColor, in.uv, level(0.0f));
+    return float4(col.rgb, 1.0f);
+}
+)";
+
+        enum class BackendShaderKind
+        {
+            kHLSL,
+            kGLSL,
+            kMSL,
+        };
+
+        bool resolveRendererLanguage(BackendShaderKind &outKind, SHADER_LANGUAGE &outLang)
         {
             RHIRendererPtr renderer = T3D_AGENT.getActiveRHIRenderer();
             if (renderer == nullptr)
@@ -390,20 +635,38 @@ void main()
             const String &name = renderer->getName();
             if (name == RHIRenderer::DIRECT3D11)
             {
-                outIsD3D11 = true;
+                outKind = BackendShaderKind::kHLSL;
                 outLang = renderer->getShadingLanguage();
                 return true;
             }
             if (name == RHIRenderer::OPENGL4)
             {
-                outIsD3D11 = false;
+                outKind = BackendShaderKind::kGLSL;
+                outLang = renderer->getShadingLanguage();
+                return true;
+            }
+            if (name == RHIRenderer::METAL)
+            {
+                outKind = BackendShaderKind::kMSL;
                 outLang = renderer->getShadingLanguage();
                 return true;
             }
             T3D_LOG_WARNING(LOG_TAG_APP,
-                "SoftParticle : renderer [%s] has no embedded HLSL/GLSL shader sources, degrading gracefully.",
+                "SoftParticle : renderer [%s] has no embedded HLSL/GLSL/MSL shader sources, degrading gracefully.",
                 name.c_str());
             return false;
+        }
+
+        const char *selectShaderSource(BackendShaderKind kind,
+            const char *hlsl, const char *glsl, const char *msl)
+        {
+            switch (kind)
+            {
+            case BackendShaderKind::kHLSL: return hlsl;
+            case BackendShaderKind::kGLSL: return glsl;
+            case BackendShaderKind::kMSL:  return msl;
+            default:                       return hlsl;
+            }
         }
 
         ShaderPtr buildSinglePassShader(const String &shaderName, const String &techName,
@@ -467,9 +730,9 @@ void main()
 
     ShaderPtr createSPCampShader()
     {
-        bool isD3D11 = false;
+        BackendShaderKind kind = BackendShaderKind::kHLSL;
         SHADER_LANGUAGE lang = SHADER_LANGUAGE::kHLSL;
-        if (!resolveRendererLanguage(isD3D11, lang))
+        if (!resolveRendererLanguage(kind, lang))
         {
             return nullptr;
         }
@@ -486,8 +749,8 @@ void main()
             "SoftParticleCampShader",
             "CampTechnique",
             ShaderLab::kBuiltinQueueGeometryStr,
-            isD3D11 ? kCampVSHLSL : kCampVSGL,
-            isD3D11 ? kCampPSHLSL : kCampPSGL,
+            selectShaderSource(kind, kCampVSHLSL, kCampVSGL, kCampVSMSL),
+            selectShaderSource(kind, kCampPSHLSL, kCampPSGL, kCampPSMSL),
             lang, blend, depth, raster);
     }
 
@@ -495,9 +758,9 @@ void main()
 
     ShaderPtr createSPParticleShader(bool additive)
     {
-        bool isD3D11 = false;
+        BackendShaderKind kind = BackendShaderKind::kHLSL;
         SHADER_LANGUAGE lang = SHADER_LANGUAGE::kHLSL;
-        if (!resolveRendererLanguage(isD3D11, lang))
+        if (!resolveRendererLanguage(kind, lang))
         {
             return nullptr;
         }
@@ -523,8 +786,8 @@ void main()
             additive ? "SoftParticleFireShader" : "SoftParticleSmokeShader",
             additive ? "FireTechnique" : "SmokeTechnique",
             additive ? (String(ShaderLab::kBuiltinQueueTransparentStr) + "+1") : String(ShaderLab::kBuiltinQueueTransparentStr),
-            isD3D11 ? kParticleVSHLSL : kParticleVSGL,
-            isD3D11 ? kParticlePSHLSL : kParticlePSGL,
+            selectShaderSource(kind, kParticleVSHLSL, kParticleVSGL, kParticleVSMSL),
+            selectShaderSource(kind, kParticlePSHLSL, kParticlePSGL, kParticlePSMSL),
             lang, blend, depth, raster);
     }
 
@@ -532,9 +795,9 @@ void main()
 
     ShaderPtr createSPPresentShader()
     {
-        bool isD3D11 = false;
+        BackendShaderKind kind = BackendShaderKind::kHLSL;
         SHADER_LANGUAGE lang = SHADER_LANGUAGE::kHLSL;
-        if (!resolveRendererLanguage(isD3D11, lang))
+        if (!resolveRendererLanguage(kind, lang))
         {
             return nullptr;
         }
@@ -550,8 +813,8 @@ void main()
             "SoftParticlePresentShader",
             "PresentTechnique",
             ShaderLab::kBuiltinQueueGeometryStr,
-            isD3D11 ? kPresentVSHLSL : kPresentVSGL,
-            isD3D11 ? kPresentPSHLSL : kPresentPSGL,
+            selectShaderSource(kind, kPresentVSHLSL, kPresentVSGL, kPresentVSMSL),
+            selectShaderSource(kind, kPresentPSHLSL, kPresentPSGL, kPresentPSMSL),
             lang, blend, depth, raster);
     }
 }
