@@ -816,7 +816,7 @@ namespace Tiny3D
          */
         TResult setPredication(RHIQuery *query) override;
 
-        TResult beginRender() override { return T3D_OK; }
+        TResult beginRender() override;
 
         /**
          * \brief 结束本帧的 Disjoint 查询并轮询已完成的查询结果
@@ -1527,6 +1527,8 @@ namespace Tiny3D
         /// 最近一次经 bindOutputMerger 绑定的颜色输出数（已裁掉末尾空 RTV），PS UAV 的起始槽号不能小于它
         uint32_t                     mBoundRTVCount {0};
 
+        /// 主线程：当前是否处于 beginRender() / endRender() 渲染帧内
+        bool                            mInRender {false};
         /// 未完成的读回请求，键是票据的 index。用 map 是为了节点地址稳定
         TMap<uint32_t, ReadbackRequest> mPendingReadbacks;
         /// staging 池，按尺寸线性查找即可，读回不是热路径
