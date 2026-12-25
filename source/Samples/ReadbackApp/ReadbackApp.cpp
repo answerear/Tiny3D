@@ -482,7 +482,7 @@ bool ReadbackApp::initResources()
     for (uint32_t i = 0; i < 16u; ++i)
     {
         char cbName[64];
-        std::snprintf(cbName, sizeof(cbName), "ReadbackDemoCB_%u", i);
+        snprintf(cbName, sizeof(cbName), "ReadbackDemoCB_%u", i);
         mCBs[i] = T3D_RENDER_BUFFER_MGR.loadConstantBuffer(
             cbName, 0u, makeOwnedBuffer(&initCB, sizeof(initCB)),
             MemoryType::kVRAM, Usage::kDynamic, kCPUWrite);
@@ -1465,7 +1465,7 @@ void ReadbackApp::updateWindowTitle()
         : (mEffectMode == CpuEffectMode::kFullSobel) ? "FullSobel" : "RawCross";
 
     char titleBuf[512];
-    std::snprintf(titleBuf, sizeof(titleBuf),
+    snprintf(titleBuf, sizeof(titleBuf),
         "ReadbackApp [%s] | %s | F#%u | Full:%s ROI(%u,%u):%s Snap1/2:%s MSAA4x:%s Lin:%s Neg:%s | %s | [Space/Arrows/A/I/ESC]",
         rendererName,
         (mReadbackSupported && mStatus.allOk()) ? "ALL PASS" : (mReadbackSupported ? "FAIL" : "UNSUPPORTED"),
