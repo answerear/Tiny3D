@@ -4829,43 +4829,17 @@ namespace Tiny3D
 
     TResult VKContext::writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer, size_t dstOffset)
     {
-        TResult ret = T3D_OK;
+        TResult ret = mCapabilities.checkWriteBuffer(LOG_TAG_VKRENDERER, "writeBuffer",
+            renderBuffer, buffer, discardWholeBuffer, dstOffset, /*requireDynamicUsage=*/false);
+        if (T3D_FAILED(ret))
+        {
+            return ret;
+        }
 
         do
         {
-            if (renderBuffer == nullptr || renderBuffer->getRHIResource() == nullptr)
-            {
-                ret = T3D_ERR_INVALID_POINTER;
-                break;
-            }
-
-            const RHIResource::ResourceType resType = renderBuffer->getRHIResource()->getResourceType();
-            if (resType == RHIResource::ResourceType::kPixelBuffer1D
-                || resType == RHIResource::ResourceType::kPixelBuffer2D
-                || resType == RHIResource::ResourceType::kPixelBuffer3D
-                || resType == RHIResource::ResourceType::kPixelBufferCubemap)
-            {
-                T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "writeBuffer : texture resources are not supported, use updateTexture() instead !");
-                ret = T3D_ERR_INVALID_PARAM;
-                break;
-            }
-
-            if (discardWholeBuffer && dstOffset != 0)
-            {
-                T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "writeBuffer : dstOffset [%zu] must be 0 when discardWholeBuffer is true !", dstOffset);
-                ret = T3D_ERR_INVALID_PARAM;
-                break;
-            }
-
-            if (dstOffset + buffer.DataSize > renderBuffer->getGPUSizeInBytes())
-            {
-                T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "writeBuffer : range [%zu, +%zu) exceeds buffer size [%zu] !",
-                    dstOffset, buffer.DataSize, renderBuffer->getGPUSizeInBytes());
-                ret = T3D_ERR_OUT_OF_BOUND;
-                break;
-            }
-
             VkBuffer vkBuf = (VkBuffer)renderBuffer->getRHIResource()->getNativeObject();
+            (void)vkBuf;
             // Find the device memory associated with this buffer
             VkDeviceMemory memory = VK_NULL_HANDLE;
 

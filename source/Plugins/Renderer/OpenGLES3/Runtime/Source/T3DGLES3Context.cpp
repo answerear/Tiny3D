@@ -4847,56 +4847,15 @@ namespace Tiny3D
 
     TResult GLES3Context::writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer, size_t dstOffset)
     {
-        TResult ret = T3D_OK;
-
-        if (renderBuffer == nullptr || renderBuffer->getRHIResource() == nullptr)
+        TResult ret = mCapabilities.checkWriteBuffer(LOG_TAG_GLES3RENDERER, "writeBuffer",
+            renderBuffer, buffer, discardWholeBuffer, dstOffset, /*requireDynamicUsage=*/false);
+        if (T3D_FAILED(ret))
         {
-            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "writeBuffer : renderBuffer or its RHI resource is null !");
-            return T3D_ERR_INVALID_POINTER;
+            return ret;
         }
 
         auto rhiRes = renderBuffer->getRHIResource();
-        const RHIResource::ResourceType resType = rhiRes->getResourceType();
-        if (resType == RHIResource::ResourceType::kPixelBuffer1D
-            || resType == RHIResource::ResourceType::kPixelBuffer2D
-            || resType == RHIResource::ResourceType::kPixelBuffer3D
-            || resType == RHIResource::ResourceType::kPixelBufferCubemap)
-        {
-            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "writeBuffer : texture resources are not supported, use updateTexture() instead !");
-            return T3D_ERR_GLES3_UNSUPPORTED_OPERATION;
-        }
-
-        if (buffer.Data == nullptr || buffer.DataSize == 0)
-        {
-            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "writeBuffer : source buffer data is null or empty !");
-            return T3D_ERR_INVALID_PARAM;
-        }
-
         const size_t totalBufferSize = renderBuffer->getGPUSizeInBytes();
-
-        switch (resType)
-        {
-        case RHIResource::ResourceType::kVertexBuffer:
-        case RHIResource::ResourceType::kIndexBuffer:
-        case RHIResource::ResourceType::kConstantBuffer:
-        case RHIResource::ResourceType::kStructuredBuffer:
-            if (discardWholeBuffer && dstOffset != 0)
-            {
-                T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "writeBuffer : dstOffset [%zu] must be 0 when discardWholeBuffer is true !",
-                    dstOffset);
-                return T3D_ERR_INVALID_PARAM;
-            }
-            if (dstOffset + buffer.DataSize > totalBufferSize)
-            {
-                T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "writeBuffer : range [%zu, +%zu) exceeds buffer size [%zu] !",
-                    dstOffset, buffer.DataSize, totalBufferSize);
-                return T3D_ERR_OUT_OF_BOUND;
-            }
-            break;
-        default:
-            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "Unsupported resource type for writeBuffer");
-            return T3D_ERR_GLES3_INVALID_USAGE;
-        }
 
         Buffer ownedBuffer;
         ownedBuffer.DataSize = buffer.DataSize;

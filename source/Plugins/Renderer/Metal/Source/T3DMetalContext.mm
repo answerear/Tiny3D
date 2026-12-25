@@ -12780,26 +12780,11 @@ namespace Tiny3D
 
     TResult MetalContext::writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer, size_t dstOffset)
     {
-        if (renderBuffer == nullptr || renderBuffer->getRHIResource() == nullptr || buffer.Data == nullptr)
+        TResult ret = mCapabilities.checkWriteBuffer(LOG_TAG_METALRENDERER, "writeBuffer",
+            renderBuffer, buffer, discardWholeBuffer, dstOffset, /*requireDynamicUsage=*/false);
+        if (T3D_FAILED(ret))
         {
-            return T3D_ERR_INVALID_POINTER;
-        }
-
-        if (buffer.DataSize == 0)
-        {
-            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "writeBuffer: source buffer DataSize is 0 !");
-            return T3D_ERR_INVALID_PARAM;
-        }
-
-        const RenderResource::Type type = renderBuffer->getType();
-        if (type == RenderResource::Type::kPixelBuffer1D
-            || type == RenderResource::Type::kPixelBuffer2D
-            || type == RenderResource::Type::kPixelBuffer3D
-            || type == RenderResource::Type::kPixelBufferCubemap)
-        {
-            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                "writeBuffer: texture resources are not supported, use updateTexture() instead !");
-            return T3D_ERR_INVALID_PARAM;
+            return ret;
         }
 
         RHIResourcePtr rhiRes = renderBuffer->getRHIResource();
@@ -12809,25 +12794,6 @@ namespace Tiny3D
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                 "writeBuffer: unsupported non-linear resource type (%u) !", static_cast<uint32_t>(resType));
-            return T3D_ERR_INVALID_PARAM;
-        }
-
-        if (renderBuffer->getUsage() == Usage::kImmutable)
-        {
-            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "writeBuffer: cannot write to Usage::kImmutable buffer !");
-            return T3D_ERR_INVALID_PARAM;
-        }
-
-        if ((renderBuffer->getCPUAccessMode() & kCPUWrite) == 0)
-        {
-            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "writeBuffer: buffer does not have kCPUWrite access !");
-            return T3D_ERR_INVALID_PARAM;
-        }
-
-        if (discardWholeBuffer && dstOffset != 0)
-        {
-            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                "writeBuffer: discardWholeBuffer requires dstOffset == 0 (got %zu) !", dstOffset);
             return T3D_ERR_INVALID_PARAM;
         }
 
