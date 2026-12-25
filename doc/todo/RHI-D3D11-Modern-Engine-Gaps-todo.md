@@ -20,7 +20,7 @@
 
 **G-01～G-19 已有主体实现，但不能整体标为完成。** D3D11 / GL4 的主要场景已有历史验收记录；窗口 Flip 交换链是 D3D11 专项。单项 Sample 通过，并不覆盖错误输入、异步执行、跨 Pass 状态和资源重建。
 
-- **已确认，待修复**：blit 状态及子资源快照（G-23）、动态 CB 写入（G-13）、GL4 重置通知能力判断（G-17）、格式与拷贝校验（G-25）。（MRT 附件边界与绑定校验 G-21、纹理失败传播与 resize 回滚 G-22 均已修复并经 D3D11 / GL4 验证。）
+- **已确认，待修复**：动态 CB 写入（G-13）、GL4 重置通知能力判断（G-17）、格式与拷贝校验（G-25）。（MRT 附件边界与绑定校验 G-21、纹理失败传播与 resize 回滚 G-22、blit 状态隔离与提交时子资源快照 G-23 均已修复并经 D3D11 / GL4 验证。）
 - **需专项验证**：离屏 MSAA 直接采样（G-24）、真实设备重置（G-17）、非主力后端的无效果降级。G-26 / G-27 仅是调研候选，不作为已确认缺陷。
 - **原有功能待办**：sRGB 后缓冲、HDRI / BC6H、普通纹理运行时 mip、SampleMask、G-20 各项、`CascadedShadowApp` 与 RenderDoc 抓帧。内置材质与延迟管线另见 [引擎能力清单](Tiny3D-Capability-Status-todo.md)。
 - **已完成的迁移**：§7.1 所列六个 Sample 已迁至 Core；G-16 由 `ClearColorMRTApp` 与 `ComputeApp` K38 分工。旧版性能及验收数字只作历史基线。
@@ -35,9 +35,9 @@
 | HDR + Bloom + 色调映射 | ✅ RHI 可用（HDRApp） | 内置材质仍是 Blinn-Phong；sRGB 后缓冲见 G-09；HDRI 导入见 G-01 / G-02 待做 |
 | sRGB / BC 纹理 | ✅ RHI 可用（SRGBApp、imgconv） | sRGB 后缓冲（G-09）；BC6H / `.hdr`·`.exr`；HDRApp 场景贴图尚未切到 sRGB + BC |
 | 点光源阴影 + 渲染纹理 mip | ⚠️ 六面相机与 VSM mip 已可用（PointLightShadowApp） | 监控屏幕未做；格式自动生成能力见 G-25；无阴影回退已有代码，跨后端待实测 |
-| CSM / 反射探针 / IBL | ⚠️ 反射探针与 Cube 缩放已有场景验收（ReflectionProbeApp，D3D11 / GL4） | blit 组合使用见 G-23 / G-25；`CascadedShadowApp` 与分层渲染验证未做 |
+| CSM / 反射探针 / IBL | ⚠️ 反射探针与 Cube 缩放已有场景验收（ReflectionProbeApp，D3D11 / GL4），blit 状态隔离与提交时快照见 G-23（已修复） | blit 格式与多 mip 限制见 G-25；`CascadedShadowApp` 与分层渲染验证未做 |
 | SSAO / SSR / TAA / 运动模糊 / Hi-Z | ✅ Hi-Z 硬件 Min/Max 归约与子资源拷贝可用（HiZOcclusionApp，D3D11 / GL4）；⚠️ SSAO / SSR / TAA 待实现 | 缺效果管线实现 |
-| 延迟渲染 G-Buffer | ⚠️ 已支持 MRT、附件校验（G-21）与按附件清颜色（G-16） | blit 状态恢复见 G-23；缺延迟管线 |
+| 延迟渲染 G-Buffer | ⚠️ 已支持 MRT、附件校验（G-21）、按附件清颜色（G-16）与 blit 状态恢复（G-23） | 缺延迟管线 |
 | 软粒子、贴花（边测深度边采样深度） | ✅ 可用（D3D11、GL4） | — |
 | GPU 性能分析、RenderDoc 分组、遮挡剔除原语 | ✅ D3D11 / GL4 可用，Core 已利用历史可见性 | G-08 缺抓帧记录；G-13 旧版耗时不可直接套用 |
 | 字体 / 图集 / 流式纹理 CPU 更新 | ⚠️ G-15 常用格式与行距已有验证 | RGB24 不能按四通道直接上传，见 G-25；流式驻留控制见 G-20 |
@@ -192,7 +192,7 @@
 
 ## 4. P2：零散补齐
 
-> G-10～G-14 均已有主路径。双源混合单颜色输出约束已在 G-21 补齐；动态 CB 写入、blit 组合使用的限制分别见 G-13、G-23 / G-25。
+> G-10～G-14 均已有主路径。双源混合单颜色输出约束已在 G-21 补齐，blit 状态隔离与提交时子资源快照已在 G-23 补齐；动态 CB 写入、blit 格式与多 mip 限制分别见 G-13、G-25。
 
 ### G-10 混合常量因子与双源混合
 
@@ -237,7 +237,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| **状态** | ⚠️ D3D11 / GL4 环形 CB 已有运行记录。D3D11 写入能力校验待修，blit 后范围恢复见 G-23 |
+| **状态** | ⚠️ D3D11 / GL4 环形 CB 已有运行记录，blit 后 PS b0 范围恢复已在 G-23 修复；D3D11 写入能力校验待修 |
 | **复查：待修复** | `D3D11Context::fillCapabilities` 查询了 `MapNoOverwriteOnDynamicConstantBuffer`，但 `writeBuffer` 只按 `discardWholeBuffer` 选 Map 类型。`RenderBuffer::writeData` 默认传 `false`，不支持该特性的设备仍可能收到非法 `WRITE_NO_OVERWRITE`。`OcclusionCuller` 有回退，不能保护其它调用者 |
 | **验收条件** | 在入队前按缓冲类型与能力判定。禁用 `supportsConstantBufferNoOverwrite` 后，动态 CB 的非丢弃写入须明确拒绝或安全保留未写区间；不能把局部写直接改成全缓冲 DISCARD。验证整缓冲 DISCARD、非零偏移、能力开启时环形写入及普通 VB / IB 无回归 |
 | **实现** | 1) **RHI 接口与能力位**：`T3DRenderConstant.h` 新增 `ConstantBufferRange { uint32_t offset; uint32_t size; }` 与 `ConstantBufferRanges`。`T3DRHIContext.h` 六个 `set*ConstantBuffers` 均增加默认参数 `const ConstantBufferRanges &ranges = ConstantBufferRanges()`（保持向后兼容），`writeBuffer` 增加默认参数 `size_t dstOffset = 0`，`RenderBuffer::writeData(offset, ...)` 透传 `offset` 到 `writeBuffer`（并修复 `RenderBuffer` 在 `MemoryType::kBoth` 且 `Data == nullptr` 时空指针 `memcpy` 的问题）。`T3DRHICapabilities.h` 新增 `supportsConstantBufferOffset`、`supportsConstantBufferNoOverwrite`、`constantBufferOffsetAlignment` 及统一校验函数 `checkConstantBufferRanges()`（检查 `ranges` 长度、能力位、偏移对齐、越界，D3D11.1 下要求偏移与大小为 256 字节对齐且单次视图不超过 65536 字节）；<br>2) **D3D11**：`D3D11Context` 成员新增 `ID3D11DeviceContext1`*，初始化时 `QueryInterface` 获取，析构释放。`fillCapabilities` 通过 `D3D11_FEATURE_D3D11_OPTIONS` 查询 `ConstantBufferOffsetting` 与 `MapNoOverwriteOnDynamicConstantBuffer`，偏移绑定要求前者及 `ID3D11DeviceContext1`（对齐 256 字节），NO_OVERWRITE 单独取后者。`setConstantBuffers` 支持混合范围按连续区间拆分提交（默认 `{0,0}` 区间走 `*SSetConstantBuffers`，带偏移区间换算为 16 字节常量单位走 `*SSetConstantBuffers1`）；`backupRenderState` / `reset` 用 `*GetConstantBuffers1` / `*SetConstantBuffers1` 保存并恢复常量偏移。`writeBuffer` 支持 `dstOffset`（`NO_OVERWRITE` 按偏移写入，禁止 `discardWholeBuffer && dstOffset != 0`）；并修复 `createConstantBuffer` 对 `Data == nullptr` 无条件传 `&initData` 的问题；<br>3) **GL4 / GLES3**：`fillCapabilities` 查询 `GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT`，置位 `supportsConstantBufferOffset` 与 `supportsConstantBufferNoOverwrite`。`PendingUBO` 记录 `{offset, size, bufferSize}` 并参与脏检查；`bindPendingUniformBlocks` 对 `{0,0}` 走 `glBindBufferBase`，非默认范围走 `glBindBufferRange`。`writeBuffer` 支持 `dstOffset`；`discardWholeBuffer` 时以缓冲总容量 `totalBufferSize` 做 `glNamedBufferData(nullptr)`（避免缩小环形缓冲）；<br>4) **Vulkan / Metal / 其余后端**：Vulkan 查询 `minUniformBufferOffsetAlignment` 并在 `bindDescriptorSet` 设置 `VkDescriptorBufferInfo.offset/range`，`writeBuffer` 按 `dstOffset` 映射；Metal 设置 256 字节对齐并在 `bindConstantBuffers` 传 `ranges[i].offset`、`writeBuffer` 按 `dstOffset` 写入；Null 与三个 Console 上下文同步函数签名；`PassInstance` 传空范围。 |
@@ -252,7 +252,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| **状态** | ⚠️ D3D11 / GL4 Cube 缩放与跨格式主路径有读回记录；状态恢复、异步子资源快照见 G-23，深度 / BC / 整数和多 mip 限制见 G-25 |
+| **状态** | ⚠️ D3D11 / GL4 Cube 缩放与跨格式主路径有读回记录，状态恢复与提交时子资源快照已在 G-23 修复；深度 / BC / 整数和多 mip 限制见 G-25 |
 | **实现** | 1) **RHI 与 Core 子资源级 blit 接口（同时奠定 G-19 子资源拷贝底座）**：`T3DRHIContext.h` 4 个 `blit(...)` 重载与 `Texture::blitTo(...)`（`T3DTexture.h/.cpp`）末尾统一追加默认参数 `const TextureSubresource &srcSubresource = TextureSubresource(), const TextureSubresource &dstSubresource = TextureSubresource()`（完全向后兼容既有调用点，既支持整张 6 面 Cubemap 一次 blit，也支持指定任意 `mipLevel` 与单个 `arraySlice/face`）；<br>2) **主线程统一前置校验**：`RHICapabilities::checkBlitSubresources()`（`T3DRHICapabilities.h/.cpp`）在入队前同步校验空指针、`Usage::kImmutable` 目标、颜色/深度混拷、负偏移或尺寸、子资源越界（返回 `T3D_ERR_OUT_OF_BOUND`）、源/目标层数不匹配、同资源子资源重叠、以及缩放或跨格式要求目标可作 RT 且非同源，但默认附件仍在执行时重新读取，格式和状态限制见 G-23、G-25；<br>3) **D3D11 后端**：`setupBlitQuad()` 新增动态常量缓冲 `mBlitSubresourceCB`（`gFaceOrSlice`、`gCubeIndex`、`gSrcMip`）与 4 套采样像素着色器：`mBlitPS`（2D `SampleLevel`）、`mBlit2DArrayPS`（`Texture2DArray`）、`mBlitCubePS`（`TextureCube`，按 D3D11 标准面朝向将 2D UV 转 3D 采样方向并启用硬件无缝过滤）、`mBlitCubeArrayPS`（FL 10.1+ `ps_4_1`）；采样器改为 `CLAMP + LINEAR`，混合状态改为覆盖语义（`BlendEnable = FALSE`）；`resolveBlitEndpoint` 补齐 `TT_CUBE` / `TT_CUBE_ARRAY` SRV 与 `RenderTarget` 默认附件子资源回填；`doBlit` 扩展四级路径（整资源 `CopyResource` → 逐层 `CopySubresourceRegion(D3D11CalcSubresource)` → MSAA `ResolveSubresource` → 逐层全屏四边形缩放/跨格式绘制，通过 `getD3DRTView(buf, slice(dstSlice, dstMip))` 取单面/单级 mip RTV），并在 `blitRegion` 中保存/恢复 PS CB0 的缓冲对象（不含范围）与 SRV 0..7 且清理 RTV 冲突槽位避免 SRV/RTV hazard；<br>4) **GL4 后端**：`GL4RenderWindow::init` 开启 `GL_TEXTURE_CUBE_MAP_SEAMLESS`；`GL4Context::blit` 接入 `checkBlitSubresources`，`attachScratchFBO` 支持 `mipLevel`；`doBlit` 支持任意 mip 与单面/整张 6 面 Cube（同格式无缩放走 `glCopyImageSubData`，缩放或跨格式且涉及 Cube/Array/非0 mip 走 scratch FBO 逐面 `glBlitFramebuffer(..., GL_LINEAR)` 并校核 `glCheckFramebufferStatus`）；<br>5) **Vulkan / GLES3 / Metal / Console / Null**：Vulkan 补齐 `Texture/RT -> Texture` 的 `vkCmdBlitImage`（支持 mip、baseArrayLayer、layerCount、Cubemap，禁止在活跃 render pass 内调用）；GLES3 支持 `TT_CUBE` 与 `TextureSubresource` 的逐面 `glBlitFramebuffer`；Metal 支持子资源层/mip 拷贝并在缩放/跨格式时返回 `T3D_ERR_NOT_IMPLEMENT`；Null 与 3 个 Console 上下文同步签名；<br>6) **Core 引擎层顺带修复**：修复 `GameObject::frustumCulling` 未逐节点校验 `camera->getCullingMask() & go->getCameraMask()` 的历史遗漏，使反射探针相机按 `CullingMask` 剔除展品层真正生效，同时消除反射探针自拍造成的 SRV/RTV hazard。 |
 | **历史验证** | `T3DCore`、`T3DCoreEditor`、`D3D11Renderer`、`D3D11RendererConsole`、`GL4Renderer`、`GL4RendererConsole`、`VKRenderer`、`VKRendererConsole`、`NullRenderer`、`ReflectionProbeApp`、`TextureUpdateApp` Debug 编译零错误通过；新建独立可视化验证 Sample `ReflectionProbeApp`（见 §7.2 / §7.3，纯 Core 门面驱动、零直调 `RHIContext`）在 D3D11 与 GL4 实机运行并截图验收一致（汽车展厅四面主题墙、移动灯箱、旋转转台跑车、镀铬/拉丝铝/磨砂金/哑光白 4 座展品与实时探针倒影/漫反射环境光均正常无接缝），且第 3 帧补充读回与负向自检两后端均 `PASS=8, FAIL=0, SKIP=0`（6 面 64²→16² RGBA8 缩放、单面 face 4→face 2 64²→8² 不污染 face 0、6 面 RGBA8→RGBA16F 跨格式缩放、实时探针 16² 漫反射 6 面 RGB 两后端逐通道完全一致 `+X(101,119,138) -X(131,110,111) +Y(147,151,157) -Y(101,104,113) +Z(127,125,111) -Z(102,124,128)`），D3D11 Debug Layer 与 GL Debug Context 均 0 error / 0 warning；回归 `TextureUpdateApp`（D3D11 `18/18`、GL4 `17/17`）无回归。 |
 | **待做** | Vulkan 仅编译通过未运行验证；GLES3 / Metal 本机未编译、未运行（Metal 缩放/跨格式 blit 尚需 render pass 路径） |
@@ -395,12 +395,34 @@
 
 ### G-23 blit 状态隔离与提交时子资源快照（P0）
 
-**⚠️ 状态保存与取值时机已确认有缺口；具体画面影响待复现。关联 G-03 / G-07 / G-11 / G-13 / G-14。**
+**✅ 已修复并验证（D3D11 / GL4 单线程与 RHI 线程双模式均通过；GLES3 已同步代码但本机未编译未运行；Vulkan / Metal 均未涉及可变 RT 附件默认态重读）。关联 G-03 / G-07 / G-11 / G-13 / G-14。**
 
-- **D3D11 状态**：`D3D11Context::blitRegion` 只以 `OMGetRenderTargets(1, …)` 保存一个 RTV，并用 `bindOutputMerger(1, …)` 恢复；PS b0 使用普通 `PSGet/SetConstantBuffers`，会丢失范围绑定的首常量与长度。`backupRenderState/reset` 已有 `*ConstantBuffers1` 保存范围的实现可对照。
-- **组合风险**：全屏绘制只替换 VS / PS，未隔离 GS / HS / DS 或条件渲染谓词。仅处理 PS SRV 0～7 也不能证明所有阶段的冲突绑定都能恢复。明确临时 blit 对谓词、UAV、冲突 SRV 和引擎状态缓存的约定。
-- **D3D11 / GL4 提交时机**：`checkBlitSubresources` 在主线程解析默认附件，但 `blit` 仍传入原始参数；执行线程的 `resolveBlitEndpoint(RenderTarget*, …)` 又读取可变的附件选择。连续改同一 RT 的 Cube 面或 mip 时，校验与执行可能针对不同子资源。应像 `setRenderTarget` 一样固化本次选择，包括解析后仍为全零的默认值。
-- **验收**：绑定多个 RTV 和非零偏移的 PS b0，执行缩放或跨格式 blit 后不重新绑定直接绘制，逐附件读回并核对常量；增加 GS / 谓词与 SRV 冲突组合。连续提交 face 0、face 1 后再改附件，单线程与多线程应得到相同结果，未选面不变，Debug Layer 无新增警告。
+- **原问题**：`D3D11Context::blitRegion` 仅保存 1 个 RTV 并用 `bindOutputMerger(1, …)` 恢复（丢失 MRT），PS b0 仅用 `PSGet/SetConstantBuffers` 恢复（丢失非零首常量与范围长度），未隔离 GS / HS / DS、条件渲染谓词、全阶段冲突 SRV 与冲突 CS/PS UAV；D3D11 / GL4 / GLES3 在入队 `blit` 时未固化 `checkBlitSubresources` 解析出的默认附件子资源，执行线程 `resolveBlitEndpoint(RenderTarget*, …)` 重读可变附件选择，导致连续换面/换 mip 时校验与执行错位。
+- **实现（Core 提交时子资源快照）**：
+  - `RHICapabilities::checkBlitSubresources`（`T3DRHICapabilities.h/.cpp`）末尾追加可选输出参数 `TextureSubresource *outEffectiveSrcSub = nullptr, TextureSubresource *outEffectiveDstSub = nullptr`，校验通过时输出主线程解析后的有效子资源快照（保留解析后仍为全零 `{0,0,0,0}` 的整资源默认语义，不破坏 `CopyResource` 快速路径）；
+  - **D3D11 / GL4 / GLES3**：4 个 `blit(...)` 重载在入队前捕获 `effSrcSub` / `effDstSub` 并按值入队，`resolveBlitEndpoint(RenderTarget*, …)` 移除 `TextureSubresource &` 写回参数，执行线程严格以入队快照为准，绝不再读取可变的 `RenderTarget::getColorSubresource(0)` / `getDepthStencilSubresource()`；D3D11 同步补齐无颜色附件 RT 时回退深度附件，与 `checkBlitSubresources` / GL4 对齐。
+- **实现（D3D11 blit 状态隔离与恢复约定）**：
+  - **谓词隔离**：新增 RAII 守卫 `ScopedD3D11BlitPredicationGuard`（`GetPredication` 保存 → 非空时临时 `SetPredication(nullptr, FALSE)` → 析构原样恢复），覆盖 4 个 `blit` 路径（`CopyResource` / `CopySubresourceRegion` / `ResolveSubresource` / `blitRegion`）且不修改引擎状态缓存 `mCurrentPredicate`，约定内部 `blit` 始终无条件执行并在结束后保持原条件渲染谓词继续生效；
+  - **OM（全部 8 个 RTV + DSV + PS UAV）**：`blitRegion` 用 `OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, pCurRTVs, &pCurDSV)` 保存全部 8 槽 RTV；blit 期间直接调用 `OMSetRenderTargets(1, &pD3DRTView, pD3DDSView)` 仅在设备侧临时挂起 PS UAV，不改动上下文缓存 `mBoundPSUAVs` / `mBoundPSUAVCount`；退出时先摘除 PS `t0`，再调用 `bindOutputMerger(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, pCurRTVs, pCurDSV)` 完整恢复全部 RTV、DSV、`mBoundRTVCount` 及 `mBoundPSUAVs`（配合 `keepUAVCounts()` 保持隐藏计数器）；
+  - **PS CB b0 范围**：当 `mD3DDeviceContext1 != nullptr && mCapabilities.supportsConstantBufferOffset` 时用 `PSGetConstantBuffers1` / `PSSetConstantBuffers1` 精确保存并恢复 `FirstConstant` 与 `NumConstants`（缓冲为空或 `NumConstants == 0` 时退回 `PSSetConstantBuffers`）；
+  - **全图形着色器阶段与多视口**：保存并恢复 VS / PS / GS / HS / DS 及其 `ClassInstances`，blit 期间仅对非空 GS / HS / DS 置空；视口按 `D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE` 保存并按实际返回数量恢复；
+  - **全阶段冲突 SRV 与冲突 CS UAV**：扫描 VS / PS / GS / HS / DS / CS 全部 128 个 SRV 槽位（始终保存并暂清 PS `t0`，对所有阶段中指向目标 `pDstRes` 的冲突 SRV 记录后暂清），并扫描 `0 .. min(maxUnorderedAccessSlots, D3D11_1_UAV_SLOT_COUNT)` 的 CS UAV 槽位（凡指向 `pDstRes` 或 `pSrcRes` 的槽位暂清，退出时在摘除 PS `t0` 且恢复 OM 后以 `kKeepUAVCounter` 还原），与上下文缓存 `mBoundCSUAVs` 保持一致，全程消除 D3D11 Debug Layer SRV/RTV/UAV hazard 警告。
+- **实现（GL4 blit 状态隔离加固）**：
+  - `GL4Context::doBlit` 新增临时挂起并恢复活动条件渲染谓词（`mCurrentPredicate` 非空时 `glEndConditionalRender()` → 退出时 `glBeginConditionalRender(..., GL_QUERY_WAIT)`）、临时关闭并恢复 `GL_SCISSOR_TEST`，且当目标 FBO 复用当前绑定离屏 FBO（`dst.fbo == prevFBO`）时强制经 scratch FBO 执行，防止 `glDrawBuffer(GL_COLOR_ATTACHMENT0)` 破坏原 MRT FBO 的 `glDrawBuffers` 状态。
+- **验证（2026-12-25）**：
+  - 编译通过（0 error）：`T3DCore`、`T3DCoreEditor`、`D3D11Renderer`、`D3D11RendererEditor`、`GL4Renderer`、`GL4RendererEditor`、`VKRenderer`、`ComputeApp`、`ReflectionProbeApp`；
+  - 纯 RHI 契约验证（`ComputeApp` 新增 **`K42_BlitStateIsolationAndSubresourceSnapshot`**）：
+    1. 3-MRT + 非零偏移（256B 对齐）PS b0 + 缩放/跨格式 blit（`RGBA16F 32×32 → RGBA8 16×16`，含独立目标 1a 与直接 blit 到当前绑定 MRT attachment 0 的 1b）后不重绑直接绘制，逐附件读回并核对 3 组常量；
+    2. GS 隔离（1 顶点扩全屏三角形）+ 跨阶段/高槽位冲突 SRV（VS `t0`、PS `t0`、PS `t9`）在 blit 期间暂清且 blit 后不重绑直接绘制核对颜色；
+    3. PS UAV `u1` 保留 + 指向 blit 目标的冲突 CS UAV `u0` 暂清，blit 后不重绑直接绘制并 `dispatch` 验证两路 UAV 均完整恢复；
+    4. 假谓词（0 样本通过 `kBinaryOcclusion`）下缩放 blit 与直接拷贝 blit 均不被跳过，且 blit 后原谓词继续正确跳过被遮挡绘制；
+    5. 提交时子资源快照：目标 RT 连续提交 Cube face 0 / face 1 后立刻改 face 2 / face 5 mip 1、源 RT 连续换面、以及解析后仍为全零 `{0,0,0,0}` 的 6 面 Cube 快照后立刻改单面 `slice(3)`，核对各面像素且未选面与未选 mip 严格不被污染；
+    - **2×2 矩阵全绿**：
+      - **RHI 线程模式（`T3D_ENABLE_RHI_THREAD=1`）**：D3D11 `41 passed, 0 failed, 0 skipped`；OpenGL 4 `41 passed, 0 failed, 0 skipped`；
+      - **单线程模式（`T3D_ENABLE_RHI_THREAD=0`）**：D3D11 `41 passed, 0 failed, 0 skipped`；OpenGL 4 `41 passed, 0 failed, 0 skipped`；
+    - **Debug Layer / GL Debug 审计**：K42 期间 D3D11 Debug Layer 与 GL4 Debug Context 均 **0 新增 error / 0 新增 warning**；
+  - 回归验证（RHI 线程模式）：`ReflectionProbeApp` 在 D3D11 与 GL4 均 `PASS=8, FAIL=0, SKIP=0`，6 面均值逐通道一致且 0 新增警告；
+  - **未验证 / 剩余限制**：GLES3 代码已同步但本机未编译未运行；HS / DS 在 `blitRegion` 中已按与 GS 同等模式保存/置空/恢复，未在 K42 中额外构造曲面细分着色器组合用例。
 
 ### G-24 离屏 MSAA Resolve 与跨 Pass 采样（P1）
 
@@ -455,7 +477,7 @@
 |---|---|---|---|
 | P0-1 | G-21 | ✅ 已完成（D3D11 / GL4 RHI 线程模式验证；单线程与 Vulkan / GLES3 / Metal 未实机跑） | `ComputeApp` K40（39/39）、`ClearColorMRTApp`（23/23）、`OITApp`、`PointLightShadowApp` |
 | P0-2 | G-22 | ✅ 已完成（D3D11 / GL4 单线程与 RHI 线程双模式验证；Vulkan 仅编译，GLES3 / Metal 未编未跑） | `ComputeApp` K41（40/40 × 单/多线程 × D3D11/GL4）、`TextureUpdateApp`、`PointLightShadowApp` |
-| P0-3 | G-23 | 待修复：D3D11 blit 状态恢复、D3D11 / GL4 默认附件快照 | MRT + CB 范围、连续换面、`ReflectionProbeApp` |
+| P0-3 | G-23 | ✅ 已完成（D3D11 / GL4 单线程与 RHI 线程双模式验证；GLES3 代码已同步但未编未跑） | `ComputeApp` K42（41/41 × 单/多线程 × D3D11/GL4）、`ReflectionProbeApp`（8/8） |
 | P1-1 | G-13、G-17 | 两个独立修复项：动态 CB 写入能力、GL4 重置通知 | 禁用 NO_OVERWRITE；核对实际通知策略及 K39 的测试边界 |
 | P1-2 | G-25 | 待修复：RGB24、自动 mip 能力、深度 / BC / 整数 / 多 mip blit 可分别处理 | `TextureUpdateApp`、`PointLightShadowApp`、`HiZOcclusionApp` |
 | P1-3 | G-24 | 先验证直接采样，再决定是否新增 Resolve 契约 | 多相机、材质直采、显式解析对照 |
@@ -592,7 +614,7 @@
 
 #### `ReflectionProbeApp`：汽车展厅（G-02、G-03、G-04、G-14）
 
-**验证边界**：已覆盖 Cube 缩放与指定面读回；未覆盖 G-23 的多附件恢复、非零 CB 偏移和异步复用同一 RT 的连续换面。
+**验证边界**：已覆盖 Cube 缩放与指定面读回；G-23 的多附件恢复、非零 CB 偏移、GS / 谓词 / UAV / 跨阶段冲突 SRV 与异步复用同一 RT 连续换面快照已由 `ComputeApp` K42 补充覆盖。
 
 **场景**：明亮的展厅中央，一辆汽车停在缓慢旋转的转台上，旁边陈列着镀铬、拉丝铝、磨砂金属几种展品，展厅里有几块会移动的灯箱广告。相机绕展台缓慢环绕。
 
@@ -785,6 +807,7 @@
 | G-18 | `ReversedZApp` | 第 3 帧开启验证双相机、第 4 帧调度异步读回、第 6 帧完成 9 项校验：`C01` `supportsReversedZ` / `usesZeroToOneDepth` 能力位；`C02` `perspectiveReversedZ_RH/LH` 近远映射（1→0）及 4000 m vs 4000.1 m FP32 分辨力对比（Reversed-Z `3.129e-10` 可分 vs Standard-Z `0.000e+00` 塌陷）；`C03` `orthographicReversedZ_RH/LH`；`C04` `reverseCompareFunction` 全 8 枚举映射与对合性；`C05` `Camera` 开关与 `getEffectiveClearDepth()` 契约；`C06` `FrustumBound` 6 平面在 Reversed-Z / Standard-Z 下 7 组近/远/极远/外部点裁剪一致性；`C07` 隔离层 3500 m 处相距 0.20 m 绿前板/红后板 GPU 读回对比；`C08` 天空盒远平面 `z=0.0` 不遮挡前景读回；`C09` 主相机自动选用浮点深度格式（`E_PF_D32_FLOAT_S8X24_UINT`）并与方向光阴影共存。**已实现**：D3D11 与 GL4 均 `9/9` PASS（`C07` Reversed-Z `green=576/576, redBleed=0` vs Standard-Z D24 `green=0, redBleed=576`） |
 | G-21 | `ComputeApp` K40 | 0/1/8/9 颜色附件、空槽拒绝、越界子资源读写保护、空 RT、颜色/深度用途错配、非法 mip/slice（含 `mipCount > 1` 与 `uint32_t` 回绕）、尺寸/层数/MSAA 采样数与质量不匹配、非法 `setRenderTarget` 不破坏旧绑定（绿屏哨兵读回）、合法 depth-only / Cube 单面 / `mip1+depth` / 8-MRT 批量清屏读回 / 4× MSAA 同质、双源混合单颜色输出两层校验（`setBlendState` 与 `render`）。**已实现（RHI 线程模式）**：D3D11 与 GL4 全套均 `39/39` PASS；回归 `ClearColorMRTApp` 均 `23/23` PASS、`OITApp` 0 error/warning、`PointLightShadowApp` Cube mip 0 / mip 2 读回 `[PASS]` |
 | G-22 | `ComputeApp` K41 | 非法 Cube/CubeArray 与 1D/2D/3D/RT 超长 mip 链同步拒绝与同名重试；`65536×65536` 真实后端创建失败（单线程直接返回 `nullptr`；RHI 线程 `kPending → kFailed / isInvalidated()`、失败通知、`getResource` 屏蔽、7 类消费 API 拒绝、同名自动驱逐缓存重试并渲染读回）；自动完整 mip 链 `1024²→256²→1024²`（`11→9→11` 级 + 底级 mip 读回）；显式 mip 超限拒绝且不提前返回；Cube 非正方形及 `65536×65536` 真实后端 `resize` 失败事务性回滚（原尺寸、原 GPU 像素内容、原 SRV 缩放 blit、原 RTV 继续绘制全验证，合法重试成功）。**已实现（单线程与 RHI 线程双模式）**：D3D11 与 GL4 四组组合均 `40/40` PASS；回归 `TextureUpdateApp`（D3D11 18/18、GL4 17/17）与 `PointLightShadowApp` 均通过 |
+| G-23 | `ComputeApp` K42 | 3-MRT + 非零偏移（256B 对齐）PS b0 + 缩放/跨格式 blit（含独立目标与直接 blit 到当前绑定 MRT attachment 0）后不重绑直接绘制逐附件读回；GS 隔离 + 跨阶段/高槽位冲突 SRV（VS `t0` / PS `t0` / PS `t9`）暂清与恢复；PS UAV `u1` 保留 + 冲突 CS UAV `u0` 暂清与恢复；假谓词下缩放与直接拷贝 blit 均无条件执行且原谓词保持生效；提交时子资源快照（目标 RT / 源 RT 连续换面及全零 `{0,0,0,0}` 6 面 Cube 默认态快照后立刻改单面，未选面与未选 mip 不被污染）。**已实现（单线程与 RHI 线程双模式）**：D3D11 与 GL4 四组组合均 `41/41` PASS，K42 期间 D3D11 Debug Layer 与 GL4 Debug Context 均 0 新增警告；回归 `ReflectionProbeApp` D3D11 与 GL4 均 `8/8` PASS |
 
 ### 7.5 场景资源从哪来
 
