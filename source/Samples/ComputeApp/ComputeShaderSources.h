@@ -67,6 +67,11 @@ ComputeShaderSource bufferCountersSource();
 ComputeShaderSource semanticPositionColorVSSource();
 ComputeShaderSource semanticPositionOnlyVSSource();
 ComputeShaderSource vertexColorPSSource();
+ComputeShaderSource mrtCBColorsPSSource();
+ComputeShaderSource pointExpandFullscreenGSSource();
+ComputeShaderSource combineHighSlotSRVAndVSColorPSSource();
+ComputeShaderSource psUavWritePSSource();
+ComputeShaderSource csUavWriteTexSource();
 
 
 #endif  /*__COMPUTE_SHADER_SOURCES_H__*/

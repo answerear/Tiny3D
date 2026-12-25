@@ -106,7 +106,25 @@ namespace Tiny3D
     class NullPixelBuffer3D : public RHIPixelBuffer3D
     {
     public:
+        static NullPixelBuffer3DPtr create();
+
+        ~NullPixelBuffer3D() override;
+
         void *getNativeObject() const override;
+    protected:
+        NullPixelBuffer3D() = default;
+    };
+
+    class NullPixelBufferCubemap : public RHIPixelBufferCubemap
+    {
+    public:
+        static NullPixelBufferCubemapPtr create();
+
+        ~NullPixelBufferCubemap() override;
+
+        void *getNativeObject() const override;
+    protected:
+        NullPixelBufferCubemap() = default;
     };
 }
 

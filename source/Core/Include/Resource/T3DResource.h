@@ -156,6 +156,12 @@ namespace Tiny3D
          * \return ResourceManager::clone 设为 true 后返回 true，否则返回 false
          */
         bool isCloned() const { return mIsCloned; }
+
+        /**
+         * \brief 检查资源底层对象（如异步 GPU 资源）是否已失效
+         * \return 已失效时返回 true；失效资源不会被 ResourceManager 缓存继续复用
+         */
+        virtual bool isInvalidated() const { return false; }
         
     protected:
         /**

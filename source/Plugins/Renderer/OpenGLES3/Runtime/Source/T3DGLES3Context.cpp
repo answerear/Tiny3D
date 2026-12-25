@@ -470,11 +470,40 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    static void drainGLES3Errors()
+    {
+        while (glGetError() != GL_NO_ERROR)
+        {
+        }
+    }
+
+    static GLenum collectGLES3Error()
+    {
+        GLenum firstErr = GL_NO_ERROR;
+        GLenum err = GL_NO_ERROR;
+        while ((err = glGetError()) != GL_NO_ERROR)
+        {
+            if (firstErr == GL_NO_ERROR)
+            {
+                firstErr = err;
+            }
+        }
+        return firstErr;
+    }
+
+    //--------------------------------------------------------------------------
+
     RHIPixelBuffer2DPtr GLES3Context::createRenderTexture(PixelBuffer2D *buffer)
     {
         const auto &desc = buffer->getDescriptor();
+        if (desc.width == 0 || desc.height == 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "createRenderTexture : invalid size [%u x %u] !", desc.width, desc.height);
+            return nullptr;
+        }
         if (!mCapabilities.checkRenderTextureFormat(LOG_TAG_GLES3RENDERER, "createRenderTexture", desc.format,
-            desc.sampleDesc.Count, (buffer->getGPUAccess() & kGPUUnorderedAccess) != 0))
+            desc.sampleDesc.Count, (buffer->getGPUAccess() & kGPUUnorderedAccess) != 0)
+            || !mCapabilities.checkRenderTextureLayout(LOG_TAG_GLES3RENDERER, "createRenderTexture", desc, buffer->getGPUAccess()))
         {
             return nullptr;
         }
@@ -487,14 +516,28 @@ namespace Tiny3D
         }
 
         GLES3PixelBuffer2DPtr glPixelBuffer = GLES3PixelBuffer2D::create();
+        glPixelBuffer->setCreationState(RHIResource::CreationState::kPending);
 
-        auto lambda = [this](const PixelBuffer2DPtr &buffer, const GLES3PixelBuffer2DPtr &glPixelBuffer)
+        const PixelBuffer2DDesc descSnapshot = desc;
+        const String debugName = buffer->getDebugName();
+
+        auto lambda = [this](const PixelBuffer2DDesc &targetDesc, const String &debugName, const GLES3PixelBuffer2DPtr &glPixelBuffer)
         {
-            return buildRenderTextureResources(buffer.get(), glPixelBuffer.get());
+            TResult ret = buildRenderTextureResources(targetDesc, glPixelBuffer.get());
+            if (T3D_SUCCEEDED(ret))
+            {
+                glPixelBuffer->setCreationState(RHIResource::CreationState::kReady, T3D_OK);
+            }
+            else
+            {
+                reportResourceCreationFailure(glPixelBuffer.get(), ret, debugName,
+                    "GLES3 createRenderTexture failed on RHI execution");
+            }
+            return ret;
         };
 
-        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, PixelBuffer2DPtr(buffer), glPixelBuffer);
-        if (T3D_FAILED(ret))
+        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, descSnapshot, debugName, glPixelBuffer);
+        if (T3D_FAILED(ret) || glPixelBuffer->isFailed())
         {
             glPixelBuffer = nullptr;
         }
@@ -520,13 +563,13 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult GLES3Context::buildRenderTextureResources(PixelBuffer2D *buffer, GLES3PixelBuffer2D *glPixelBuffer)
+    TResult GLES3Context::buildRenderTextureResources(const PixelBuffer2DDesc &desc, GLES3PixelBuffer2D *glPixelBuffer)
     {
         TResult ret = T3D_OK;
 
         do
         {
-            const auto &desc = buffer->getDescriptor();
+            drainGLES3Errors();
             const bool isColorRT = !PixelFormatUtil::isDepthFormat(desc.format);
 
             uint32_t msaaCount = desc.sampleDesc.Count;
@@ -667,8 +710,21 @@ namespace Tiny3D
                 glBindFramebuffer(GL_FRAMEBUFFER, 0);
             }
 
-            GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::buildRenderTextureResources");
+            const GLenum glErr = collectGLES3Error();
+            if (glErr != GL_NO_ERROR)
+            {
+                T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "buildRenderTextureResources : OpenGL ES error 0x%04X !", glErr);
+                if (T3D_SUCCEEDED(ret))
+                {
+                    ret = T3D_ERR_GLES3_CREATE_TEXTURE;
+                }
+            }
         } while (false);
+
+        if (T3D_FAILED(ret) && glPixelBuffer != nullptr)
+        {
+            releaseRenderTextureResources(glPixelBuffer);
+        }
 
         return ret;
     }
@@ -847,16 +903,32 @@ namespace Tiny3D
         }
 
         PixelBuffer2D *pixelBuffer = static_cast<PixelBuffer2D *>(rt->getPixelBuffer());
-        if (pixelBuffer == nullptr || pixelBuffer->getRHIResource() == nullptr)
+        if (pixelBuffer == nullptr || !pixelBuffer->hasValidRHIResource())
         {
-            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "resizeRenderTexture : render texture [%s] has no RHI resource !", rt->getName().c_str());
+            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "resizeRenderTexture : render texture [%s] has no valid RHI resource !", rt->getName().c_str());
             return T3D_ERR_INVALID_POINTER;
         }
 
-        if (pixelBuffer->getDescriptor().width != width || pixelBuffer->getDescriptor().height != height)
+        const PixelBuffer2DDesc descSnapshot = pixelBuffer->getDescriptor();
+        if (descSnapshot.width != width || descSnapshot.height != height)
         {
             T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "resizeRenderTexture : descriptor [%u x %u] does not match requested size [%u x %u] !",
-                pixelBuffer->getDescriptor().width, pixelBuffer->getDescriptor().height, width, height);
+                descSnapshot.width, descSnapshot.height, width, height);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (!mCapabilities.checkRenderTextureFormat(LOG_TAG_GLES3RENDERER, "resizeRenderTexture", descSnapshot.format,
+            descSnapshot.sampleDesc.Count, (pixelBuffer->getGPUAccess() & kGPUUnorderedAccess) != 0)
+            || !mCapabilities.checkRenderTextureLayout(LOG_TAG_GLES3RENDERER, "resizeRenderTexture", descSnapshot, pixelBuffer->getGPUAccess()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (descSnapshot.arraySize > 1 || descSnapshot.cubemap || descSnapshot.mipmaps > 1)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "resizeRenderTexture : array / cube / multi-mip render textures "
+                "are not supported on GLES3 yet (layers %u, cube %d, mips %u) !",
+                descSnapshot.arraySize, descSnapshot.cubemap ? 1 : 0, descSnapshot.mipmaps);
             return T3D_ERR_INVALID_PARAM;
         }
 
@@ -880,25 +952,71 @@ namespace Tiny3D
             }
         }
 
-        auto lambda = [this](const PixelBuffer2DPtr &pixelBuffer, const GLES3PixelBuffer2DPtr &glPixelBuffer, const String &debugName)
+        TResult execRet = T3D_OK;
+        auto lambda = [this](const PixelBuffer2DDesc &targetDesc, const GLES3PixelBuffer2DPtr &glPixelBuffer,
+            const String &debugName, TResult *outRet) -> TResult
         {
+            if (glPixelBuffer == nullptr || glPixelBuffer->isFailed())
+            {
+                if (outRet != nullptr)
+                {
+                    *outRet = T3D_ERR_INVALID_POINTER;
+                }
+                return T3D_ERR_INVALID_POINTER;
+            }
+
+            GLES3PixelBuffer2DPtr tempBuffer = GLES3PixelBuffer2D::create();
+            TResult ret = buildRenderTextureResources(targetDesc, tempBuffer.get());
+            if (T3D_FAILED(ret))
+            {
+                if (outRet != nullptr)
+                {
+                    *outRet = ret;
+                }
+                return ret;
+            }
+
             releaseRenderTextureResources(glPixelBuffer.get());
-            TResult ret = buildRenderTextureResources(pixelBuffer.get(), glPixelBuffer.get());
-            if (T3D_SUCCEEDED(ret) && !debugName.empty())
+            glPixelBuffer->GLTexture = tempBuffer->GLTexture;
+            glPixelBuffer->GLInternalFormat = tempBuffer->GLInternalFormat;
+            glPixelBuffer->GLFBO = tempBuffer->GLFBO;
+            glPixelBuffer->GLResolveTex = tempBuffer->GLResolveTex;
+            glPixelBuffer->GLResolveFBO = tempBuffer->GLResolveFBO;
+            glPixelBuffer->GLMSAACount = tempBuffer->GLMSAACount;
+
+            tempBuffer->GLTexture = 0;
+            tempBuffer->GLFBO = 0;
+            tempBuffer->GLResolveTex = 0;
+            tempBuffer->GLResolveFBO = 0;
+
+            if (!debugName.empty())
             {
                 // 重建出来的是新 GL 对象，名字要重新打
                 applyDebugName(glPixelBuffer.get(), debugName);
             }
-            return ret;
+            if (outRet != nullptr)
+            {
+                *outRet = T3D_OK;
+            }
+            return T3D_OK;
         };
 
-        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, PixelBuffer2DPtr(pixelBuffer), GLES3PixelBuffer2DPtr(glPixelBuffer), pixelBuffer->getDebugName());
-        if (T3D_SUCCEEDED(ret) && needRebind)
+        TResult enqueueRet = ENQUEUE_UNIQUE_COMMAND(lambda, descSnapshot, GLES3PixelBuffer2DPtr(glPixelBuffer),
+            pixelBuffer->getDebugName(), &execRet);
+        if (T3D_FAILED(enqueueRet))
+        {
+            return enqueueRet;
+        }
+        if (T3D_RHI_THREAD.isRunning())
+        {
+            T3D_AGENT.syncRHIThread();
+        }
+        if (T3D_SUCCEEDED(execRet) && needRebind)
         {
             return setRenderTarget(currentRT.get());
         }
 
-        return ret;
+        return execRet;
     }
 
     //--------------------------------------------------------------------------
@@ -2207,15 +2325,15 @@ namespace Tiny3D
             return nullptr;
         }
 
+        const PixelBuffer1DDesc srcDesc = buffer->getDescriptor();
         GLES3PixelBuffer1DPtr glBuffer = GLES3PixelBuffer1D::create();
 
-        auto lambda = [this](const GLES3PixelBuffer1DPtr &glBuffer, const PixelBuffer1DPtr &buffer)
+        auto lambda = [this](const GLES3PixelBuffer1DPtr &glBuffer, const PixelBuffer1DPtr &buffer, const PixelBuffer1DDesc &desc)
         {
             TResult ret = T3D_OK;
 
             do
             {
-                const auto &desc = buffer->getDescriptor();
                 const uint8_t *uploadData = buffer->getBuffer().Data;
                 uint8_t *convertedData = nullptr;
 
@@ -2268,7 +2386,7 @@ namespace Tiny3D
             return ret;
         };
 
-        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, glBuffer, PixelBuffer1DPtr(buffer));
+        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, glBuffer, PixelBuffer1DPtr(buffer), srcDesc);
         if (T3D_FAILED(ret)) { glBuffer = nullptr; }
         return glBuffer;
     }
@@ -2284,15 +2402,15 @@ namespace Tiny3D
             return nullptr;
         }
 
+        const PixelBuffer2DDesc srcDesc = buffer->getDescriptor();
         GLES3PixelBuffer2DPtr glBuffer = GLES3PixelBuffer2D::create();
 
-        auto lambda = [this](const GLES3PixelBuffer2DPtr &glBuffer, const PixelBuffer2DPtr &buffer)
+        auto lambda = [this](const GLES3PixelBuffer2DPtr &glBuffer, const PixelBuffer2DPtr &buffer, const PixelBuffer2DDesc &desc)
         {
             TResult ret = T3D_OK;
 
             do
             {
-                const auto &desc = buffer->getDescriptor();
                 const uint8_t *uploadData = buffer->getBuffer().Data;
                 uint8_t *convertedData = nullptr;
 
@@ -2389,7 +2507,7 @@ namespace Tiny3D
             return ret;
         };
 
-        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, glBuffer, PixelBuffer2DPtr(buffer));
+        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, glBuffer, PixelBuffer2DPtr(buffer), srcDesc);
         if (T3D_FAILED(ret)) { glBuffer = nullptr; }
         return glBuffer;
     }
@@ -2405,15 +2523,15 @@ namespace Tiny3D
             return nullptr;
         }
 
+        const PixelBuffer3DDesc srcDesc = buffer->getDescriptor();
         GLES3PixelBuffer3DPtr glBuffer = GLES3PixelBuffer3D::create();
 
-        auto lambda = [this](const GLES3PixelBuffer3DPtr &glBuffer, const PixelBuffer3DPtr &buffer)
+        auto lambda = [this](const GLES3PixelBuffer3DPtr &glBuffer, const PixelBuffer3DPtr &buffer, const PixelBuffer3DDesc &desc)
         {
             TResult ret = T3D_OK;
 
             do
             {
-                const auto &desc = buffer->getDescriptor();
                 const GLenum internalFmt = GLES3Mapping::getInternalFormat(desc.format);
                 const GLenum pixelFmt = GLES3Mapping::get(desc.format);
                 const GLenum pixelType = GLES3Mapping::getPixelType(desc.format);
@@ -2448,7 +2566,7 @@ namespace Tiny3D
             return ret;
         };
 
-        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, glBuffer, PixelBuffer3DPtr(buffer));
+        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, glBuffer, PixelBuffer3DPtr(buffer), srcDesc);
         if (T3D_FAILED(ret)) { glBuffer = nullptr; }
         return glBuffer;
     }
@@ -2464,15 +2582,15 @@ namespace Tiny3D
             return nullptr;
         }
 
+        const PixelBuffer2DDesc srcDesc = buffer->getDescriptor();
         GLES3PixelBufferCubemapPtr glBuffer = GLES3PixelBufferCubemap::create();
 
-        auto lambda = [this](const GLES3PixelBufferCubemapPtr &glBuffer, const PixelBufferCubemapPtr &buffer)
+        auto lambda = [this](const GLES3PixelBufferCubemapPtr &glBuffer, const PixelBufferCubemapPtr &buffer, const PixelBuffer2DDesc &desc)
         {
             TResult ret = T3D_OK;
 
             do
             {
-                const auto &desc = buffer->getDescriptor();
                 const uint8_t *uploadData = buffer->getBuffer().Data;
                 uint8_t *convertedData = nullptr;
 
@@ -2522,7 +2640,7 @@ namespace Tiny3D
             return ret;
         };
 
-        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, glBuffer, PixelBufferCubemapPtr(buffer));
+        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, glBuffer, PixelBufferCubemapPtr(buffer), srcDesc);
         if (T3D_FAILED(ret)) { glBuffer = nullptr; }
         return glBuffer;
     }
@@ -4133,21 +4251,23 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
+        TextureSubresource effSrcSub, effDstSub;
         TResult ret = RHICapabilities::checkBlitSubresources(LOG_TAG_GLES3RENDERER, "blit",
-            nullptr, src, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+            nullptr, src, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource,
+            &effSrcSub, &effDstSub);
         if (T3D_FAILED(ret))
         {
             return ret;
         }
 
         auto lambda = [this](const RenderTargetPtr &src, const RenderTargetPtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset,
-            TextureSubresource srcSub, TextureSubresource dstSub)
+            const TextureSubresource &srcSub, const TextureSubresource &dstSub)
         {
             BlitEndpoint srcEp {}, dstEp {};
-            TResult ret = resolveBlitEndpoint(src.get(), true, srcEp, srcSub);
+            TResult ret = resolveBlitEndpoint(src.get(), true, srcEp);
             if (T3D_SUCCEEDED(ret))
             {
-                ret = resolveBlitEndpoint(dst.get(), false, dstEp, dstSub);
+                ret = resolveBlitEndpoint(dst.get(), false, dstEp);
             }
             if (T3D_FAILED(ret))
             {
@@ -4156,7 +4276,7 @@ namespace Tiny3D
             return doBlit(srcEp, dstEp, srcOffset, size, dstOffset, srcSub, dstSub);
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset, effSrcSub, effDstSub);
     }
 
     //--------------------------------------------------------------------------
@@ -4169,21 +4289,23 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
+        TextureSubresource effSrcSub, effDstSub;
         TResult ret = RHICapabilities::checkBlitSubresources(LOG_TAG_GLES3RENDERER, "blit",
-            src, nullptr, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+            src, nullptr, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource,
+            &effSrcSub, &effDstSub);
         if (T3D_FAILED(ret))
         {
             return ret;
         }
 
         auto lambda = [this](const TexturePtr &src, const RenderTargetPtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset,
-            TextureSubresource srcSub, TextureSubresource dstSub)
+            const TextureSubresource &srcSub, const TextureSubresource &dstSub)
         {
             BlitEndpoint srcEp {}, dstEp {};
             TResult ret = resolveBlitEndpoint(src.get(), true, srcEp);
             if (T3D_SUCCEEDED(ret))
             {
-                ret = resolveBlitEndpoint(dst.get(), false, dstEp, dstSub);
+                ret = resolveBlitEndpoint(dst.get(), false, dstEp);
             }
             if (T3D_FAILED(ret))
             {
@@ -4192,7 +4314,7 @@ namespace Tiny3D
             return doBlit(srcEp, dstEp, srcOffset, size, dstOffset, srcSub, dstSub);
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset, effSrcSub, effDstSub);
     }
 
     //--------------------------------------------------------------------------
@@ -4205,51 +4327,17 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
+        TextureSubresource effSrcSub, effDstSub;
         TResult ret = RHICapabilities::checkBlitSubresources(LOG_TAG_GLES3RENDERER, "blit",
-            nullptr, src, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+            nullptr, src, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource,
+            &effSrcSub, &effDstSub);
         if (T3D_FAILED(ret))
         {
             return ret;
         }
 
         auto lambda = [this](const RenderTargetPtr &src, const TexturePtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset,
-            TextureSubresource srcSub, TextureSubresource dstSub)
-        {
-            BlitEndpoint srcEp {}, dstEp {};
-            TResult ret = resolveBlitEndpoint(src.get(), true, srcEp, srcSub);
-            if (T3D_SUCCEEDED(ret))
-            {
-                ret = resolveBlitEndpoint(dst.get(), false, dstEp);
-            }
-            if (T3D_FAILED(ret))
-            {
-                return ret;
-            }
-            return doBlit(srcEp, dstEp, srcOffset, size, dstOffset, srcSub, dstSub);
-        };
-
-        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), TexturePtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
-    }
-
-    //--------------------------------------------------------------------------
-
-    TResult GLES3Context::blit(Texture *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
-        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
-    {
-        if (src == nullptr || dst == nullptr)
-        {
-            return T3D_ERR_INVALID_PARAM;
-        }
-
-        TResult ret = RHICapabilities::checkBlitSubresources(LOG_TAG_GLES3RENDERER, "blit",
-            src, nullptr, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
-        if (T3D_FAILED(ret))
-        {
-            return ret;
-        }
-
-        auto lambda = [this](const TexturePtr &src, const TexturePtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset,
-            TextureSubresource srcSub, TextureSubresource dstSub)
+            const TextureSubresource &srcSub, const TextureSubresource &dstSub)
         {
             BlitEndpoint srcEp {}, dstEp {};
             TResult ret = resolveBlitEndpoint(src.get(), true, srcEp);
@@ -4264,7 +4352,45 @@ namespace Tiny3D
             return doBlit(srcEp, dstEp, srcOffset, size, dstOffset, srcSub, dstSub);
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), TexturePtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), TexturePtr(dst), srcOffset, size, dstOffset, effSrcSub, effDstSub);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GLES3Context::blit(Texture *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
+    {
+        if (src == nullptr || dst == nullptr)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        TextureSubresource effSrcSub, effDstSub;
+        TResult ret = RHICapabilities::checkBlitSubresources(LOG_TAG_GLES3RENDERER, "blit",
+            src, nullptr, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource,
+            &effSrcSub, &effDstSub);
+        if (T3D_FAILED(ret))
+        {
+            return ret;
+        }
+
+        auto lambda = [this](const TexturePtr &src, const TexturePtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset,
+            const TextureSubresource &srcSub, const TextureSubresource &dstSub)
+        {
+            BlitEndpoint srcEp {}, dstEp {};
+            TResult ret = resolveBlitEndpoint(src.get(), true, srcEp);
+            if (T3D_SUCCEEDED(ret))
+            {
+                ret = resolveBlitEndpoint(dst.get(), false, dstEp);
+            }
+            if (T3D_FAILED(ret))
+            {
+                return ret;
+            }
+            return doBlit(srcEp, dstEp, srcOffset, size, dstOffset, srcSub, dstSub);
+        };
+
+        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), TexturePtr(dst), srcOffset, size, dstOffset, effSrcSub, effDstSub);
     }
 
     //--------------------------------------------------------------------------
@@ -5715,7 +5841,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult GLES3Context::resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out, TextureSubresource &subresource)
+    TResult GLES3Context::resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out)
     {
         if (rt == nullptr)
         {
@@ -5738,21 +5864,14 @@ namespace Tiny3D
             return T3D_OK;
         }
 
+        // 子资源选择已在主线程 blit 入口经 checkBlitSubresources 固化，此处不再重读 rt 上可变子资源
         if (rt->getNumOfRenderTextures() > 0)
         {
-            if (subresource.isDefault())
-            {
-                subresource = rt->getColorSubresource(0);
-            }
             return resolveBlitEndpoint(rt->getRenderTexture().get(), asSource, out);
         }
 
         if (rt->getDepthStencil() != nullptr)
         {
-            if (subresource.isDefault())
-            {
-                subresource = rt->getDepthStencilSubresource();
-            }
             return resolveBlitEndpoint(rt->getDepthStencil().get(), asSource, out);
         }
 

@@ -736,6 +736,29 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    static void drainGLErrors()
+    {
+        while (glGetError() != GL_NO_ERROR)
+        {
+        }
+    }
+
+    static GLenum collectGLError()
+    {
+        GLenum firstErr = GL_NO_ERROR;
+        GLenum err = GL_NO_ERROR;
+        while ((err = glGetError()) != GL_NO_ERROR)
+        {
+            if (firstErr == GL_NO_ERROR)
+            {
+                firstErr = err;
+            }
+        }
+        return firstErr;
+    }
+
+    //--------------------------------------------------------------------------
+
     RHIPixelBuffer2DPtr GL4Context::createRenderTexture(PixelBuffer2D *buffer)
     {
         const auto &desc = buffer->getDescriptor();
@@ -757,14 +780,30 @@ namespace Tiny3D
         }
 
         GL4PixelBuffer2DPtr glPixelBuffer = GL4PixelBuffer2D::create();
+        glPixelBuffer->setCreationState(RHIResource::CreationState::kPending);
 
-        auto lambda = [this](const PixelBuffer2DPtr &buffer, const GL4PixelBuffer2DPtr &glPixelBuffer)
+        const PixelBuffer2DDesc descSnapshot = desc;
+        const uint32_t gpuAccess = buffer->getGPUAccess();
+        const String debugName = buffer->getDebugName();
+
+        auto lambda = [this](const PixelBuffer2DDesc &targetDesc, uint32_t gpuAccess,
+            const String &debugName, const GL4PixelBuffer2DPtr &glPixelBuffer)
         {
-            return buildRenderTextureResources(buffer.get(), glPixelBuffer.get());
+            TResult ret = buildRenderTextureResources(targetDesc, gpuAccess, glPixelBuffer.get());
+            if (T3D_SUCCEEDED(ret))
+            {
+                glPixelBuffer->setCreationState(RHIResource::CreationState::kReady, T3D_OK);
+            }
+            else
+            {
+                reportResourceCreationFailure(glPixelBuffer.get(), ret, debugName,
+                    "GL4 createRenderTexture failed on RHI execution");
+            }
+            return ret;
         };
 
-        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, PixelBuffer2DPtr(buffer), glPixelBuffer);
-        if (T3D_FAILED(ret))
+        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, descSnapshot, gpuAccess, debugName, glPixelBuffer);
+        if (T3D_FAILED(ret) || glPixelBuffer->isFailed())
         {
             glPixelBuffer = nullptr;
         }
@@ -1279,13 +1318,14 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult GL4Context::buildRenderTextureResources(PixelBuffer2D *buffer, GL4PixelBuffer2D *glPixelBuffer)
+    TResult GL4Context::buildRenderTextureResources(const PixelBuffer2DDesc &desc, uint32_t gpuAccess, GL4PixelBuffer2D *glPixelBuffer)
     {
         TResult ret = T3D_OK;
 
         do
         {
-            const auto &desc = buffer->getDescriptor();
+            drainGLErrors();
+
             bool isColorRT = !GL4Mapping::isDepthFormat(desc.format);
 
             uint32_t msaaCount = desc.sampleDesc.Count;
@@ -1329,7 +1369,7 @@ namespace Tiny3D
             glPixelBuffer->GLMipLevels = mipLevels;
             glPixelBuffer->GLLayers = layers;
 
-            bool wantsUAV = (buffer->getGPUAccess() & kGPUUnorderedAccess) != 0;
+            bool wantsUAV = (gpuAccess & kGPUUnorderedAccess) != 0;
             if (wantsUAV && (!isColorRT || msaaCount > 1))
             {
                 T3D_LOG_WARNING(LOG_TAG_GL4RENDERER, "%s render texture cannot have "
@@ -1436,20 +1476,17 @@ namespace Tiny3D
                 {
                     glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, msaaCount,
                         internalFmt, width, height, GL_TRUE);
-                    GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "Depth: glTexImage2DMultisample");
                 }
                 else
                 {
                     if (useStorage)
                     {
                         allocTextureStorage(texTarget, mipLevels, internalFmt, width, height, layers);
-                        GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "Depth: glTexStorage");
                     }
                     else
                     {
                         glTexImage2D(GL_TEXTURE_2D, 0, internalFmt,
                             width, height, 0, texFormat, pixelType, nullptr);
-                        GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "Depth: glTexImage2D");
                     }
                     glTexParameteri(texTarget, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
                     glTexParameteri(texTarget, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -1467,7 +1504,6 @@ namespace Tiny3D
 
                 GLenum attachment = hasStencil ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT;
                 attachRenderTexture(attachment, glPixelBuffer, TextureSubresource(), "buildRenderTextureResources");
-                GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "Depth: attach depth texture");
 
                 glDrawBuffer(GL_NONE);
                 glReadBuffer(GL_NONE);
@@ -1489,8 +1525,24 @@ namespace Tiny3D
             }
 
             syncFramebufferSRGB();
-            GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::buildRenderTextureResources");
+
+            const GLenum glErr = collectGLError();
+            if (glErr != GL_NO_ERROR)
+            {
+                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "buildRenderTextureResources : OpenGL error 0x%04X (size=%ux%u, mips=%u, layers=%u) !",
+                    glErr, width, height, mipLevels, layers);
+                if (T3D_SUCCEEDED(ret))
+                {
+                    ret = T3D_ERR_GL4_CREATE_TEXTURE;
+                }
+            }
         } while (false);
+
+        if (T3D_FAILED(ret) && glPixelBuffer != nullptr)
+        {
+            // 清理半成品 GL 对象，避免泄漏或留下假可用句柄
+            releaseRenderTextureResources(glPixelBuffer);
+        }
 
         return ret;
     }
@@ -1506,34 +1558,105 @@ namespace Tiny3D
         }
 
         PixelBuffer2D *pixelBuffer = static_cast<PixelBuffer2D *>(rt->getPixelBuffer());
-        if (pixelBuffer == nullptr || pixelBuffer->getRHIResource() == nullptr)
+        if (pixelBuffer == nullptr || !pixelBuffer->hasValidRHIResource())
         {
-            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "resizeRenderTexture : render texture [%s] has no RHI resource !", rt->getName().c_str());
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "resizeRenderTexture : render texture [%s] has no valid RHI resource !", rt->getName().c_str());
             return T3D_ERR_INVALID_POINTER;
         }
 
-        if (pixelBuffer->getDescriptor().width != width || pixelBuffer->getDescriptor().height != height)
+        const PixelBuffer2DDesc descSnapshot = pixelBuffer->getDescriptor();
+        if (descSnapshot.width != width || descSnapshot.height != height)
         {
             T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "resizeRenderTexture : descriptor [%u x %u] does not match requested size [%u x %u] !",
-                pixelBuffer->getDescriptor().width, pixelBuffer->getDescriptor().height, width, height);
+                descSnapshot.width, descSnapshot.height, width, height);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        // 复用创建阶段完整校验（格式 / usage / MSAA / Cube 正方形 / mip 链上限）
+        if (!checkCreateFormat("resizeRenderTexture", descSnapshot.format)
+            || !checkCreateUsage("resizeRenderTexture", pixelBuffer, false)
+            || !checkCreateSamples("resizeRenderTexture", this, descSnapshot.format, descSnapshot.sampleDesc.Count, false)
+            || !mCapabilities.checkRenderTextureFormat(LOG_TAG_GL4RENDERER, "resizeRenderTexture", descSnapshot.format,
+                descSnapshot.sampleDesc.Count, (pixelBuffer->getGPUAccess() & kGPUUnorderedAccess) != 0)
+            || !mCapabilities.checkRenderTextureLayout(LOG_TAG_GL4RENDERER, "resizeRenderTexture", descSnapshot, pixelBuffer->getGPUAccess()))
+        {
             return T3D_ERR_INVALID_PARAM;
         }
 
         GL4PixelBuffer2D *glPixelBuffer = static_cast<GL4PixelBuffer2D *>(pixelBuffer->getRHIResource().get());
+        const uint32_t gpuAccess = pixelBuffer->getGPUAccess();
+        const String debugName = pixelBuffer->getDebugName();
 
-        auto lambda = [this](const PixelBuffer2DPtr &pixelBuffer, const GL4PixelBuffer2DPtr &glPixelBuffer, const String &debugName)
+        // 事务性 build-then-swap：先构建临时 GL 对象，成功后再销毁旧对象并移交，失败则保留旧纹理/FBO/视图/内容
+        TResult execRet = T3D_OK;
+        auto lambda = [this](const PixelBuffer2DDesc &targetDesc, uint32_t gpuAccess,
+            const GL4PixelBuffer2DPtr &glPixelBuffer, const String &debugName, TResult *outRet) -> TResult
         {
+            if (glPixelBuffer == nullptr || glPixelBuffer->isFailed())
+            {
+                if (outRet != nullptr)
+                {
+                    *outRet = T3D_ERR_INVALID_POINTER;
+                }
+                return T3D_ERR_INVALID_POINTER;
+            }
+
+            GL4PixelBuffer2DPtr tempBuffer = GL4PixelBuffer2D::create();
+            TResult ret = buildRenderTextureResources(targetDesc, gpuAccess, tempBuffer.get());
+            if (T3D_FAILED(ret))
+            {
+                if (outRet != nullptr)
+                {
+                    *outRet = ret;
+                }
+                return ret;
+            }
+
             releaseRenderTextureResources(glPixelBuffer.get());
-            TResult ret = buildRenderTextureResources(pixelBuffer.get(), glPixelBuffer.get());
-            if (T3D_SUCCEEDED(ret) && !debugName.empty())
+
+            glPixelBuffer->GLTexture = tempBuffer->GLTexture;
+            glPixelBuffer->GLInternalFormat = tempBuffer->GLInternalFormat;
+            glPixelBuffer->GLTarget = tempBuffer->GLTarget;
+            glPixelBuffer->GLHasStencil = tempBuffer->GLHasStencil;
+            glPixelBuffer->GLAttachedColorCount = tempBuffer->GLAttachedColorCount;
+            glPixelBuffer->GLFBO = tempBuffer->GLFBO;
+            glPixelBuffer->GLResolveTex = tempBuffer->GLResolveTex;
+            glPixelBuffer->GLResolveFBO = tempBuffer->GLResolveFBO;
+            glPixelBuffer->GLMSAACount = tempBuffer->GLMSAACount;
+            glPixelBuffer->GLMipLevels = tempBuffer->GLMipLevels;
+            glPixelBuffer->GLLayers = tempBuffer->GLLayers;
+            glPixelBuffer->GLViews.swap(tempBuffer->GLViews);
+
+            tempBuffer->GLTexture = 0;
+            tempBuffer->GLFBO = 0;
+            tempBuffer->GLResolveTex = 0;
+            tempBuffer->GLResolveFBO = 0;
+            tempBuffer->GLViews.clear();
+
+            if (!debugName.empty())
             {
                 // 重建出来的是新 GL 对象，名字要重新打
                 applyDebugName(glPixelBuffer.get(), debugName);
             }
-            return ret;
+
+            if (outRet != nullptr)
+            {
+                *outRet = T3D_OK;
+            }
+            return T3D_OK;
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, PixelBuffer2DPtr(pixelBuffer), GL4PixelBuffer2DPtr(glPixelBuffer), pixelBuffer->getDebugName());
+        TResult enqueueRet = ENQUEUE_UNIQUE_COMMAND(lambda, descSnapshot, gpuAccess,
+            GL4PixelBuffer2DPtr(glPixelBuffer), debugName, &execRet);
+        if (T3D_FAILED(enqueueRet))
+        {
+            return enqueueRet;
+        }
+        if (T3D_RHI_THREAD.isRunning())
+        {
+            T3D_AGENT.syncRHIThread();
+        }
+        return execRet;
     }
 
     //--------------------------------------------------------------------------
@@ -2908,9 +3031,9 @@ namespace Tiny3D
     RHIPixelBuffer1DPtr GL4Context::createPixelBuffer1D(PixelBuffer1D *buffer)
     {
         const auto &srcDesc = buffer->getDescriptor();
-        if (srcDesc.width == 0)
+        if (!RHICapabilities::checkTextureLayout(LOG_TAG_GL4RENDERER, "createPixelBuffer1D",
+                1, srcDesc.width, 1, 1, srcDesc.arraySize, srcDesc.mipmaps, false, 1))
         {
-            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "createPixelBuffer1D : invalid size [%u] !", srcDesc.width);
             return nullptr;
         }
         if (!checkCreateFormat("createPixelBuffer1D", srcDesc.format)
@@ -2922,14 +3045,17 @@ namespace Tiny3D
         }
 
         GL4PixelBuffer1DPtr glBuffer = GL4PixelBuffer1D::create();
+        glBuffer->setCreationState(RHIResource::CreationState::kPending);
+        const String debugName = buffer->getDebugName();
 
-        auto lambda = [this](const GL4PixelBuffer1DPtr &glBuffer, const PixelBuffer1DPtr &buffer)
+        auto lambda = [this](const GL4PixelBuffer1DPtr &glBuffer, const PixelBuffer1DPtr &buffer,
+            const PixelBuffer1DDesc &desc, const String &debugName)
         {
             TResult ret = T3D_OK;
 
             do
             {
-                const auto &desc = buffer->getDescriptor();
+                drainGLErrors();
                 const uint32_t mipLevels = std::max<uint32_t>(1, desc.mipmaps);
                 const uint32_t arraySize = std::max<uint32_t>(1, desc.arraySize);
                 const bool isArray = (arraySize > 1);
@@ -3066,15 +3192,31 @@ namespace Tiny3D
                 glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
                 applyIntegerFormatFilter(target, desc.format);
                 glBindTexture(target, 0);
-
-                GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::createPixelBuffer1D");
             } while (false);
+
+            const GLenum glErr = collectGLError();
+            if (glErr != GL_NO_ERROR)
+            {
+                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "createPixelBuffer1D : OpenGL error 0x%04X !", glErr);
+                ret = T3D_ERR_GL4_CREATE_TEXTURE;
+            }
+
+            if (T3D_SUCCEEDED(ret))
+            {
+                glBuffer->setCreationState(RHIResource::CreationState::kReady, T3D_OK);
+            }
+            else
+            {
+                GL_SAFE_DELETE_TEXTURE(glBuffer->GLTexture);
+                reportResourceCreationFailure(glBuffer.get(), ret, debugName,
+                    "GL4 createPixelBuffer1D failed on RHI execution");
+            }
 
             return ret;
         };
 
-        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, glBuffer, PixelBuffer1DPtr(buffer));
-        if (T3D_FAILED(ret)) { glBuffer = nullptr; }
+        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, glBuffer, PixelBuffer1DPtr(buffer), srcDesc, debugName);
+        if (T3D_FAILED(ret) || glBuffer->isFailed()) { glBuffer = nullptr; }
         return glBuffer;
     }
 
@@ -3083,9 +3225,9 @@ namespace Tiny3D
     RHIPixelBuffer2DPtr GL4Context::createPixelBuffer2D(PixelBuffer2D *buffer)
     {
         const auto &srcDesc = buffer->getDescriptor();
-        if (srcDesc.width == 0 || srcDesc.height == 0)
+        if (!RHICapabilities::checkTextureLayout(LOG_TAG_GL4RENDERER, "createPixelBuffer2D",
+                2, srcDesc.width, srcDesc.height, 1, srcDesc.arraySize, srcDesc.mipmaps, false, srcDesc.sampleDesc.Count))
         {
-            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "createPixelBuffer2D : invalid size [%u x %u] !", srcDesc.width, srcDesc.height);
             return nullptr;
         }
         if (!checkCreateFormat("createPixelBuffer2D", srcDesc.format)
@@ -3122,14 +3264,17 @@ namespace Tiny3D
         }
 
         GL4PixelBuffer2DPtr glBuffer = GL4PixelBuffer2D::create();
+        glBuffer->setCreationState(RHIResource::CreationState::kPending);
+        const String debugName = buffer->getDebugName();
 
-        auto lambda = [this](const GL4PixelBuffer2DPtr &glBuffer, const PixelBuffer2DPtr &buffer)
+        auto lambda = [this](const GL4PixelBuffer2DPtr &glBuffer, const PixelBuffer2DPtr &buffer,
+            const PixelBuffer2DDesc &desc, const String &debugName)
         {
             TResult ret = T3D_OK;
 
             do
             {
-                const auto &desc = buffer->getDescriptor();
+                drainGLErrors();
                 const uint32_t mipLevels = std::max<uint32_t>(1, desc.mipmaps);
                 const uint32_t arraySize = std::max<uint32_t>(1, desc.arraySize);
                 const uint32_t sampleCount = std::max<uint32_t>(1, desc.sampleDesc.Count);
@@ -3163,8 +3308,6 @@ namespace Tiny3D
                             desc.width, desc.height, GL_TRUE);
                     }
                     glBindTexture(msTarget, 0);
-
-                    GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::createPixelBuffer2D(MSAA)");
                     break;
                 }
 
@@ -3177,7 +3320,6 @@ namespace Tiny3D
                         mipLevels, arraySize, buffer->getBuffer().Data, buffer->getBuffer().DataSize);
                     glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
                     glBindTexture(target, 0);
-                    GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::createPixelBuffer2D(compressed)");
                     break;
                 }
 
@@ -3314,15 +3456,31 @@ namespace Tiny3D
                 glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
                 applyIntegerFormatFilter(target, desc.format);
                 glBindTexture(target, 0);
-
-                GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::createPixelBuffer2D");
             } while (false);
+
+            const GLenum glErr = collectGLError();
+            if (glErr != GL_NO_ERROR)
+            {
+                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "createPixelBuffer2D : OpenGL error 0x%04X !", glErr);
+                ret = T3D_ERR_GL4_CREATE_TEXTURE;
+            }
+
+            if (T3D_SUCCEEDED(ret))
+            {
+                glBuffer->setCreationState(RHIResource::CreationState::kReady, T3D_OK);
+            }
+            else
+            {
+                releaseRenderTextureResources(glBuffer.get());
+                reportResourceCreationFailure(glBuffer.get(), ret, debugName,
+                    "GL4 createPixelBuffer2D failed on RHI execution");
+            }
 
             return ret;
         };
 
-        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, glBuffer, PixelBuffer2DPtr(buffer));
-        if (T3D_FAILED(ret)) { glBuffer = nullptr; }
+        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, glBuffer, PixelBuffer2DPtr(buffer), srcDesc, debugName);
+        if (T3D_FAILED(ret) || glBuffer->isFailed()) { glBuffer = nullptr; }
         return glBuffer;
     }
 
@@ -3331,10 +3489,9 @@ namespace Tiny3D
     RHIPixelBuffer3DPtr GL4Context::createPixelBuffer3D(PixelBuffer3D *buffer)
     {
         const auto &srcDesc = buffer->getDescriptor();
-        if (srcDesc.width == 0 || srcDesc.height == 0 || srcDesc.depth == 0)
+        if (!RHICapabilities::checkTextureLayout(LOG_TAG_GL4RENDERER, "createPixelBuffer3D",
+                3, srcDesc.width, srcDesc.height, srcDesc.depth, 1, srcDesc.mipmaps, false, 1))
         {
-            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "createPixelBuffer3D : invalid size [%u x %u x %u] !",
-                srcDesc.width, srcDesc.height, srcDesc.depth);
             return nullptr;
         }
         if (!checkCreateFormat("createPixelBuffer3D", srcDesc.format)
@@ -3346,14 +3503,17 @@ namespace Tiny3D
         }
 
         GL4PixelBuffer3DPtr glBuffer = GL4PixelBuffer3D::create();
+        glBuffer->setCreationState(RHIResource::CreationState::kPending);
+        const String debugName = buffer->getDebugName();
 
-        auto lambda = [this](const GL4PixelBuffer3DPtr &glBuffer, const PixelBuffer3DPtr &buffer)
+        auto lambda = [this](const GL4PixelBuffer3DPtr &glBuffer, const PixelBuffer3DPtr &buffer,
+            const PixelBuffer3DDesc &desc, const String &debugName)
         {
             TResult ret = T3D_OK;
 
             do
             {
-                const auto &desc = buffer->getDescriptor();
+                drainGLErrors();
                 const uint32_t mipLevels = std::max<uint32_t>(1, desc.mipmaps);
                 const uint32_t bpp = GL4Mapping::getBytesPerPixel(desc.format);
                 const GLenum internalFmt = GL4Mapping::getInternalFormat(desc.format);
@@ -3441,15 +3601,31 @@ namespace Tiny3D
                 glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
                 applyIntegerFormatFilter(GL_TEXTURE_3D, desc.format);
                 glBindTexture(GL_TEXTURE_3D, 0);
-
-                GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::createPixelBuffer3D");
             } while (false);
+
+            const GLenum glErr = collectGLError();
+            if (glErr != GL_NO_ERROR)
+            {
+                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "createPixelBuffer3D : OpenGL error 0x%04X !", glErr);
+                ret = T3D_ERR_GL4_CREATE_TEXTURE;
+            }
+
+            if (T3D_SUCCEEDED(ret))
+            {
+                glBuffer->setCreationState(RHIResource::CreationState::kReady, T3D_OK);
+            }
+            else
+            {
+                GL_SAFE_DELETE_TEXTURE(glBuffer->GLTexture);
+                reportResourceCreationFailure(glBuffer.get(), ret, debugName,
+                    "GL4 createPixelBuffer3D failed on RHI execution");
+            }
 
             return ret;
         };
 
-        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, glBuffer, PixelBuffer3DPtr(buffer));
-        if (T3D_FAILED(ret)) { glBuffer = nullptr; }
+        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, glBuffer, PixelBuffer3DPtr(buffer), srcDesc, debugName);
+        if (T3D_FAILED(ret) || glBuffer->isFailed()) { glBuffer = nullptr; }
         return glBuffer;
     }
 
@@ -3458,9 +3634,9 @@ namespace Tiny3D
     RHIPixelBufferCubemapPtr GL4Context::createPixelBufferCubemap(PixelBufferCubemap *buffer)
     {
         const auto &srcDesc = buffer->getDescriptor();
-        if (srcDesc.width == 0 || srcDesc.height == 0)
+        if (!RHICapabilities::checkTextureLayout(LOG_TAG_GL4RENDERER, "createPixelBufferCubemap",
+                2, srcDesc.width, srcDesc.height, 1, srcDesc.arraySize, srcDesc.mipmaps, true, srcDesc.sampleDesc.Count))
         {
-            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "createPixelBufferCubemap : invalid size [%u x %u] !", srcDesc.width, srcDesc.height);
             return nullptr;
         }
         if (!checkCreateFormat("createPixelBufferCubemap", srcDesc.format)
@@ -3472,14 +3648,17 @@ namespace Tiny3D
         }
 
         GL4PixelBufferCubemapPtr glBuffer = GL4PixelBufferCubemap::create();
+        glBuffer->setCreationState(RHIResource::CreationState::kPending);
+        const String debugName = buffer->getDebugName();
 
-        auto lambda = [this](const GL4PixelBufferCubemapPtr &glBuffer, const PixelBufferCubemapPtr &buffer)
+        auto lambda = [this](const GL4PixelBufferCubemapPtr &glBuffer, const PixelBufferCubemapPtr &buffer,
+            const PixelBuffer2DDesc &desc, const String &debugName)
         {
             TResult ret = T3D_OK;
 
             do
             {
-                const auto &desc = buffer->getDescriptor();
+                drainGLErrors();
                 const Buffer &src = buffer->getBuffer();
 
                 const uint32_t mipLevels = std::max<uint32_t>(1, desc.mipmaps);
@@ -3519,7 +3698,6 @@ namespace Tiny3D
                     glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
                     glTexParameteri(target, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
                     glBindTexture(target, 0);
-                    GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::createPixelBufferCubemap(compressed)");
                     break;
                 }
 
@@ -3705,15 +3883,36 @@ namespace Tiny3D
                 glTexParameteri(target, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
                 applyIntegerFormatFilter(target, desc.format);
                 glBindTexture(target, 0);
-
-                GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::createPixelBufferCubemap");
             } while (false);
+
+            const GLenum glErr = collectGLError();
+            if (glErr != GL_NO_ERROR)
+            {
+                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "createPixelBufferCubemap : OpenGL error 0x%04X !", glErr);
+                ret = T3D_ERR_GL4_CREATE_TEXTURE;
+            }
+
+            if (T3D_SUCCEEDED(ret))
+            {
+                glBuffer->setCreationState(RHIResource::CreationState::kReady, T3D_OK);
+            }
+            else
+            {
+                for (auto &item : glBuffer->GLViews)
+                {
+                    GL_SAFE_DELETE_TEXTURE(item.second);
+                }
+                glBuffer->GLViews.clear();
+                GL_SAFE_DELETE_TEXTURE(glBuffer->GLTexture);
+                reportResourceCreationFailure(glBuffer.get(), ret, debugName,
+                    "GL4 createPixelBufferCubemap failed on RHI execution");
+            }
 
             return ret;
         };
 
-        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, glBuffer, PixelBufferCubemapPtr(buffer));
-        if (T3D_FAILED(ret)) { glBuffer = nullptr; }
+        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, glBuffer, PixelBufferCubemapPtr(buffer), srcDesc, debugName);
+        if (T3D_FAILED(ret) || glBuffer->isFailed()) { glBuffer = nullptr; }
         return glBuffer;
     }
 
@@ -5704,21 +5903,23 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
+        TextureSubresource effSrcSub, effDstSub;
         TResult ret = RHICapabilities::checkBlitSubresources(LOG_TAG_GL4RENDERER, "blit",
-            nullptr, src, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+            nullptr, src, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource,
+            &effSrcSub, &effDstSub);
         if (T3D_FAILED(ret))
         {
             return ret;
         }
 
         auto lambda = [this](const RenderTargetPtr &src, const RenderTargetPtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset,
-            TextureSubresource srcSub, TextureSubresource dstSub)
+            const TextureSubresource &srcSub, const TextureSubresource &dstSub)
         {
             BlitEndpoint srcEp {}, dstEp {};
-            TResult ret = resolveBlitEndpoint(src.get(), true, srcEp, srcSub);
+            TResult ret = resolveBlitEndpoint(src.get(), true, srcEp);
             if (T3D_SUCCEEDED(ret))
             {
-                ret = resolveBlitEndpoint(dst.get(), false, dstEp, dstSub);
+                ret = resolveBlitEndpoint(dst.get(), false, dstEp);
             }
             if (T3D_FAILED(ret))
             {
@@ -5727,7 +5928,7 @@ namespace Tiny3D
             return doBlit(srcEp, dstEp, srcOffset, size, dstOffset, srcSub, dstSub);
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset, effSrcSub, effDstSub);
     }
 
     //--------------------------------------------------------------------------
@@ -5740,21 +5941,23 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
+        TextureSubresource effSrcSub, effDstSub;
         TResult ret = RHICapabilities::checkBlitSubresources(LOG_TAG_GL4RENDERER, "blit",
-            src, nullptr, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+            src, nullptr, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource,
+            &effSrcSub, &effDstSub);
         if (T3D_FAILED(ret))
         {
             return ret;
         }
 
         auto lambda = [this](const TexturePtr &src, const RenderTargetPtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset,
-            TextureSubresource srcSub, TextureSubresource dstSub)
+            const TextureSubresource &srcSub, const TextureSubresource &dstSub)
         {
             BlitEndpoint srcEp {}, dstEp {};
             TResult ret = resolveBlitEndpoint(src.get(), true, srcEp);
             if (T3D_SUCCEEDED(ret))
             {
-                ret = resolveBlitEndpoint(dst.get(), false, dstEp, dstSub);
+                ret = resolveBlitEndpoint(dst.get(), false, dstEp);
             }
             if (T3D_FAILED(ret))
             {
@@ -5763,7 +5966,7 @@ namespace Tiny3D
             return doBlit(srcEp, dstEp, srcOffset, size, dstOffset, srcSub, dstSub);
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset, effSrcSub, effDstSub);
     }
 
     //--------------------------------------------------------------------------
@@ -5776,51 +5979,17 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
+        TextureSubresource effSrcSub, effDstSub;
         TResult ret = RHICapabilities::checkBlitSubresources(LOG_TAG_GL4RENDERER, "blit",
-            nullptr, src, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+            nullptr, src, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource,
+            &effSrcSub, &effDstSub);
         if (T3D_FAILED(ret))
         {
             return ret;
         }
 
         auto lambda = [this](const RenderTargetPtr &src, const TexturePtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset,
-            TextureSubresource srcSub, TextureSubresource dstSub)
-        {
-            BlitEndpoint srcEp {}, dstEp {};
-            TResult ret = resolveBlitEndpoint(src.get(), true, srcEp, srcSub);
-            if (T3D_SUCCEEDED(ret))
-            {
-                ret = resolveBlitEndpoint(dst.get(), false, dstEp);
-            }
-            if (T3D_FAILED(ret))
-            {
-                return ret;
-            }
-            return doBlit(srcEp, dstEp, srcOffset, size, dstOffset, srcSub, dstSub);
-        };
-
-        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), TexturePtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
-    }
-
-    //--------------------------------------------------------------------------
-
-    TResult GL4Context::blit(Texture *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
-        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
-    {
-        if (src == nullptr || dst == nullptr)
-        {
-            return T3D_ERR_INVALID_PARAM;
-        }
-
-        TResult ret = RHICapabilities::checkBlitSubresources(LOG_TAG_GL4RENDERER, "blit",
-            src, nullptr, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
-        if (T3D_FAILED(ret))
-        {
-            return ret;
-        }
-
-        auto lambda = [this](const TexturePtr &src, const TexturePtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset,
-            TextureSubresource srcSub, TextureSubresource dstSub)
+            const TextureSubresource &srcSub, const TextureSubresource &dstSub)
         {
             BlitEndpoint srcEp {}, dstEp {};
             TResult ret = resolveBlitEndpoint(src.get(), true, srcEp);
@@ -5835,7 +6004,45 @@ namespace Tiny3D
             return doBlit(srcEp, dstEp, srcOffset, size, dstOffset, srcSub, dstSub);
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), TexturePtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), TexturePtr(dst), srcOffset, size, dstOffset, effSrcSub, effDstSub);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GL4Context::blit(Texture *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
+    {
+        if (src == nullptr || dst == nullptr)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        TextureSubresource effSrcSub, effDstSub;
+        TResult ret = RHICapabilities::checkBlitSubresources(LOG_TAG_GL4RENDERER, "blit",
+            src, nullptr, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource,
+            &effSrcSub, &effDstSub);
+        if (T3D_FAILED(ret))
+        {
+            return ret;
+        }
+
+        auto lambda = [this](const TexturePtr &src, const TexturePtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset,
+            const TextureSubresource &srcSub, const TextureSubresource &dstSub)
+        {
+            BlitEndpoint srcEp {}, dstEp {};
+            TResult ret = resolveBlitEndpoint(src.get(), true, srcEp);
+            if (T3D_SUCCEEDED(ret))
+            {
+                ret = resolveBlitEndpoint(dst.get(), false, dstEp);
+            }
+            if (T3D_FAILED(ret))
+            {
+                return ret;
+            }
+            return doBlit(srcEp, dstEp, srcOffset, size, dstOffset, srcSub, dstSub);
+        };
+
+        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), TexturePtr(dst), srcOffset, size, dstOffset, effSrcSub, effDstSub);
     }
 
     //--------------------------------------------------------------------------
@@ -8240,6 +8447,16 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
+        for (size_t i = 0; i < buffers.size(); ++i)
+        {
+            if (buffers[i] != nullptr && !buffers[i]->hasValidRHIResource())
+            {
+                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "%s : pixel buffer at slot %zu has invalid or failed RHI resource !",
+                    func, i);
+                return T3D_ERR_INVALID_POINTER;
+            }
+        }
+
         auto lambda = [this](TextureUnitStage stage, uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
         {
             PixelBuffers &textures = mStageTextures[stage];
@@ -8863,7 +9080,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult GL4Context::resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out, TextureSubresource &subresource)
+    TResult GL4Context::resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out)
     {
         if (rt == nullptr)
         {
@@ -8890,21 +9107,14 @@ namespace Tiny3D
             return T3D_OK;
         }
 
+        // 子资源选择已在主线程 blit 入口经 checkBlitSubresources 固化，此处不再重读 rt 上可变子资源
         if (rt->getNumOfRenderTextures() > 0)
         {
-            if (subresource.isDefault())
-            {
-                subresource = rt->getColorSubresource(0);
-            }
             return resolveBlitEndpoint(rt->getRenderTexture().get(), asSource, out);
         }
 
         if (rt->getDepthStencil() != nullptr)
         {
-            if (subresource.isDefault())
-            {
-                subresource = rt->getDepthStencilSubresource();
-            }
             return resolveBlitEndpoint(rt->getDepthStencil().get(), asSource, out);
         }
 
@@ -9001,6 +9211,27 @@ namespace Tiny3D
         BlitEndpoint dst = dstIn;
         redirectToWindowProxy(src);
         redirectToWindowProxy(dst);
+
+        // 临时挂起条件渲染谓词，确保 blit 永远按无条件语义执行，退出时原样恢复（不动 mCurrentPredicate）
+        struct ScopedGL4BlitPredicationGuard
+        {
+            GLuint queryId {0};
+            explicit ScopedGL4BlitPredicationGuard(const GL4QueryPtr &pred)
+            {
+                if (pred != nullptr && pred->GLQueries[0] != 0)
+                {
+                    queryId = pred->GLQueries[0];
+                    glEndConditionalRender();
+                }
+            }
+            ~ScopedGL4BlitPredicationGuard()
+            {
+                if (queryId != 0)
+                {
+                    glBeginConditionalRender(queryId, GL_QUERY_WAIT);
+                }
+            }
+        } predGuard(mCurrentPredicate);
 
         // 池化临时 RT 上一帧可能还绑在某个 texture unit 上，这里先摘干净，
         // 避免同一张纹理既挂在 unit 上又当 FBO 附件写。
@@ -9126,6 +9357,13 @@ namespace Tiny3D
         GLint prevFBO = 0;
         glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFBO);
 
+        // glBlitFramebuffer 受 GL_SCISSOR_TEST 影响，临时关闭并在退出前还原
+        const GLboolean prevScissorEnabled = glIsEnabled(GL_SCISSOR_TEST);
+        if (prevScissorEnabled)
+        {
+            glDisable(GL_SCISSOR_TEST);
+        }
+
         do
         {
             // 对任何 Cube / Array / 3D 或非 0 mip 端点，必须用 scratch FBO 逐面逐 mip 挂载
@@ -9148,7 +9386,11 @@ namespace Tiny3D
                 || copySrcD > 1);
 
             const bool useSrcScratch = !src.isWindow && (src.needsScratchFbo || srcIsLayeredOrSub);
-            const bool useDstScratch = !dst.isWindow && (dst.needsScratchFbo || dstIsLayeredOrSub);
+            // 若目标复用了当前绑定的离屏 FBO（如 MRT 的 attachment 0），改走 scratch draw FBO，
+            // 避免 bindDraw 中的 glDrawBuffer(GL_COLOR_ATTACHMENT0) 破坏原 MRT FBO 的 glDrawBuffers 状态。
+            const bool dstMatchesBoundFBO = (!dst.isWindow && dst.texture != 0
+                && dst.fbo != 0 && dst.fbo == static_cast<GLuint>(prevFBO));
+            const bool useDstScratch = !dst.isWindow && (dst.needsScratchFbo || dstIsLayeredOrSub || dstMatchesBoundFBO);
 
             GLuint readFBO = src.fbo;
             GLuint drawFBO = dst.fbo;
@@ -9294,6 +9536,10 @@ namespace Tiny3D
             GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::doBlit");
         } while (false);
 
+        if (prevScissorEnabled)
+        {
+            glEnable(GL_SCISSOR_TEST);
+        }
         glBindFramebuffer(GL_FRAMEBUFFER, prevFBO);
         syncFramebufferSRGB();
         return ret;
@@ -9305,9 +9551,9 @@ namespace Tiny3D
     {
         outRequest = nullptr;
 
-        if (src == nullptr || src->getRHIResource() == nullptr)
+        if (src == nullptr || !src->hasValidRHIResource())
         {
-            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "readback : source buffer is null or has no RHI resource !");
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "readback : source buffer is null or has no valid RHI resource !");
             return ReadbackHandle::invalid();
         }
 

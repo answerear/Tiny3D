@@ -335,26 +335,37 @@ namespace  Tiny3D
         auto itr = buffers.find(uuid);
         if (itr != buffers.end())
         {
-            // 已经存在，返回已有的
-            rb = itr->second;
+            // 若命中缓存但底层异步创建已失败，则清理失效条目并允许重新创建
+            if (itr->second != nullptr && itr->second->hasValidRHIResource())
+            {
+                rb = itr->second;
+                return rb;
+            }
+            if (itr->second != nullptr)
+            {
+                preUnload(itr->second);
+            }
+            buffers.erase(itr);
+        }
+
+        // 没有（或原缓存已失效），新建一个
+        rb = creator(args...);
+        if (rb == nullptr)
+        {
+            return nullptr;
+        }
+        auto rval = buffers.emplace(uuid, rb);
+        if (rval.second)
+        {
+            if (!postLoad(rb))
+            {
+                buffers.erase(uuid);
+                rb = nullptr;
+            }
         }
         else
         {
-            // 没有，新建一个
-            rb = creator(args...);
-            auto rval = buffers.emplace(uuid, rb);
-            if (rval.second)
-            {
-                if (!postLoad(rb))
-                {
-                    buffers.erase(uuid);
-                    rb = nullptr;
-                }
-            }
-            else
-            {
-                T3D_ASSERT(rval.second);
-            }
+            T3D_ASSERT(rval.second);
         }
 
         return rb;

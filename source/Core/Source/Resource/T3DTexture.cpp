@@ -49,6 +49,66 @@ namespace Tiny3D
     }
 
     //--------------------------------------------------------------------------
+
+    RHIResource::CreationState Texture::getCreationState() const
+    {
+        const PixelBuffer *pb = getPixelBuffer();
+        if (pb == nullptr)
+        {
+            return RHIResource::CreationState::kFailed;
+        }
+        return pb->getCreationState();
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Texture::getCreationError() const
+    {
+        const PixelBuffer *pb = getPixelBuffer();
+        if (pb == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+        return pb->getCreationError();
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool Texture::isReady() const
+    {
+        const PixelBuffer *pb = getPixelBuffer();
+        return pb != nullptr && pb->isRHIResourceReady();
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool Texture::isPending() const
+    {
+        const PixelBuffer *pb = getPixelBuffer();
+        return pb != nullptr && pb->isRHIResourcePending();
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool Texture::isCreationFailed() const
+    {
+        const PixelBuffer *pb = getPixelBuffer();
+        return pb == nullptr || pb->isRHIResourceFailed();
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool Texture::isInvalidated() const
+    {
+        if (getState() != State::kLoaded)
+        {
+            return false;
+        }
+        const PixelBuffer *pb = getPixelBuffer();
+        return pb == nullptr || pb->isRHIResourceFailed();
+    }
+
+    //--------------------------------------------------------------------------
     
     void Texture::cloneProperties(const Resource *const src)
     {
@@ -300,10 +360,12 @@ namespace Tiny3D
             }
 
             mPixelBuffer = T3D_RENDER_BUFFER_MGR.loadPixelBuffer1D(&mDesc, MemoryType::kVRAM, mUsage, mCPUAccessMode);
-            if (mPixelBuffer != nullptr)
+            if (mPixelBuffer == nullptr)
             {
-                mPixelBuffer->setDebugName(getName());
+                ret = T3D_ERR_RES_LOAD_FAILED;
+                break;
             }
+            mPixelBuffer->setDebugName(getName());
 
             ensureDefaultSampler();
         } while (false);
@@ -324,10 +386,12 @@ namespace Tiny3D
                 break;
             }
             mPixelBuffer = T3D_RENDER_BUFFER_MGR.loadPixelBuffer1D(&mDesc, MemoryType::kVRAM, mUsage, mCPUAccessMode);
-            if (mPixelBuffer != nullptr)
+            if (mPixelBuffer == nullptr)
             {
-                mPixelBuffer->setDebugName(getName());
+                ret = T3D_ERR_RES_LOAD_FAILED;
+                break;
             }
+            mPixelBuffer->setDebugName(getName());
 
             ensureDefaultSampler();
         } while (false);
@@ -452,10 +516,12 @@ namespace Tiny3D
             }
 
             mPixelBuffer = T3D_RENDER_BUFFER_MGR.loadPixelBuffer2D(&mDesc, MemoryType::kVRAM, mUsage, mCPUAccessMode);
-            if (mPixelBuffer != nullptr)
+            if (mPixelBuffer == nullptr)
             {
-                mPixelBuffer->setDebugName(getName());
+                ret = T3D_ERR_RES_LOAD_FAILED;
+                break;
             }
+            mPixelBuffer->setDebugName(getName());
 
             // 普通纹理与可采样 RT 都必须带默认 SamplerState，否则 PS 绑定的是空采样器
             ensureDefaultSampler();
@@ -478,10 +544,12 @@ namespace Tiny3D
                 break;
             }
             mPixelBuffer = T3D_RENDER_BUFFER_MGR.loadPixelBuffer2D(&mDesc, MemoryType::kVRAM, mUsage, mCPUAccessMode);
-            if (mPixelBuffer != nullptr)
+            if (mPixelBuffer == nullptr)
             {
-                mPixelBuffer->setDebugName(getName());
+                ret = T3D_ERR_RES_LOAD_FAILED;
+                break;
             }
+            mPixelBuffer->setDebugName(getName());
 
             ensureDefaultSampler();
         } while (false);
@@ -661,10 +729,12 @@ namespace Tiny3D
             }
 
             mPixelBuffer = T3D_RENDER_BUFFER_MGR.loadPixelBuffer3D(&mDesc, MemoryType::kVRAM, mUsage, mCPUAccessMode);
-            if (mPixelBuffer != nullptr)
+            if (mPixelBuffer == nullptr)
             {
-                mPixelBuffer->setDebugName(getName());
+                ret = T3D_ERR_RES_LOAD_FAILED;
+                break;
             }
+            mPixelBuffer->setDebugName(getName());
 
             ensureDefaultSampler();
         } while (false);
@@ -687,10 +757,12 @@ namespace Tiny3D
             }
 
             mPixelBuffer = T3D_RENDER_BUFFER_MGR.loadPixelBuffer3D(&mDesc, MemoryType::kVRAM, mUsage, mCPUAccessMode);
-            if (mPixelBuffer != nullptr)
+            if (mPixelBuffer == nullptr)
             {
-                mPixelBuffer->setDebugName(getName());
+                ret = T3D_ERR_RES_LOAD_FAILED;
+                break;
             }
+            mPixelBuffer->setDebugName(getName());
 
             ensureDefaultSampler();
         } while (false);
@@ -760,6 +832,13 @@ namespace Tiny3D
             mDesc.arraySize = PixelBufferCubemap::FACE_COUNT;
         }
 
+        mCubePixelBuffer = T3D_RENDER_BUFFER_MGR.loadPixelBufferCubemap(&mDesc, MemoryType::kVRAM, mUsage, mCPUAccessMode);
+        if (mCubePixelBuffer == nullptr)
+        {
+            return T3D_ERR_RES_LOAD_FAILED;
+        }
+        mCubePixelBuffer->setDebugName(getName());
+
         // cube 的边缘采样必须 Clamp，默认的 Wrap 会在面接缝处出错
         if (mSamplerState == nullptr)
         {
@@ -768,12 +847,6 @@ namespace Tiny3D
             samplerDesc.AddressV = TextureAddressMode::kClamp;
             samplerDesc.AddressW = TextureAddressMode::kClamp;
             setSamplerDesc(samplerDesc);
-        }
-
-        mCubePixelBuffer = T3D_RENDER_BUFFER_MGR.loadPixelBufferCubemap(&mDesc, MemoryType::kVRAM, mUsage, mCPUAccessMode);
-        if (mCubePixelBuffer != nullptr)
-        {
-            mCubePixelBuffer->setDebugName(getName());
         }
 
         return T3D_OK;

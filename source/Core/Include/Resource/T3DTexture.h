@@ -67,6 +67,24 @@ namespace Tiny3D
          */
         virtual PixelBuffer *getPixelBuffer() const = 0;
 
+        /// 返回底层 RHI 纹理资源的创建就绪状态（kReady / kPending / kFailed）
+        RHIResource::CreationState getCreationState() const;
+
+        /// 返回底层 RHI 纹理资源创建失败错误码（未失败时为 T3D_OK）
+        TResult getCreationError() const;
+
+        /// 底层 RHI 纹理资源是否已完成 GPU 创建并就绪
+        bool isReady() const;
+
+        /// 底层 RHI 纹理资源是否仍在 RHI 线程队列中等待创建
+        bool isPending() const;
+
+        /// 底层 RHI 纹理资源是否已创建失败（仅在已加载但底层失败或缺失时返回 true）
+        bool isCreationFailed() const;
+
+        /// 检查异步 GPU 纹理资源是否已失效；失效后缓存不再复用
+        bool isInvalidated() const override;
+
         /// 返回 mSamplerState。未设置时该引用的对象为 nullptr
         const SamplerStatePtr &getSamplerState() const { return mSamplerState; }
 

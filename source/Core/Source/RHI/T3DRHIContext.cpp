@@ -318,4 +318,51 @@ namespace Tiny3D
     }
 
     //--------------------------------------------------------------------------
+
+    void RHIContext::reportResourceCreationFailure(RHIResource *resource, TResult errorCode,
+        const String &name, const String &message)
+    {
+        const TResult effectiveErr = T3D_FAILED(errorCode) ? errorCode : T3D_ERR_FAIL;
+        RHIResource::ResourceType resType = RHIResource::ResourceType::kNone;
+        if (resource != nullptr)
+        {
+            resType = resource->getResourceType();
+            resource->setCreationState(RHIResource::CreationState::kFailed, effectiveErr);
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(mCreationFailureMutex);
+            ResourceCreationFailure entry;
+            entry.resourceType = resType;
+            entry.errorCode = effectiveErr;
+            entry.resourceName = name;
+            entry.message = message;
+            mPendingCreationFailures.push_back(std::move(entry));
+        }
+
+        mResourceCreationFailureCount.fetch_add(1, std::memory_order_release);
+
+        T3D_LOG_ERROR(LOG_TAG_RENDER,
+            "RHI resource creation failed ! type=[%u], name=[%s], error=[%d] : %s",
+            static_cast<uint32_t>(resType),
+            name.c_str(),
+            static_cast<int>(effectiveErr),
+            message.c_str());
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool RHIContext::consumeResourceCreationFailures(TArray<ResourceCreationFailure> &outFailures)
+    {
+        std::lock_guard<std::mutex> lock(mCreationFailureMutex);
+        if (mPendingCreationFailures.empty())
+        {
+            return false;
+        }
+        outFailures.swap(mPendingCreationFailures);
+        mPendingCreationFailures.clear();
+        return true;
+    }
+
+    //--------------------------------------------------------------------------
 }

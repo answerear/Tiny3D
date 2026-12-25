@@ -56,6 +56,7 @@ namespace Tiny3D
     class NullPixelBuffer1D;
     class NullPixelBuffer2D;
     class NullPixelBuffer3D;
+    class NullPixelBufferCubemap;
     class NullBlendState;
     class NullRasterizerState;
     class NullDepthStencilState;
@@ -77,6 +78,7 @@ namespace Tiny3D
     T3D_DECLARE_SMART_PTR(NullPixelBuffer1D);
     T3D_DECLARE_SMART_PTR(NullPixelBuffer2D);
     T3D_DECLARE_SMART_PTR(NullPixelBuffer3D);
+    T3D_DECLARE_SMART_PTR(NullPixelBufferCubemap);
     T3D_DECLARE_SMART_PTR(NullBlendState);
     T3D_DECLARE_SMART_PTR(NullRasterizerState);
     T3D_DECLARE_SMART_PTR(NullDepthStencilState);

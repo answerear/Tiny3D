@@ -134,7 +134,7 @@ namespace Tiny3D
          * \param [in] width : 新宽度，用于与像素缓冲描述做一致性校验
          * \param [in] height : 新高度，用于与像素缓冲描述做一致性校验
          * \return 基类默认返回 T3D_ERR_NOT_IMPLEMENT；派生类实现调用成功返回 T3D_OK
-         * \remarks D3D11、GL4 与 GLES3 后端在 rt 为空、尺寸为 0 或与描述不一致时返回 T3D_ERR_INVALID_PARAM，缺少 RHI 资源时返回 T3D_ERR_INVALID_POINTER；Vulkan 后端当前为空实现并返回 T3D_OK
+         * \remarks D3D11、GL4 与 GLES3 后端复用创建阶段校验并采用事务性 build-then-swap 重建，失败时保留原纹理、内容与全部视图；Vulkan 与 Metal 当前返回 T3D_ERR_NOT_IMPLEMENT
          */
         virtual TResult resizeRenderTexture(RenderTexture *rt, uint32_t width, uint32_t height) { return T3D_ERR_NOT_IMPLEMENT; }
 
@@ -1209,6 +1209,19 @@ namespace Tiny3D
          */
         bool consumePendingDeviceLost(DeviceLostInfo &outInfo);
 
+        /**
+         * \brief 消费自上次调用以来累积的资源创建失败事件
+         * \param [out] outFailures : 接收被消费的失败事件列表
+         * \return 存在至少一条事件时返回 true，否则返回 false
+         */
+        bool consumeResourceCreationFailures(TArray<ResourceCreationFailure> &outFailures);
+
+        /// 返回累计上报的资源创建失败次数（线程安全）
+        uint64_t getResourceCreationFailureCount() const
+        {
+            return mResourceCreationFailureCount.load(std::memory_order_acquire);
+        }
+
     protected:
         /// 受保护构造函数，由派生后端上下文调用
         RHIContext();
@@ -1219,6 +1232,17 @@ namespace Tiny3D
          * \remarks 仅首次调用生效并打印错误日志、置位待分发标志；后续级联失败的重复上报将被忽略以保留第一现场根因
          */
         void reportDeviceLost(const DeviceLostInfo &info);
+
+        /**
+         * \brief 上报一次 RHI 资源（尤其异步 RHI 线程阶段）创建失败事件
+         * \param [in] resource : 失败的 RHI 资源对象（非空时同时将其状态置为 kFailed）
+         * \param [in] errorCode : 失败错误码
+         * \param [in] name : 资源名称或调试名
+         * \param [in] message : 失败原因描述
+         * \remarks 线程安全，可由主线程或 RHI 线程调用
+         */
+        void reportResourceCreationFailure(RHIResource *resource, TResult errorCode,
+            const String &name, const String &message);
 
     protected:
         /// 缓存的投影变换矩阵（D3D11 与 Vulkan 经 [0, 1] 深度转换，GL4 与 GLES3 在渲染到 FBO 时经 Y 轴翻转）
@@ -1243,6 +1267,12 @@ namespace Tiny3D
         DeviceLostInfo mDeviceLostInfo {};
         /// 是否存在尚未由主线程 Agent 消费分发的设备丢失通知
         bool mDeviceLostPendingDispatch {false};
+        /// 累计资源创建失败计数
+        std::atomic<uint64_t> mResourceCreationFailureCount {0};
+        /// 保护 mPendingCreationFailures 的互斥锁
+        mutable std::mutex mCreationFailureMutex {};
+        /// 尚未被主线程消费的资源创建失败事件列表
+        TArray<ResourceCreationFailure> mPendingCreationFailures {};
     };
 
     /**

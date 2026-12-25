@@ -146,25 +146,32 @@ namespace Tiny3D
 
     void ResourceManager::removeCache(const ResourcePtr &resource)
     {
-        // 从 lookup 移除
+        if (resource == nullptr)
+        {
+            return;
+        }
+
+        // 从 lookup 移除（仅当指向当前实例时删除，避免误删同名新建资源）
         if (!resource->isCloned())
         {
-            // 不是克隆出来的，LUT 里面才有对应资源
-            if (!resource->getFilename().empty())
+            const String &key = !resource->getFilename().empty() ? resource->getFilename() : resource->getName();
+            auto itLut = mResourcesLookup.find(key);
+            if (itLut != mResourcesLookup.end() && itLut->second == resource.get())
             {
-                mResourcesLookup.erase(resource->getFilename());
-            }
-            else
-            {
-                mResourcesLookup.erase(resource->getName());
+                mResourcesLookup.erase(itLut);
             }
         }
 
         auto itr = mResToUUIDMap.find(resource.get());
         if (itr != mResToUUIDMap.end())
         {
-            // 从 cache 移除
-            mResourcesCache.erase(itr->second);
+            // 从 cache 移除并同步清除指针映射，避免地址复用造成旧 UUID 残留
+            auto itCache = mResourcesCache.find(itr->second);
+            if (itCache != mResourcesCache.end() && itCache->second.get() == resource.get())
+            {
+                mResourcesCache.erase(itCache);
+            }
+            mResToUUIDMap.erase(itr);
         }
     }
     
@@ -212,12 +219,22 @@ namespace Tiny3D
 
         do
         {
-            // 查找是否有缓存，如果有，则返回已经存在的
+            // 查找是否有缓存，如果有，则返回已经存在的；若底层已异步失效则先驱逐再重建
             res = lookup(name);
             if (res != nullptr)
             {
-                // 已经存在了该资源
-                break;
+                if (res->isInvalidated())
+                {
+                    T3D_LOG_WARNING(LOG_TAG_RESOURCE, "ResourceManager::createResource : cached resource [%s] is invalidated (async creation failed), evicting cache for retry !", name.c_str());
+                    res->onUnload();
+                    removeCache(res);
+                    res = nullptr;
+                }
+                else
+                {
+                    // 已经存在了该资源
+                    break;
+                }
             }
 
             // 新建资源对象
@@ -261,12 +278,22 @@ namespace Tiny3D
         
         do
         {
-            // 查找是否有缓存
+            // 查找是否有缓存；若底层已异步失效则先驱逐再重新加载
             res = lookup(filename);
             if (res != nullptr)
             {
-                // 已经存在了该资源
-                break;
+                if (res->isInvalidated())
+                {
+                    T3D_LOG_WARNING(LOG_TAG_RESOURCE, "ResourceManager::load : cached resource [%s] is invalidated, evicting cache for reload !", filename.c_str());
+                    res->onUnload();
+                    removeCache(res);
+                    res = nullptr;
+                }
+                else
+                {
+                    // 已经存在了该资源
+                    break;
+                }
             }
 
             // 加载资源
@@ -276,14 +303,23 @@ namespace Tiny3D
                 break;
             }
 
-            // 若该 UUID 已通过按 UUID 加载或其它路径别名存在于缓存中，直接复用已有实例并补齐文件名映射
+            // 若该 UUID 已通过按 UUID 加载或其它路径别名存在于缓存中，直接复用已有有效实例并补齐文件名映射
             Resource *cached = lookup(res->getUUID());
             if (cached != nullptr)
             {
-                mResourcesLookup.emplace(filename, cached);
-                res->onUnload();
-                res = cached;
-                break;
+                if (cached->isInvalidated())
+                {
+                    ResourcePtr stale(cached);
+                    stale->onUnload();
+                    removeCache(stale);
+                }
+                else
+                {
+                    mResourcesLookup.emplace(filename, cached);
+                    res->onUnload();
+                    res = cached;
+                    break;
+                }
             }
             
             // 放到缓存中
@@ -352,12 +388,22 @@ namespace Tiny3D
         
         do
         {
-            // 查找是否有缓存
+            // 查找是否有缓存；若底层已异步失效则先驱逐再重新加载
             res = lookup(uuid);
             if (res != nullptr)
             {
-                // 已經存在，直接返回
-                break;
+                if (res->isInvalidated())
+                {
+                    T3D_LOG_WARNING(LOG_TAG_RESOURCE, "ResourceManager::load : cached resource (uuid: %s) is invalidated, evicting cache for reload !", uuid.toString().c_str());
+                    res->onUnload();
+                    removeCache(res);
+                    res = nullptr;
+                }
+                else
+                {
+                    // 已經存在，直接返回
+                    break;
+                }
             }
 
             // 加载资源
@@ -610,6 +656,26 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    size_t ResourceManager::purgeInvalidatedResources()
+    {
+        size_t purged = 0;
+        auto itr = mResourcesCache.begin();
+        while (itr != mResourcesCache.end())
+        {
+            auto itrCur = itr++;
+            ResourcePtr res = itrCur->second;
+            if (res != nullptr && res->isInvalidated())
+            {
+                res->onUnload();
+                removeCache(res);
+                ++purged;
+            }
+        }
+        return purged;
+    }
+
+    //--------------------------------------------------------------------------
+
     ResourcePtr ResourceManager::clone(ResourcePtr src)
     {
         ResourcePtr res;
@@ -706,7 +772,7 @@ namespace Tiny3D
 
     Resource *ResourceManager::getResource(const String &filename) const
     {
-        ResourcePtr res;
+        Resource *res = nullptr;
 
         do 
         {
@@ -718,7 +784,10 @@ namespace Tiny3D
                 break;
             }
                 
-            res = itr->second;
+            if (itr->second != nullptr && !itr->second->isInvalidated())
+            {
+                res = itr->second;
+            }
         } while (false);
 
         return res;
@@ -728,7 +797,7 @@ namespace Tiny3D
 
     Resource *ResourceManager::getResource(const UUID &uuid) const
     {
-        ResourcePtr res;
+        Resource *res = nullptr;
 
         do
         {
@@ -738,7 +807,10 @@ namespace Tiny3D
                 break;
             }
 
-            res = itr->second;
+            if (itr->second != nullptr && !itr->second->isInvalidated())
+            {
+                res = itr->second.get();
+            }
         } while (false);
 
         return res;

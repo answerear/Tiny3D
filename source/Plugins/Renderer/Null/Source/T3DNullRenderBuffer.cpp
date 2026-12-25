@@ -154,7 +154,40 @@ namespace Tiny3D
     
     //--------------------------------------------------------------------------
     
+    NullPixelBuffer3DPtr NullPixelBuffer3D::create()
+    {
+        return T3D_NEW NullPixelBuffer3D();
+    }
+
+    //--------------------------------------------------------------------------
+
+    NullPixelBuffer3D::~NullPixelBuffer3D()
+    {
+    }
+
+    //--------------------------------------------------------------------------
+
     void *NullPixelBuffer3D::getNativeObject() const
+    {
+        return nullptr;
+    }
+
+    //--------------------------------------------------------------------------
+
+    NullPixelBufferCubemapPtr NullPixelBufferCubemap::create()
+    {
+        return T3D_NEW NullPixelBufferCubemap();
+    }
+
+    //--------------------------------------------------------------------------
+
+    NullPixelBufferCubemap::~NullPixelBufferCubemap()
+    {
+    }
+
+    //--------------------------------------------------------------------------
+
+    void *NullPixelBufferCubemap::getNativeObject() const
     {
         return nullptr;
     }

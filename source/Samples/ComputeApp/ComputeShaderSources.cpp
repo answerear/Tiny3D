@@ -1787,3 +1787,171 @@ void main()
 )";
     return make(hlsl, gl, nullptr);
 }
+
+ComputeShaderSource mrtCBColorsPSSource()
+{
+    // 从 b0 读取 3 个颜色分别写入 3 个 MRT 颜色附件，验证多 RTV 与 PS b0 偏移范围恢复
+    static const char *hlsl = R"(
+cbuffer BlitMRTColors : register(b0)
+{
+    float4 gColor0;
+    float4 gColor1;
+    float4 gColor2;
+};
+struct PSOut
+{
+    float4 c0 : SV_TARGET0;
+    float4 c1 : SV_TARGET1;
+    float4 c2 : SV_TARGET2;
+};
+PSOut main(float4 position : SV_POSITION)
+{
+    PSOut o;
+    o.c0 = gColor0;
+    o.c1 = gColor1;
+    o.c2 = gColor2;
+    return o;
+}
+)";
+    static const char *gl = R"(
+#version 430
+layout(std140, binding = 0) uniform BlitMRTColors
+{
+    vec4 gColor0;
+    vec4 gColor1;
+    vec4 gColor2;
+};
+layout(location = 0) out vec4 outColor0;
+layout(location = 1) out vec4 outColor1;
+layout(location = 2) out vec4 outColor2;
+void main()
+{
+    outColor0 = gColor0;
+    outColor1 = gColor1;
+    outColor2 = gColor2;
+}
+)";
+    return make(hlsl, gl, nullptr);
+}
+
+ComputeShaderSource pointExpandFullscreenGSSource()
+{
+    // 将 1 个输入点扩展为覆盖整个 NDC 的全屏三角形，透传来自 VS 的颜色
+    static const char *hlsl = R"(
+struct GSIn
+{
+    float4 position : SV_POSITION;
+    float4 vsColor  : TEXCOORD0;
+};
+[maxvertexcount(3)]
+void main(point GSIn input[1], inout TriangleStream<GSIn> stream)
+{
+    const float2 pos[3] = { float2(-1.0f, -1.0f), float2(3.0f, -1.0f), float2(-1.0f, 3.0f) };
+    [unroll]
+    for (int i = 0; i < 3; ++i)
+    {
+        GSIn o;
+        o.position = float4(pos[i], 0.0f, 1.0f);
+        o.vsColor = input[0].vsColor;
+        stream.Append(o);
+    }
+    stream.RestartStrip();
+}
+)";
+    static const char *gl = R"(
+#version 430
+layout(points) in;
+layout(triangle_strip, max_vertices = 3) out;
+layout(location = 0) in vec4 inVsColor[];
+layout(location = 0) out vec4 outVsColor;
+void main()
+{
+    const vec2 pos[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+    for (int i = 0; i < 3; ++i)
+    {
+        gl_Position = vec4(pos[i], 0.0, 1.0);
+        outVsColor = inVsColor[0];
+        EmitVertex();
+    }
+    EndPrimitive();
+}
+)";
+    return make(hlsl, gl, nullptr);
+}
+
+ComputeShaderSource combineHighSlotSRVAndVSColorPSSource()
+{
+    // R 来自 PS t0，G 来自 PS t9（超出旧版 0..7 槽位），B 来自 VS t0 经 GS 透传的 vsColor
+    static const char *hlsl = R"(
+Texture2D texLow  : register(t0);
+Texture2D texHigh : register(t9);
+SamplerState samplertexLow  : register(s0);
+SamplerState samplertexHigh : register(s9);
+float4 main(float4 position : SV_POSITION, float4 vsColor : TEXCOORD0) : SV_TARGET
+{
+    float r = texLow.SampleLevel(samplertexLow, float2(0.5f, 0.5f), 0.0f).r;
+    float g = texHigh.SampleLevel(samplertexHigh, float2(0.5f, 0.5f), 0.0f).g;
+    return float4(r, g, vsColor.b, 1.0f);
+}
+)";
+    static const char *gl = R"(
+#version 430
+uniform sampler2D T3D_Combined_t0s0l6texLowsamplertexLow;
+uniform sampler2D T3D_Combined_t9s9l7texHighsamplertexHigh;
+layout(location = 0) in vec4 vsColor;
+out vec4 fragColor;
+void main()
+{
+    float r = textureLod(T3D_Combined_t0s0l6texLowsamplertexLow, vec2(0.5, 0.5), 0.0).r;
+    float g = textureLod(T3D_Combined_t9s9l7texHighsamplertexHigh, vec2(0.5, 0.5), 0.0).g;
+    fragColor = vec4(r, g, vsColor.b, 1.0);
+}
+)";
+    return make(hlsl, gl, nullptr);
+}
+
+ComputeShaderSource psUavWritePSSource()
+{
+    // 输出颜色到 RTV0 同时向 PS UAV u1 写入校验魔数
+    static const char *hlsl = R"(
+RWStructuredBuffer<uint> gPsOut : register(u1);
+float4 main(float4 position : SV_POSITION) : SV_TARGET
+{
+    gPsOut[0] = 0x13572468u;
+    return float4(0.25f, 0.75f, 0.5f, 1.0f);
+}
+)";
+    static const char *gl = R"(
+#version 430
+layout(std430, binding = 1) buffer gPsOut { uint data[]; } gPsOutBuf;
+out vec4 fragColor;
+void main()
+{
+    gPsOutBuf.data[0] = 0x13572468u;
+    fragColor = vec4(0.25, 0.75, 0.5, 1.0);
+}
+)";
+    return make(hlsl, gl, nullptr);
+}
+
+ComputeShaderSource csUavWriteTexSource()
+{
+    static const char *hlsl = R"(
+RWTexture2D<float4> gOutTex : register(u0);
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID)
+{
+    gOutTex[id.xy] = float4(0.25f, 0.75f, 0.5f, 1.0f);
+}
+)";
+    static const char *gl = R"(
+#version 430
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(rgba8, binding = 0) writeonly uniform image2D gOutTex;
+void main()
+{
+    imageStore(gOutTex, ivec2(gl_GlobalInvocationID.xy), vec4(0.25, 0.75, 0.5, 1.0));
+}
+)";
+    return make(hlsl, gl, nullptr);
+}

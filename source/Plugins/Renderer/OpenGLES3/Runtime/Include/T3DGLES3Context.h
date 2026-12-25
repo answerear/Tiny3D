@@ -282,7 +282,7 @@ namespace Tiny3D
         TResult attachGraphicsShader(ShaderVariant *shader, ShaderVariantPtr &currentVariant);
 
         void releaseRenderTextureResources(GLES3PixelBuffer2D *pb);
-        TResult buildRenderTextureResources(PixelBuffer2D *buffer, GLES3PixelBuffer2D *glPixelBuffer);
+        TResult buildRenderTextureResources(const PixelBuffer2DDesc &desc, GLES3PixelBuffer2D *glPixelBuffer);
 
         GLuint getGLBufferHandle(RenderBuffer *buffer) const;
         bool getGLImageInfo(RenderBuffer *buffer, GLuint &outTex, GLenum &outFormat, GLboolean &outLayered) const;
@@ -309,7 +309,7 @@ namespace Tiny3D
         };
 
         TResult resolveBlitEndpoint(Texture *tex, bool asSource, BlitEndpoint &out);
-        TResult resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out, TextureSubresource &subresource);
+        TResult resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out);
         TResult doBlit(const BlitEndpoint &src, const BlitEndpoint &dst,
             const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
             const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource);
