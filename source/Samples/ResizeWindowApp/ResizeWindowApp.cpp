@@ -98,12 +98,12 @@ namespace
     VertexDeclarationPtr createPosUVColorDecl(ShaderVariant *vs)
     {
         VertexAttributes attrs;
-        attrs.emplace_back(0, 0,
-            VertexAttribute::Type::E_VAT_FLOAT3, VertexAttribute::Semantic::E_VAS_POSITION, 0);
-        attrs.emplace_back(0, sizeof(float) * 3,
-            VertexAttribute::Type::E_VAT_FLOAT2, VertexAttribute::Semantic::E_VAS_TEXCOORD, 0);
-        attrs.emplace_back(0, sizeof(float) * 5,
-            VertexAttribute::Type::E_VAT_FLOAT4, VertexAttribute::Semantic::E_VAS_DIFFUSE, 0);
+        attrs.emplace_back(0u, 0u,
+            VertexAttribute::Type::E_VAT_FLOAT3, VertexAttribute::Semantic::E_VAS_POSITION, 0u);
+        attrs.emplace_back(0u, static_cast<uint32_t>(sizeof(float) * 3),
+            VertexAttribute::Type::E_VAT_FLOAT2, VertexAttribute::Semantic::E_VAS_TEXCOORD, 0u);
+        attrs.emplace_back(0u, static_cast<uint32_t>(sizeof(float) * 5),
+            VertexAttribute::Type::E_VAT_FLOAT4, VertexAttribute::Semantic::E_VAS_DIFFUSE, 0u);
         return T3D_RENDER_BUFFER_MGR.addVertexDeclaration(attrs, vs);
     }
 
@@ -304,10 +304,12 @@ bool ResizeWindowApp::initResources()
     const DemoCB zeroCB {};
     for (uint32_t i = 0; i < 8; ++i)
     {
-        char cbName[32];
-        snprintf(cbName, sizeof(cbName), "ResizeDemoCB_%u", i);
+        char debugName[32];
+        snprintf(debugName, sizeof(debugName), "ResizeDemoCB_%u", i);
+        // GL4 / GLES3 按 ConstantBuffer::getName() 与 GLSL uniform block 名匹配绑定，
+        // 必须与着色器内的 `ResizeDemoCB` 一致；loadConstantBuffer 每次生成独立 UUID 不会复用。
         mCBs[i] = T3D_RENDER_BUFFER_MGR.loadConstantBuffer(
-            cbName, 0,
+            "ResizeDemoCB", 0,
             makeOwnedBuffer(&zeroCB, sizeof(zeroCB)),
             MemoryType::kVRAM, Usage::kDynamic, kCPUWrite);
         if (mCBs[i] == nullptr)
@@ -315,6 +317,7 @@ bool ResizeWindowApp::initResources()
             T3D_LOG_ERROR(LOG_TAG_APP, "ResizeWindowApp: failed to create ConstantBuffer %u !", i);
             return false;
         }
+        mCBs[i]->setDebugName(debugName);
     }
 
     // 布局几何：左半屏采样面板、右半屏面板、中线、全屏 Scissor 覆盖矩形

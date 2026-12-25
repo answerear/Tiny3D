@@ -62,6 +62,8 @@ protected:  /// from Tiny3D::Application
 
     bool pollEvents() override;
 
+    bool processEvents(const Tiny3D::AppEvent &event) override;
+
 protected:
     void updateTitleBarFPS();
 

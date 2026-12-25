@@ -1100,10 +1100,18 @@ namespace Tiny3D
             switch (event.window.event)
             {
             case APP_WINDOWEVENT_RESIZED:
+            case APP_WINDOWEVENT_SIZE_CHANGED:
                 {
-                    if (mDefaultWindow != nullptr)
+                    if (mDefaultWindow != nullptr
+                        && event.window.data1 > 0 && event.window.data2 > 0)
                     {
-                        mDefaultWindow->resize(event.window.data1, event.window.data2);
+                        const uint32_t w = static_cast<uint32_t>(event.window.data1);
+                        const uint32_t h = static_cast<uint32_t>(event.window.data2);
+                        const RenderWindowDesc &desc = mDefaultWindow->getDescriptor();
+                        if (w != desc.Width || h != desc.Height)
+                        {
+                            mDefaultWindow->resize(w, h);
+                        }
                     }
                 }
                 break;

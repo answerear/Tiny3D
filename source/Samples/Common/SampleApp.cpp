@@ -91,6 +91,16 @@ bool SampleWindowApp::pollEvents()
     return running;
 }
 
+bool SampleWindowApp::processEvents(const Tiny3D::AppEvent &event)
+{
+    bool running = Tiny3D::WindowApplication::processEvents(event);
+    if (running)
+    {
+        T3D_AGENT.processEvents(event);
+    }
+    return running;
+}
+
 void SampleWindowApp::updateTitleBarFPS()
 {
     RenderWindowPtr window = T3D_AGENT.getDefaultRenderWindow();
