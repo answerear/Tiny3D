@@ -886,6 +886,453 @@ void main()
 }
 )";
 
+        // =====================================================================
+        // Metal Shading Language (MSL) 源码（E-5b）
+        // =====================================================================
+
+        const char *kSceneVSMSL = R"(
+#include <metal_stdlib>
+using namespace metal;
+
+struct Tiny3DPerDraw
+{
+    float4x4 tiny3d_ObjectToWorld;
+    float4x4 tiny3d_WorldToObject;
+};
+
+struct Tiny3DPerFrame
+{
+    float4x4 tiny3d_MatrixV;
+    float4x4 tiny3d_MatrixP;
+    float4x4 tiny3d_MatrixVP;
+};
+
+struct VSIn
+{
+    float3 position [[attribute(0)]];
+    float3 normal   [[attribute(1)]];
+    float2 uv       [[attribute(2)]];
+};
+
+struct VSOut
+{
+    float4 position [[position]];
+    float2 uv;
+    float3 worldPos;
+    float3 worldNormal;
+    float4 clipPos;
+    float  viewDepth;
+};
+
+vertex VSOut main0(
+    VSIn in [[stage_in]],
+    constant Tiny3DPerDraw &perDraw [[buffer(0)]],
+    constant Tiny3DPerFrame &perFrame [[buffer(1)]])
+{
+    VSOut out;
+    float4 worldPos = float4(in.position, 1.0) * perDraw.tiny3d_ObjectToWorld;
+    float4 viewPos  = worldPos * perFrame.tiny3d_MatrixV;
+    float4 clipPos  = worldPos * perFrame.tiny3d_MatrixVP;
+    out.position    = clipPos;
+    out.clipPos     = clipPos;
+    out.worldPos    = worldPos.xyz;
+    out.worldNormal = normalize((float4(in.normal, 0.0) * perDraw.tiny3d_ObjectToWorld).xyz);
+    out.uv          = in.uv;
+    out.viewDepth   = abs(viewPos.z);
+    return out;
+}
+)";
+
+        const char *kFullscreenVSMSL = R"(
+#include <metal_stdlib>
+using namespace metal;
+
+struct VSIn
+{
+    float3 position [[attribute(0)]];
+    float3 normal   [[attribute(1)]];
+    float2 uv       [[attribute(2)]];
+};
+
+struct VSOut
+{
+    float4 position [[position]];
+    float2 uv;
+};
+
+vertex VSOut main0(VSIn in [[stage_in]])
+{
+    VSOut out;
+    out.position = float4(in.position.xy, 0.5, 1.0);
+    // Metal RT: NDC y=+1 对应纹理 v=0（顶部）
+    out.uv = float2(in.position.x * 0.5 + 0.5, 0.5 - in.position.y * 0.5);
+    return out;
+}
+)";
+
+        const char *kLinearDepthPSMSL = R"(
+#include <metal_stdlib>
+using namespace metal;
+
+struct DepthParams
+{
+    float4 gDepthRange;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float2 uv;
+    float3 worldPos;
+    float3 worldNormal;
+    float4 clipPos;
+    float  viewDepth;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant DepthParams &params [[buffer(2)]])
+{
+    float zNorm = saturate((in.viewDepth - params.gDepthRange.x)
+        / max(params.gDepthRange.y - params.gDepthRange.x, 0.001));
+    return float4(zNorm, zNorm, zNorm, 1.0);
+}
+)";
+
+        const char *kHiZReduceHWPSMSL = R"(
+#include <metal_stdlib>
+using namespace metal;
+
+struct ReduceParams
+{
+    float4 gReduceParams;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float2 uv;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant ReduceParams &params [[buffer(2)]],
+    texture2d<float> gSrcDepth [[texture(0)]],
+    sampler samplergSrcDepth [[sampler(0)]])
+{
+    float v = gSrcDepth.sample(samplergSrcDepth, in.uv, level(params.gReduceParams.x)).r;
+    return float4(v, v, v, 1.0);
+}
+)";
+
+        const char *kHiZReduceSWPSMSL = R"(
+#include <metal_stdlib>
+using namespace metal;
+
+struct ReduceParams
+{
+    float4 gReduceParams;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float2 uv;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant ReduceParams &params [[buffer(2)]],
+    texture2d<float> gSrcDepth [[texture(0)]],
+    sampler samplergSrcDepth [[sampler(0)]])
+{
+    float2 halfTexel = float2(params.gReduceParams.y, params.gReduceParams.z) * 0.5;
+    float lod = params.gReduceParams.x;
+    float a = gSrcDepth.sample(samplergSrcDepth, in.uv + float2(-halfTexel.x, -halfTexel.y), level(lod)).r;
+    float b = gSrcDepth.sample(samplergSrcDepth, in.uv + float2( halfTexel.x, -halfTexel.y), level(lod)).r;
+    float c = gSrcDepth.sample(samplergSrcDepth, in.uv + float2(-halfTexel.x,  halfTexel.y), level(lod)).r;
+    float d = gSrcDepth.sample(samplergSrcDepth, in.uv + float2( halfTexel.x,  halfTexel.y), level(lod)).r;
+    float rMin = min(min(a, b), min(c, d));
+    float rMax = max(max(a, b), max(c, d));
+    float v = (params.gReduceParams.w > 0.5) ? rMax : rMin;
+    return float4(v, v, v, 1.0);
+}
+)";
+
+        const char *kHarborSurfacePSMSL = R"(
+#include <metal_stdlib>
+using namespace metal;
+
+struct HarborParams
+{
+    float4 gBaseColor;
+    float4 gCameraPos;
+    float4 gLightDir;
+    float4 gSurfaceParams;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float2 uv;
+    float3 worldPos;
+    float3 worldNormal;
+    float4 clipPos;
+    float  viewDepth;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant HarborParams &params [[buffer(2)]],
+    texture2d<float> gHiZMax [[texture(0)]],
+    sampler samplergHiZMax [[sampler(0)]],
+    texture2d<float> gHiZMin [[texture(1)]],
+    sampler samplergHiZMin [[sampler(1)]])
+{
+    float3 N = normalize(in.worldNormal);
+    float3 L = normalize(params.gLightDir.xyz);
+    float3 V = normalize(params.gCameraPos.xyz - in.worldPos);
+    float  t = params.gCameraPos.w;
+    float  surfType = params.gSurfaceParams.x;
+    float  tile = max(params.gSurfaceParams.y, 1.0);
+
+    float3 albedo = params.gBaseColor.rgb;
+    float  specPow = 32.0;
+    float  specScale = max(params.gBaseColor.a, 0.08);
+
+    if (surfType < 0.5)
+    {
+        float2 p = in.worldPos.xz * 0.28;
+        float2 g = abs(fract(p) - 0.5);
+        float seam = smoothstep(0.46, 0.495, max(g.x, g.y));
+        float puddle = 0.5 + 0.5 * sin(p.x * 1.9 + 0.6) * cos(p.y * 1.7 - 0.4);
+        albedo *= mix(0.86, 1.08, puddle) * (1.0 - 0.22 * seam);
+        specScale = mix(0.18, 0.55, puddle);
+        specPow = 48.0;
+    }
+    else if (surfType < 1.5)
+    {
+        float rib = 0.5 + 0.5 * sin(in.uv.x * 3.14159 * tile * 2.0);
+        float band = smoothstep(0.82, 0.88, in.uv.y) * (1.0 - smoothstep(0.92, 0.96, in.uv.y));
+        albedo = albedo * (0.80 + 0.24 * rib) + float3(0.22, 0.21, 0.19) * band;
+        specPow = 28.0;
+    }
+    else if (surfType < 2.5)
+    {
+        float2 wp = in.worldPos.xz * 0.45;
+        float w1 = sin(wp.x * 1.8 + t * 1.6) * cos(wp.y * 1.4 - t * 1.2);
+        float w2 = sin(wp.x * 3.1 - wp.y * 2.4 + t * 2.3);
+        N = normalize(N + float3(w1 * 0.14, 0.0, w2 * 0.14));
+        albedo = mix(params.gBaseColor.rgb, float3(0.06, 0.18, 0.28), 0.5 + 0.5 * w1);
+        specPow = 96.0;
+        specScale = 0.95;
+    }
+    else
+    {
+        float diag = 0.5 + 0.5 * sin((in.uv.x + in.uv.y) * 3.14159 * tile);
+        albedo *= (0.85 + 0.20 * diag);
+        specPow = 64.0;
+        specScale = 0.65;
+    }
+
+    float ndotl = saturate(dot(N, L));
+    float ndotv = saturate(dot(N, V));
+    float3 H = normalize(L + V);
+    float spec = pow(saturate(dot(N, H)), specPow) * specScale;
+    float fresnel = pow(1.0 - ndotv, 4.0);
+
+    float3 sunColor = float3(1.18, 0.76, 0.46);
+    float3 skyColor = float3(0.20, 0.34, 0.58);
+    float3 groundColor = float3(0.11, 0.10, 0.13);
+    float3 hemi = mix(groundColor, skyColor, N.y * 0.5 + 0.5);
+
+    float3 col = albedo * (hemi * 0.55 + sunColor * ndotl * 0.95)
+               + sunColor * spec + skyColor * fresnel * 0.24;
+
+    if (params.gLightDir.w > 0.01)
+    {
+        float2 ndc = in.clipPos.xy / max(in.clipPos.w, 1e-4);
+        float2 screenUV = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+        float lod = max(params.gSurfaceParams.z - 1.0, 1.0);
+        float maxZ = gHiZMax.sample(samplergHiZMax, screenUV, level(lod)).r;
+        float minZ = gHiZMin.sample(samplergHiZMin, screenUV, level(lod)).r;
+        float zSpread = max(maxZ - minZ, 0.0);
+        float curZ = saturate((in.viewDepth - 0.5) / 119.5);
+        float fgMask = 1.0 - smoothstep(0.015, 0.09, curZ - minZ);
+        float edgeMask = smoothstep(0.06, 0.28, zSpread) * fgMask;
+        float rimWeight = 0.22 + 0.78 * pow(1.0 - ndotv, 2.2);
+        float3 scatterTint = mix(float3(1.25, 0.70, 0.24), float3(0.42, 0.88, 1.05), saturate(minZ * 2.0));
+        col += scatterTint * (edgeMask * rimWeight * 0.62 * params.gLightDir.w);
+    }
+
+    float fog = saturate((in.viewDepth - 22.0) / 62.0);
+    float3 fogColor = float3(0.14, 0.17, 0.26);
+    col = mix(col, fogColor, fog * 0.65);
+
+    col = col / (col + float3(1.0, 1.0, 1.0));
+    col = pow(max(col, float3(0.0)), float3(1.0 / 2.2));
+    return float4(col, 1.0);
+}
+)";
+
+        const char *kDroneBeaconPSMSL = R"(
+#include <metal_stdlib>
+using namespace metal;
+
+struct BeaconParams
+{
+    float4 gBeaconColor;
+    float4 gBeaconMisc;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float2 uv;
+    float3 worldPos;
+    float3 worldNormal;
+    float4 clipPos;
+    float  viewDepth;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant BeaconParams &params [[buffer(2)]],
+    texture2d<float> gHiZMax [[texture(0)]],
+    sampler samplergHiZMax [[sampler(0)]],
+    texture2d<float> gHiZMin [[texture(1)]],
+    sampler samplergHiZMin [[sampler(1)]])
+{
+    float pulse = 0.82 + 0.18 * sin(params.gBeaconMisc.x * 4.5 + in.worldPos.x);
+    float2 ndc = in.clipPos.xy / max(in.clipPos.w, 1e-4);
+    float2 screenUV = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    float maxZ = gHiZMax.sample(samplergHiZMax, screenUV, level(params.gBeaconMisc.w)).r;
+    float minZ = gHiZMin.sample(samplergHiZMin, screenUV, level(params.gBeaconMisc.w)).r;
+    float zNorm = saturate((in.viewDepth - params.gBeaconMisc.y)
+        / max(params.gBeaconMisc.z - params.gBeaconMisc.y, 0.001));
+    float edgeBoost = 1.0 + 0.75 * smoothstep(0.05, 0.25, max(maxZ - minZ, 0.0));
+    float vis = (zNorm <= maxZ + 0.04) ? 1.0 : 0.35;
+    float3 col = params.gBeaconColor.rgb * (params.gBeaconColor.a * pulse * edgeBoost * vis);
+    col = col / (col + float3(1.0, 1.0, 1.0));
+    col = pow(max(col, float3(0.0)), float3(1.0 / 2.2));
+    return float4(col, 1.0);
+}
+)";
+
+        const char *kMonitorBoardPSMSL = R"(
+#include <metal_stdlib>
+using namespace metal;
+
+struct MonitorParams
+{
+    float4 gMonitorInfo;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float2 uv;
+    float3 worldPos;
+    float3 worldNormal;
+    float4 clipPos;
+    float  viewDepth;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant MonitorParams &params [[buffer(2)]],
+    texture2d<float> gBoardTex [[texture(0)]],
+    sampler samplergBoardTex [[sampler(0)]],
+    texture2d<float> gHiZMax [[texture(1)]],
+    sampler samplergHiZMax [[sampler(1)]],
+    texture2d<float> gHiZMin [[texture(2)]],
+    sampler samplergHiZMin [[sampler(2)]])
+{
+    float2 uv = in.uv;
+    float scanline = 0.94 + 0.06 * sin(uv.y * 220.0 + params.gMonitorInfo.x * 6.0);
+
+    if (uv.x < 0.015 || uv.x > 0.985 || uv.y < 0.025 || uv.y > 0.975)
+    {
+        return float4(0.10, 0.16, 0.24, 1.0);
+    }
+
+    if (uv.y < 0.74)
+    {
+        float2 feedUV = float2(uv.x, uv.y / 0.74);
+        float3 feed = gBoardTex.sample(samplergBoardTex, feedUV, level(0.0)).rgb;
+        float div = 1.0 - smoothstep(0.0, 0.008, abs(uv.x - 0.5));
+        float3 col = mix(feed * scanline, float3(0.25, 0.78, 0.96), div * 0.85);
+        return float4(col, 1.0);
+    }
+    else
+    {
+        float stripV = (uv.y - 0.76) / 0.21;
+        if (stripV < 0.0 || stripV > 1.0)
+        {
+            return float4(0.06, 0.10, 0.15, 1.0);
+        }
+        float lod = params.gMonitorInfo.y;
+        float3 col = float3(0.05, 0.08, 0.12);
+        if (uv.x < 0.33)
+        {
+            float2 subUV = float2(uv.x / 0.33, stripV);
+            float zMin = gHiZMin.sample(samplergHiZMin, subUV, level(lod)).r;
+            col = mix(float3(0.10, 0.88, 0.95), float3(0.04, 0.12, 0.28), zMin);
+        }
+        else if (uv.x < 0.66)
+        {
+            float2 subUV = float2((uv.x - 0.33) / 0.33, stripV);
+            float zMax = gHiZMax.sample(samplergHiZMax, subUV, level(lod)).r;
+            col = mix(float3(1.00, 0.62, 0.18), float3(0.14, 0.06, 0.12), zMax);
+        }
+        else
+        {
+            float2 subUV = float2((uv.x - 0.66) / 0.34, stripV);
+            float zMax = gHiZMax.sample(samplergHiZMax, subUV, level(lod)).r;
+            float zMin = gHiZMin.sample(samplergHiZMin, subUV, level(lod)).r;
+            float diff = saturate((zMax - zMin) * 3.5);
+            col = mix(float3(0.05, 0.07, 0.11), float3(0.98, 0.92, 0.25), diff);
+        }
+        return float4(col * scanline, 1.0);
+    }
+}
+)";
+
+        const char *kSurfaceFallbackPSMSL = R"(
+#include <metal_stdlib>
+using namespace metal;
+
+struct HarborParams
+{
+    float4 gBaseColor;
+    float4 gCameraPos;
+    float4 gLightDir;
+    float4 gSurfaceParams;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float2 uv;
+    float3 worldPos;
+    float3 worldNormal;
+    float4 clipPos;
+    float  viewDepth;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant HarborParams &params [[buffer(2)]])
+{
+    float3 N = normalize(in.worldNormal);
+    float3 L = normalize(params.gLightDir.xyz);
+    float ndotl = saturate(dot(N, L));
+    float3 col = params.gBaseColor.rgb * (0.35 + 0.65 * ndotl);
+    col = pow(max(col, float3(0.0)), float3(1.0 / 2.2));
+    return float4(col, 1.0);
+}
+)";
+
         const char *getShaderName(HiZShaderKind kind, bool doubleSided, bool disableDepth)
         {
             switch (kind)
@@ -901,27 +1348,35 @@ void main()
             }
         }
 
-        const char *getVSCode(HiZShaderKind kind, bool isGL)
+        const char *getVSCode(HiZShaderKind kind, bool isGL, bool isMetal)
         {
             if (kind == HiZShaderKind::kHiZReduceHW || kind == HiZShaderKind::kHiZReduceSW)
             {
-                return isGL ? kFullscreenVSGL : kFullscreenVSHLSL;
+                return isMetal ? kFullscreenVSMSL : (isGL ? kFullscreenVSGL : kFullscreenVSHLSL);
             }
-            return isGL ? kSceneVSGL : kSceneVSHLSL;
+            return isMetal ? kSceneVSMSL : (isGL ? kSceneVSGL : kSceneVSHLSL);
         }
 
-        const char *getPSCode(HiZShaderKind kind, bool isGL)
+        const char *getPSCode(HiZShaderKind kind, bool isGL, bool isMetal)
         {
             switch (kind)
             {
-            case HiZShaderKind::kLinearDepth:     return isGL ? kLinearDepthPSGL     : kLinearDepthPSHLSL;
-            case HiZShaderKind::kHiZReduceHW:     return isGL ? kHiZReduceHWPSGL     : kHiZReduceHWPSHLSL;
-            case HiZShaderKind::kHiZReduceSW:     return isGL ? kHiZReduceSWPSGL     : kHiZReduceSWPSHLSL;
-            case HiZShaderKind::kHarborSurface:   return isGL ? kHarborSurfacePSGL   : kHarborSurfacePSHLSL;
-            case HiZShaderKind::kDroneBeacon:     return isGL ? kDroneBeaconPSGL     : kDroneBeaconPSHLSL;
-            case HiZShaderKind::kMonitorBoard:    return isGL ? kMonitorBoardPSGL    : kMonitorBoardPSHLSL;
-            case HiZShaderKind::kSurfaceFallback: return isGL ? kSurfaceFallbackPSGL : kSurfaceFallbackPSHLSL;
-            default:                              return nullptr;
+            case HiZShaderKind::kLinearDepth:
+                return isMetal ? kLinearDepthPSMSL : (isGL ? kLinearDepthPSGL : kLinearDepthPSHLSL);
+            case HiZShaderKind::kHiZReduceHW:
+                return isMetal ? kHiZReduceHWPSMSL : (isGL ? kHiZReduceHWPSGL : kHiZReduceHWPSHLSL);
+            case HiZShaderKind::kHiZReduceSW:
+                return isMetal ? kHiZReduceSWPSMSL : (isGL ? kHiZReduceSWPSGL : kHiZReduceSWPSHLSL);
+            case HiZShaderKind::kHarborSurface:
+                return isMetal ? kHarborSurfacePSMSL : (isGL ? kHarborSurfacePSGL : kHarborSurfacePSHLSL);
+            case HiZShaderKind::kDroneBeacon:
+                return isMetal ? kDroneBeaconPSMSL : (isGL ? kDroneBeaconPSGL : kDroneBeaconPSHLSL);
+            case HiZShaderKind::kMonitorBoard:
+                return isMetal ? kMonitorBoardPSMSL : (isGL ? kMonitorBoardPSGL : kMonitorBoardPSHLSL);
+            case HiZShaderKind::kSurfaceFallback:
+                return isMetal ? kSurfaceFallbackPSMSL : (isGL ? kSurfaceFallbackPSGL : kSurfaceFallbackPSHLSL);
+            default:
+                return nullptr;
             }
         }
     }
@@ -940,7 +1395,8 @@ void main()
         const String &rendererName = renderer->getName();
         const bool isD3D11 = (rendererName == RHIRenderer::DIRECT3D11);
         const bool isGL4 = (rendererName == RHIRenderer::OPENGL4);
-        if (!isD3D11 && !isGL4)
+        const bool isMetal = (rendererName == RHIRenderer::METAL);
+        if (!isD3D11 && !isGL4 && !isMetal)
         {
             T3D_LOG_WARNING(LOG_TAG_APP,
                 "HiZOcclusionApp : renderer [%s] has no embedded shader sources yet, degrading gracefully !",
@@ -948,8 +1404,8 @@ void main()
             return nullptr;
         }
 
-        const char *vsCode = getVSCode(kind, isGL4);
-        const char *psCode = getPSCode(kind, isGL4);
+        const char *vsCode = getVSCode(kind, isGL4, isMetal);
+        const char *psCode = getPSCode(kind, isGL4, isMetal);
         if (vsCode == nullptr || psCode == nullptr)
         {
             return nullptr;
