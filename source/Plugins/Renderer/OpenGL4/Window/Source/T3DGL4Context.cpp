@@ -5903,21 +5903,23 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
+        TextureSubresource effSrcSub, effDstSub;
         TResult ret = RHICapabilities::checkBlitSubresources(LOG_TAG_GL4RENDERER, "blit",
-            nullptr, src, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+            nullptr, src, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource,
+            &effSrcSub, &effDstSub);
         if (T3D_FAILED(ret))
         {
             return ret;
         }
 
         auto lambda = [this](const RenderTargetPtr &src, const RenderTargetPtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset,
-            TextureSubresource srcSub, TextureSubresource dstSub)
+            const TextureSubresource &srcSub, const TextureSubresource &dstSub)
         {
             BlitEndpoint srcEp {}, dstEp {};
-            TResult ret = resolveBlitEndpoint(src.get(), true, srcEp, srcSub);
+            TResult ret = resolveBlitEndpoint(src.get(), true, srcEp);
             if (T3D_SUCCEEDED(ret))
             {
-                ret = resolveBlitEndpoint(dst.get(), false, dstEp, dstSub);
+                ret = resolveBlitEndpoint(dst.get(), false, dstEp);
             }
             if (T3D_FAILED(ret))
             {
@@ -5926,7 +5928,7 @@ namespace Tiny3D
             return doBlit(srcEp, dstEp, srcOffset, size, dstOffset, srcSub, dstSub);
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset, effSrcSub, effDstSub);
     }
 
     //--------------------------------------------------------------------------
@@ -5939,21 +5941,23 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
+        TextureSubresource effSrcSub, effDstSub;
         TResult ret = RHICapabilities::checkBlitSubresources(LOG_TAG_GL4RENDERER, "blit",
-            src, nullptr, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+            src, nullptr, nullptr, dst, srcOffset, size, dstOffset, srcSubresource, dstSubresource,
+            &effSrcSub, &effDstSub);
         if (T3D_FAILED(ret))
         {
             return ret;
         }
 
         auto lambda = [this](const TexturePtr &src, const RenderTargetPtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset,
-            TextureSubresource srcSub, TextureSubresource dstSub)
+            const TextureSubresource &srcSub, const TextureSubresource &dstSub)
         {
             BlitEndpoint srcEp {}, dstEp {};
             TResult ret = resolveBlitEndpoint(src.get(), true, srcEp);
             if (T3D_SUCCEEDED(ret))
             {
-                ret = resolveBlitEndpoint(dst.get(), false, dstEp, dstSub);
+                ret = resolveBlitEndpoint(dst.get(), false, dstEp);
             }
             if (T3D_FAILED(ret))
             {
@@ -5962,7 +5966,7 @@ namespace Tiny3D
             return doBlit(srcEp, dstEp, srcOffset, size, dstOffset, srcSub, dstSub);
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), RenderTargetPtr(dst), srcOffset, size, dstOffset, effSrcSub, effDstSub);
     }
 
     //--------------------------------------------------------------------------
@@ -5975,51 +5979,17 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
+        TextureSubresource effSrcSub, effDstSub;
         TResult ret = RHICapabilities::checkBlitSubresources(LOG_TAG_GL4RENDERER, "blit",
-            nullptr, src, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+            nullptr, src, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource,
+            &effSrcSub, &effDstSub);
         if (T3D_FAILED(ret))
         {
             return ret;
         }
 
         auto lambda = [this](const RenderTargetPtr &src, const TexturePtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset,
-            TextureSubresource srcSub, TextureSubresource dstSub)
-        {
-            BlitEndpoint srcEp {}, dstEp {};
-            TResult ret = resolveBlitEndpoint(src.get(), true, srcEp, srcSub);
-            if (T3D_SUCCEEDED(ret))
-            {
-                ret = resolveBlitEndpoint(dst.get(), false, dstEp);
-            }
-            if (T3D_FAILED(ret))
-            {
-                return ret;
-            }
-            return doBlit(srcEp, dstEp, srcOffset, size, dstOffset, srcSub, dstSub);
-        };
-
-        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), TexturePtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
-    }
-
-    //--------------------------------------------------------------------------
-
-    TResult GL4Context::blit(Texture *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
-        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
-    {
-        if (src == nullptr || dst == nullptr)
-        {
-            return T3D_ERR_INVALID_PARAM;
-        }
-
-        TResult ret = RHICapabilities::checkBlitSubresources(LOG_TAG_GL4RENDERER, "blit",
-            src, nullptr, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
-        if (T3D_FAILED(ret))
-        {
-            return ret;
-        }
-
-        auto lambda = [this](const TexturePtr &src, const TexturePtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset,
-            TextureSubresource srcSub, TextureSubresource dstSub)
+            const TextureSubresource &srcSub, const TextureSubresource &dstSub)
         {
             BlitEndpoint srcEp {}, dstEp {};
             TResult ret = resolveBlitEndpoint(src.get(), true, srcEp);
@@ -6034,7 +6004,45 @@ namespace Tiny3D
             return doBlit(srcEp, dstEp, srcOffset, size, dstOffset, srcSub, dstSub);
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), TexturePtr(dst), srcOffset, size, dstOffset, srcSubresource, dstSubresource);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, RenderTargetPtr(src), TexturePtr(dst), srcOffset, size, dstOffset, effSrcSub, effDstSub);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GL4Context::blit(Texture *src, Texture *dst, const Vector3 &srcOffset, const Vector3 &size, const Vector3 dstOffset,
+        const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource)
+    {
+        if (src == nullptr || dst == nullptr)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        TextureSubresource effSrcSub, effDstSub;
+        TResult ret = RHICapabilities::checkBlitSubresources(LOG_TAG_GL4RENDERER, "blit",
+            src, nullptr, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource,
+            &effSrcSub, &effDstSub);
+        if (T3D_FAILED(ret))
+        {
+            return ret;
+        }
+
+        auto lambda = [this](const TexturePtr &src, const TexturePtr &dst, Vector3 srcOffset, Vector3 size, Vector3 dstOffset,
+            const TextureSubresource &srcSub, const TextureSubresource &dstSub)
+        {
+            BlitEndpoint srcEp {}, dstEp {};
+            TResult ret = resolveBlitEndpoint(src.get(), true, srcEp);
+            if (T3D_SUCCEEDED(ret))
+            {
+                ret = resolveBlitEndpoint(dst.get(), false, dstEp);
+            }
+            if (T3D_FAILED(ret))
+            {
+                return ret;
+            }
+            return doBlit(srcEp, dstEp, srcOffset, size, dstOffset, srcSub, dstSub);
+        };
+
+        return ENQUEUE_UNIQUE_COMMAND(lambda, TexturePtr(src), TexturePtr(dst), srcOffset, size, dstOffset, effSrcSub, effDstSub);
     }
 
     //--------------------------------------------------------------------------
@@ -9072,7 +9080,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult GL4Context::resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out, TextureSubresource &subresource)
+    TResult GL4Context::resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out)
     {
         if (rt == nullptr)
         {
@@ -9099,21 +9107,14 @@ namespace Tiny3D
             return T3D_OK;
         }
 
+        // 子资源选择已在主线程 blit 入口经 checkBlitSubresources 固化，此处不再重读 rt 上可变子资源
         if (rt->getNumOfRenderTextures() > 0)
         {
-            if (subresource.isDefault())
-            {
-                subresource = rt->getColorSubresource(0);
-            }
             return resolveBlitEndpoint(rt->getRenderTexture().get(), asSource, out);
         }
 
         if (rt->getDepthStencil() != nullptr)
         {
-            if (subresource.isDefault())
-            {
-                subresource = rt->getDepthStencilSubresource();
-            }
             return resolveBlitEndpoint(rt->getDepthStencil().get(), asSource, out);
         }
 
@@ -9210,6 +9211,27 @@ namespace Tiny3D
         BlitEndpoint dst = dstIn;
         redirectToWindowProxy(src);
         redirectToWindowProxy(dst);
+
+        // 临时挂起条件渲染谓词，确保 blit 永远按无条件语义执行，退出时原样恢复（不动 mCurrentPredicate）
+        struct ScopedGL4BlitPredicationGuard
+        {
+            GLuint queryId {0};
+            explicit ScopedGL4BlitPredicationGuard(const GL4QueryPtr &pred)
+            {
+                if (pred != nullptr && pred->GLQueries[0] != 0)
+                {
+                    queryId = pred->GLQueries[0];
+                    glEndConditionalRender();
+                }
+            }
+            ~ScopedGL4BlitPredicationGuard()
+            {
+                if (queryId != 0)
+                {
+                    glBeginConditionalRender(queryId, GL_QUERY_WAIT);
+                }
+            }
+        } predGuard(mCurrentPredicate);
 
         // 池化临时 RT 上一帧可能还绑在某个 texture unit 上，这里先摘干净，
         // 避免同一张纹理既挂在 unit 上又当 FBO 附件写。
@@ -9335,6 +9357,13 @@ namespace Tiny3D
         GLint prevFBO = 0;
         glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFBO);
 
+        // glBlitFramebuffer 受 GL_SCISSOR_TEST 影响，临时关闭并在退出前还原
+        const GLboolean prevScissorEnabled = glIsEnabled(GL_SCISSOR_TEST);
+        if (prevScissorEnabled)
+        {
+            glDisable(GL_SCISSOR_TEST);
+        }
+
         do
         {
             // 对任何 Cube / Array / 3D 或非 0 mip 端点，必须用 scratch FBO 逐面逐 mip 挂载
@@ -9357,7 +9386,11 @@ namespace Tiny3D
                 || copySrcD > 1);
 
             const bool useSrcScratch = !src.isWindow && (src.needsScratchFbo || srcIsLayeredOrSub);
-            const bool useDstScratch = !dst.isWindow && (dst.needsScratchFbo || dstIsLayeredOrSub);
+            // 若目标复用了当前绑定的离屏 FBO（如 MRT 的 attachment 0），改走 scratch draw FBO，
+            // 避免 bindDraw 中的 glDrawBuffer(GL_COLOR_ATTACHMENT0) 破坏原 MRT FBO 的 glDrawBuffers 状态。
+            const bool dstMatchesBoundFBO = (!dst.isWindow && dst.texture != 0
+                && dst.fbo != 0 && dst.fbo == static_cast<GLuint>(prevFBO));
+            const bool useDstScratch = !dst.isWindow && (dst.needsScratchFbo || dstIsLayeredOrSub || dstMatchesBoundFBO);
 
             GLuint readFBO = src.fbo;
             GLuint drawFBO = dst.fbo;
@@ -9503,6 +9536,10 @@ namespace Tiny3D
             GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::doBlit");
         } while (false);
 
+        if (prevScissorEnabled)
+        {
+            glEnable(GL_SCISSOR_TEST);
+        }
         glBindFramebuffer(GL_FRAMEBUFFER, prevFBO);
         syncFramebufferSRGB();
         return ret;

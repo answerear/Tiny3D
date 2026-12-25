@@ -417,7 +417,7 @@ namespace Tiny3D
 
         void attachScratchFBO(GLuint fbo, const BlitEndpoint &ep, GLint layer, GLint mipLevel);
         TResult resolveBlitEndpoint(Texture *tex, bool asSource, BlitEndpoint &out);
-        TResult resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out, TextureSubresource &subresource);
+        TResult resolveBlitEndpoint(RenderTarget *rt, bool asSource, BlitEndpoint &out);
         TResult doBlit(const BlitEndpoint &srcIn, const BlitEndpoint &dstIn,
             const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
             const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource);
