@@ -126,6 +126,52 @@ void main()
 }
 )";
 
+        const char *kCommonVSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct Tiny3DPerDraw
+{
+    float4x4 tiny3d_ObjectToWorld;
+    float4x4 tiny3d_WorldToObject;
+};
+
+struct Tiny3DPerFrame
+{
+    float4x4 tiny3d_MatrixV;
+    float4x4 tiny3d_MatrixP;
+    float4x4 tiny3d_MatrixVP;
+};
+
+struct VSIn
+{
+    float3 position [[attribute(0)]];
+    float3 normal   [[attribute(1)]];
+    float2 uv       [[attribute(2)]];
+};
+
+struct VSOut
+{
+    float4 position [[position]];
+    float2 uv;
+    float3 worldPos;
+    float3 worldNormal;
+};
+
+vertex VSOut main0(
+    VSIn in [[stage_in]],
+    constant Tiny3DPerDraw &perDraw [[buffer(0)]],
+    constant Tiny3DPerFrame &perFrame [[buffer(1)]])
+{
+    VSOut out;
+    float4 worldPos = float4(in.position, 1.0f) * perDraw.tiny3d_ObjectToWorld;
+    out.position = worldPos * perFrame.tiny3d_MatrixVP;
+    out.uv = in.uv;
+    out.worldPos = worldPos.xyz;
+    out.worldNormal = normalize((float4(in.normal, 0.0f) * perDraw.tiny3d_ObjectToWorld).xyz);
+    return out;
+}
+)";
+
         // =====================================================================
         // 1. Showroom Surface PS (展厅地板、四面彩墙、天花灯带、转台、移动灯箱广告)
         // gMatParams: x = mode (0=lit wall/turntable, 1=floor tile grid, 2=emissive lightbox),
@@ -269,6 +315,77 @@ void main()
 
     vec3 col = albedo * diff;
     out_var_SV_Target = vec4(clamp(linearToSRGB(col), 0.0, 1.0), 1.0);
+}
+)";
+
+        const char *kShowroomPSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct type_ShowroomParams
+{
+    float4 gMatParams;
+    float4 gBaseColor;
+    float4 gAccentColor;
+    float4 gCameraPos;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float2 uv;
+    float3 worldPos;
+    float3 worldNormal;
+};
+
+static inline float3 linearToSRGB(float3 c)
+{
+    return pow(max(c, float3(0.0f)), float3(1.0f / 2.2f));
+}
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant type_ShowroomParams &ShowroomParams [[buffer(0)]])
+{
+    float mode = ShowroomParams.gMatParams.x;
+    float3 baseCol = ShowroomParams.gBaseColor.rgb;
+    float3 accentCol = ShowroomParams.gAccentColor.rgb;
+
+    if (mode > 1.5f)
+    {
+        float border = step(0.05f, in.uv.x) * step(in.uv.x, 0.95f)
+                     * step(0.08f, in.uv.y) * step(in.uv.y, 0.92f);
+        float stripe = 0.5f + 0.5f * sin(in.uv.x * 12.56637f + ShowroomParams.gMatParams.z);
+        float3 panel = mix(baseCol, accentCol, stripe * 0.45f);
+        float3 col = mix(float3(1.0f, 1.0f, 1.0f), panel, border) * ShowroomParams.gMatParams.y;
+        return float4(saturate(linearToSRGB(col)), 1.0f);
+    }
+
+    float3 N = normalize(in.worldNormal);
+    float3 L1 = normalize(float3(0.35f, 0.90f, -0.25f));
+    float3 L2 = normalize(float3(-0.55f, 0.65f, 0.45f));
+    float diff = 0.36f + 0.46f * saturate(dot(N, L1)) + 0.22f * saturate(dot(N, L2));
+
+    float3 albedo = baseCol;
+    if (mode > 0.5f)
+    {
+        float2 p = in.worldPos.xz * 0.75f;
+        float2 cell = floor(p);
+        float checker = fmod(abs(cell.x + cell.y), 2.0f);
+        albedo = mix(baseCol, accentCol, checker * 0.35f);
+        float2 f = abs(fract(p) - 0.5f);
+        float grout = smoothstep(0.46f, 0.495f, max(f.x, f.y));
+        albedo = mix(albedo, albedo * 0.55f, grout);
+        float dist = length(in.worldPos.xz);
+        albedo *= saturate(1.12f - dist * 0.032f);
+    }
+    else if (ShowroomParams.gMatParams.w > 0.5f)
+    {
+        float band = smoothstep(0.35f, 0.65f, 0.5f + 0.5f * sin(in.uv.x * ShowroomParams.gMatParams.w));
+        albedo = mix(baseCol, accentCol, band * 0.28f);
+    }
+
+    float3 col = albedo * diff;
+    return float4(saturate(linearToSRGB(col)), 1.0f);
 }
 )";
 
@@ -430,6 +547,81 @@ void main()
 }
 )";
 
+        const char *kReflectivePSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct type_ReflectParams
+{
+    float4 gMatParams;
+    float4 gBaseTint;
+    float4 gCameraPos;
+    float4 gLightDir;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float2 uv;
+    float3 worldPos;
+    float3 worldNormal;
+};
+
+static inline float3 srgbToLinear(float3 c)
+{
+    return pow(max(c, float3(0.0f)), float3(2.2f));
+}
+
+static inline float3 linearToSRGB(float3 c)
+{
+    return pow(max(c, float3(0.0f)), float3(1.0f / 2.2f));
+}
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant type_ReflectParams &ReflectParams [[buffer(0)]],
+    texturecube<float> gEnvCube [[texture(0)]],
+    sampler samplergEnvCube [[sampler(0)]],
+    texturecube<float> gIrradCube [[texture(1)]],
+    sampler samplergIrradCube [[sampler(1)]],
+    texture2d<float> gAlbedoTex [[texture(2)]],
+    sampler samplergAlbedoTex [[sampler(2)]])
+{
+    float3 N = normalize(in.worldNormal);
+    float3 V = normalize(ReflectParams.gCameraPos.xyz - in.worldPos);
+    float3 R = reflect(-V, N);
+
+    float roughness = saturate(ReflectParams.gMatParams.x);
+    float metallic  = saturate(ReflectParams.gMatParams.y);
+    float maxMip    = ReflectParams.gMatParams.z;
+    float envDiffW  = ReflectParams.gMatParams.w;
+
+    float3 albedo = gAlbedoTex.sample(samplergAlbedoTex, in.uv).rgb * ReflectParams.gBaseTint.rgb;
+
+    float specMip = roughness * maxMip;
+    float3 specEnv = srgbToLinear(gEnvCube.sample(samplergEnvCube, R, level(specMip)).rgb);
+    float3 irrad = srgbToLinear(gIrradCube.sample(samplergIrradCube, N, level(0.0f)).rgb);
+
+    float ndotv = saturate(dot(N, V));
+    float3 F0 = mix(float3(0.05f, 0.05f, 0.05f), albedo, metallic);
+    float3 fresnel = F0 + (max(float3(1.0f - roughness, 1.0f - roughness, 1.0f - roughness), F0) - F0) * pow(1.0f - ndotv, 4.0f);
+
+    float3 L = normalize(ReflectParams.gLightDir.xyz);
+    float3 H = normalize(L + V);
+    float ndotl = saturate(dot(N, L));
+    float ndoth = saturate(dot(N, H));
+    float specPow = mix(96.0f, 8.0f, roughness);
+    float directSpec = pow(ndoth, specPow) * mix(0.85f, 0.15f, roughness);
+
+    float3 kD = (float3(1.0f) - fresnel) * (1.0f - metallic);
+    float3 diffuseLight = irrad * envDiffW + float3(0.55f, 0.54f, 0.52f) * ndotl;
+    float3 color = kD * albedo * diffuseLight
+                 + specEnv * fresnel * mix(1.15f, 0.85f, roughness)
+                 + float3(1.0f, 0.98f, 0.95f) * directSpec * mix(0.35f, 0.75f, metallic);
+
+    return float4(saturate(linearToSRGB(color)), 1.0f);
+}
+)";
+
         // =====================================================================
         // 3. Fallback Exhibit PS (后端缺少反射探针能力时的安全降级版本)
         // =====================================================================
@@ -494,6 +686,40 @@ void main()
 }
 )";
 
+        const char *kFallbackPSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct type_ReflectParams
+{
+    float4 gMatParams;
+    float4 gBaseTint;
+    float4 gCameraPos;
+    float4 gLightDir;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float2 uv;
+    float3 worldPos;
+    float3 worldNormal;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant type_ReflectParams &ReflectParams [[buffer(0)]])
+{
+    float3 N = normalize(in.worldNormal);
+    float3 L = normalize(ReflectParams.gLightDir.xyz);
+    float3 V = normalize(ReflectParams.gCameraPos.xyz - in.worldPos);
+    float3 H = normalize(L + V);
+    float ndotl = saturate(dot(N, L));
+    float spec = pow(saturate(dot(N, H)), 32.0f) * 0.4f;
+    float3 col = ReflectParams.gBaseTint.rgb * (0.35f + 0.65f * ndotl) + float3(spec);
+    return float4(saturate(pow(max(col, float3(0.0f)), float3(1.0f / 2.2f))), 1.0f);
+}
+)";
+
         const char *getShaderName(ReflectionProbeShaderKind kind, bool doubleSided)
         {
             switch (kind)
@@ -509,16 +735,16 @@ void main()
             }
         }
 
-        const char *getPSCode(ReflectionProbeShaderKind kind, bool isGL)
+        const char *getPSCode(ReflectionProbeShaderKind kind, bool isGL, bool isMetal)
         {
             switch (kind)
             {
             case ReflectionProbeShaderKind::kShowroomSurface:
-                return isGL ? kShowroomPSGL : kShowroomPSHLSL;
+                return isMetal ? kShowroomPSMSL : (isGL ? kShowroomPSGL : kShowroomPSHLSL);
             case ReflectionProbeShaderKind::kReflectiveExhibit:
-                return isGL ? kReflectivePSGL : kReflectivePSHLSL;
+                return isMetal ? kReflectivePSMSL : (isGL ? kReflectivePSGL : kReflectivePSHLSL);
             case ReflectionProbeShaderKind::kReflectiveFallback:
-                return isGL ? kFallbackPSGL : kFallbackPSHLSL;
+                return isMetal ? kFallbackPSMSL : (isGL ? kFallbackPSGL : kFallbackPSHLSL);
             default:
                 return nullptr;
             }
@@ -539,7 +765,8 @@ void main()
         const String &rendererName = renderer->getName();
         const bool isD3D11 = (rendererName == RHIRenderer::DIRECT3D11);
         const bool isGL4 = (rendererName == RHIRenderer::OPENGL4);
-        if (!isD3D11 && !isGL4)
+        const bool isMetal = (rendererName == RHIRenderer::METAL);
+        if (!isD3D11 && !isGL4 && !isMetal)
         {
             T3D_LOG_WARNING(LOG_TAG_APP,
                 "ReflectionProbeApp : renderer [%s] has no embedded shader sources yet, degrading gracefully !",
@@ -547,8 +774,8 @@ void main()
             return nullptr;
         }
 
-        const char *vsCode = isGL4 ? kCommonVSGL : kCommonVSHLSL;
-        const char *psCode = getPSCode(kind, isGL4);
+        const char *vsCode = isMetal ? kCommonVSMSL : (isGL4 ? kCommonVSGL : kCommonVSHLSL);
+        const char *psCode = getPSCode(kind, isGL4, isMetal);
         if (vsCode == nullptr || psCode == nullptr)
         {
             return nullptr;
