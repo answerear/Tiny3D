@@ -57,6 +57,16 @@ namespace Tiny3D
          * \return 调用成功返回新建的 RHI 对象
          */
         RHIPixelBuffer2DPtr createRenderTexture(PixelBuffer2D *buffer) override;
+
+        /**
+         * \brief 重建渲染纹理底层 Metal 纹理以匹配新尺寸
+         */
+        TResult resizeRenderTexture(RenderTexture *rt, uint32_t width, uint32_t height) override;
+
+        /**
+         * \brief 调整窗口或纹理型渲染目标及其附件尺寸
+         */
+        TResult resizeRenderTarget(RenderTarget *rt, uint32_t width, uint32_t height) override;
         
         /**
          * \brief 设置当前渲染目标
@@ -646,6 +656,15 @@ namespace Tiny3D
         TResult bindCurrentPipeline();
         TResult prepareAndValidateGraphicsSRVs();
         TResult ensureResolveUpToDate(MetalPixelBuffer2D *pb, void *commandBuffer = nullptr);
+        TResult ensureWindowMsaaResolvedToDrawable(MetalWindow *window, void *commandBuffer = nullptr);
+        TResult syncDrawableToWindowMsaa(MetalWindow *window, void *commandBuffer = nullptr);
+        void trackPresentedWindow(const MetalWindowPtr &window);
+        TResult buildRenderTextureResources(PixelBuffer2D *buffer, MetalPixelBuffer2D *metalBuffer,
+            const char *callerName, bool allowResizeFaults);
+        void invalidateResizedTextureReferences(MetalPixelBuffer2D *pb,
+            void *oldNative, void *oldResolve);
+        bool refreshActiveRenderTargetAfterResize();
+        TResult validateCurrentRenderTargetConsistency(const char *callerName) const;
         TResult uploadTextureSubresources(void *nativeTexture, const Buffer &buffer,
             PixelFormat format, uint32_t width, uint32_t height, uint32_t depth,
             uint32_t mipLevels, uint32_t totalSlices, const char *funcName);

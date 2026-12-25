@@ -1833,7 +1833,6 @@ namespace Tiny3D
         id<MTLCommandQueue>         queue {nil};
         id<MTLCommandBuffer>        cmd {nil};
         id<MTLRenderCommandEncoder> encoder {nil};
-        id<MTLTexture>              windowDepthTex {nil};
         id<MTLTexture>              currentColors[T3D_MAX_RENDER_TARGET] {nil};
         id<MTLTexture>              currentResolves[T3D_MAX_RENDER_TARGET] {nil};
         MetalPixelBuffer2DPtr       currentColorPBs[T3D_MAX_RENDER_TARGET];
@@ -1848,8 +1847,13 @@ namespace Tiny3D
         uint32_t                    currentDepthStencilReadOnly {kDepthStencilWritable};
         MetalDepthStencilStatePtr   defaultDepthState;
 
+        MetalWindowPtr              defaultWindow;
         MetalWindowPtr              window;
-        RenderTarget               *currentRT {nullptr};
+        MetalWindowPtr              activePassWindow;
+        bool                        activePassWindowResolves {false};
+        std::vector<MetalWindowPtr> framePresentedWindows;
+        RenderTargetPtr             currentRT;
+        bool                        currentRTInvalidatedByResize {false};
         MetalBlendStatePtr          blendState;
         MetalRasterizerStatePtr     rasterState;
         MetalDepthStencilStatePtr   depthState;
@@ -2347,6 +2351,9 @@ namespace Tiny3D
         id<MTLFunction>             fallbackResolveVS {nil};
         id<MTLFunction>             fallbackResolvePS {nil};
         std::unordered_map<uint32_t, id<MTLRenderPipelineState>> fallbackResolvePSOs;
+        id<MTLFunction>             drawableToMsaaVS {nil};
+        id<MTLFunction>             drawableToMsaaPS {nil};
+        std::unordered_map<uint64_t, id<MTLRenderPipelineState>> drawableToMsaaPSOs;
         id<MTLFunction>             blitVS {nil};
         id<MTLFunction>             blitPS2DLinear {nil};
         id<MTLFunction>             blitPS2DPoint {nil};
@@ -2425,6 +2432,13 @@ namespace Tiny3D
             mImpl->fallbackResolvePSOs.clear();
             mImpl->fallbackResolveVS = nil;
             mImpl->fallbackResolvePS = nil;
+            mImpl->drawableToMsaaPSOs.clear();
+            mImpl->drawableToMsaaVS = nil;
+            mImpl->drawableToMsaaPS = nil;
+            mImpl->activePassWindow = nullptr;
+            mImpl->framePresentedWindows.clear();
+            mImpl->window = nullptr;
+            mImpl->defaultWindow = nullptr;
             mImpl->psoCache.clear();
             mImpl->libraryCache.clear();
             mImpl->depthState = nullptr;
@@ -2582,9 +2596,34 @@ namespace Tiny3D
         MetalWindowPtr window = MetalWindow::create(renderWindow, getNativeDevice());
         if (window != nullptr)
         {
-            mImpl->window = window;
+            if (mImpl->defaultWindow == nullptr)
+            {
+                mImpl->defaultWindow = window;
+            }
+            if (mImpl->window == nullptr)
+            {
+                mImpl->window = window;
+            }
         }
         return window;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void MetalContext::trackPresentedWindow(const MetalWindowPtr &window)
+    {
+        if (mImpl == nullptr || window == nullptr)
+        {
+            return;
+        }
+        for (const auto &existing : mImpl->framePresentedWindows)
+        {
+            if (existing.get() == window.get())
+            {
+                return;
+            }
+        }
+        mImpl->framePresentedWindows.push_back(window);
     }
 
     //--------------------------------------------------------------------------
@@ -2617,6 +2656,15 @@ namespace Tiny3D
                     mImpl->activeColorResolvesInPass[i] = false;
                 }
             }
+
+            // 窗口硬件 StoreAndMultisampleResolve Pass 结束后，Drawable 已与 MSAA 颜色纹理同步
+            if (mImpl->activePassWindow != nullptr && mImpl->activePassWindowResolves)
+            {
+                mImpl->activePassWindow->setColorSyncState(MetalWindow::ColorSyncState::kSynced);
+                mImpl->diagnostics.windowMsaaResolves++;
+            }
+            mImpl->activePassWindow = nullptr;
+            mImpl->activePassWindowResolves = false;
 
             for (; mImpl->deferredCmdPops > 0; --mImpl->deferredCmdPops)
             {
@@ -2716,11 +2764,26 @@ namespace Tiny3D
         // 2. 清除挂起的清屏标志，防止残留污染后续目标或下一帧
         mImpl->clearAllPendingClears();
 
-        // 3. 释放本帧命令缓冲与已获取的 drawable
+        // 3. 释放本帧命令缓冲与已获取的全部窗口 drawable，恢复帧外标记
         mImpl->cmd = nil;
+        for (const auto &win : mImpl->framePresentedWindows)
+        {
+            if (win != nullptr)
+            {
+                win->releaseDrawable();
+                win->setFrameActiveHint(false);
+                win->setColorSyncState(MetalWindow::ColorSyncState::kSynced);
+            }
+        }
+        mImpl->framePresentedWindows.clear();
         if (mImpl->window != nullptr)
         {
             mImpl->window->releaseDrawable();
+            mImpl->window->setFrameActiveHint(false);
+        }
+        if (mImpl->defaultWindow != nullptr)
+        {
+            mImpl->defaultWindow->setFrameActiveHint(false);
         }
 
         // 4. 归还本帧持有的槽与信号量票（确保恰好归还一次）
@@ -2787,6 +2850,12 @@ namespace Tiny3D
             return T3D_ERR_INVALID_POINTER;
         }
 
+        TResult consistRet = validateCurrentRenderTargetConsistency("ensureEncoder");
+        if (T3D_FAILED(consistRet))
+        {
+            return consistRet;
+        }
+
         id<MTLTexture> colorTexs[T3D_MAX_RENDER_TARGET] {nil};
         id<MTLTexture> resolveTexs[T3D_MAX_RENDER_TARGET] {nil};
         uint32_t colorLevels[T3D_MAX_RENDER_TARGET] {};
@@ -2803,6 +2872,10 @@ namespace Tiny3D
         uint32_t depthLevel = mImpl->currentDepthLevel;
         uint32_t depthSlice = mImpl->currentDepthSlice;
 
+        bool isWindowPass = false;
+        MetalWindowPtr passWindow;
+        uint32_t passWindowSamples = 1u;
+
         if (colorCount == 0
             && (mImpl->currentRT == nullptr
                 || mImpl->currentRT->getType() == RenderTarget::Type::E_RT_WINDOW))
@@ -2815,14 +2888,105 @@ namespace Tiny3D
             id<CAMetalDrawable> drawable = (__bridge id<CAMetalDrawable>)mImpl->window->getDrawable();
             if (drawable == nil)
             {
+                bool szChg = false;
+                bool scChg = false;
+                if (!mImpl->window->commitPendingResizeForFrame(szChg, scChg))
+                {
+                    mImpl->diagnostics.windowPausedSkips++;
+                    return T3D_ERR_METAL_DRAWABLE;
+                }
+                if (szChg)
+                {
+                    mImpl->diagnostics.windowResizeRefreshes++;
+                }
+                if (scChg)
+                {
+                    mImpl->diagnostics.windowBackingScaleChanges++;
+                }
+                mImpl->window->setFrameActiveHint(true);
                 drawable = (__bridge id<CAMetalDrawable>)mImpl->window->acquireDrawable();
+                if (drawable != nil)
+                {
+                    trackPresentedWindow(mImpl->window);
+                    mImpl->window->setColorSyncState(MetalWindow::ColorSyncState::kSynced);
+                }
             }
             if (drawable == nil || drawable.texture == nil)
             {
                 T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "ensureEncoder: nextDrawable returned nil !");
                 return T3D_ERR_METAL_DRAWABLE;
             }
-            colorTexs[0] = drawable.texture;
+
+            id<MTLTexture> drawableTex = drawable.texture;
+            const uint32_t dw = static_cast<uint32_t>(drawableTex.width);
+            const uint32_t dh = static_cast<uint32_t>(drawableTex.height);
+            passWindow = mImpl->window;
+            passWindowSamples = passWindow->getEffectiveSampleCount();
+            isWindowPass = true;
+
+            if (passWindowSamples > 1u)
+            {
+                id<MTLTexture> msaaTex = (__bridge id<MTLTexture>)passWindow->getMsaaColorTexture();
+                if (msaaTex == nil
+                    || msaaTex.width != dw
+                    || msaaTex.height != dh
+                    || msaaTex.sampleCount != passWindowSamples
+                    || msaaTex.pixelFormat != drawableTex.pixelFormat)
+                {
+                    if (msaaTex != nil)
+                    {
+                        mImpl->retainTextureInCurrentFrame(msaaTex);
+                    }
+                    MTLTextureDescriptor *msaaDesc = [[MTLTextureDescriptor alloc] init];
+                    msaaDesc.textureType = MTLTextureType2DMultisample;
+                    msaaDesc.pixelFormat = drawableTex.pixelFormat;
+                    msaaDesc.width = dw;
+                    msaaDesc.height = dh;
+                    msaaDesc.mipmapLevelCount = 1;
+                    msaaDesc.sampleCount = passWindowSamples;
+                    msaaDesc.storageMode = MTLStorageModePrivate;
+                    msaaDesc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+                    id<MTLTexture> newMsaaTex = nil;
+                    if (!ConsumeFault(mImpl->faultInject.failWindowMsaaColorAllocation))
+                    {
+                        newMsaaTex = [mImpl->device newTextureWithDescriptor:msaaDesc];
+                    }
+                    if (newMsaaTex == nil)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "ensureEncoder: failed to create window MSAA color texture (%ux%u, fmt=%lu, samples=%u) !",
+                            dw, dh, (unsigned long)drawableTex.pixelFormat, passWindowSamples);
+                        return T3D_ERR_METAL_TEXTURE;
+                    }
+                    passWindow->setMsaaColorTexture((__bridge void *)newMsaaTex);
+                    passWindow->setColorSyncState(MetalWindow::ColorSyncState::kSynced);
+                    mImpl->diagnostics.windowMsaaColorRebuilds++;
+                    msaaTex = newMsaaTex;
+                }
+
+                // 若本帧此前经 Blit 直接写入了单采样 Drawable，且本 Pass 需要 Load，先把最新 Drawable 同步回 MSAA 纹理
+                if (passWindow->getColorSyncState() == MetalWindow::ColorSyncState::kDrawableNewerThanMsaa
+                    && !mImpl->pendingColorClears[0])
+                {
+                    TResult syncRet = syncDrawableToWindowMsaa(passWindow.get(), (__bridge void *)mImpl->cmd);
+                    if (T3D_FAILED(syncRet))
+                    {
+                        return syncRet;
+                    }
+                }
+
+                colorTexs[0] = msaaTex;
+                resolveTexs[0] = drawableTex;
+            }
+            else
+            {
+                if (passWindow->getMsaaColorTexture() != nullptr)
+                {
+                    passWindow->setMsaaColorTexture(nullptr);
+                }
+                colorTexs[0] = drawableTex;
+                resolveTexs[0] = nil;
+            }
             colorLevels[0] = 0;
             colorSlices[0] = 0;
             colorCount = 1;
@@ -2844,20 +3008,24 @@ namespace Tiny3D
             return T3D_ERR_INVALID_POINTER;
         }
 
-        // 窗口无显式深度附件时，按实际 drawable 尺寸与采样数创建或重建 Depth32Float_Stencil8
-        if (depthTex == nil && mImpl->window != nullptr && mImpl->currentRT != nullptr
-            && mImpl->currentRT->getType() == RenderTarget::Type::E_RT_WINDOW
-            && colorTexs[0] != nil)
+        // 窗口无外挂深度附件时，按实际 drawable 尺寸、采样数与窗口实例创建或重建持久 Private Depth32Float_Stencil8；
+        // 有外挂深度时绝不暗换内部深度，交由下方一致性校验严格检查尺寸、格式与样本数
+        if (depthTex == nil && isWindowPass && passWindow != nullptr && colorTexs[0] != nil)
         {
             const uint32_t w = static_cast<uint32_t>(colorTexs[0].width);
             const uint32_t h = static_cast<uint32_t>(colorTexs[0].height);
             const uint32_t sc = std::max<uint32_t>(1u, static_cast<uint32_t>(colorTexs[0].sampleCount));
-            if (mImpl->windowDepthTex == nil
-                || mImpl->windowDepthTex.width != w
-                || mImpl->windowDepthTex.height != h
-                || mImpl->windowDepthTex.sampleCount != sc
-                || mImpl->windowDepthTex.pixelFormat != MTLPixelFormatDepth32Float_Stencil8)
+            id<MTLTexture> winDepth = (__bridge id<MTLTexture>)passWindow->getDepthStencilTexture();
+            if (winDepth == nil
+                || winDepth.width != w
+                || winDepth.height != h
+                || winDepth.sampleCount != sc
+                || winDepth.pixelFormat != MTLPixelFormatDepth32Float_Stencil8)
             {
+                if (winDepth != nil)
+                {
+                    mImpl->retainTextureInCurrentFrame(winDepth);
+                }
                 MTLTextureDescriptor *depthDesc = [[MTLTextureDescriptor alloc] init];
                 depthDesc.textureType = (sc > 1) ? MTLTextureType2DMultisample : MTLTextureType2D;
                 depthDesc.pixelFormat = MTLPixelFormatDepth32Float_Stencil8;
@@ -2867,7 +3035,11 @@ namespace Tiny3D
                 depthDesc.sampleCount = sc;
                 depthDesc.storageMode = MTLStorageModePrivate;
                 depthDesc.usage = MTLTextureUsageRenderTarget;
-                id<MTLTexture> newWindowDepth = [mImpl->device newTextureWithDescriptor:depthDesc];
+                id<MTLTexture> newWindowDepth = nil;
+                if (!ConsumeFault(mImpl->faultInject.failWindowDepthAllocation))
+                {
+                    newWindowDepth = [mImpl->device newTextureWithDescriptor:depthDesc];
+                }
                 if (newWindowDepth == nil)
                 {
                     T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
@@ -2875,9 +3047,11 @@ namespace Tiny3D
                         w, h, sc);
                     return T3D_ERR_METAL_TEXTURE;
                 }
-                mImpl->windowDepthTex = newWindowDepth;
+                passWindow->setDepthStencilTexture((__bridge void *)newWindowDepth);
+                mImpl->diagnostics.windowDepthRebuilds++;
+                winDepth = newWindowDepth;
             }
-            depthTex = mImpl->windowDepthTex;
+            depthTex = winDepth;
             depthLevel = 0;
             depthSlice = 0;
         }
@@ -3161,6 +3335,16 @@ namespace Tiny3D
         mImpl->encoder = newEncoder;
         mImpl->encoderDSSValid = false;
         mImpl->activeColorAttachmentCount = colorCount;
+        mImpl->activePassWindow = (isWindowPass && passWindowSamples > 1u) ? passWindow : nullptr;
+        mImpl->activePassWindowResolves = (isWindowPass && passWindowSamples > 1u && passResolves[0]);
+        if (isWindowPass && passWindow != nullptr && passWindowSamples > 1u)
+        {
+            passWindow->setColorSyncState(MetalWindow::ColorSyncState::kMsaaNewerThanDrawable);
+            if (!consumedColorClears[0])
+            {
+                mImpl->diagnostics.windowMsaaLoadPasses++;
+            }
+        }
         for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
         {
             mImpl->colorFormats[i] = resolvedColorFormats[i];
@@ -3253,11 +3437,36 @@ namespace Tiny3D
             return;
         }
 
-        // 用有符号 64 位计算 [x, x+w) x [y, y+h) 与 [0, targetW) x [0, targetH) 的交集
-        const int64_t sx0 = static_cast<int64_t>(mImpl->scissorX);
-        const int64_t sy0 = static_cast<int64_t>(mImpl->scissorY);
-        const int64_t sx1 = sx0 + static_cast<int64_t>(mImpl->scissorWidth);
-        const int64_t sy1 = sy0 + static_cast<int64_t>(mImpl->scissorHeight);
+        // 用有符号 64 位计算 [x, x+w) x [y, y+h) 与 [0, targetW) x [0, targetH) 的交集；
+        // 仅窗口目标按逻辑点与实际物理像素之比换算并裁剪，离屏 RT 保持像素坐标不缩放
+        int64_t sx0 = static_cast<int64_t>(mImpl->scissorX);
+        int64_t sy0 = static_cast<int64_t>(mImpl->scissorY);
+        int64_t sx1 = sx0 + static_cast<int64_t>(mImpl->scissorWidth);
+        int64_t sy1 = sy0 + static_cast<int64_t>(mImpl->scissorHeight);
+
+        const bool isWindowTarget = (mImpl->currentColorCount == 0
+            && (mImpl->currentRT == nullptr
+                || mImpl->currentRT->getType() == RenderTarget::Type::E_RT_WINDOW)
+            && mImpl->window != nullptr);
+        if (isWindowTarget)
+        {
+            const uint32_t logicalW = mImpl->window->getLogicalWidth();
+            const uint32_t logicalH = mImpl->window->getLogicalHeight();
+            if (logicalW > 0u && logicalH > 0u && (logicalW != w || logicalH != h))
+            {
+                const double scaleX = static_cast<double>(w) / static_cast<double>(logicalW);
+                const double scaleY = static_cast<double>(h) / static_cast<double>(logicalH);
+                const int64_t clampBound = 1000000000LL;
+                const double cx0 = static_cast<double>(std::clamp(sx0, -clampBound, clampBound));
+                const double cy0 = static_cast<double>(std::clamp(sy0, -clampBound, clampBound));
+                const double cx1 = static_cast<double>(std::clamp(sx1, -clampBound, clampBound));
+                const double cy1 = static_cast<double>(std::clamp(sy1, -clampBound, clampBound));
+                sx0 = static_cast<int64_t>(std::floor(cx0 * scaleX));
+                sy0 = static_cast<int64_t>(std::floor(cy0 * scaleY));
+                sx1 = static_cast<int64_t>(std::ceil(cx1 * scaleX));
+                sy1 = static_cast<int64_t>(std::ceil(cy1 * scaleY));
+            }
+        }
 
         const int64_t ix0 = std::max<int64_t>(0, sx0);
         const int64_t iy0 = std::max<int64_t>(0, sy0);
@@ -3372,10 +3581,16 @@ namespace Tiny3D
         }
 
         MTLViewport vp;
-        vp.originX = mImpl->viewport.Left * (double)w;
-        vp.originY = mImpl->viewport.Top * (double)h;
-        vp.width = std::max<double>(1.0, mImpl->viewport.Width * (double)w);
-        vp.height = std::max<double>(1.0, mImpl->viewport.Height * (double)h);
+        const double rawOriginX = mImpl->viewport.Left * static_cast<double>(w);
+        const double rawOriginY = mImpl->viewport.Top * static_cast<double>(h);
+        const double rawWidth = mImpl->viewport.Width * static_cast<double>(w);
+        const double rawHeight = mImpl->viewport.Height * static_cast<double>(h);
+        vp.originX = std::clamp(rawOriginX, 0.0, static_cast<double>(w));
+        vp.originY = std::clamp(rawOriginY, 0.0, static_cast<double>(h));
+        const double availW = std::max<double>(1.0, static_cast<double>(w) - vp.originX);
+        const double availH = std::max<double>(1.0, static_cast<double>(h) - vp.originY);
+        vp.width = std::clamp(std::max<double>(1.0, rawWidth), 1.0, availW);
+        vp.height = std::clamp(std::max<double>(1.0, rawHeight), 1.0, availH);
         vp.znear = mImpl->viewport.MinDepth;
         vp.zfar = mImpl->viewport.MaxDepth;
         [mImpl->encoder setViewport:vp];
@@ -3491,6 +3706,12 @@ namespace Tiny3D
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "draw rejected: render target has no valid color or depth attachment !");
             return T3D_ERR_INVALID_POINTER;
+        }
+
+        TResult consistRet = validateCurrentRenderTargetConsistency("draw");
+        if (T3D_FAILED(consistRet))
+        {
+            return consistRet;
         }
 
         if (mImpl->isCurrentReadOnlyMaskDesynced())
@@ -3706,6 +3927,275 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    TResult MetalContext::ensureWindowMsaaResolvedToDrawable(MetalWindow *window, void *commandBuffer)
+    {
+        if (window == nullptr || window->getEffectiveSampleCount() <= 1u
+            || window->getColorSyncState() != MetalWindow::ColorSyncState::kMsaaNewerThanDrawable)
+        {
+            return T3D_OK;
+        }
+
+        id<MTLCommandBuffer> targetCmd = (commandBuffer != nullptr)
+            ? (__bridge id<MTLCommandBuffer>)commandBuffer
+            : ((mImpl != nullptr) ? mImpl->cmd : nil);
+        if (mImpl == nullptr || mImpl->device == nil || targetCmd == nil)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        id<CAMetalDrawable> drawable = (__bridge id<CAMetalDrawable>)window->getDrawable();
+        id<MTLTexture> srcTex = (__bridge id<MTLTexture>)window->getMsaaColorTexture();
+        if (drawable == nil || drawable.texture == nil || srcTex == nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "ensureWindowMsaaResolvedToDrawable: window drawable or MSAA color texture is nil !");
+            return T3D_ERR_METAL_DRAWABLE;
+        }
+
+        id<MTLTexture> dstTex = drawable.texture;
+        if (srcTex.sampleCount <= 1 || dstTex.sampleCount != 1
+            || (srcTex.usage & MTLTextureUsageShaderRead) == 0
+            || srcTex.pixelFormat != dstTex.pixelFormat
+            || srcTex.width != dstTex.width
+            || srcTex.height != dstTex.height)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "ensureWindowMsaaResolvedToDrawable: incompatible window MSAA/drawable attributes "
+                "(msaa=%lux%lu fmt=%lu sc=%lu vs drawable=%lux%lu fmt=%lu sc=%lu) !",
+                (unsigned long)srcTex.width, (unsigned long)srcTex.height,
+                (unsigned long)srcTex.pixelFormat, (unsigned long)srcTex.sampleCount,
+                (unsigned long)dstTex.width, (unsigned long)dstTex.height,
+                (unsigned long)dstTex.pixelFormat, (unsigned long)dstTex.sampleCount);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (mImpl->fallbackResolveVS == nil || mImpl->fallbackResolvePS == nil)
+        {
+            static const char *kWindowResolveMSL =
+                "#include <metal_stdlib>\n"
+                "using namespace metal;\n"
+                "struct T3DResolveVSOut { float4 position [[position]]; };\n"
+                "vertex T3DResolveVSOut t3d_msaa_resolve_vs(uint vid [[vertex_id]])\n"
+                "{\n"
+                "    float2 pos[3] = { float2(-1.0f, -1.0f), float2(3.0f, -1.0f), float2(-1.0f, 3.0f) };\n"
+                "    T3DResolveVSOut out;\n"
+                "    out.position = float4(pos[vid], 0.0f, 1.0f);\n"
+                "    return out;\n"
+                "}\n"
+                "fragment float4 t3d_msaa_resolve_ps(T3DResolveVSOut in [[stage_in]],\n"
+                "    texture2d_ms<float> msTex [[texture(0)]])\n"
+                "{\n"
+                "    uint2 coord = uint2(in.position.xy);\n"
+                "    uint n = msTex.get_num_samples();\n"
+                "    float4 sum = float4(0.0f);\n"
+                "    for (uint i = 0; i < n; ++i)\n"
+                "    {\n"
+                "        sum += msTex.read(coord, i);\n"
+                "    }\n"
+                "    return (n > 0) ? (sum / float(n)) : float4(0.0f);\n"
+                "}\n";
+
+            NSError *libErr = nil;
+            id<MTLLibrary> lib = [mImpl->device newLibraryWithSource:
+                [NSString stringWithUTF8String:kWindowResolveMSL] options:nil error:&libErr];
+            if (lib == nil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "ensureWindowMsaaResolvedToDrawable: failed to compile resolve shader: %s",
+                    libErr != nil ? [[libErr localizedDescription] UTF8String] : "unknown");
+                return T3D_ERR_METAL_SHADER;
+            }
+            mImpl->fallbackResolveVS = [lib newFunctionWithName:@"t3d_msaa_resolve_vs"];
+            mImpl->fallbackResolvePS = [lib newFunctionWithName:@"t3d_msaa_resolve_ps"];
+            if (mImpl->fallbackResolveVS == nil || mImpl->fallbackResolvePS == nil)
+            {
+                return T3D_ERR_METAL_SHADER;
+            }
+        }
+
+        const uint32_t fmtKey = static_cast<uint32_t>(dstTex.pixelFormat);
+        id<MTLRenderPipelineState> resolvePSO = nil;
+        auto psoIt = mImpl->fallbackResolvePSOs.find(fmtKey);
+        if (psoIt != mImpl->fallbackResolvePSOs.end())
+        {
+            resolvePSO = psoIt->second;
+        }
+        else
+        {
+            MTLRenderPipelineDescriptor *pDesc = [[MTLRenderPipelineDescriptor alloc] init];
+            pDesc.vertexFunction = mImpl->fallbackResolveVS;
+            pDesc.fragmentFunction = mImpl->fallbackResolvePS;
+            pDesc.rasterSampleCount = 1;
+            pDesc.colorAttachments[0].pixelFormat = dstTex.pixelFormat;
+            NSError *psoErr = nil;
+            resolvePSO = [mImpl->device newRenderPipelineStateWithDescriptor:pDesc error:&psoErr];
+            if (resolvePSO == nil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "ensureWindowMsaaResolvedToDrawable: failed to create resolve PSO: %s",
+                    psoErr != nil ? [[psoErr localizedDescription] UTF8String] : "unknown");
+                return T3D_ERR_METAL_PSO;
+            }
+            mImpl->fallbackResolvePSOs.emplace(fmtKey, resolvePSO);
+        }
+
+        if (mImpl->encoder != nil)
+        {
+            endEncoder();
+        }
+
+        MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+        rpd.colorAttachments[0].texture = dstTex;
+        rpd.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+
+        id<MTLRenderCommandEncoder> enc = [targetCmd renderCommandEncoderWithDescriptor:rpd];
+        if (enc == nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "ensureWindowMsaaResolvedToDrawable: failed to create resolve render encoder !");
+            return T3D_ERR_METAL_DEVICE;
+        }
+
+        MTLViewport vp { 0.0, 0.0, static_cast<double>(dstTex.width), static_cast<double>(dstTex.height), 0.0, 1.0 };
+        [enc setViewport:vp];
+        [enc setRenderPipelineState:resolvePSO];
+        [enc setFragmentTexture:srcTex atIndex:0];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [enc endEncoding];
+
+        window->setColorSyncState(MetalWindow::ColorSyncState::kSynced);
+        mImpl->diagnostics.fallbackResolves++;
+        mImpl->diagnostics.windowMsaaResolves++;
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult MetalContext::syncDrawableToWindowMsaa(MetalWindow *window, void *commandBuffer)
+    {
+        if (window == nullptr || window->getEffectiveSampleCount() <= 1u
+            || window->getColorSyncState() != MetalWindow::ColorSyncState::kDrawableNewerThanMsaa)
+        {
+            return T3D_OK;
+        }
+
+        id<MTLCommandBuffer> targetCmd = (commandBuffer != nullptr)
+            ? (__bridge id<MTLCommandBuffer>)commandBuffer
+            : ((mImpl != nullptr) ? mImpl->cmd : nil);
+        if (mImpl == nullptr || mImpl->device == nil || targetCmd == nil)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        id<CAMetalDrawable> drawable = (__bridge id<CAMetalDrawable>)window->getDrawable();
+        id<MTLTexture> dstMsaaTex = (__bridge id<MTLTexture>)window->getMsaaColorTexture();
+        if (drawable == nil || drawable.texture == nil || dstMsaaTex == nil)
+        {
+            return T3D_ERR_METAL_DRAWABLE;
+        }
+
+        id<MTLTexture> srcDrawableTex = drawable.texture;
+        if (srcDrawableTex.framebufferOnly
+            || (srcDrawableTex.usage & MTLTextureUsageShaderRead) == 0
+            || srcDrawableTex.width != dstMsaaTex.width
+            || srcDrawableTex.height != dstMsaaTex.height
+            || srcDrawableTex.pixelFormat != dstMsaaTex.pixelFormat)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "syncDrawableToWindowMsaa: cannot sample drawable to resync window MSAA texture !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (mImpl->drawableToMsaaVS == nil || mImpl->drawableToMsaaPS == nil)
+        {
+            static const char *kSyncMSL =
+                "#include <metal_stdlib>\n"
+                "using namespace metal;\n"
+                "struct T3DSyncVSOut { float4 position [[position]]; };\n"
+                "vertex T3DSyncVSOut t3d_drawable_to_msaa_vs(uint vid [[vertex_id]])\n"
+                "{\n"
+                "    float2 pos[3] = { float2(-1.0f, -1.0f), float2(3.0f, -1.0f), float2(-1.0f, 3.0f) };\n"
+                "    T3DSyncVSOut out;\n"
+                "    out.position = float4(pos[vid], 0.0f, 1.0f);\n"
+                "    return out;\n"
+                "}\n"
+                "fragment float4 t3d_drawable_to_msaa_ps(T3DSyncVSOut in [[stage_in]],\n"
+                "    texture2d<float> srcTex [[texture(0)]])\n"
+                "{\n"
+                "    return srcTex.read(uint2(in.position.xy), 0);\n"
+                "}\n";
+
+            NSError *libErr = nil;
+            id<MTLLibrary> lib = [mImpl->device newLibraryWithSource:
+                [NSString stringWithUTF8String:kSyncMSL] options:nil error:&libErr];
+            if (lib == nil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "syncDrawableToWindowMsaa: failed to compile sync shader: %s",
+                    libErr != nil ? [[libErr localizedDescription] UTF8String] : "unknown");
+                return T3D_ERR_METAL_SHADER;
+            }
+            mImpl->drawableToMsaaVS = [lib newFunctionWithName:@"t3d_drawable_to_msaa_vs"];
+            mImpl->drawableToMsaaPS = [lib newFunctionWithName:@"t3d_drawable_to_msaa_ps"];
+            if (mImpl->drawableToMsaaVS == nil || mImpl->drawableToMsaaPS == nil)
+            {
+                return T3D_ERR_METAL_SHADER;
+            }
+        }
+
+        const uint64_t psoKey = (static_cast<uint64_t>(dstMsaaTex.pixelFormat) << 16)
+            | static_cast<uint64_t>(dstMsaaTex.sampleCount);
+        id<MTLRenderPipelineState> syncPSO = nil;
+        auto it = mImpl->drawableToMsaaPSOs.find(psoKey);
+        if (it != mImpl->drawableToMsaaPSOs.end())
+        {
+            syncPSO = it->second;
+        }
+        else
+        {
+            MTLRenderPipelineDescriptor *pDesc = [[MTLRenderPipelineDescriptor alloc] init];
+            pDesc.vertexFunction = mImpl->drawableToMsaaVS;
+            pDesc.fragmentFunction = mImpl->drawableToMsaaPS;
+            pDesc.rasterSampleCount = dstMsaaTex.sampleCount;
+            pDesc.colorAttachments[0].pixelFormat = dstMsaaTex.pixelFormat;
+            NSError *psoErr = nil;
+            syncPSO = [mImpl->device newRenderPipelineStateWithDescriptor:pDesc error:&psoErr];
+            if (syncPSO == nil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "syncDrawableToWindowMsaa: failed to create sync PSO: %s",
+                    psoErr != nil ? [[psoErr localizedDescription] UTF8String] : "unknown");
+                return T3D_ERR_METAL_PSO;
+            }
+            mImpl->drawableToMsaaPSOs.emplace(psoKey, syncPSO);
+        }
+
+        MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+        rpd.colorAttachments[0].texture = dstMsaaTex;
+        rpd.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+
+        id<MTLRenderCommandEncoder> enc = [targetCmd renderCommandEncoderWithDescriptor:rpd];
+        if (enc == nil)
+        {
+            return T3D_ERR_METAL_DEVICE;
+        }
+
+        MTLViewport vp { 0.0, 0.0, static_cast<double>(dstMsaaTex.width), static_cast<double>(dstMsaaTex.height), 0.0, 1.0 };
+        [enc setViewport:vp];
+        [enc setRenderPipelineState:syncPSO];
+        [enc setFragmentTexture:srcDrawableTex atIndex:0];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [enc endEncoding];
+
+        window->setColorSyncState(MetalWindow::ColorSyncState::kSynced);
+        mImpl->diagnostics.windowDrawableToMsaaSyncs++;
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
     TResult MetalContext::prepareAndValidateGraphicsSRVs()
     {
         if (mImpl == nullptr)
@@ -3753,12 +4243,18 @@ namespace Tiny3D
             {
                 activeWritableColorRanges.push_back(GetTextureEffectiveRange(drawable.texture, 0u, 1u, 0u, 1u));
             }
-            if (activeDepthRange.root == nil && mImpl->windowDepthTex != nil)
+            id<MTLTexture> winMsaa = (__bridge id<MTLTexture>)mImpl->window->getMsaaColorTexture();
+            if (winMsaa != nil)
             {
-                activeDepthRange = GetTextureEffectiveRange(mImpl->windowDepthTex, 0u, 1u, 0u, 1u);
+                activeWritableColorRanges.push_back(GetTextureEffectiveRange(winMsaa, 0u, 1u, 0u, 1u));
+            }
+            id<MTLTexture> winDepth = (__bridge id<MTLTexture>)mImpl->window->getDepthStencilTexture();
+            if (activeDepthRange.root == nil && winDepth != nil)
+            {
+                activeDepthRange = GetTextureEffectiveRange(winDepth, 0u, 1u, 0u, 1u);
                 activeDepthIsWindowImplicit = true;
-                activeDepthHasStencil = HasStencil(mImpl->windowDepthTex.pixelFormat);
-                activeDepthSampleCount = std::max<uint32_t>(1u, static_cast<uint32_t>(mImpl->windowDepthTex.sampleCount));
+                activeDepthHasStencil = HasStencil(winDepth.pixelFormat);
+                activeDepthSampleCount = std::max<uint32_t>(1u, static_cast<uint32_t>(winDepth.sampleCount));
             }
         }
 
@@ -3845,6 +4341,14 @@ namespace Tiny3D
                 if (ts.resource->getResourceType() == RHIResource::ResourceType::kPixelBuffer2D)
                 {
                     MetalPixelBuffer2D *pb2d = static_cast<MetalPixelBuffer2D *>(ts.resource.get());
+                    if (pb2d->isDescNativeMismatch())
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "SRV rejected (%s slot %u): RenderTexture descriptor (%ux%u) mismatches native texture (%lux%lu) after failed resize !",
+                            stageLabel, slot, pb2d->getExpectedDescWidth(), pb2d->getExpectedDescHeight(),
+                            (unsigned long)nativeTex.width, (unsigned long)nativeTex.height);
+                        return failAndClearSlot(T3D_ERR_INVALID_PARAM);
+                    }
                     id<MTLTexture> resolveTex = (pb2d->getResolveNative() != nullptr)
                         ? (__bridge id<MTLTexture>)pb2d->getResolveNative() : nil;
 
@@ -5284,40 +5788,40 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    RHIPixelBuffer2DPtr MetalContext::createRenderTexture(PixelBuffer2D *buffer)
+    TResult MetalContext::buildRenderTextureResources(PixelBuffer2D *buffer,
+        MetalPixelBuffer2D *metalBuffer, const char *callerName, bool allowResizeFaults)
     {
-        auto rejectCreate = [this]() -> RHIPixelBuffer2DPtr {
-            if (mImpl != nullptr)
-            {
-                mImpl->diagnostics.textureCreateRejectedCalls++;
-            }
-            return nullptr;
-        };
-
-        if (buffer == nullptr || mImpl == nullptr || mImpl->device == nil)
+        if (buffer == nullptr || metalBuffer == nullptr || mImpl == nullptr || mImpl->device == nil)
         {
-            return rejectCreate();
+            return T3D_ERR_INVALID_POINTER;
         }
 
         const PixelBuffer2DDesc &desc = buffer->getDescriptor();
         const uint32_t maxDim = GetMaxTextureDimension1D2D(mImpl->device);
         const uint32_t maxArray = GetMaxTextureArrayLength(mImpl->device);
 
+        id<MTLTexture> oldNativeTex = (metalBuffer->getNativeObject() != nullptr)
+            ? (__bridge id<MTLTexture>)metalBuffer->getNativeObject() : nil;
+        const uint32_t oldW = (oldNativeTex != nil) ? static_cast<uint32_t>(oldNativeTex.width) : 0u;
+        const uint32_t oldH = (oldNativeTex != nil) ? static_cast<uint32_t>(oldNativeTex.height) : 0u;
+        const char *resName = buffer->getDebugName().empty() ? "<unnamed>" : buffer->getDebugName().c_str();
+
         if (desc.width == 0 || desc.height == 0 || desc.width > maxDim || desc.height > maxDim)
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                "createRenderTexture: invalid dimensions %ux%u (max=%u, fmt=%s) !",
-                desc.width, desc.height, maxDim, PixelFormatUtil::getName(desc.format));
-            return rejectCreate();
+                "%s [%s]: invalid dimensions %ux%u (native=%ux%u, max=%u, fmt=%s) !",
+                callerName, resName, desc.width, desc.height, oldW, oldH, maxDim,
+                PixelFormatUtil::getName(desc.format));
+            return T3D_ERR_INVALID_PARAM;
         }
 
         const MTLPixelFormat format = MetalMapPixelFormat(desc.format);
         if (format == MTLPixelFormatInvalid)
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                "createRenderTexture: unsupported pixel format [%s] (%d) !",
-                PixelFormatUtil::getName(desc.format), static_cast<int>(desc.format));
-            return rejectCreate();
+                "%s [%s]: unsupported pixel format [%s] (%d) !",
+                callerName, resName, PixelFormatUtil::getName(desc.format), static_cast<int>(desc.format));
+            return T3D_ERR_INVALID_PARAM;
         }
 
         const uint32_t requestedSamples = (desc.sampleDesc.Count == 0) ? 1u : desc.sampleDesc.Count;
@@ -5328,32 +5832,33 @@ namespace Tiny3D
         const bool wantsUAV = (gpuAccess & kGPUUnorderedAccess) != 0;
         const bool wantsGenMips = (gpuAccess & kGPUGenerateMips) != 0;
 
-        if (!mCapabilities.checkRenderTextureFormat(LOG_TAG_METALRENDERER, "createRenderTexture", desc.format,
+        if (!mCapabilities.checkRenderTextureFormat(LOG_TAG_METALRENDERER, callerName, desc.format,
             requestedSamples, wantsUAV))
         {
-            return rejectCreate();
+            return T3D_ERR_INVALID_PARAM;
         }
 
-        if (!mCapabilities.checkRenderTextureLayout(LOG_TAG_METALRENDERER, "createRenderTexture", desc, gpuAccess))
+        if (!mCapabilities.checkRenderTextureLayout(LOG_TAG_METALRENDERER, callerName, desc, gpuAccess))
         {
-            return rejectCreate();
+            return T3D_ERR_INVALID_PARAM;
         }
 
         if (requestedSamples > 1 && ![mImpl->device supportsTextureSampleCount:requestedSamples])
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                "createRenderTexture: device does not support requested MSAA sampleCount=%u (format=%s, %ux%u) !",
-                requestedSamples, PixelFormatUtil::getName(desc.format), desc.width, desc.height);
-            return rejectCreate();
+                "%s [%s]: device does not support requested MSAA sampleCount=%u (format=%s, %ux%u) !",
+                callerName, resName, requestedSamples, PixelFormatUtil::getName(desc.format),
+                desc.width, desc.height);
+            return T3D_ERR_INVALID_PARAM;
         }
 
         if (arraySize > maxArray)
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                "createRenderTexture: arraySize=%u exceeds device limit %u (cube=%d, %ux%u, fmt=%s) !",
-                arraySize, maxArray, desc.cubemap ? 1 : 0, desc.width, desc.height,
+                "%s [%s]: arraySize=%u exceeds device limit %u (cube=%d, %ux%u, fmt=%s) !",
+                callerName, resName, arraySize, maxArray, desc.cubemap ? 1 : 0, desc.width, desc.height,
                 PixelFormatUtil::getName(desc.format));
-            return rejectCreate();
+            return T3D_ERR_INVALID_PARAM;
         }
 
         MTLTextureType textureType = MTLTextureType2D;
@@ -5364,15 +5869,16 @@ namespace Tiny3D
             if (cubeCount == 0 || (arraySize % PixelBufferCubemap::FACE_COUNT) != 0)
             {
                 T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                    "createRenderTexture: cube render texture arraySize=%u must be 6*N !", arraySize);
-                return rejectCreate();
+                    "%s [%s]: cube render texture arraySize=%u must be 6*N !",
+                    callerName, resName, arraySize);
+                return T3D_ERR_INVALID_PARAM;
             }
             if (cubeCount > 1 && !SupportsCubeTextureArray(mImpl->device))
             {
                 T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                    "createRenderTexture: MTLTextureTypeCubeArray (cubes=%u) is not supported on this device !",
-                    cubeCount);
-                return rejectCreate();
+                    "%s [%s]: MTLTextureTypeCubeArray (cubes=%u) is not supported on this device !",
+                    callerName, resName, cubeCount);
+                return T3D_ERR_INVALID_PARAM;
             }
             textureType = (cubeCount > 1) ? MTLTextureTypeCubeArray : MTLTextureTypeCube;
             mtlArrayLength = cubeCount;
@@ -5417,31 +5923,31 @@ namespace Tiny3D
             td.usage |= MTLTextureUsageShaderWrite;
         }
 
-        id<MTLTexture> tex = [mImpl->device newTextureWithDescriptor:td];
-        if (tex == nil
-            || tex.textureType != textureType
-            || tex.sampleCount != requestedSamples
-            || tex.width != desc.width
-            || tex.height != desc.height
-            || tex.mipmapLevelCount != mipLevels
-            || tex.arrayLength != mtlArrayLength
-            || tex.pixelFormat != format)
+        // 先临时强持有新主纹理与所需单采样 Resolve，全部成功才替换旧资源
+        id<MTLTexture> newTex = nil;
+        if (!(allowResizeFaults && ConsumeFault(mImpl->faultInject.failResizeTextureAllocation)))
+        {
+            newTex = [mImpl->device newTextureWithDescriptor:td];
+        }
+        if (newTex == nil
+            || newTex.textureType != textureType
+            || newTex.sampleCount != requestedSamples
+            || newTex.width != desc.width
+            || newTex.height != desc.height
+            || newTex.mipmapLevelCount != mipLevels
+            || newTex.arrayLength != mtlArrayLength
+            || newTex.pixelFormat != format)
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                "createRenderTexture: allocation failed or mismatch (type=%s req=%ux%u mips=%u arrayLen=%u fmt=%s sc=%u; got=%s) !",
-                GetMTLTextureTypeName(textureType), desc.width, desc.height, mipLevels, mtlArrayLength,
+                "%s [%s]: texture allocation failed or mismatch (type=%s req=%ux%u native=%ux%u mips=%u arrayLen=%u fmt=%s sc=%u; got=%s) !",
+                callerName, resName, GetMTLTextureTypeName(textureType),
+                desc.width, desc.height, oldW, oldH, mipLevels, mtlArrayLength,
                 PixelFormatUtil::getName(desc.format), requestedSamples,
-                tex != nil ? "mismatched" : "nil");
-            return rejectCreate();
+                newTex != nil ? "mismatched" : "nil");
+            return T3D_ERR_METAL_TEXTURE;
         }
 
-        MetalPixelBuffer2DPtr metalBuffer = MetalPixelBuffer2D::create();
-        metalBuffer->setNativeObject((__bridge void *)tex);
-        metalBuffer->setSampleCount(requestedSamples);
-        metalBuffer->setIsDepth(isDepth);
-        metalBuffer->setShaderReadable(shaderReadable);
-
-        // MSAA 颜色目标需要同格式、同尺寸、单采样 Resolve 纹理（供跨 Pass 单采样 SRV 与 blit）
+        id<MTLTexture> newResolveTex = nil;
         if (requestedSamples > 1 && !isDepth)
         {
             MTLTextureDescriptor *resolveDesc = [[MTLTextureDescriptor alloc] init];
@@ -5453,22 +5959,823 @@ namespace Tiny3D
             resolveDesc.sampleCount = 1;
             resolveDesc.storageMode = MTLStorageModePrivate;
             resolveDesc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-            id<MTLTexture> resolveTex = [mImpl->device newTextureWithDescriptor:resolveDesc];
-            if (resolveTex == nil
-                || resolveTex.sampleCount != 1
-                || resolveTex.width != desc.width
-                || resolveTex.height != desc.height
-                || resolveTex.pixelFormat != format)
+            if (!(allowResizeFaults && ConsumeFault(mImpl->faultInject.failResizeResolveAllocation)))
+            {
+                newResolveTex = [mImpl->device newTextureWithDescriptor:resolveDesc];
+            }
+            if (newResolveTex == nil
+                || newResolveTex.sampleCount != 1
+                || newResolveTex.width != desc.width
+                || newResolveTex.height != desc.height
+                || newResolveTex.pixelFormat != format)
             {
                 T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                    "createRenderTexture: failed to create valid MSAA resolve texture %ux%u fmt=%s !",
-                    desc.width, desc.height, PixelFormatUtil::getName(desc.format));
-                return rejectCreate();
+                    "%s [%s]: failed to allocate MSAA resolve texture (req=%ux%u native=%ux%u fmt=%s sc=%u) !",
+                    callerName, resName, desc.width, desc.height, oldW, oldH,
+                    PixelFormatUtil::getName(desc.format), requestedSamples);
+                return T3D_ERR_METAL_TEXTURE;
             }
-            metalBuffer->setResolveNative((__bridge void *)resolveTex);
+        }
+
+        // 保留调试名到新建原生纹理（及 Resolve 纹理）
+        if (!buffer->getDebugName().empty())
+        {
+            NSString *label = [NSString stringWithUTF8String:buffer->getDebugName().c_str()];
+            newTex.label = label;
+            if (newResolveTex != nil)
+            {
+                newResolveTex.label = [label stringByAppendingString:@" Resolve"];
+            }
+        }
+
+        // 在途帧保活旧纹理，防止旧资源在 GPU 完成前释放
+        if (oldNativeTex != nil)
+        {
+            mImpl->retainTextureInCurrentFrame(oldNativeTex);
+        }
+        if (metalBuffer->getResolveNative() != nullptr)
+        {
+            id<MTLTexture> oldResolve = (__bridge id<MTLTexture>)metalBuffer->getResolveNative();
+            if (oldResolve != nil)
+            {
+                mImpl->retainTextureInCurrentFrame(oldResolve);
+            }
+        }
+
+        // 原子提交新纹理，保持 MetalPixelBuffer2D 包装对象身份，自动清空 07 视图缓存并推进资源代次
+        metalBuffer->setNativeObject((__bridge void *)newTex);
+        metalBuffer->setResolveNative((newResolveTex != nil) ? (__bridge void *)newResolveTex : nullptr);
+        metalBuffer->setSampleCount(requestedSamples);
+        metalBuffer->setIsDepth(isDepth);
+        metalBuffer->setShaderReadable(shaderReadable);
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    RHIPixelBuffer2DPtr MetalContext::createRenderTexture(PixelBuffer2D *buffer)
+    {
+        auto rejectCreate = [this]() -> RHIPixelBuffer2DPtr {
+            if (mImpl != nullptr)
+            {
+                mImpl->diagnostics.textureCreateRejectedCalls++;
+            }
+            return nullptr;
+        };
+
+        if (buffer == nullptr || mImpl == nullptr || mImpl->device == nil)
+        {
+            return rejectCreate();
+        }
+
+        MetalPixelBuffer2DPtr metalBuffer = MetalPixelBuffer2D::create();
+        if (metalBuffer == nullptr)
+        {
+            return rejectCreate();
+        }
+
+        TResult ret = buildRenderTextureResources(buffer, metalBuffer.get(), "createRenderTexture", false);
+        if (T3D_FAILED(ret))
+        {
+            return rejectCreate();
         }
 
         return metalBuffer;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void MetalContext::invalidateResizedTextureReferences(MetalPixelBuffer2D *pb,
+        void *oldNative, void *oldResolve)
+    {
+        if (mImpl == nullptr || pb == nullptr)
+        {
+            return;
+        }
+
+        id<MTLTexture> oldNativeTex = (oldNative != nullptr) ? (__bridge id<MTLTexture>)oldNative : nil;
+        id<MTLTexture> oldResolveTex = (oldResolve != nullptr) ? (__bridge id<MTLTexture>)oldResolve : nil;
+
+        auto clearStageRefs = [&](StageBindings &stage) {
+            for (uint32_t slot = 0; slot < kMetalMaxTextureSlots; ++slot)
+            {
+                TexSlot &ts = stage.tex[slot];
+                const bool matchesPB = (ts.resource != nullptr && ts.resource.get() == pb);
+                const bool matchesResolved = (ts.resolvedTex != nil)
+                    && ((oldNativeTex != nil && AreTexturesAliased(ts.resolvedTex, oldNativeTex))
+                        || (oldResolveTex != nil && AreTexturesAliased(ts.resolvedTex, oldResolveTex)));
+                if (matchesPB || matchesResolved)
+                {
+                    ts.resolvedTex = nil;
+                    ts.cachedResourceGen = 0;
+                    ts.cachedBaseTexPtr = nullptr;
+                    stage.texDirtyMask |= (1u << slot);
+                }
+            }
+        };
+
+        clearStageRefs(mImpl->vsBindings);
+        clearStageRefs(mImpl->psBindings);
+
+        // 清除当前 RT 附件快照中的旧引用及对应 pending clear，避免旧尺寸视图再入新 Pass
+        bool affectedActiveRT = false;
+        for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
+        {
+            if (mImpl->currentColorPBs[i].get() == pb
+                || (oldNativeTex != nil && mImpl->currentColors[i] == oldNativeTex)
+                || (oldResolveTex != nil && mImpl->currentResolves[i] == oldResolveTex))
+            {
+                mImpl->currentColors[i] = nil;
+                mImpl->currentResolves[i] = nil;
+                mImpl->activeColorResolvesInPass[i] = false;
+                mImpl->pendingColorClears[i] = false;
+                mImpl->colorFormats[i] = MTLPixelFormatInvalid;
+                affectedActiveRT = true;
+            }
+        }
+        if (mImpl->currentDepthPB.get() == pb
+            || (oldNativeTex != nil && mImpl->currentDepth == oldNativeTex))
+        {
+            mImpl->currentDepth = nil;
+            mImpl->pendingDepthClear = false;
+            mImpl->pendingStencilClear = false;
+            mImpl->depthFormat = MTLPixelFormatInvalid;
+            mImpl->stencilFormat = MTLPixelFormatInvalid;
+            affectedActiveRT = true;
+        }
+
+        if (affectedActiveRT)
+        {
+            mImpl->activeTargetWidth = 0;
+            mImpl->activeTargetHeight = 0;
+            mImpl->currentRTInvalidatedByResize = true;
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool MetalContext::refreshActiveRenderTargetAfterResize()
+    {
+        if (mImpl == nullptr || mImpl->currentRT == nullptr)
+        {
+            return false;
+        }
+
+        RenderTarget *rt = mImpl->currentRT;
+        if (rt->getType() == RenderTarget::Type::E_RT_WINDOW)
+        {
+            // 若窗口挂了外挂深度，须验证其尺寸、格式与样本数完全匹配窗口
+            if (rt->getDepthStencil() != nullptr)
+            {
+                RenderTexture *ds = rt->getDepthStencil().get();
+                PixelBuffer2D *dsPB = static_cast<PixelBuffer2D *>(ds->getPixelBuffer());
+                MetalPixelBuffer2D *dsMetal = GetMetalPB2D(ds);
+                id<MTLTexture> dsTex = GetNativeTexture(ds);
+                if (dsPB == nullptr || dsMetal == nullptr || dsTex == nil || dsMetal->isDescNativeMismatch()
+                    || dsPB->getDescriptor().width != dsTex.width || dsPB->getDescriptor().height != dsTex.height)
+                {
+                    mImpl->currentRTInvalidatedByResize = true;
+                    return false;
+                }
+                uint32_t dLevel = 0;
+                uint32_t dSlice = 0;
+                if (T3D_FAILED(ResolveSingleLayerAttachmentSubresource(
+                    dsTex, rt->getDepthStencilSubresource(), "window depth-stencil", dLevel, dSlice)))
+                {
+                    mImpl->currentRTInvalidatedByResize = true;
+                    return false;
+                }
+                const uint32_t dw = TextureSubresource::getMipSize(static_cast<uint32_t>(dsTex.width), dLevel);
+                const uint32_t dh = TextureSubresource::getMipSize(static_cast<uint32_t>(dsTex.height), dLevel);
+                const uint32_t dsc = std::max<uint32_t>(1u, static_cast<uint32_t>(dsTex.sampleCount));
+                const uint32_t winW = (mImpl->window != nullptr) ? mImpl->window->getWidth() : 0u;
+                const uint32_t winH = (mImpl->window != nullptr) ? mImpl->window->getHeight() : 0u;
+                const uint32_t winSc = (mImpl->window != nullptr) ? mImpl->window->getEffectiveSampleCount() : 1u;
+                if (dw != winW || dh != winH || dsc != winSc || !IsDepthPixelFormat(dsTex.pixelFormat))
+                {
+                    mImpl->currentRTInvalidatedByResize = true;
+                    return false;
+                }
+                mImpl->currentDepth = dsTex;
+                mImpl->currentDepthPB = dsMetal;
+                mImpl->currentDepthLevel = dLevel;
+                mImpl->currentDepthSlice = dSlice;
+            }
+            mImpl->currentRTInvalidatedByResize = false;
+            updateScissorState();
+            return true;
+        }
+
+        // 纹理型 RT：仅当全部颜色与深度附件描述与原生一致、子资源合法且彼此有效尺寸与样本数一致时才重绑，绝不混尺寸重绑
+        const uint32_t colorCount = rt->getNumOfRenderTextures();
+        if (colorCount > T3D_MAX_RENDER_TARGET)
+        {
+            mImpl->currentRTInvalidatedByResize = true;
+            return false;
+        }
+
+        id<MTLTexture> newColors[T3D_MAX_RENDER_TARGET] {nil};
+        id<MTLTexture> newResolves[T3D_MAX_RENDER_TARGET] {nil};
+        MetalPixelBuffer2DPtr newColorPBs[T3D_MAX_RENDER_TARGET];
+        uint32_t newColorLevels[T3D_MAX_RENDER_TARGET] {};
+        uint32_t newColorSlices[T3D_MAX_RENDER_TARGET] {};
+        id<MTLTexture> newDepth = nil;
+        MetalPixelBuffer2DPtr newDepthPB;
+        uint32_t newDepthLevel = 0;
+        uint32_t newDepthSlice = 0;
+
+        uint32_t refW = 0u;
+        uint32_t refH = 0u;
+        uint32_t refSamples = 0u;
+
+        for (uint32_t i = 0; i < colorCount; ++i)
+        {
+            RenderTexture *color = rt->getRenderTexture(i);
+            if (color == nullptr)
+            {
+                mImpl->currentRTInvalidatedByResize = true;
+                return false;
+            }
+            PixelBuffer2D *pbObj = static_cast<PixelBuffer2D *>(color->getPixelBuffer());
+            MetalPixelBuffer2D *mpb = GetMetalPB2D(color);
+            id<MTLTexture> tex = GetNativeTexture(color);
+            if (pbObj == nullptr || mpb == nullptr || tex == nil || mpb->isDescNativeMismatch()
+                || pbObj->getDescriptor().width != tex.width || pbObj->getDescriptor().height != tex.height)
+            {
+                mImpl->currentRTInvalidatedByResize = true;
+                return false;
+            }
+
+            uint32_t level = 0;
+            uint32_t slice = 0;
+            if (T3D_FAILED(ResolveSingleLayerAttachmentSubresource(
+                tex, rt->getColorSubresource(i), "resized color attachment", level, slice)))
+            {
+                mImpl->currentRTInvalidatedByResize = true;
+                return false;
+            }
+
+            const uint32_t tw = TextureSubresource::getMipSize(static_cast<uint32_t>(tex.width), level);
+            const uint32_t th = TextureSubresource::getMipSize(static_cast<uint32_t>(tex.height), level);
+            const uint32_t sc = std::max<uint32_t>(1u, static_cast<uint32_t>(tex.sampleCount));
+            if (tw == 0u || th == 0u)
+            {
+                mImpl->currentRTInvalidatedByResize = true;
+                return false;
+            }
+
+            if (refSamples == 0u)
+            {
+                refW = tw;
+                refH = th;
+                refSamples = sc;
+            }
+            else if (tw != refW || th != refH || sc != refSamples)
+            {
+                mImpl->currentRTInvalidatedByResize = true;
+                return false;
+            }
+
+            id<MTLTexture> resTex = (mpb->getResolveNative() != nullptr)
+                ? (__bridge id<MTLTexture>)mpb->getResolveNative() : nil;
+            if (resTex != nil && (resTex.width != tex.width || resTex.height != tex.height
+                || resTex.pixelFormat != tex.pixelFormat || resTex.sampleCount != 1))
+            {
+                mImpl->currentRTInvalidatedByResize = true;
+                return false;
+            }
+
+            newColors[i] = tex;
+            newResolves[i] = resTex;
+            newColorPBs[i] = mpb;
+            newColorLevels[i] = level;
+            newColorSlices[i] = slice;
+        }
+
+        if (rt->getDepthStencil() != nullptr)
+        {
+            RenderTexture *ds = rt->getDepthStencil().get();
+            PixelBuffer2D *dsObj = static_cast<PixelBuffer2D *>(ds->getPixelBuffer());
+            MetalPixelBuffer2D *dsPB = GetMetalPB2D(ds);
+            id<MTLTexture> dsTex = GetNativeTexture(ds);
+            if (dsObj == nullptr || dsPB == nullptr || dsTex == nil || dsPB->isDescNativeMismatch()
+                || dsObj->getDescriptor().width != dsTex.width || dsObj->getDescriptor().height != dsTex.height)
+            {
+                mImpl->currentRTInvalidatedByResize = true;
+                return false;
+            }
+
+            if (T3D_FAILED(ResolveSingleLayerAttachmentSubresource(
+                dsTex, rt->getDepthStencilSubresource(), "resized depth-stencil attachment", newDepthLevel, newDepthSlice)))
+            {
+                mImpl->currentRTInvalidatedByResize = true;
+                return false;
+            }
+
+            const uint32_t dw = TextureSubresource::getMipSize(static_cast<uint32_t>(dsTex.width), newDepthLevel);
+            const uint32_t dh = TextureSubresource::getMipSize(static_cast<uint32_t>(dsTex.height), newDepthLevel);
+            const uint32_t dsc = std::max<uint32_t>(1u, static_cast<uint32_t>(dsTex.sampleCount));
+            if (dw == 0u || dh == 0u)
+            {
+                mImpl->currentRTInvalidatedByResize = true;
+                return false;
+            }
+
+            if (refSamples == 0u)
+            {
+                refW = dw;
+                refH = dh;
+                refSamples = dsc;
+            }
+            else if (dw != refW || dh != refH || dsc != refSamples)
+            {
+                mImpl->currentRTInvalidatedByResize = true;
+                return false;
+            }
+
+            newDepth = dsTex;
+            newDepthPB = dsPB;
+        }
+
+        if (refSamples == 0u)
+        {
+            mImpl->currentRTInvalidatedByResize = true;
+            return false;
+        }
+
+        for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
+        {
+            mImpl->currentColors[i] = newColors[i];
+            mImpl->currentResolves[i] = newResolves[i];
+            mImpl->currentColorPBs[i] = newColorPBs[i];
+            mImpl->currentColorLevels[i] = newColorLevels[i];
+            mImpl->currentColorSlices[i] = newColorSlices[i];
+            mImpl->activeColorResolvesInPass[i] = false;
+            mImpl->colorFormats[i] = MTLPixelFormatInvalid;
+        }
+        mImpl->currentColorCount = colorCount;
+        mImpl->currentDepth = newDepth;
+        mImpl->currentDepthPB = newDepthPB;
+        mImpl->currentDepthLevel = newDepthLevel;
+        mImpl->currentDepthSlice = newDepthSlice;
+        mImpl->activeTargetWidth = 0;
+        mImpl->activeTargetHeight = 0;
+        mImpl->currentRTInvalidatedByResize = false;
+
+        updateScissorState();
+        return true;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult MetalContext::validateCurrentRenderTargetConsistency(const char *callerName) const
+    {
+        if (mImpl == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        if (mImpl->currentRTInvalidatedByResize)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "%s: current RenderTarget attachments are invalidated or mismatched after resize !",
+                callerName);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (mImpl->currentRT == nullptr)
+        {
+            return T3D_OK;
+        }
+
+        auto checkBoundPB = [&](const MetalPixelBuffer2DPtr &mpb, id<MTLTexture> boundTex, const char *label) -> TResult {
+            if (mpb == nullptr)
+            {
+                return T3D_OK;
+            }
+            id<MTLTexture> curNative = (__bridge id<MTLTexture>)mpb->getNativeObject();
+            if (curNative == nil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "%s: %s has no valid native MTLTexture !", callerName, label);
+                return T3D_ERR_INVALID_POINTER;
+            }
+            if (mpb->isDescNativeMismatch())
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "%s: %s descriptor (%ux%u) mismatches native MTLTexture (%lux%lu) !",
+                    callerName, label, mpb->getExpectedDescWidth(), mpb->getExpectedDescHeight(),
+                    (unsigned long)curNative.width, (unsigned long)curNative.height);
+                return T3D_ERR_INVALID_PARAM;
+            }
+            if (boundTex != curNative)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "%s: %s bound attachment snapshot is stale (replaced by resize) !", callerName, label);
+                return T3D_ERR_INVALID_PARAM;
+            }
+            return T3D_OK;
+        };
+
+        for (uint32_t i = 0; i < mImpl->currentColorCount && i < T3D_MAX_RENDER_TARGET; ++i)
+        {
+            TResult r = checkBoundPB(mImpl->currentColorPBs[i], mImpl->currentColors[i], "color attachment");
+            if (T3D_FAILED(r))
+            {
+                return r;
+            }
+        }
+
+        if (mImpl->currentDepthPB != nullptr)
+        {
+            TResult r = checkBoundPB(mImpl->currentDepthPB, mImpl->currentDepth, "depth-stencil attachment");
+            if (T3D_FAILED(r))
+            {
+                return r;
+            }
+        }
+
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult MetalContext::resizeRenderTexture(RenderTexture *rt, uint32_t width, uint32_t height)
+    {
+        auto rejectResize = [this](TResult err) -> TResult {
+            if (mImpl != nullptr)
+            {
+                mImpl->diagnostics.resizeRejectedCalls++;
+            }
+            return err;
+        };
+
+        if (mImpl == nullptr || mImpl->device == nil)
+        {
+            return rejectResize(T3D_ERR_INVALID_POINTER);
+        }
+
+        if (rt == nullptr || width == 0u || height == 0u)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "resizeRenderTexture: invalid render texture or size [%u x %u] !", width, height);
+            return rejectResize(T3D_ERR_INVALID_PARAM);
+        }
+
+        PixelBuffer2D *pixelBuffer = static_cast<PixelBuffer2D *>(rt->getPixelBuffer());
+        if (pixelBuffer == nullptr || pixelBuffer->getRHIResource() == nullptr
+            || pixelBuffer->getRHIResource()->getResourceType() != RHIResource::ResourceType::kPixelBuffer2D)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "resizeRenderTexture: render texture [%s] has no valid PixelBuffer2D RHI resource !",
+                rt->getName().c_str());
+            return rejectResize(T3D_ERR_INVALID_POINTER);
+        }
+
+        // 调用方（RenderTexture::resize）须已将 Core 描述更新为新尺寸，此处严格校验，绝不改 Core 描述或递归调用 rt->resize
+        const PixelBuffer2DDesc &desc = pixelBuffer->getDescriptor();
+        if (desc.width != width || desc.height != height)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "resizeRenderTexture [%s]: descriptor [%u x %u] does not match requested size [%u x %u] !",
+                rt->getName().c_str(), desc.width, desc.height, width, height);
+            return rejectResize(T3D_ERR_INVALID_PARAM);
+        }
+
+        MetalPixelBuffer2D *metalBuffer = static_cast<MetalPixelBuffer2D *>(pixelBuffer->getRHIResource().get());
+        void *oldNative = metalBuffer->getNativeObject();
+        void *oldResolve = metalBuffer->getResolveNative();
+
+        // 结束可能引用旧纹理的活跃编码器
+        if (mImpl->encoder != nil)
+        {
+            endEncoder();
+        }
+
+        const uint64_t prevViewGen = metalBuffer->getViewCache().getResourceGeneration();
+        const TResult buildRet = buildRenderTextureResources(
+            pixelBuffer, metalBuffer, "resizeRenderTexture", true);
+        if (T3D_FAILED(buildRet))
+        {
+            // 保留旧原生纹理，但 Core 描述已改变：显式标记描述与原生失配，拒绝后续误用旧纹理绘制
+            metalBuffer->setDescNativeMismatch(true, desc.width, desc.height);
+            invalidateResizedTextureReferences(metalBuffer, oldNative, oldResolve);
+            if (buildRet == T3D_ERR_METAL_TEXTURE)
+            {
+                mImpl->diagnostics.resizeAllocationFailures++;
+            }
+            return rejectResize(buildRet);
+        }
+
+        if (metalBuffer->getViewCache().getResourceGeneration() != prevViewGen)
+        {
+            mImpl->diagnostics.resizeViewInvalidations++;
+        }
+
+        // 清理旧附件快照与各阶段待绑定 SRV 引用；若当前 RT 整组附件尺寸一致则立即重绑，混尺寸则保持失效等待整组完成
+        invalidateResizedTextureReferences(metalBuffer, oldNative, oldResolve);
+        if (mImpl->currentRT != nullptr)
+        {
+            refreshActiveRenderTargetAfterResize();
+        }
+
+        mImpl->diagnostics.resizeRenderTextureCalls++;
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult MetalContext::resizeRenderTarget(RenderTarget *rt, uint32_t width, uint32_t height)
+    {
+        auto rejectResize = [this](TResult err) -> TResult {
+            if (mImpl != nullptr)
+            {
+                mImpl->diagnostics.resizeRejectedCalls++;
+            }
+            return err;
+        };
+
+        if (mImpl == nullptr || mImpl->device == nil)
+        {
+            return rejectResize(T3D_ERR_INVALID_POINTER);
+        }
+
+        if (rt == nullptr || width == 0u || height == 0u)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "resizeRenderTarget: invalid render target or size [%u x %u] !", width, height);
+            return rejectResize(T3D_ERR_INVALID_PARAM);
+        }
+
+        if (rt->getType() == RenderTarget::Type::E_RT_WINDOW)
+        {
+            RenderWindow *rw = rt->getRenderWindow().get();
+            if (rw == nullptr || rw->getRHIRenderWindow() == nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "resizeRenderTarget: window render target has no valid RHI render window !");
+                return rejectResize(T3D_ERR_INVALID_POINTER);
+            }
+            MetalWindow *metalWin = dynamic_cast<MetalWindow *>(rw->getRHIRenderWindow());
+            if (metalWin == nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "resizeRenderTarget: window RHI resource is not a MetalWindow !");
+                return rejectResize(T3D_ERR_INVALID_POINTER);
+            }
+
+            if (mImpl->encoder != nil)
+            {
+                endEncoder();
+            }
+
+            // 经 RenderWindow::resize 更新描述并转发 MetalWindow::resize（与窗口事件共用路径）
+            TResult winRet = rw->resize(width, height);
+            if (T3D_FAILED(winRet))
+            {
+                return rejectResize(winRet);
+            }
+
+            // 外挂深度须严格校验有效像素尺寸、格式与样本数；失配时明确失败，绝不暗换窗口内部深度
+            if (rt->getDepthStencil() != nullptr)
+            {
+                RenderTexture *ds = rt->getDepthStencil().get();
+                PixelBuffer2D *dsPB = static_cast<PixelBuffer2D *>(ds->getPixelBuffer());
+                MetalPixelBuffer2D *dsMetal = GetMetalPB2D(ds);
+                id<MTLTexture> dsTex = GetNativeTexture(ds);
+                if (dsPB == nullptr || dsMetal == nullptr || dsTex == nil)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "resizeRenderTarget: window external depth-stencil has no valid native texture !");
+                    if (mImpl->currentRT == rt)
+                    {
+                        mImpl->currentRTInvalidatedByResize = true;
+                    }
+                    return rejectResize(T3D_ERR_INVALID_POINTER);
+                }
+                if (dsMetal->isDescNativeMismatch() || !IsDepthPixelFormat(dsTex.pixelFormat))
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "resizeRenderTarget: window external depth-stencil is invalid or non-depth format !");
+                    if (mImpl->currentRT == rt)
+                    {
+                        mImpl->currentRTInvalidatedByResize = true;
+                    }
+                    return rejectResize(T3D_ERR_INVALID_PARAM);
+                }
+
+                uint32_t dLevel = 0;
+                uint32_t dSlice = 0;
+                TResult dSubRet = ResolveSingleLayerAttachmentSubresource(
+                    dsTex, rt->getDepthStencilSubresource(), "window external depth-stencil", dLevel, dSlice);
+                if (T3D_FAILED(dSubRet))
+                {
+                    if (mImpl->currentRT == rt)
+                    {
+                        mImpl->currentRTInvalidatedByResize = true;
+                    }
+                    return rejectResize(dSubRet);
+                }
+
+                const uint32_t dw = TextureSubresource::getMipSize(static_cast<uint32_t>(dsTex.width), dLevel);
+                const uint32_t dh = TextureSubresource::getMipSize(static_cast<uint32_t>(dsTex.height), dLevel);
+                const uint32_t dsc = std::max<uint32_t>(1u, static_cast<uint32_t>(dsTex.sampleCount));
+                // 注意：若在帧中途调用 resize，pendingMetrics 已更新而 activeMetrics 留待下帧切换；
+                // 使用 MetalWindow 当前逻辑/物理换算校验外挂深度与新窗口物理尺寸一致
+                const uint32_t expectedWinW = metalWin->getWidth();
+                const uint32_t expectedWinH = metalWin->getHeight();
+                const uint32_t expectedWinSamples = metalWin->getEffectiveSampleCount();
+                if (dw != expectedWinW || dh != expectedWinH || dsc != expectedWinSamples)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "resizeRenderTarget: window external depth-stencil (%ux%u, samples=%u) mismatches window (%ux%u, samples=%u) !",
+                        dw, dh, dsc, expectedWinW, expectedWinH, expectedWinSamples);
+                    if (mImpl->currentRT == rt)
+                    {
+                        mImpl->currentRTInvalidatedByResize = true;
+                    }
+                    return rejectResize(T3D_ERR_INVALID_PARAM);
+                }
+            }
+
+            if (mImpl->currentRT == rt)
+            {
+                refreshActiveRenderTargetAfterResize();
+            }
+
+            mImpl->diagnostics.resizeRenderTargetCalls++;
+            return T3D_OK;
+        }
+
+        // E_RT_TEXTURE：预检附件、按底层像素缓冲去重，再依次通过 RenderTexture::resize 更新描述与原生资源
+        const uint32_t numColors = rt->getNumOfRenderTextures();
+        if (numColors > T3D_MAX_RENDER_TARGET)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "resizeRenderTarget: color attachment count %u exceeds max %u !",
+                numColors, T3D_MAX_RENDER_TARGET);
+            return rejectResize(T3D_ERR_OUT_OF_BOUND);
+        }
+
+        RenderTexture *depthTex = rt->getDepthStencil().get();
+        if (numColors == 0u && depthTex == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "resizeRenderTarget: texture render target has no color or depth attachments !");
+            return rejectResize(T3D_ERR_INVALID_PARAM);
+        }
+
+        std::vector<RenderTexture *> uniqueTextures;
+        uniqueTextures.reserve(numColors + 1u);
+        auto collectUnique = [&](RenderTexture *tex, const char *label) -> TResult {
+            if (tex == nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "resizeRenderTarget: %s is null !", label);
+                return T3D_ERR_INVALID_POINTER;
+            }
+            PixelBuffer2D *pb = static_cast<PixelBuffer2D *>(tex->getPixelBuffer());
+            if (pb == nullptr || pb->getRHIResource() == nullptr
+                || pb->getRHIResource()->getResourceType() != RHIResource::ResourceType::kPixelBuffer2D)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "resizeRenderTarget: %s [%s] has no valid PixelBuffer2D RHI resource !",
+                    label, tex->getName().c_str());
+                return T3D_ERR_INVALID_POINTER;
+            }
+            for (RenderTexture *existing : uniqueTextures)
+            {
+                if (existing == tex || existing->getPixelBuffer() == pb)
+                {
+                    return T3D_OK;
+                }
+            }
+            uniqueTextures.push_back(tex);
+            return T3D_OK;
+        };
+
+        for (uint32_t i = 0; i < numColors; ++i)
+        {
+            TResult cRet = collectUnique(rt->getRenderTexture(i).get(), "color attachment");
+            if (T3D_FAILED(cRet))
+            {
+                return rejectResize(cRet);
+            }
+        }
+        if (depthTex != nullptr)
+        {
+            TResult dRet = collectUnique(depthTex, "depth-stencil attachment");
+            if (T3D_FAILED(dRet))
+            {
+                return rejectResize(dRet);
+            }
+        }
+
+        if (mImpl->encoder != nil)
+        {
+            endEncoder();
+        }
+
+        // 依次经 RenderTexture::resize(w, h) 更新 Core 描述并回调 resizeRenderTexture；
+        // 若此前失败导致描述已是 (w, h) 但原生尺寸失配，则直接重试 resizeRenderTexture 避免同尺寸短路假成功
+        for (RenderTexture *tex : uniqueTextures)
+        {
+            PixelBuffer2D *pb = static_cast<PixelBuffer2D *>(tex->getPixelBuffer());
+            MetalPixelBuffer2D *mpb = static_cast<MetalPixelBuffer2D *>(pb->getRHIResource().get());
+            TResult stepRet = T3D_OK;
+            if (pb->getDescriptor().width == width && pb->getDescriptor().height == height
+                && mpb->isDescNativeMismatch())
+            {
+                stepRet = resizeRenderTexture(tex, width, height);
+            }
+            else
+            {
+                stepRet = tex->resize(width, height);
+            }
+            if (T3D_FAILED(stepRet))
+            {
+                if (mImpl->currentRT == rt)
+                {
+                    mImpl->currentRTInvalidatedByResize = true;
+                }
+                return stepRet;
+            }
+        }
+
+        // 整组重验：核对已选 mip、slice、各附件有效尺寸与样本数完全一致
+        uint32_t refW = 0u;
+        uint32_t refH = 0u;
+        uint32_t refSamples = 0u;
+
+        auto verifyAttachment = [&](RenderTexture *tex, const TextureSubresource &sub, const char *label) -> TResult {
+            id<MTLTexture> mtlTex = GetNativeTexture(tex);
+            MetalPixelBuffer2D *mpb = GetMetalPB2D(tex);
+            if (mtlTex == nil || mpb == nullptr || mpb->isDescNativeMismatch())
+            {
+                return T3D_ERR_INVALID_PARAM;
+            }
+            uint32_t level = 0;
+            uint32_t slice = 0;
+            TResult sRet = ResolveSingleLayerAttachmentSubresource(mtlTex, sub, label, level, slice);
+            if (T3D_FAILED(sRet))
+            {
+                return sRet;
+            }
+            const uint32_t tw = TextureSubresource::getMipSize(static_cast<uint32_t>(mtlTex.width), level);
+            const uint32_t th = TextureSubresource::getMipSize(static_cast<uint32_t>(mtlTex.height), level);
+            const uint32_t sc = std::max<uint32_t>(1u, static_cast<uint32_t>(mtlTex.sampleCount));
+            if (tw == 0u || th == 0u)
+            {
+                return T3D_ERR_INVALID_PARAM;
+            }
+            if (refSamples == 0u)
+            {
+                refW = tw;
+                refH = th;
+                refSamples = sc;
+            }
+            else if (tw != refW || th != refH || sc != refSamples)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "resizeRenderTarget: post-resize %s effective size/samples (%ux%u, sc=%u) mismatches reference (%ux%u, sc=%u) !",
+                    label, tw, th, sc, refW, refH, refSamples);
+                return T3D_ERR_INVALID_PARAM;
+            }
+            return T3D_OK;
+        };
+
+        for (uint32_t i = 0; i < numColors; ++i)
+        {
+            TResult vRet = verifyAttachment(rt->getRenderTexture(i).get(), rt->getColorSubresource(i), "color attachment");
+            if (T3D_FAILED(vRet))
+            {
+                if (mImpl->currentRT == rt)
+                {
+                    mImpl->currentRTInvalidatedByResize = true;
+                }
+                return rejectResize(vRet);
+            }
+        }
+        if (depthTex != nullptr)
+        {
+            TResult vRet = verifyAttachment(depthTex, rt->getDepthStencilSubresource(), "depth-stencil attachment");
+            if (T3D_FAILED(vRet))
+            {
+                if (mImpl->currentRT == rt)
+                {
+                    mImpl->currentRTInvalidatedByResize = true;
+                }
+                return rejectResize(vRet);
+            }
+        }
+
+        if (mImpl->currentRT == rt)
+        {
+            refreshActiveRenderTargetAfterResize();
+        }
+
+        mImpl->diagnostics.resizeRenderTargetCalls++;
+        return T3D_OK;
     }
 
     //--------------------------------------------------------------------------
@@ -5543,14 +6850,13 @@ namespace Tiny3D
                 {
                     refW = static_cast<uint32_t>(drawable.texture.width);
                     refH = static_cast<uint32_t>(drawable.texture.height);
-                    refSamples = std::max<uint32_t>(1u, static_cast<uint32_t>(drawable.texture.sampleCount));
                 }
                 else
                 {
                     refW = nextWindow->getWidth();
                     refH = nextWindow->getHeight();
-                    refSamples = 1u;
                 }
+                refSamples = nextWindow->getEffectiveSampleCount();
             }
             else if (renderTarget->getNumOfRenderTextures() > 0)
             {
@@ -5575,6 +6881,21 @@ namespace Tiny3D
                         T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                             "setRenderTarget: color attachment %u has no valid native MTLTexture !", i);
                         return rejectAttach(T3D_ERR_INVALID_POINTER);
+                    }
+                    PixelBuffer2D *colorPB2D = static_cast<PixelBuffer2D *>(color->getPixelBuffer());
+                    MetalPixelBuffer2D *colorMetalPB = GetMetalPB2D(color);
+                    if (colorPB2D == nullptr || colorMetalPB == nullptr
+                        || colorMetalPB->isDescNativeMismatch()
+                        || colorPB2D->getDescriptor().width != tex.width
+                        || colorPB2D->getDescriptor().height != tex.height)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "setRenderTarget: color attachment %u descriptor (%ux%u) mismatches native MTLTexture (%lux%lu) !",
+                            i,
+                            colorPB2D != nullptr ? colorPB2D->getDescriptor().width : 0u,
+                            colorPB2D != nullptr ? colorPB2D->getDescriptor().height : 0u,
+                            (unsigned long)tex.width, (unsigned long)tex.height);
+                        return rejectAttach(T3D_ERR_INVALID_PARAM);
                     }
                     if ((tex.usage & MTLTextureUsageRenderTarget) == 0 || IsDepthPixelFormat(tex.pixelFormat))
                     {
@@ -5696,6 +7017,20 @@ namespace Tiny3D
                         "setRenderTarget: depth-stencil attachment has no valid native MTLTexture !");
                     return rejectAttach(T3D_ERR_INVALID_POINTER);
                 }
+                PixelBuffer2D *depthPB2D = static_cast<PixelBuffer2D *>(renderTarget->getDepthStencil()->getPixelBuffer());
+                MetalPixelBuffer2D *depthMetalPB = GetMetalPB2D(renderTarget->getDepthStencil().get());
+                if (depthPB2D == nullptr || depthMetalPB == nullptr
+                    || depthMetalPB->isDescNativeMismatch()
+                    || depthPB2D->getDescriptor().width != nextDepth.width
+                    || depthPB2D->getDescriptor().height != nextDepth.height)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "setRenderTarget: depth-stencil attachment descriptor (%ux%u) mismatches native MTLTexture (%lux%lu) !",
+                        depthPB2D != nullptr ? depthPB2D->getDescriptor().width : 0u,
+                        depthPB2D != nullptr ? depthPB2D->getDescriptor().height : 0u,
+                        (unsigned long)nextDepth.width, (unsigned long)nextDepth.height);
+                    return rejectAttach(T3D_ERR_INVALID_PARAM);
+                }
                 if ((nextDepth.usage & MTLTextureUsageRenderTarget) == 0 || !IsDepthPixelFormat(nextDepth.pixelFormat))
                 {
                     T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
@@ -5798,6 +7133,7 @@ namespace Tiny3D
 
         // 3. 切换到新目标（含附件 level / slice 选择与只读位快照；同一 RT 改位后也会重绑）
         mImpl->currentRT = renderTarget;
+        mImpl->currentRTInvalidatedByResize = false;
         mImpl->window = nextWindow;
         for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
         {
@@ -5840,6 +7176,7 @@ namespace Tiny3D
         }
 
         mImpl->currentRT = nullptr;
+        mImpl->currentRTInvalidatedByResize = false;
         for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
         {
             mImpl->currentColors[i] = nil;
@@ -5901,6 +7238,11 @@ namespace Tiny3D
         {
             return T3D_OK;
         }
+        TResult consistRet = validateCurrentRenderTargetConsistency("clearColor");
+        if (T3D_FAILED(consistRet))
+        {
+            return consistRet;
+        }
         if (mImpl->isCurrentReadOnlyMaskDesynced())
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
@@ -5944,6 +7286,11 @@ namespace Tiny3D
         {
             return T3D_OK;
         }
+        TResult consistRet = validateCurrentRenderTargetConsistency("clearColor");
+        if (T3D_FAILED(consistRet))
+        {
+            return consistRet;
+        }
         if (mImpl->isCurrentReadOnlyMaskDesynced())
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
@@ -5971,6 +7318,11 @@ namespace Tiny3D
         if (mImpl->currentRT == nullptr || colors.empty())
         {
             return T3D_OK;
+        }
+        TResult consistRet = validateCurrentRenderTargetConsistency("clearColor");
+        if (T3D_FAILED(consistRet))
+        {
+            return consistRet;
         }
         if (mImpl->isCurrentReadOnlyMaskDesynced())
         {
@@ -6053,6 +7405,11 @@ namespace Tiny3D
         {
             return T3D_OK;
         }
+        TResult consistRet = validateCurrentRenderTargetConsistency("clearDepth");
+        if (T3D_FAILED(consistRet))
+        {
+            return consistRet;
+        }
         if (mImpl->isCurrentReadOnlyMaskDesynced())
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
@@ -6094,6 +7451,11 @@ namespace Tiny3D
         if (mImpl->currentRT == nullptr)
         {
             return T3D_OK;
+        }
+        TResult consistRet = validateCurrentRenderTargetConsistency("clearDepthStencil");
+        if (T3D_FAILED(consistRet))
+        {
+            return consistRet;
         }
         if (mImpl->isCurrentReadOnlyMaskDesynced())
         {
@@ -6154,6 +7516,11 @@ namespace Tiny3D
         if (mImpl->currentRT == nullptr)
         {
             return T3D_OK;
+        }
+        TResult consistRet = validateCurrentRenderTargetConsistency("clearStencil");
+        if (T3D_FAILED(consistRet))
+        {
+            return consistRet;
         }
         if (mImpl->isCurrentReadOnlyMaskDesynced())
         {
@@ -8321,6 +9688,7 @@ namespace Tiny3D
 
         // 2. 解除目标、附件、格式与采样状态
         mImpl->currentRT = nullptr;
+        mImpl->currentRTInvalidatedByResize = false;
         for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
         {
             mImpl->currentColors[i] = nil;
@@ -8444,6 +9812,7 @@ namespace Tiny3D
             id<MTLTexture>       tex {nil};
             MetalPixelBuffer2D  *pb2d {nullptr};
             MetalPixelBuffer2D  *needsResolvePB {nullptr};
+            MetalWindow         *window {nullptr};
             TextureSubresource   effSub {};
             bool                 isWindow {false};
             bool                 canRenderTarget {false};
@@ -8472,7 +9841,19 @@ namespace Tiny3D
                         return T3D_ERR_INVALID_POINTER;
                     }
                     MetalWindow *rtWin = dynamic_cast<MetalWindow *>(rw->getRHIRenderWindow());
-                    if (rtWin == nullptr || mImpl->window == nullptr || rtWin != mImpl->window.get())
+                    bool winTracked = (rtWin != nullptr && mImpl->window != nullptr && rtWin == mImpl->window.get());
+                    if (!winTracked && rtWin != nullptr)
+                    {
+                        for (const auto &w : mImpl->framePresentedWindows)
+                        {
+                            if (w.get() == rtWin)
+                            {
+                                winTracked = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (rtWin == nullptr || !winTracked)
                     {
                         T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                             "blit : %s render window does not match active MetalContext window !",
@@ -8496,6 +9877,7 @@ namespace Tiny3D
                     }
                     CAMetalLayer *layer = (__bridge CAMetalLayer *)rtWin->getLayer();
                     out.tex = drawable.texture;
+                    out.window = rtWin;
                     out.isWindow = true;
                     out.canRenderTarget = true;
                     out.framebufferOnly = drawable.texture.framebufferOnly
@@ -8563,6 +9945,13 @@ namespace Tiny3D
             {
                 MetalPixelBuffer2D *pb2d = static_cast<MetalPixelBuffer2D *>(rhiRes);
                 out.pb2d = pb2d;
+                if (pb2d->isDescNativeMismatch())
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "blit : %s RenderTexture descriptor mismatches native MTLTexture after failed resize !",
+                        asSource ? "source" : "destination");
+                    return T3D_ERR_INVALID_PARAM;
+                }
                 id<MTLTexture> nativeTex = (__bridge id<MTLTexture>)pb2d->getNativeObject();
                 if (nativeTex == nil)
                 {
@@ -8702,39 +10091,121 @@ namespace Tiny3D
         const uint32_t dstMipH = TextureSubresource::getMipSize(static_cast<uint32_t>(dstEp.tex.height), resolvedDst.mipLevel);
 
         const bool isFullCopy = (sizeX == 0 && sizeY == 0);
-        uint32_t srcRectW = 0, srcRectH = 0, dstRectW = 0, dstRectH = 0;
-        if (isFullCopy)
+        if (!isFullCopy && (sizeX == 0 || sizeY == 0))
         {
-            if (srcX >= srcMipW || srcY >= srcMipH || dstX >= dstMipW || dstY >= dstMipH)
-            {
-                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                    "blit : offset exceeds native mip bounds !");
-                return rejectBlit(T3D_ERR_OUT_OF_BOUND);
-            }
-            srcRectW = srcMipW - srcX;
-            srcRectH = srcMipH - srcY;
-            dstRectW = dstMipW - dstX;
-            dstRectH = dstMipH - dstY;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "blit : empty blit rectangle is not allowed !");
+            return rejectBlit(T3D_ERR_INVALID_PARAM);
         }
-        else
+
+        // Core 层（如 RHICapabilities::checkBlitSubresources 与 ForwardRenderPipeline）
+        // 对 E_RT_WINDOW 端点始终以窗口逻辑尺寸空间传递 offset/size；
+        // 在 Retina/HiDPI 窗口上物理 drawable 尺寸为 logical * backingScale，
+        // 此处按窗口逻辑宽高 -> 物理像素宽高精确映射，确保全屏与分屏 blit 铺满物理目标。
+        auto resolveEndpointRect = [&](const BlitEndpoint &ep,
+            uint32_t mipW, uint32_t mipH,
+            uint32_t &inOutX, uint32_t &inOutY,
+            uint32_t &outRectW, uint32_t &outRectH) -> bool
         {
-            if (sizeX == 0 || sizeY == 0)
+            uint32_t logicalW = mipW;
+            uint32_t logicalH = mipH;
+            bool scaleFromWindowLogical = false;
+            if (ep.isWindow && ep.window != nullptr)
             {
-                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                    "blit : empty blit rectangle is not allowed !");
-                return rejectBlit(T3D_ERR_INVALID_PARAM);
+                const uint32_t winLogicalW = ep.window->getLogicalWidth();
+                const uint32_t winLogicalH = ep.window->getLogicalHeight();
+                if (winLogicalW > 0u && winLogicalH > 0u && (winLogicalW != mipW || winLogicalH != mipH))
+                {
+                    logicalW = winLogicalW;
+                    logicalH = winLogicalH;
+                    scaleFromWindowLogical = true;
+                }
             }
-            srcRectW = dstRectW = sizeX;
-            srcRectH = dstRectH = sizeY;
-            if (srcX > srcMipW || srcRectW > srcMipW - srcX
-                || srcY > srcMipH || srcRectH > srcMipH - srcY
-                || dstX > dstMipW || dstRectW > dstMipW - dstX
-                || dstY > dstMipH || dstRectH > dstMipH - dstY)
+
+            if (!scaleFromWindowLogical)
             {
-                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                    "blit : copy rectangle exceeds native mip bounds !");
-                return rejectBlit(T3D_ERR_OUT_OF_BOUND);
+                if (isFullCopy)
+                {
+                    if (inOutX >= mipW || inOutY >= mipH)
+                    {
+                        return false;
+                    }
+                    outRectW = mipW - inOutX;
+                    outRectH = mipH - inOutY;
+                    return true;
+                }
+                if (inOutX > mipW || sizeX > mipW - inOutX
+                    || inOutY > mipH || sizeY > mipH - inOutY)
+                {
+                    return false;
+                }
+                outRectW = sizeX;
+                outRectH = sizeY;
+                return true;
             }
+
+            const double scaleX = static_cast<double>(mipW) / static_cast<double>(logicalW);
+            const double scaleY = static_cast<double>(mipH) / static_cast<double>(logicalH);
+            auto mapCoord = [](uint32_t v, double scale, uint32_t limit) -> uint32_t {
+                const double scaled = std::round(static_cast<double>(v) * scale);
+                if (scaled <= 0.0)
+                {
+                    return 0u;
+                }
+                if (scaled >= static_cast<double>(limit))
+                {
+                    return limit;
+                }
+                return static_cast<uint32_t>(scaled);
+            };
+
+            if (isFullCopy)
+            {
+                if (inOutX >= logicalW || inOutY >= logicalH)
+                {
+                    return false;
+                }
+                const uint32_t px0 = mapCoord(inOutX, scaleX, mipW);
+                const uint32_t py0 = mapCoord(inOutY, scaleY, mipH);
+                if (px0 >= mipW || py0 >= mipH)
+                {
+                    return false;
+                }
+                inOutX = px0;
+                inOutY = py0;
+                outRectW = mipW - px0;
+                outRectH = mipH - py0;
+                return true;
+            }
+
+            if (inOutX > logicalW || sizeX > logicalW - inOutX
+                || inOutY > logicalH || sizeY > logicalH - inOutY)
+            {
+                return false;
+            }
+            const uint32_t px0 = mapCoord(inOutX, scaleX, mipW);
+            const uint32_t py0 = mapCoord(inOutY, scaleY, mipH);
+            const uint32_t px1 = mapCoord(inOutX + sizeX, scaleX, mipW);
+            const uint32_t py1 = mapCoord(inOutY + sizeY, scaleY, mipH);
+            if (px0 >= mipW || py0 >= mipH)
+            {
+                return false;
+            }
+            inOutX = px0;
+            inOutY = py0;
+            outRectW = std::min<uint32_t>(mipW - px0, (px1 > px0) ? (px1 - px0) : 1u);
+            outRectH = std::min<uint32_t>(mipH - py0, (py1 > py0) ? (py1 - py0) : 1u);
+            return true;
+        };
+
+        uint32_t srcRectW = 0, srcRectH = 0, dstRectW = 0, dstRectH = 0;
+        if (!resolveEndpointRect(srcEp, srcMipW, srcMipH, srcX, srcY, srcRectW, srcRectH)
+            || !resolveEndpointRect(dstEp, dstMipW, dstMipH, dstX, dstY, dstRectW, dstRectH))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                isFullCopy ? "blit : offset exceeds native mip bounds !"
+                           : "blit : copy rectangle exceeds native mip bounds !");
+            return rejectBlit(T3D_ERR_OUT_OF_BOUND);
         }
 
         // 原生纹理别名检测
@@ -9140,10 +10611,36 @@ namespace Tiny3D
                 }
             }
 
+            // 窗口作为 Blit 源或局部 Blit 目标前，先确保未 Resolve 的窗口 MSAA 颜色同步至 Drawable
+            if (srcEp.isWindow && srcEp.window != nullptr)
+            {
+                TResult winResRet = ensureWindowMsaaResolvedToDrawable(srcEp.window, (__bridge void *)mImpl->cmd);
+                if (T3D_FAILED(winResRet))
+                {
+                    return rejectBlit(winResRet);
+                }
+            }
+            const bool isPartialWindowDst = dstEp.isWindow && dstEp.window != nullptr
+                && !(dstX == 0u && dstY == 0u && dstRectW == dstMipW && dstRectH == dstMipH);
+            if (isPartialWindowDst)
+            {
+                TResult winResRet = ensureWindowMsaaResolvedToDrawable(dstEp.window, (__bridge void *)mImpl->cmd);
+                if (T3D_FAILED(winResRet))
+                {
+                    return rejectBlit(winResRet);
+                }
+            }
+
             TResult encRet = encodeBlitWork(mImpl->cmd);
             if (T3D_FAILED(encRet))
             {
                 return rejectBlit(encRet);
+            }
+
+            // Blit 直接写入单采样窗口 Drawable 后，标记 Drawable 领先于 MSAA，防止后续用旧 MSAA 覆盖
+            if (dstEp.isWindow && dstEp.window != nullptr && dstEp.window->getEffectiveSampleCount() > 1u)
+            {
+                dstEp.window->setColorSyncState(MetalWindow::ColorSyncState::kDrawableNewerThanMsaa);
             }
         }
         else
@@ -9290,6 +10787,13 @@ namespace Tiny3D
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                 "generateMips : native MTLTexture is null !");
             return rejectGenMips(T3D_ERR_INVALID_POINTER);
+        }
+        if (res->getResourceType() == RHIResource::ResourceType::kPixelBuffer2D
+            && static_cast<MetalPixelBuffer2D *>(res.get())->isDescNativeMismatch())
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "generateMips : RenderTexture descriptor mismatches native MTLTexture after failed resize !");
+            return rejectGenMips(T3D_ERR_INVALID_PARAM);
         }
 
         id<MTLTexture> tex = (__bridge id<MTLTexture>)res->getNativeObject();
@@ -9467,6 +10971,15 @@ namespace Tiny3D
         }
 
         // 2. 原生 MTLTexture 格式、维度、样本数、framebufferOnly、边界与别名核对
+        if ((src->getRHIResource()->getResourceType() == RHIResource::ResourceType::kPixelBuffer2D
+                && static_cast<MetalPixelBuffer2D *>(src->getRHIResource().get())->isDescNativeMismatch())
+            || (dst->getRHIResource()->getResourceType() == RHIResource::ResourceType::kPixelBuffer2D
+                && static_cast<MetalPixelBuffer2D *>(dst->getRHIResource().get())->isDescNativeMismatch()))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "copyTexture : RenderTexture descriptor mismatches native MTLTexture after failed resize !");
+            return rejectCopy(T3D_ERR_INVALID_PARAM);
+        }
         id<MTLTexture> srcTex = (__bridge id<MTLTexture>)src->getRHIResource()->getNativeObject();
         id<MTLTexture> dstTex = (__bridge id<MTLTexture>)dst->getRHIResource()->getNativeObject();
         if (srcTex == nil || dstTex == nil)
@@ -10414,9 +11927,28 @@ namespace Tiny3D
             return T3D_ERR_FAIL;
         }
 
-        if (mImpl->window == nullptr || mImpl->queue == nil || mImpl->frameSync == nullptr)
+        MetalWindowPtr frameWin = (mImpl->window != nullptr) ? mImpl->window : mImpl->defaultWindow;
+        if (frameWin == nullptr || mImpl->queue == nil || mImpl->frameSync == nullptr)
         {
             return T3D_ERR_INVALID_POINTER;
+        }
+        mImpl->window = frameWin;
+
+        // 在安全帧边界提交主线程发布的最新逻辑/物理尺寸与 backingScale；最小化或零 bounds 时暂停取帧，不占帧额度
+        bool sizeChanged = false;
+        bool scaleChanged = false;
+        if (!frameWin->commitPendingResizeForFrame(sizeChanged, scaleChanged))
+        {
+            mImpl->diagnostics.windowPausedSkips++;
+            return T3D_ERR_METAL_DRAWABLE;
+        }
+        if (sizeChanged)
+        {
+            mImpl->diagnostics.windowResizeRefreshes++;
+        }
+        if (scaleChanged)
+        {
+            mImpl->diagnostics.windowBackingScaleChanges++;
         }
 
         // 获取三帧限流票据
@@ -10437,10 +11969,12 @@ namespace Tiny3D
         }
         mImpl->activeFrameSlot = slot;
 
+        frameWin->setFrameActiveHint(true);
+
         void *rawDrawable = nullptr;
         if (!ConsumeFault(mImpl->faultInject.failAcquireDrawable))
         {
-            rawDrawable = mImpl->window->acquireDrawable();
+            rawDrawable = frameWin->acquireDrawable();
         }
         if (rawDrawable == nullptr)
         {
@@ -10448,6 +11982,10 @@ namespace Tiny3D
             abortCurrentFrame();
             return T3D_ERR_METAL_DRAWABLE;
         }
+
+        mImpl->framePresentedWindows.clear();
+        trackPresentedWindow(frameWin);
+        frameWin->setColorSyncState(MetalWindow::ColorSyncState::kSynced);
 
         id<MTLCommandBuffer> cmd = nil;
         if (!ConsumeFault(mImpl->faultInject.failCommandBuffer))
@@ -10501,20 +12039,54 @@ namespace Tiny3D
         mImpl->debugGroups.clear();
         mImpl->deferredCmdPops = 0;
 
-        id<CAMetalDrawable> drawable = (mImpl->window != nullptr)
-            ? (__bridge id<CAMetalDrawable>)mImpl->window->getDrawable() : nil;
+        // present 前确保每个写入过 MSAA 颜色的窗口均已完成最新 Resolve 到对应 Drawable，绝不用旧 MSAA 覆盖 Blit 写入的 Drawable
+        for (const auto &win : mImpl->framePresentedWindows)
+        {
+            if (win != nullptr && win->getEffectiveSampleCount() > 1u
+                && win->getColorSyncState() == MetalWindow::ColorSyncState::kMsaaNewerThanDrawable)
+            {
+                TResult resRet = ensureWindowMsaaResolvedToDrawable(win.get(), (__bridge void *)mImpl->cmd);
+                if (T3D_FAILED(resRet))
+                {
+                    abortCurrentFrame();
+                    return resRet;
+                }
+            }
+        }
 
-        // 测试侧 present 前像素采集钩子（仅 Metal 探针使用，在 presentDrawable 前于同一命令缓冲上执行）
-        if (mImpl->prePresentCallback != nullptr && drawable != nil && drawable.texture != nil)
+        // 测试侧 present 前像素采集钩子（优先采集当前绑定窗口的最新 drawable，在 presentDrawable 前同一命令缓冲执行）
+        id<CAMetalDrawable> captureDrawable = (mImpl->window != nullptr)
+            ? (__bridge id<CAMetalDrawable>)mImpl->window->getDrawable() : nil;
+        if (captureDrawable == nil)
+        {
+            for (auto itr = mImpl->framePresentedWindows.rbegin(); itr != mImpl->framePresentedWindows.rend(); ++itr)
+            {
+                if (*itr != nullptr && (*itr)->getDrawable() != nullptr)
+                {
+                    captureDrawable = (__bridge id<CAMetalDrawable>)(*itr)->getDrawable();
+                    break;
+                }
+            }
+        }
+        if (mImpl->prePresentCallback != nullptr && captureDrawable != nil && captureDrawable.texture != nil)
         {
             MetalPrePresentCallback cb = mImpl->prePresentCallback;
             void *userData = mImpl->prePresentUserData;
-            cb((__bridge void *)mImpl->cmd, (__bridge void *)drawable.texture, userData);
+            cb((__bridge void *)mImpl->cmd, (__bridge void *)captureDrawable.texture, userData);
         }
 
-        if (drawable != nil)
+        for (const auto &win : mImpl->framePresentedWindows)
         {
-            [mImpl->cmd presentDrawable:drawable];
+            if (win == nullptr)
+            {
+                continue;
+            }
+            id<CAMetalDrawable> drawable = (__bridge id<CAMetalDrawable>)win->getDrawable();
+            if (drawable != nil)
+            {
+                [mImpl->cmd presentDrawable:drawable];
+                mImpl->diagnostics.presentCalls++;
+            }
         }
 
         id<MTLCommandBuffer> commitCmd = mImpl->cmd;
@@ -10587,9 +12159,19 @@ namespace Tiny3D
         mImpl->frameTicketHeld = false;
         mImpl->activeFrameSlot = -1;
         mImpl->cmd = nil;
+        for (const auto &win : mImpl->framePresentedWindows)
+        {
+            if (win != nullptr)
+            {
+                win->releaseDrawable();
+                win->setFrameActiveHint(false);
+            }
+        }
+        mImpl->framePresentedWindows.clear();
         if (mImpl->window != nullptr)
         {
             mImpl->window->releaseDrawable();
+            mImpl->window->setFrameActiveHint(false);
         }
 
         [commitCmd commit];

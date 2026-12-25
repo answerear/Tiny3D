@@ -118,6 +118,20 @@ namespace Tiny3D
         uint64_t dssVariantCreationFailures    {0};
         uint64_t skippedReadOnlyDepthClears    {0};
         uint64_t skippedReadOnlyStencilClears  {0};
+        uint64_t resizeRenderTextureCalls      {0};
+        uint64_t resizeRenderTargetCalls       {0};
+        uint64_t resizeRejectedCalls           {0};
+        uint64_t resizeAllocationFailures      {0};
+        uint64_t resizeViewInvalidations       {0};
+        uint64_t windowResizeRefreshes         {0};
+        uint64_t windowBackingScaleChanges     {0};
+        uint64_t windowMsaaColorRebuilds       {0};
+        uint64_t windowDepthRebuilds           {0};
+        uint64_t windowMsaaLoadPasses          {0};
+        uint64_t windowMsaaResolves            {0};
+        uint64_t windowDrawableToMsaaSyncs     {0};
+        uint64_t windowPausedSkips             {0};
+        uint64_t presentCalls                  {0};
     };
 
     /// Metal 测试用一次性故障注入配置（仅限 Metal 插件与 Metal 探针使用）
@@ -138,6 +152,10 @@ namespace Tiny3D
         bool failTextureViewCreation        {false};
         bool failDepthStencilStateCreation  {false};
         bool forceDisableReadOnlyDepthStencil {false};
+        bool failResizeTextureAllocation    {false};
+        bool failResizeResolveAllocation    {false};
+        bool failWindowMsaaColorAllocation  {false};
+        bool failWindowDepthAllocation      {false};
     };
 
     /// Metal 测试用 present 前采集回调（参数为 (__bridge void *)id<MTLCommandBuffer> 与 id<MTLTexture>）
