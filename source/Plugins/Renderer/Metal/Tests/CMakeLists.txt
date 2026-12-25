@@ -40,6 +40,7 @@ set(PROBE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/CaseSubresources.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/CaseReadOnlyDepth.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/CaseResize.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/CaseReadback.mm"
     "${TINY3D_SAMPLES_COMMON_DIR}/SampleApp.h"
     "${TINY3D_SAMPLES_COMMON_DIR}/SampleApp.cpp"
     "${TINY3D_SAMPLES_COMMON_DIR}/main.cpp"
