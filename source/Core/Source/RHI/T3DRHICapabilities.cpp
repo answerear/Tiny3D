@@ -268,6 +268,336 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    TResult RHICapabilities::checkRenderTarget(const char *tag, const char *func,
+        const RenderTarget *renderTarget) const
+    {
+        if (renderTarget == nullptr)
+        {
+            return T3D_OK;
+        }
+
+        bool hasFormatTable = false;
+        for (uint32_t i = 1; i < kPixelFormatCount; ++i)
+        {
+            if (formatSupport[i] != kFormatSupportNone)
+            {
+                hasFormatTable = true;
+                break;
+            }
+        }
+
+        struct AttachmentMeta
+        {
+            uint32_t mipWidth {0};
+            uint32_t mipHeight {0};
+            uint32_t sampleCount {1};
+            uint32_t sampleQuality {0};
+            uint32_t sliceCount {1};
+        };
+
+        auto validateAttachment = [&](const RenderTexture *tex, const TextureSubresource &sub,
+            bool expectDepth, const char *role, uint32_t slot, AttachmentMeta &out) -> TResult
+        {
+            if (tex == nullptr)
+            {
+                T3D_LOG_ERROR(tag, "%s : %s attachment %u is null (sparse MRT is not supported) !",
+                    func, role, slot);
+                return T3D_ERR_INVALID_POINTER;
+            }
+
+            const PixelBuffer *pb = tex->getPixelBuffer();
+            if (pb == nullptr || pb->getRHIResource() == nullptr)
+            {
+                T3D_LOG_ERROR(tag, "%s : %s attachment %u has no valid pixel buffer or RHI resource !",
+                    func, role, slot);
+                return T3D_ERR_INVALID_POINTER;
+            }
+
+            if (pb->getType() != RenderResource::Type::kPixelBuffer2D
+                || !static_cast<const PixelBuffer2D *>(pb)->isRenderTexture())
+            {
+                T3D_LOG_ERROR(tag, "%s : %s attachment %u is not a 2D render texture !", func, role, slot);
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            const PixelBuffer2DDesc &desc = static_cast<const PixelBuffer2D *>(pb)->getDescriptor();
+            const bool isDepth = PixelFormatUtil::isDepthFormat(desc.format);
+            if (expectDepth && !isDepth)
+            {
+                T3D_LOG_ERROR(tag, "%s : depth-stencil attachment has non-depth format [%s] !",
+                    func, PixelFormatUtil::getName(desc.format));
+                return T3D_ERR_INVALID_PARAM;
+            }
+            if (!expectDepth && isDepth)
+            {
+                T3D_LOG_ERROR(tag, "%s : color attachment %u has depth-stencil format [%s] !",
+                    func, slot, PixelFormatUtil::getName(desc.format));
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            if (hasFormatTable)
+            {
+                const uint32_t requiredFlag = expectDepth ? kFormatSupportDepthStencil : kFormatSupportRenderTarget;
+                if (!supportsFormat(desc.format, requiredFlag))
+                {
+                    T3D_LOG_ERROR(tag, "%s : %s attachment %u format [%s] does not support this target usage !",
+                        func, role, slot, PixelFormatUtil::getName(desc.format));
+                    return T3D_ERR_INVALID_PARAM;
+                }
+            }
+
+            if (sub.mipCount > 1)
+            {
+                T3D_LOG_ERROR(tag, "%s : %s attachment %u subresource mipCount [%u] must be 0 or 1 !",
+                    func, role, slot, sub.mipCount);
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            const uint32_t mipLevels = std::max<uint32_t>(1u, desc.mipmaps);
+            const uint32_t arraySize = std::max<uint32_t>(1u, desc.arraySize);
+            TextureSubresource resolved {};
+            if (!sub.resolve(mipLevels, arraySize, resolved))
+            {
+                T3D_LOG_ERROR(tag, "%s : %s attachment %u subresource [mip=%u x %u, slice=%u x %u] "
+                    "is out of range [mips=%u, slices=%u] !",
+                    func, role, slot, sub.mipLevel, sub.mipCount, sub.firstSlice, sub.sliceCount,
+                    mipLevels, arraySize);
+                return T3D_ERR_OUT_OF_BOUND;
+            }
+
+            if (resolved.sliceCount > 1 && !supportsLayeredRendering)
+            {
+                T3D_LOG_ERROR(tag, "%s : %s attachment %u requests layered rendering (%u slices) "
+                    "which is not supported by this RHI backend !", func, role, slot, resolved.sliceCount);
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            out.mipWidth = TextureSubresource::getMipSize(desc.width, resolved.mipLevel);
+            out.mipHeight = TextureSubresource::getMipSize(desc.height, resolved.mipLevel);
+            out.sampleCount = std::max<uint32_t>(1u, desc.sampleDesc.Count);
+            out.sampleQuality = (out.sampleCount > 1) ? desc.sampleDesc.Quality : 0u;
+            out.sliceCount = resolved.sliceCount;
+            return T3D_OK;
+        };
+
+        if (!checkReadOnlyDepthStencil(tag, func, renderTarget))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (renderTarget->getType() == RenderTarget::Type::E_RT_WINDOW)
+        {
+            const RenderWindowPtr &win = renderTarget->getRenderWindow();
+            if (win == nullptr || win->getRHIRenderWindow() == nullptr)
+            {
+                T3D_LOG_ERROR(tag, "%s : window render target has no valid RHI render window !", func);
+                return T3D_ERR_INVALID_POINTER;
+            }
+
+            if (renderTarget->getNumOfRenderTextures() > 0)
+            {
+                T3D_LOG_ERROR(tag, "%s : window render target cannot also carry %u color render textures !",
+                    func, renderTarget->getNumOfRenderTextures());
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            RenderTexturePtr depthStencil = renderTarget->getDepthStencil();
+            if (depthStencil != nullptr)
+            {
+                AttachmentMeta dsMeta {};
+                TResult ret = validateAttachment(depthStencil.get(), renderTarget->getDepthStencilSubresource(),
+                    true, "depth-stencil", 0, dsMeta);
+                if (T3D_FAILED(ret))
+                {
+                    return ret;
+                }
+
+                if (dsMeta.sliceCount != 1)
+                {
+                    T3D_LOG_ERROR(tag, "%s : window render target depth-stencil must bind a single slice, got %u !",
+                        func, dsMeta.sliceCount);
+                    return T3D_ERR_INVALID_PARAM;
+                }
+
+                const RenderWindowDesc &wndDesc = win->getDescriptor();
+                const uint32_t wndW = (wndDesc.Width > 0) ? static_cast<uint32_t>(wndDesc.Width) : 0u;
+                const uint32_t wndH = (wndDesc.Height > 0) ? static_cast<uint32_t>(wndDesc.Height) : 0u;
+                if (dsMeta.mipWidth != wndW || dsMeta.mipHeight != wndH)
+                {
+                    T3D_LOG_ERROR(tag, "%s : window depth-stencil size [%u x %u] does not match window [%u x %u] !",
+                        func, dsMeta.mipWidth, dsMeta.mipHeight, wndW, wndH);
+                    return T3D_ERR_INVALID_PARAM;
+                }
+
+                const uint32_t wndSamples = std::max<uint32_t>(1u, wndDesc.MSAA.Count);
+                const uint32_t wndQuality = (wndSamples > 1) ? wndDesc.MSAA.Quality : 0u;
+                if (dsMeta.sampleCount != wndSamples || dsMeta.sampleQuality != wndQuality)
+                {
+                    T3D_LOG_ERROR(tag, "%s : window depth-stencil MSAA (%ux, quality %u) does not match window (%ux, quality %u) !",
+                        func, dsMeta.sampleCount, dsMeta.sampleQuality, wndSamples, wndQuality);
+                    return T3D_ERR_INVALID_PARAM;
+                }
+            }
+
+            return T3D_OK;
+        }
+
+        const uint32_t maxColors = (maxColorAttachments > 0)
+            ? std::min<uint32_t>(maxColorAttachments, T3D_MAX_RENDER_TARGET)
+            : T3D_MAX_RENDER_TARGET;
+        const uint32_t numColors = renderTarget->getNumOfRenderTextures();
+        if (numColors > T3D_MAX_RENDER_TARGET || numColors > maxColors)
+        {
+            T3D_LOG_ERROR(tag, "%s : color attachment count %u exceeds max supported %u !",
+                func, numColors, maxColors);
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        RenderTexturePtr depthStencil = renderTarget->getDepthStencil();
+        if (numColors == 0 && depthStencil == nullptr)
+        {
+            T3D_LOG_ERROR(tag, "%s : render target has neither color attachments nor a depth-stencil attachment !", func);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        bool hasRef = false;
+        AttachmentMeta refMeta {};
+        const RenderTexturePtr *colorTextures = renderTarget->getRenderTextures();
+
+        for (uint32_t i = 0; i < numColors; ++i)
+        {
+            AttachmentMeta colorMeta {};
+            TResult ret = validateAttachment(colorTextures[i].get(), renderTarget->getColorSubresource(i),
+                false, "color", i, colorMeta);
+            if (T3D_FAILED(ret))
+            {
+                return ret;
+            }
+
+            if (!hasRef)
+            {
+                refMeta = colorMeta;
+                hasRef = true;
+            }
+            else
+            {
+                if (colorMeta.mipWidth != refMeta.mipWidth || colorMeta.mipHeight != refMeta.mipHeight)
+                {
+                    T3D_LOG_ERROR(tag, "%s : color attachment %u mip size [%u x %u] does not match attachment 0 [%u x %u] !",
+                        func, i, colorMeta.mipWidth, colorMeta.mipHeight, refMeta.mipWidth, refMeta.mipHeight);
+                    return T3D_ERR_INVALID_PARAM;
+                }
+                if (colorMeta.sampleCount != refMeta.sampleCount || colorMeta.sampleQuality != refMeta.sampleQuality)
+                {
+                    T3D_LOG_ERROR(tag, "%s : color attachment %u MSAA (%ux, quality %u) does not match attachment 0 (%ux, quality %u) !",
+                        func, i, colorMeta.sampleCount, colorMeta.sampleQuality, refMeta.sampleCount, refMeta.sampleQuality);
+                    return T3D_ERR_INVALID_PARAM;
+                }
+                if (colorMeta.sliceCount != refMeta.sliceCount)
+                {
+                    T3D_LOG_ERROR(tag, "%s : color attachment %u slice count %u does not match attachment 0 (%u) !",
+                        func, i, colorMeta.sliceCount, refMeta.sliceCount);
+                    return T3D_ERR_INVALID_PARAM;
+                }
+            }
+        }
+
+        if (depthStencil != nullptr)
+        {
+            AttachmentMeta dsMeta {};
+            TResult ret = validateAttachment(depthStencil.get(), renderTarget->getDepthStencilSubresource(),
+                true, "depth-stencil", 0, dsMeta);
+            if (T3D_FAILED(ret))
+            {
+                return ret;
+            }
+
+            if (hasRef)
+            {
+                if (dsMeta.mipWidth != refMeta.mipWidth || dsMeta.mipHeight != refMeta.mipHeight)
+                {
+                    T3D_LOG_ERROR(tag, "%s : depth-stencil mip size [%u x %u] does not match color attachment 0 [%u x %u] !",
+                        func, dsMeta.mipWidth, dsMeta.mipHeight, refMeta.mipWidth, refMeta.mipHeight);
+                    return T3D_ERR_INVALID_PARAM;
+                }
+                if (dsMeta.sampleCount != refMeta.sampleCount || dsMeta.sampleQuality != refMeta.sampleQuality)
+                {
+                    T3D_LOG_ERROR(tag, "%s : depth-stencil MSAA (%ux, quality %u) does not match color attachment 0 (%ux, quality %u) !",
+                        func, dsMeta.sampleCount, dsMeta.sampleQuality, refMeta.sampleCount, refMeta.sampleQuality);
+                    return T3D_ERR_INVALID_PARAM;
+                }
+                if (dsMeta.sliceCount != refMeta.sliceCount)
+                {
+                    T3D_LOG_ERROR(tag, "%s : depth-stencil slice count %u does not match color attachment 0 (%u) !",
+                        func, dsMeta.sliceCount, refMeta.sliceCount);
+                    return T3D_ERR_INVALID_PARAM;
+                }
+            }
+        }
+
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool RHICapabilities::usesDualSourceBlend(const BlendDesc &desc)
+    {
+        auto isDualSource = [](BlendFactor factor)
+        {
+            return factor == BlendFactor::kSrc1Color || factor == BlendFactor::kOneMinusSrc1Color
+                || factor == BlendFactor::kSrc1Alpha || factor == BlendFactor::kOneMinusSrc1Alpha;
+        };
+
+        const uint32_t count = desc.IndependentBlendEnable ? BlendDesc::kMaxRenderTarget : 1;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const BlendDesc::RTBlendDesc &rt = desc.RenderTargetStates[i];
+            if (!rt.BlendEnable)
+            {
+                continue;
+            }
+
+            if (isDualSource(rt.SrcBlend) || isDualSource(rt.DestBlend)
+                || isDualSource(rt.SrcBlendAlpha) || isDualSource(rt.DstBlendAlpha))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool RHICapabilities::checkDualSourceBlendRenderTarget(const char *tag, const char *func,
+        const BlendDesc &desc, const RenderTarget *renderTarget)
+    {
+        return checkDualSourceBlendRenderTarget(tag, func, usesDualSourceBlend(desc), renderTarget);
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool RHICapabilities::checkDualSourceBlendRenderTarget(const char *tag, const char *func,
+        bool usesDualSource, const RenderTarget *renderTarget)
+    {
+        if (!usesDualSource)
+        {
+            return true;
+        }
+
+        const uint32_t colorOutputs = getColorOutputCount(renderTarget);
+        if (colorOutputs > 1)
+        {
+            T3D_LOG_ERROR(tag, "%s : dual source blending supports at most 1 color output, current render target has %u !",
+                func, colorOutputs);
+            return false;
+        }
+
+        return true;
+    }
+
+    //--------------------------------------------------------------------------
+
     bool RHICapabilities::checkBlendDesc(const char *tag, const char *func, const BlendDesc &desc) const
     {
         auto isDualSource = [](BlendFactor factor)
