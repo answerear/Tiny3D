@@ -24,6 +24,7 @@
 
 
 #include "T3DMetalContext.h"
+#include "T3DMetalQuery.h"
 #include "T3DMetalWindow.h"
 #include "T3DMetalRenderBuffer.h"
 #include "T3DMetalShader.h"
@@ -57,11 +58,13 @@
 #include <condition_variable>
 #include <cstring>
 #include <limits>
+#include <mach/mach_time.h>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <new>
 #include <string>
+#include <time.h>
 #include <unordered_map>
 #include <vector>
 
@@ -77,6 +80,348 @@ namespace Tiny3D
         static constexpr size_t kMetalReadbackMaxSingleBytes  = 256ull * 1024ull * 1024ull;
         static constexpr size_t kMetalMaxPendingReadbacks     = 4096u;
         static constexpr size_t kMetalMaxBlitRowPitchBlocks   = 32767u;
+        static constexpr uint32_t kMetalVisibilitySlotsPerFrame = 1024u;
+        static constexpr uint32_t kMetalTimestampSlotsPerFrame  = 512u;
+
+        enum class TimestampSamplingPath : uint32_t
+        {
+            kDisabled           = 0,
+            kDrawOrBlitBoundary = 1,
+            kStageBoundary      = 2,
+        };
+
+        struct TimestampSyncSample
+        {
+            uint64_t cpuNs   {0};
+            uint64_t gpuTick {0};
+            bool     valid   {false};
+        };
+
+        /// 读取 macOS 单调纳秒时钟（用于验证与换算 CPU 同步时间戳，绝不盲猜 GPU tick 单位）
+        inline uint64_t GetCpuSteadyNs()
+        {
+            if (@available(macOS 10.12, iOS 10.0, *))
+            {
+                return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+            }
+            const auto now = std::chrono::steady_clock::now().time_since_epoch();
+            return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count());
+        }
+
+        /// 采集一组 CPU/GPU 同步时间戳并校准到 CPU 纳秒时基
+        TimestampSyncSample SampleCpuGpuSyncPoint(id<MTLDevice> device)
+        {
+            TimestampSyncSample out {};
+            if (device == nil)
+            {
+                return out;
+            }
+
+            if (@available(macOS 10.15, iOS 14.0, *))
+            {
+                mach_timebase_info_data_t tb {};
+                mach_timebase_info(&tb);
+
+                const uint64_t steadyBefore = GetCpuSteadyNs();
+                const uint64_t machBefore = mach_absolute_time();
+                MTLTimestamp cpuRaw = 0;
+                MTLTimestamp gpuRaw = 0;
+                [device sampleTimestamps:&cpuRaw gpuTimestamp:&gpuRaw];
+                const uint64_t machAfter = mach_absolute_time();
+                const uint64_t steadyAfter = GetCpuSteadyNs();
+
+                if (gpuRaw == 0 || steadyAfter < steadyBefore)
+                {
+                    return out;
+                }
+
+                const uint64_t steadyMid = steadyBefore + ((steadyAfter - steadyBefore) / 2u);
+                const uint64_t machMid = machBefore + ((machAfter >= machBefore) ? ((machAfter - machBefore) / 2u) : 0u);
+                uint64_t resolvedCpuNs = steadyMid;
+
+                if (cpuRaw != 0)
+                {
+                    // 判断 sampleTimestamps 返回的 cpuTimestamp 是纳秒还是 mach_absolute_time ticks
+                    const double ratioToSteady = (steadyMid > 0)
+                        ? (static_cast<double>(cpuRaw) / static_cast<double>(steadyMid)) : 0.0;
+                    const double ratioToMach = (machMid > 0)
+                        ? (static_cast<double>(cpuRaw) / static_cast<double>(machMid)) : 0.0;
+
+                    if (ratioToSteady >= 0.95 && ratioToSteady <= 1.05)
+                    {
+                        resolvedCpuNs = static_cast<uint64_t>(cpuRaw);
+                    }
+                    else if (tb.denom > 0 && ratioToMach >= 0.95 && ratioToMach <= 1.05)
+                    {
+                        const long double ns = static_cast<long double>(cpuRaw)
+                            * (static_cast<long double>(tb.numer) / static_cast<long double>(tb.denom));
+                        if (std::isfinite(static_cast<double>(ns)) && ns > 0.0L)
+                        {
+                            resolvedCpuNs = static_cast<uint64_t>(llround(ns));
+                        }
+                    }
+                }
+
+                out.cpuNs = resolvedCpuNs;
+                out.gpuTick = static_cast<uint64_t>(gpuRaw);
+                out.valid = (out.cpuNs > 0 && out.gpuTick > 0);
+            }
+            return out;
+        }
+
+        /// CPU/GPU 时间基校准器（支持两组有效同步样本标定与 Disjoint 突变检测，线程安全）
+        struct TimestampCalibrator
+        {
+            std::mutex          mutex;
+            TimestampSyncSample baseSample {};
+            double              nsPerGpuTick {0.0};
+            double              gpuFreqMHz {0.0};
+            bool                calibrated {false};
+
+            void seed(const TimestampSyncSample &sample)
+            {
+                if (!sample.valid)
+                {
+                    return;
+                }
+                std::lock_guard<std::mutex> lock(mutex);
+                if (!baseSample.valid)
+                {
+                    baseSample = sample;
+                }
+            }
+
+            double getGpuFreqMHz()
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                return gpuFreqMHz;
+            }
+
+            /// 使用帧提交前与完成后的两组 CPU/GPU 同步样本更新并获取本次转换参数
+            bool calibrateForFrame(const TimestampSyncSample &beforeSubmit,
+                const TimestampSyncSample &afterComplete,
+                double &outNsPerTick, uint64_t &outAnchorCpuNs, uint64_t &outAnchorGpuTick,
+                bool &outDisjoint)
+            {
+                outNsPerTick = 0.0;
+                outAnchorCpuNs = 0;
+                outAnchorGpuTick = 0;
+                outDisjoint = false;
+
+                if (!beforeSubmit.valid || !afterComplete.valid)
+                {
+                    outDisjoint = true;
+                    return false;
+                }
+
+                // 时钟停滞或倒退：明确判定时间基不连续
+                if (afterComplete.cpuNs <= beforeSubmit.cpuNs
+                    || afterComplete.gpuTick <= beforeSubmit.gpuTick)
+                {
+                    outDisjoint = true;
+                    return false;
+                }
+
+                std::lock_guard<std::mutex> lock(mutex);
+
+                const uint64_t frameCpuDelta = afterComplete.cpuNs - beforeSubmit.cpuNs;
+                const uint64_t frameGpuDelta = afterComplete.gpuTick - beforeSubmit.gpuTick;
+                const double frameScale = static_cast<double>(frameCpuDelta) / static_cast<double>(frameGpuDelta);
+
+                if (!std::isfinite(frameScale) || frameScale <= 0.0)
+                {
+                    outDisjoint = true;
+                    return false;
+                }
+
+                // 若已有有效基准锚点且时间单调推进，使用更长跨度提高标定精度并检查时基突变
+                if (baseSample.valid
+                    && afterComplete.cpuNs > baseSample.cpuNs
+                    && afterComplete.gpuTick > baseSample.gpuTick)
+                {
+                    const uint64_t longCpuDelta = afterComplete.cpuNs - baseSample.cpuNs;
+                    const uint64_t longGpuDelta = afterComplete.gpuTick - baseSample.gpuTick;
+                    const double longScale = static_cast<double>(longCpuDelta) / static_cast<double>(longGpuDelta);
+
+                    if (!std::isfinite(longScale) || longScale <= 0.0)
+                    {
+                        baseSample = afterComplete;
+                        calibrated = false;
+                        outDisjoint = true;
+                        return false;
+                    }
+
+                    // 帧跨度 >= 5 ms 时比对局部斜率与历史斜率，发现时钟基剧烈跳变 (>35%) 判 Disjoint 并重设锚点
+                    constexpr uint64_t kMinDisjointCheckSpanNs = 5000000ull;
+                    if (calibrated && frameCpuDelta >= kMinDisjointCheckSpanNs && nsPerGpuTick > 0.0)
+                    {
+                        const double relDiff = std::fabs(frameScale - nsPerGpuTick) / nsPerGpuTick;
+                        if (relDiff > 0.35)
+                        {
+                            baseSample = afterComplete;
+                            nsPerGpuTick = frameScale;
+                            gpuFreqMHz = 1000.0 / frameScale;
+                            outDisjoint = true;
+                            return false;
+                        }
+                    }
+
+                    nsPerGpuTick = longScale;
+                    gpuFreqMHz = 1000.0 / longScale;
+                    calibrated = true;
+                    outNsPerTick = nsPerGpuTick;
+                    outAnchorCpuNs = baseSample.cpuNs;
+                    outAnchorGpuTick = baseSample.gpuTick;
+                    return true;
+                }
+
+                // 若基准锚点相对当前出现倒退（如系统休眠重置），判 Disjoint 并重建基准
+                if (baseSample.valid
+                    && (afterComplete.cpuNs <= baseSample.cpuNs || afterComplete.gpuTick <= baseSample.gpuTick))
+                {
+                    baseSample = afterComplete;
+                    calibrated = false;
+                    outDisjoint = true;
+                    return false;
+                }
+
+                baseSample = beforeSubmit;
+                nsPerGpuTick = frameScale;
+                gpuFreqMHz = 1000.0 / frameScale;
+                calibrated = true;
+                outNsPerTick = nsPerGpuTick;
+                outAnchorCpuNs = baseSample.cpuNs;
+                outAnchorGpuTick = baseSample.gpuTick;
+                return true;
+            }
+
+            static bool convertGpuTickToNs(uint64_t rawGpuTick,
+                uint64_t anchorCpuNs, uint64_t anchorGpuTick, double nsPerTick,
+                uint64_t frameMinGpuTick, uint64_t frameMaxGpuTick,
+                uint64_t &outNs, bool &outDisjoint)
+            {
+                outNs = 0;
+                outDisjoint = false;
+
+                if (rawGpuTick == 0 || !std::isfinite(nsPerTick) || nsPerTick <= 0.0)
+                {
+                    return false;
+                }
+
+                // 检查 GPU 采样值没有脱离本帧同步区间过远（容忍 500 ms 裕量覆盖管线排队/微抖动）
+                const uint64_t marginTicks = static_cast<uint64_t>(500000000.0 / nsPerTick) + 1000u;
+                const uint64_t loBound = (frameMinGpuTick > marginTicks) ? (frameMinGpuTick - marginTicks) : 0u;
+                const uint64_t hiBound = (frameMaxGpuTick <= std::numeric_limits<uint64_t>::max() - marginTicks)
+                    ? (frameMaxGpuTick + marginTicks) : std::numeric_limits<uint64_t>::max();
+                if (rawGpuTick < loBound || rawGpuTick > hiBound)
+                {
+                    outDisjoint = true;
+                    return false;
+                }
+
+                const int64_t signedDelta = static_cast<int64_t>(rawGpuTick - anchorGpuTick);
+                const long double ns = static_cast<long double>(anchorCpuNs)
+                    + static_cast<long double>(signedDelta) * static_cast<long double>(nsPerTick);
+                if (!std::isfinite(static_cast<double>(ns)) || ns <= 0.0L)
+                {
+                    return false;
+                }
+
+                outNs = static_cast<uint64_t>(llround(ns));
+                return true;
+            }
+        };
+
+        /// 单次成功发起的查询记录（保留强引用、序号与所有采样槽，绝不覆盖在途槽）
+        struct IssuedQueryRecord
+        {
+            MetalQueryPtr           query;
+            QueryType               type {QueryType::kOcclusion};
+            uint32_t                serial {0};
+            uint64_t                issueOrder {0};
+            bool                    failed {false};
+            std::vector<uint32_t>   visibilitySlots;
+            uint32_t                timestampSlot {0};
+            bool                    hasTimestampSlot {false};
+            bool                    simulateErrorValue {false};
+            bool                    simulateDisjoint {false};
+        };
+
+        /// GPU 完成后解析出的纯数值结果记录，交由串行发布路径按发起序处理
+        struct CompletedQueryRecord
+        {
+            MetalQueryPtr   query;
+            uint32_t        serial {0};
+            uint64_t        issueOrder {0};
+            QueryStatus     status {QueryStatus::kInvalid};
+            QueryResult     result {};
+        };
+
+        /// 跨异步回调与主线程的非阻塞完成队列（独立 shared_ptr 存活，防止析构悬挂）
+        struct QueryPublishQueue
+        {
+            std::mutex                          mutex;
+            std::vector<CompletedQueryRecord>   records;
+
+            void pushOne(CompletedQueryRecord &&rec)
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                records.push_back(std::move(rec));
+            }
+
+            void pushBatch(std::vector<CompletedQueryRecord> &&batch)
+            {
+                if (batch.empty())
+                {
+                    return;
+                }
+                std::lock_guard<std::mutex> lock(mutex);
+                records.reserve(records.size() + batch.size());
+                for (auto &rec : batch)
+                {
+                    records.push_back(std::move(rec));
+                }
+            }
+
+            void drainTo(std::vector<CompletedQueryRecord> &out)
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                if (!records.empty())
+                {
+                    out.swap(records);
+                }
+            }
+        };
+
+        /// 每个在途帧槽独占的查询硬件缓冲
+        struct QueryFrameSlotResources
+        {
+            id<MTLBuffer>               visibilityBuffer {nil};
+            uint32_t                    visibilityCapacity {0};
+            uint32_t                    visibilityUsed {0};
+            id<MTLCounterSampleBuffer>  timestampBuffer {nil};
+            uint32_t                    timestampCapacity {0};
+            uint32_t                    timestampUsed {0};
+        };
+
+        /// 当前活跃的遮挡查询状态（支持中途重建 encoder 自动续槽）
+        struct ActiveOcclusionState
+        {
+            MetalQueryPtr           query;
+            QueryType               type {QueryType::kOcclusion};
+            std::vector<uint32_t>   slotIndices;
+            bool                    initialSlotUnused {false};
+            bool                    failed {false};
+
+            void reset()
+            {
+                query = nullptr;
+                type = QueryType::kOcclusion;
+                slotIndices.clear();
+                initialSlotUnused = false;
+                failed = false;
+            }
+        };
 
         inline bool AlignUp256(size_t value, size_t &outAligned)
         {
@@ -2200,6 +2545,48 @@ namespace Tiny3D
         std::vector<ReadbackSlot>                   readbackSlots;
         std::vector<uint32_t>                       freeReadbackSlots;
         std::vector<std::shared_ptr<ReadbackRequestState>> currentFrameReadbacks;
+
+        /// GPU 查询资源与状态（按在途帧槽隔离 visibilityResultBuffer / MTLCounterSampleBuffer）
+        QueryFrameSlotResources                     queryFrameSlots[kMetalMaxFramesInFlight];
+        id<MTLCounterSet>                           timestampCounterSet {nil};
+        id<MTLFence>                                timestampFence {nil};
+        id<MTLBuffer>                               timestampDummySrc {nil};
+        id<MTLBuffer>                               timestampDummyDst {nil};
+        bool                                        timestampFenceUpdatedInCmd {false};
+        bool                                        timestampFencePendingForRender {false};
+        bool                                        timestampSupportsStageBoundary {false};
+        bool                                        timestampSupportsDrawBoundary {false};
+        bool                                        timestampSupportsBlitBoundary {false};
+        bool                                        timestampSupportsDispatchBoundary {false};
+        TimestampSamplingPath                       timestampPath {TimestampSamplingPath::kDisabled};
+        bool                                        visibilityBuffersReady {false};
+        ActiveOcclusionState                        activeOcclusion {};
+        std::vector<IssuedQueryRecord>              currentFrameQueries;
+        std::vector<id<MTLCommandBuffer>>           submittedQueryCmds;
+        std::shared_ptr<QueryPublishQueue>          queryPublishQueue {std::make_shared<QueryPublishQueue>()};
+        std::shared_ptr<TimestampCalibrator>        timestampCalibrator {std::make_shared<TimestampCalibrator>()};
+        uint64_t                                    nextQueryIssueOrder {0};
+
+        uint32_t effectiveVisibilitySlotLimit(uint32_t capacity) const
+        {
+            if (faultInject.overrideVisibilitySlotsPerFrame > 0
+                && faultInject.overrideVisibilitySlotsPerFrame < capacity)
+            {
+                return faultInject.overrideVisibilitySlotsPerFrame;
+            }
+            return capacity;
+        }
+
+        uint32_t effectiveTimestampSlotLimit(uint32_t capacity) const
+        {
+            if (faultInject.overrideTimestampSlotsPerFrame > 0
+                && faultInject.overrideTimestampSlotsPerFrame < capacity)
+            {
+                return faultInject.overrideTimestampSlotsPerFrame;
+            }
+            return capacity;
+        }
+
         bool                                        frameActive {false};
         bool                                        frameTicketHeld {false};
         int32_t                                     activeFrameSlot {-1};
@@ -2794,6 +3181,9 @@ namespace Tiny3D
                 abortCurrentFrame();
             }
 
+            // 排空所有已提交的在途查询并安全回收查询硬件缓冲，防悬挂和永久 Pending
+            discardQueriesOnAbortOrDestroy(true);
+
             // 收束所有遗留已提交在途读回命令、废弃未消费票据并彻底关闭释放 staging 池
             discardReadbacksOnAbortOrDestroy(true);
 
@@ -2802,6 +3192,23 @@ namespace Tiny3D
                 std::lock_guard<std::mutex> lock(mImpl->callbackGuard->mutex);
                 mImpl->callbackGuard->alive = false;
             }
+
+            for (uint32_t i = 0; i < kMetalMaxFramesInFlight; ++i)
+            {
+                mImpl->queryFrameSlots[i].visibilityBuffer = nil;
+                mImpl->queryFrameSlots[i].visibilityCapacity = 0;
+                mImpl->queryFrameSlots[i].visibilityUsed = 0;
+                mImpl->queryFrameSlots[i].timestampBuffer = nil;
+                mImpl->queryFrameSlots[i].timestampCapacity = 0;
+                mImpl->queryFrameSlots[i].timestampUsed = 0;
+            }
+            mImpl->timestampCounterSet = nil;
+            mImpl->timestampFence = nil;
+            mImpl->timestampDummySrc = nil;
+            mImpl->timestampDummyDst = nil;
+            mImpl->submittedQueryCmds.clear();
+            mImpl->currentFrameQueries.clear();
+            mImpl->activeOcclusion.reset();
 
             mImpl->encoder = nil;
             mImpl->cmd = nil;
@@ -2878,10 +3285,190 @@ namespace Tiny3D
             mImpl->defaultDepthState->setStencilRef(0);
 
             collectInformation();
+            initQueryResources();
             fillCapabilities();
         } while (false);
 
         return ret;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult MetalContext::initQueryResources()
+    {
+        if (mImpl == nullptr || mImpl->device == nil)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        // 1. 为每个在途帧槽分配独占的 Shared visibilityResultBuffer（8 字节对齐槽位）
+        const size_t visBytes = static_cast<size_t>(kMetalVisibilitySlotsPerFrame) * sizeof(uint64_t);
+        bool allVisReady = true;
+        for (uint32_t i = 0; i < kMetalMaxFramesInFlight; ++i)
+        {
+            mImpl->queryFrameSlots[i].visibilityBuffer = nil;
+            mImpl->queryFrameSlots[i].visibilityCapacity = 0;
+            mImpl->queryFrameSlots[i].visibilityUsed = 0;
+
+            id<MTLBuffer> visBuf = [mImpl->device newBufferWithLength:visBytes
+                options:MTLResourceStorageModeShared];
+            if (visBuf == nil)
+            {
+                T3D_LOG_WARNING(LOG_TAG_METALRENDERER,
+                    "initQueryResources: failed to create visibilityResultBuffer for frame slot %u (%zu bytes)",
+                    i, visBytes);
+                allVisReady = false;
+                break;
+            }
+            visBuf.label = [NSString stringWithFormat:@"T3D_VisibilityResultBuffer_Slot%u", i];
+            memset([visBuf contents], 0, visBytes);
+            mImpl->queryFrameSlots[i].visibilityBuffer = visBuf;
+            mImpl->queryFrameSlots[i].visibilityCapacity = kMetalVisibilitySlotsPerFrame;
+        }
+        if (!allVisReady)
+        {
+            for (uint32_t i = 0; i < kMetalMaxFramesInFlight; ++i)
+            {
+                mImpl->queryFrameSlots[i].visibilityBuffer = nil;
+                mImpl->queryFrameSlots[i].visibilityCapacity = 0;
+            }
+        }
+        mImpl->visibilityBuffersReady = allVisReady;
+
+        // 2. 探测 GPU 时间戳 CounterSet、可用采样点，并尝试为每个在途帧槽分配 MTLCounterSampleBuffer
+        mImpl->timestampCounterSet = nil;
+        mImpl->timestampSupportsStageBoundary = false;
+        mImpl->timestampSupportsDrawBoundary = false;
+        mImpl->timestampSupportsBlitBoundary = false;
+        mImpl->timestampSupportsDispatchBoundary = false;
+        mImpl->timestampPath = TimestampSamplingPath::kDisabled;
+        for (uint32_t i = 0; i < kMetalMaxFramesInFlight; ++i)
+        {
+            mImpl->queryFrameSlots[i].timestampBuffer = nil;
+            mImpl->queryFrameSlots[i].timestampCapacity = 0;
+            mImpl->queryFrameSlots[i].timestampUsed = 0;
+        }
+
+        if (@available(macOS 11.0, iOS 14.0, *))
+        {
+            id<MTLCounterSet> tsSet = nil;
+            for (id<MTLCounterSet> set in mImpl->device.counterSets)
+            {
+                if ([set.name isEqualToString:MTLCommonCounterSetTimestamp])
+                {
+                    bool hasTimestampCounter = false;
+                    for (id<MTLCounter> counter in set.counters)
+                    {
+                        if ([counter.name isEqualToString:MTLCommonCounterTimestamp])
+                        {
+                            hasTimestampCounter = true;
+                            break;
+                        }
+                    }
+                    if (hasTimestampCounter)
+                    {
+                        tsSet = set;
+                        break;
+                    }
+                }
+            }
+
+            mImpl->timestampSupportsStageBoundary =
+                [mImpl->device supportsCounterSampling:MTLCounterSamplingPointAtStageBoundary];
+            mImpl->timestampSupportsDrawBoundary =
+                [mImpl->device supportsCounterSampling:MTLCounterSamplingPointAtDrawBoundary];
+            mImpl->timestampSupportsBlitBoundary =
+                [mImpl->device supportsCounterSampling:MTLCounterSamplingPointAtBlitBoundary];
+            mImpl->timestampSupportsDispatchBoundary =
+                [mImpl->device supportsCounterSampling:MTLCounterSamplingPointAtDispatchBoundary];
+
+            // Render/Blit 显式采样需同时满足 AtDrawBoundary & AtBlitBoundary；
+            // 否则当 AtStageBoundary 可用时，走切分 Pass + MTLBlitPassDescriptor 预配 sampleBufferAttachments + MTLFence 路径
+            TimestampSamplingPath chosenPath = TimestampSamplingPath::kDisabled;
+            if (tsSet != nil)
+            {
+                if (mImpl->timestampSupportsDrawBoundary && mImpl->timestampSupportsBlitBoundary)
+                {
+                    chosenPath = TimestampSamplingPath::kDrawOrBlitBoundary;
+                }
+                else if (mImpl->timestampSupportsStageBoundary)
+                {
+                    chosenPath = TimestampSamplingPath::kStageBoundary;
+                }
+            }
+
+            if (tsSet != nil && chosenPath != TimestampSamplingPath::kDisabled)
+            {
+                bool allTsReady = true;
+                for (uint32_t i = 0; i < kMetalMaxFramesInFlight; ++i)
+                {
+                    MTLCounterSampleBufferDescriptor *desc = [[MTLCounterSampleBufferDescriptor alloc] init];
+                    desc.counterSet = tsSet;
+                    desc.storageMode = MTLStorageModeShared;
+                    desc.sampleCount = kMetalTimestampSlotsPerFrame;
+                    desc.label = [NSString stringWithFormat:@"T3D_TimestampSampleBuffer_Slot%u", i];
+
+                    NSError *err = nil;
+                    id<MTLCounterSampleBuffer> csb =
+                        [mImpl->device newCounterSampleBufferWithDescriptor:desc error:&err];
+                    if (csb == nil)
+                    {
+                        T3D_LOG_WARNING(LOG_TAG_METALRENDERER,
+                            "initQueryResources: newCounterSampleBufferWithDescriptor failed for slot %u: %s",
+                            i, err != nil ? [[err localizedDescription] UTF8String] : "unknown");
+                        allTsReady = false;
+                        break;
+                    }
+                    mImpl->queryFrameSlots[i].timestampBuffer = csb;
+                    mImpl->queryFrameSlots[i].timestampCapacity = kMetalTimestampSlotsPerFrame;
+                }
+
+                // StageBoundary 路径额外准备 MTLFence 和 16 字节 dummy buffer 以保证真实 GPU Blit 阶段按序采样
+                if (allTsReady && chosenPath == TimestampSamplingPath::kStageBoundary)
+                {
+                    mImpl->timestampFence = [mImpl->device newFence];
+                    mImpl->timestampDummySrc = [mImpl->device newBufferWithLength:16 options:MTLResourceStorageModePrivate];
+                    mImpl->timestampDummyDst = [mImpl->device newBufferWithLength:16 options:MTLResourceStorageModePrivate];
+                    if (mImpl->timestampFence == nil || mImpl->timestampDummySrc == nil || mImpl->timestampDummyDst == nil)
+                    {
+                        T3D_LOG_WARNING(LOG_TAG_METALRENDERER,
+                            "initQueryResources: failed to create stage-boundary timestamp fence/dummy buffers");
+                        allTsReady = false;
+                    }
+                    else
+                    {
+                        mImpl->timestampFence.label = @"T3D_TimestampStageFence";
+                        mImpl->timestampDummySrc.label = @"T3D_TimestampDummySrc";
+                        mImpl->timestampDummyDst.label = @"T3D_TimestampDummyDst";
+                    }
+                }
+
+                if (allTsReady)
+                {
+                    mImpl->timestampCounterSet = tsSet;
+                    mImpl->timestampPath = chosenPath;
+                    // 埋入初始 CPU/GPU 同步锚点
+                    const TimestampSyncSample seedSample = SampleCpuGpuSyncPoint(mImpl->device);
+                    if (seedSample.valid && mImpl->timestampCalibrator != nullptr)
+                    {
+                        mImpl->timestampCalibrator->seed(seedSample);
+                    }
+                }
+                else
+                {
+                    for (uint32_t i = 0; i < kMetalMaxFramesInFlight; ++i)
+                    {
+                        mImpl->queryFrameSlots[i].timestampBuffer = nil;
+                        mImpl->queryFrameSlots[i].timestampCapacity = 0;
+                    }
+                    mImpl->timestampFence = nil;
+                    mImpl->timestampDummySrc = nil;
+                    mImpl->timestampDummyDst = nil;
+                }
+            }
+        }
+
+        return T3D_OK;
     }
 
     //--------------------------------------------------------------------------
@@ -2906,10 +3493,14 @@ namespace Tiny3D
         }
         mCapabilities.logFormatSupport(LOG_TAG_METALRENDERER);
 
-        // GPU 查询（MTLCounterSampleBuffer / visibility result buffer）尚未接入
-        mCapabilities.supportsOcclusionQuery = false;
-        mCapabilities.supportsBinaryOcclusionQuery = false;
-        mCapabilities.supportsTimestampQuery = false;
+        // GPU 查询：分别按实际硬件资源和采样点支持独立开启
+        // Metal 不支持管线统计查询与 GPU 条件渲染（Predication），二值遮挡查询不等于 Predication
+        const bool visReady = (mImpl != nullptr && mImpl->visibilityBuffersReady);
+        mCapabilities.supportsOcclusionQuery = visReady && !mImpl->faultInject.forceDisableOcclusionQuery;
+        mCapabilities.supportsBinaryOcclusionQuery = visReady && !mImpl->faultInject.forceDisableBinaryOcclusionQuery;
+        mCapabilities.supportsTimestampQuery = (mImpl != nullptr
+            && mImpl->timestampPath != TimestampSamplingPath::kDisabled
+            && !mImpl->faultInject.forceDisableTimestampQuery);
         mCapabilities.supportsPipelineStatisticsQuery = false;
         mCapabilities.supportsPredication = false;
         // Metal 支持通过 newTextureViewWithPixelFormat:textureType:levels:slices: 创建子资源 SRV 视图；
@@ -2936,11 +3527,21 @@ namespace Tiny3D
         mCapabilities.supportsReadback = (mImpl != nullptr && mImpl->device != nil);
 
         T3D_LOG_INFO(LOG_TAG_METALRENDERER,
-            "Metal capabilities: supportsTextureSubresourceViews=%d, supportsReadOnlyDepthStencil=%d, supportsReversedZ=%d, supportsReadback=%d",
+            "Metal capabilities: supportsTextureSubresourceViews=%d, supportsReadOnlyDepthStencil=%d, supportsReversedZ=%d, supportsReadback=%d, "
+            "supportsOcclusionQuery=%d, supportsBinaryOcclusionQuery=%d, supportsTimestampQuery=%d "
+            "(samplingPoints: stage=%d draw=%d blit=%d dispatch=%d, path=%u)",
             mCapabilities.supportsTextureSubresourceViews ? 1 : 0,
             mCapabilities.supportsReadOnlyDepthStencil ? 1 : 0,
             mCapabilities.supportsReversedZ ? 1 : 0,
-            mCapabilities.supportsReadback ? 1 : 0);
+            mCapabilities.supportsReadback ? 1 : 0,
+            mCapabilities.supportsOcclusionQuery ? 1 : 0,
+            mCapabilities.supportsBinaryOcclusionQuery ? 1 : 0,
+            mCapabilities.supportsTimestampQuery ? 1 : 0,
+            (mImpl != nullptr && mImpl->timestampSupportsStageBoundary) ? 1 : 0,
+            (mImpl != nullptr && mImpl->timestampSupportsDrawBoundary) ? 1 : 0,
+            (mImpl != nullptr && mImpl->timestampSupportsBlitBoundary) ? 1 : 0,
+            (mImpl != nullptr && mImpl->timestampSupportsDispatchBoundary) ? 1 : 0,
+            (mImpl != nullptr) ? static_cast<uint32_t>(mImpl->timestampPath) : 0u);
     }
 
     //--------------------------------------------------------------------------
@@ -3024,6 +3625,14 @@ namespace Tiny3D
                     [mImpl->encoder popDebugGroup];
                     itr->encoderGen = 0;
                 }
+            }
+            if (mImpl->timestampPath == TimestampSamplingPath::kStageBoundary
+                && mImpl->timestampFence != nil)
+            {
+                // StageBoundary 时间戳模式：在每个 Render Pass 片段阶段末尾更新 Fence，
+                // 确保紧随其后的时间戳 Blit Pass 严格等待先前绘制全部完成
+                [mImpl->encoder updateFence:mImpl->timestampFence afterStages:MTLRenderStageFragment];
+                mImpl->timestampFenceUpdatedInCmd = true;
             }
             [mImpl->encoder endEncoding];
             mImpl->encoder = nil;
@@ -3131,7 +3740,8 @@ namespace Tiny3D
             return;
         }
 
-        // 1. 结束活跃编码器并补齐未弹出的命令缓冲调试分组
+        // 1. 先作废任何未闭合的活跃遮挡查询，再结束活跃编码器并补齐未弹出的命令缓冲调试分组
+        invalidateActiveOcclusionQuery();
         endEncoder();
         if (mImpl->cmd != nil)
         {
@@ -3145,9 +3755,14 @@ namespace Tiny3D
         }
         mImpl->debugGroups.clear();
         mImpl->deferredCmdPops = 0;
+        mImpl->timestampFenceUpdatedInCmd = false;
+        mImpl->timestampFencePendingForRender = false;
 
         // 2. 清除挂起的清屏标志，防止残留污染后续目标或下一帧
         mImpl->clearAllPendingClears();
+
+        // 2.4 取消本帧尚未提交的查询，使其已发起序号全部发布 kInvalid，防永久 Pending
+        discardQueriesOnAbortOrDestroy(false);
 
         // 2.5 收束未提交/在途读回命令、废弃遗留票据并清空空闲 staging 池（保持池可用供后续帧恢复）
         discardReadbacksOnAbortOrDestroy(false);
@@ -3268,6 +3883,218 @@ namespace Tiny3D
                 mImpl->readbackStagingPool->clearIdle();
             }
         }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void MetalContext::drainCompletedQueriesNonBlocking()
+    {
+        if (mImpl == nullptr || mImpl->queryPublishQueue == nullptr)
+        {
+            return;
+        }
+
+        std::vector<CompletedQueryRecord> ready;
+        mImpl->queryPublishQueue->drainTo(ready);
+        if (ready.empty())
+        {
+            return;
+        }
+
+        // 严格按发起序（issueOrder）升序串行发布，过滤迟到的旧序号，绝不让旧结果覆盖新发起
+        std::sort(ready.begin(), ready.end(),
+            [](const CompletedQueryRecord &a, const CompletedQueryRecord &b) {
+                return a.issueOrder < b.issueOrder;
+            });
+
+        for (const CompletedQueryRecord &rec : ready)
+        {
+            if (rec.query == nullptr)
+            {
+                continue;
+            }
+            if (rec.issueOrder < rec.query->getLastPublishedOrder())
+            {
+                mImpl->diagnostics.queryStaleFiltered++;
+                continue;
+            }
+
+            rec.query->setLastPublishedOrder(rec.issueOrder);
+            rec.query->publish(rec.serial, rec.status, rec.result);
+
+            switch (rec.status)
+            {
+            case QueryStatus::kReady:
+                mImpl->diagnostics.queryPublishedReady++;
+                break;
+            case QueryStatus::kDisjoint:
+                mImpl->diagnostics.queryPublishedDisjoint++;
+                break;
+            default:
+                mImpl->diagnostics.queryPublishedInvalid++;
+                break;
+            }
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void MetalContext::invalidateActiveOcclusionQuery()
+    {
+        if (mImpl == nullptr || mImpl->activeOcclusion.query == nullptr)
+        {
+            return;
+        }
+
+        MetalQueryPtr active = mImpl->activeOcclusion.query;
+        if (mImpl->encoder != nil)
+        {
+            [mImpl->encoder setVisibilityResultMode:MTLVisibilityResultModeDisabled offset:0];
+        }
+
+        uint32_t discardedSerial = 0;
+        if (active->isActive() && active->markEnd(LOG_TAG_METALRENDERER, discardedSerial))
+        {
+            CompletedQueryRecord rec;
+            rec.query = active;
+            rec.serial = discardedSerial;
+            rec.issueOrder = ++mImpl->nextQueryIssueOrder;
+            rec.status = QueryStatus::kInvalid;
+            rec.result = QueryResult{};
+            rec.result.type = active->getQueryType();
+            if (mImpl->queryPublishQueue != nullptr)
+            {
+                mImpl->queryPublishQueue->pushOne(std::move(rec));
+            }
+            drainCompletedQueriesNonBlocking();
+        }
+
+        mImpl->diagnostics.queryUnclosedInvalidations++;
+        T3D_LOG_WARNING(LOG_TAG_METALRENDERER,
+            "Query %s was still active across frame boundary; ending active state and invalidating serial %u",
+            getQueryTypeName(active->getQueryType()), discardedSerial);
+        mImpl->activeOcclusion.reset();
+    }
+
+    //--------------------------------------------------------------------------
+
+    void MetalContext::discardQueriesOnAbortOrDestroy(bool waitSubmitted)
+    {
+        if (mImpl == nullptr)
+        {
+            return;
+        }
+
+        invalidateActiveOcclusionQuery();
+
+        // 将本帧所有未提交的已发起查询立即标为 kInvalid，避免取消提交导致永久 Pending
+        if (!mImpl->currentFrameQueries.empty())
+        {
+            std::vector<CompletedQueryRecord> aborted;
+            aborted.reserve(mImpl->currentFrameQueries.size());
+            for (const IssuedQueryRecord &issued : mImpl->currentFrameQueries)
+            {
+                if (issued.query == nullptr)
+                {
+                    continue;
+                }
+                CompletedQueryRecord rec;
+                rec.query = issued.query;
+                rec.serial = issued.serial;
+                rec.issueOrder = issued.issueOrder;
+                rec.status = QueryStatus::kInvalid;
+                rec.result = QueryResult{};
+                rec.result.type = issued.type;
+                aborted.push_back(std::move(rec));
+            }
+            mImpl->currentFrameQueries.clear();
+            if (mImpl->queryPublishQueue != nullptr)
+            {
+                mImpl->queryPublishQueue->pushBatch(std::move(aborted));
+            }
+        }
+
+        if (waitSubmitted && !mImpl->submittedQueryCmds.empty())
+        {
+            std::vector<id<MTLCommandBuffer>> cmds;
+            cmds.swap(mImpl->submittedQueryCmds);
+            for (id<MTLCommandBuffer> cb : cmds)
+            {
+                if (cb != nil)
+                {
+                    [cb waitUntilCompleted];
+                    if (cb.status == MTLCommandBufferStatusError)
+                    {
+                        reportCommandBufferErrorIfFatal((__bridge void *)cb, "Query::drainOnDestroy");
+                    }
+                }
+            }
+        }
+
+        drainCompletedQueriesNonBlocking();
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult MetalContext::continueActiveOcclusionOnNewEncoder()
+    {
+        if (mImpl == nullptr || mImpl->encoder == nil || mImpl->activeOcclusion.query == nullptr)
+        {
+            return T3D_OK;
+        }
+
+        if (mImpl->activeOcclusion.failed)
+        {
+            [mImpl->encoder setVisibilityResultMode:MTLVisibilityResultModeDisabled offset:0];
+            return T3D_ERR_FAIL;
+        }
+
+        if (mImpl->activeFrameSlot < 0
+            || mImpl->activeFrameSlot >= static_cast<int32_t>(kMetalMaxFramesInFlight))
+        {
+            mImpl->activeOcclusion.failed = true;
+            [mImpl->encoder setVisibilityResultMode:MTLVisibilityResultModeDisabled offset:0];
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        QueryFrameSlotResources &slotRes = mImpl->queryFrameSlots[mImpl->activeFrameSlot];
+        if (slotRes.visibilityBuffer == nil)
+        {
+            mImpl->activeOcclusion.failed = true;
+            [mImpl->encoder setVisibilityResultMode:MTLVisibilityResultModeDisabled offset:0];
+            return T3D_ERR_METAL_BUFFER;
+        }
+
+        const MTLVisibilityResultMode mode = (mImpl->activeOcclusion.type == QueryType::kBinaryOcclusion)
+            ? MTLVisibilityResultModeBoolean : MTLVisibilityResultModeCounting;
+
+        if (mImpl->activeOcclusion.initialSlotUnused && !mImpl->activeOcclusion.slotIndices.empty())
+        {
+            const uint32_t slotIdx = mImpl->activeOcclusion.slotIndices[0];
+            mImpl->activeOcclusion.initialSlotUnused = false;
+            [mImpl->encoder setVisibilityResultMode:mode offset:static_cast<NSUInteger>(slotIdx) * sizeof(uint64_t)];
+            return T3D_OK;
+        }
+
+        // 中途重建了新 Render Encoder：必须分配新槽位，避免覆盖前一段 Pass 写入的样本数
+        const uint32_t limit = mImpl->effectiveVisibilitySlotLimit(slotRes.visibilityCapacity);
+        if (slotRes.visibilityUsed >= limit)
+        {
+            mImpl->activeOcclusion.failed = true;
+            mImpl->diagnostics.queryRejectedCalls++;
+            [mImpl->encoder setVisibilityResultMode:MTLVisibilityResultModeDisabled offset:0];
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "continueActiveOcclusionOnNewEncoder: visibilityResultBuffer slots exhausted (%u/%u); "
+                "marking active %s query invalid to avoid partial counts !",
+                slotRes.visibilityUsed, limit, getQueryTypeName(mImpl->activeOcclusion.type));
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        const uint32_t nextSlot = slotRes.visibilityUsed++;
+        mImpl->activeOcclusion.slotIndices.push_back(nextSlot);
+        mImpl->diagnostics.queryOcclusionEncoderContinuations++;
+        [mImpl->encoder setVisibilityResultMode:mode offset:static_cast<NSUInteger>(nextSlot) * sizeof(uint64_t)];
+        return T3D_OK;
     }
 
     //--------------------------------------------------------------------------
@@ -3815,6 +4642,18 @@ namespace Tiny3D
             }
         }
 
+        // 创建 Render encoder 之前将当前帧槽独占的 visibilityResultBuffer 挂载到 pass descriptor
+        if (mImpl->activeFrameSlot >= 0
+            && mImpl->activeFrameSlot < static_cast<int32_t>(kMetalMaxFramesInFlight))
+        {
+            id<MTLBuffer> visBuf = mImpl->queryFrameSlots[mImpl->activeFrameSlot].visibilityBuffer;
+            if (visBuf != nil)
+            {
+                pass.visibilityResultBuffer = visBuf;
+                mImpl->retainBufferInCurrentFrame(visBuf);
+            }
+        }
+
         id<MTLRenderCommandEncoder> newEncoder = nil;
         if (!ConsumeFault(mImpl->faultInject.failRenderEncoder))
         {
@@ -4137,12 +4976,24 @@ namespace Tiny3D
             return T3D_FAILED(dssRet) ? dssRet : T3D_ERR_METAL_PSO;
         }
 
+        if (mImpl->timestampFencePendingForRender
+            && mImpl->timestampFenceUpdatedInCmd
+            && mImpl->timestampFence != nil)
+        {
+            // 等待前序时间戳 Blit Pass 完成，保证后续绘制严格位于该时间戳采样点之后
+            [mImpl->encoder waitForFence:mImpl->timestampFence beforeStages:MTLRenderStageVertex];
+            mImpl->timestampFencePendingForRender = false;
+        }
+
         id<MTLDepthStencilState> dss = (__bridge id<MTLDepthStencilState>)nativeDSS;
         [mImpl->encoder setDepthStencilState:dss];
         [mImpl->encoder setStencilReferenceValue:stencilRef];
         mImpl->encoderDSSValid = true;
         [mImpl->encoder setBlendColorRed:mImpl->blendConstant[0] green:mImpl->blendConstant[1]
             blue:mImpl->blendConstant[2] alpha:mImpl->blendConstant[3]];
+
+        // 若有活跃遮挡查询跨越了 encoder 重建，为其分配新槽并恢复 visibility result mode
+        continueActiveOcclusionOnNewEncoder();
         return T3D_OK;
     }
 
@@ -13283,6 +14134,9 @@ namespace Tiny3D
         }
         mImpl->frameTicketHeld = true;
 
+        // 非阻塞派发上一批已完成的查询结果
+        drainCompletedQueriesNonBlocking();
+
         // 按真实空闲状态分配帧槽，不依赖帧号取模
         const int32_t slot = mImpl->frameSync->acquireFreeSlot();
         if (slot < 0)
@@ -13292,6 +14146,23 @@ namespace Tiny3D
             return T3D_ERR_FAIL;
         }
         mImpl->activeFrameSlot = slot;
+
+        // 复用当前空闲帧槽前清零 visibilityResultBuffer 并重置本帧查询游标
+        // （上一帧 GPU 完成回调已先取走全部查询数据再归还此槽，清零安全无竞争）
+        {
+            QueryFrameSlotResources &qRes = mImpl->queryFrameSlots[slot];
+            qRes.visibilityUsed = 0;
+            qRes.timestampUsed = 0;
+            if (qRes.visibilityBuffer != nil && qRes.visibilityCapacity > 0)
+            {
+                memset([qRes.visibilityBuffer contents], 0,
+                    static_cast<size_t>(qRes.visibilityCapacity) * sizeof(uint64_t));
+            }
+        }
+        mImpl->activeOcclusion.reset();
+        mImpl->currentFrameQueries.clear();
+        mImpl->timestampFenceUpdatedInCmd = false;
+        mImpl->timestampFencePendingForRender = false;
 
         frameWin->setFrameActiveHint(true);
 
@@ -13340,6 +14211,14 @@ namespace Tiny3D
             mImpl->debugGroups.clear();
             mImpl->deferredCmdPops = 0;
             return T3D_ERR_INVALID_POINTER;
+        }
+
+        drainCompletedQueriesNonBlocking();
+
+        // 任何未闭合的遮挡查询不得跨帧：立即结束活动态并将该次作废
+        if (mImpl->activeOcclusion.query != nullptr)
+        {
+            invalidateActiveOcclusionQuery();
         }
 
         endEncoder();
@@ -13434,12 +14313,228 @@ namespace Tiny3D
         auto committedReadbacksHolder =
             std::make_shared<std::vector<std::shared_ptr<ReadbackRequestState>>>(std::move(committedReadbacks));
 
+        // 本帧发起的所有 GPU 查询移交完成回调：GPU 完成后先提取纯数值再释放帧槽，
+        // 确保下一帧清零/复用帧槽前全部数据已取走，且由串行发布路径按发起序过滤旧序号
+        std::vector<IssuedQueryRecord> committedQueries;
+        committedQueries.swap(mImpl->currentFrameQueries);
+        bool hasCommittedTimestamp = false;
+        for (const IssuedQueryRecord &iq : committedQueries)
+        {
+            if (iq.type == QueryType::kTimestamp && !iq.failed && iq.hasTimestampSlot)
+            {
+                hasCommittedTimestamp = true;
+                break;
+            }
+        }
+        const TimestampSyncSample beforeSubmitTsSample = hasCommittedTimestamp
+            ? SampleCpuGpuSyncPoint(mImpl->device) : TimestampSyncSample{};
+        id<MTLBuffer> frameVisBuffer = mImpl->queryFrameSlots[committedSlot].visibilityBuffer;
+        const uint32_t frameVisCapacity = mImpl->queryFrameSlots[committedSlot].visibilityCapacity;
+        id<MTLCounterSampleBuffer> frameTsBuffer = mImpl->queryFrameSlots[committedSlot].timestampBuffer;
+        const uint32_t frameTsUsed = mImpl->queryFrameSlots[committedSlot].timestampUsed;
+        const bool simulateQueryGpuError = ConsumeFault(mImpl->faultInject.simulateQueryGpuError);
+        std::shared_ptr<QueryPublishQueue> queryPublishQueue = mImpl->queryPublishQueue;
+        std::shared_ptr<TimestampCalibrator> tsCalibrator = mImpl->timestampCalibrator;
+        id<MTLDevice> queryDevice = mImpl->device;
+        auto committedQueriesHolder =
+            std::make_shared<std::vector<IssuedQueryRecord>>(std::move(committedQueries));
+
+        // 清理已完成的旧查询命令缓冲记录，并追踪当前带查询的命令缓冲以供销毁时排空
+        if (!mImpl->submittedQueryCmds.empty())
+        {
+            mImpl->submittedQueryCmds.erase(
+                std::remove_if(mImpl->submittedQueryCmds.begin(), mImpl->submittedQueryCmds.end(),
+                    [](id<MTLCommandBuffer> cb) {
+                        return cb == nil
+                            || cb.status == MTLCommandBufferStatusCompleted
+                            || cb.status == MTLCommandBufferStatusError;
+                    }),
+                mImpl->submittedQueryCmds.end());
+        }
+        if (committedQueriesHolder != nullptr && !committedQueriesHolder->empty())
+        {
+            mImpl->submittedQueryCmds.push_back(commitCmd);
+        }
+        mImpl->timestampFenceUpdatedInCmd = false;
+        mImpl->timestampFencePendingForRender = false;
+
         // 成功提交后，无论是否已设备丢失或 GPU 报错，addCompletedHandler 都恰好归还一次槽、在途引用与票
         [commitCmd addCompletedHandler:^(id<MTLCommandBuffer> cb) {
             const bool realError = (cb.status == MTLCommandBufferStatusError);
             const bool hadError = realError || simulateCompletedError;
             NSError *err = cb.error;
             const NSInteger code = (err != nil) ? err.code : 0;
+
+            // 先解析并取走本帧全部查询结果，再释放在途槽（保证复用清零前数据已安全带走）
+            if (committedQueriesHolder != nullptr && !committedQueriesHolder->empty()
+                && queryPublishQueue != nullptr)
+            {
+                const bool queryGpuFailed = realError || simulateQueryGpuError;
+
+                // 时间戳批量 resolve 与时基校准
+                NSData *resolvedTsData = nil;
+                const MTLCounterResultTimestamp *resolvedTsArray = nullptr;
+                uint32_t resolvedTsCount = 0;
+                double nsPerGpuTick = 0.0;
+                uint64_t anchorCpuNs = 0;
+                uint64_t anchorGpuTick = 0;
+                bool frameTsDisjoint = false;
+                bool frameTsCalibrated = false;
+                TimestampSyncSample afterCompleteTsSample {};
+
+                if (hasCommittedTimestamp && !queryGpuFailed && frameTsBuffer != nil && frameTsUsed > 0)
+                {
+                    if (@available(macOS 10.15, iOS 14.0, *))
+                    {
+                        afterCompleteTsSample = SampleCpuGpuSyncPoint(queryDevice);
+                        if (tsCalibrator != nullptr)
+                        {
+                            frameTsCalibrated = tsCalibrator->calibrateForFrame(
+                                beforeSubmitTsSample, afterCompleteTsSample,
+                                nsPerGpuTick, anchorCpuNs, anchorGpuTick, frameTsDisjoint);
+                        }
+                        else
+                        {
+                            frameTsDisjoint = true;
+                        }
+
+                        resolvedTsData = [frameTsBuffer resolveCounterRange:NSMakeRange(0, frameTsUsed)];
+                        if (resolvedTsData != nil
+                            && resolvedTsData.length >= static_cast<NSUInteger>(frameTsUsed) * sizeof(MTLCounterResultTimestamp))
+                        {
+                            resolvedTsArray = static_cast<const MTLCounterResultTimestamp *>(resolvedTsData.bytes);
+                            resolvedTsCount = frameTsUsed;
+                        }
+                    }
+                }
+
+                const uint64_t *visWords = (frameVisBuffer != nil)
+                    ? static_cast<const uint64_t *>([frameVisBuffer contents]) : nullptr;
+
+                std::vector<CompletedQueryRecord> completedBatch;
+                completedBatch.reserve(committedQueriesHolder->size());
+
+                for (const IssuedQueryRecord &iq : *committedQueriesHolder)
+                {
+                    if (iq.query == nullptr)
+                    {
+                        continue;
+                    }
+
+                    CompletedQueryRecord outRec;
+                    outRec.query = iq.query;
+                    outRec.serial = iq.serial;
+                    outRec.issueOrder = iq.issueOrder;
+                    outRec.result = QueryResult{};
+                    outRec.result.type = iq.type;
+
+                    if (iq.failed || queryGpuFailed)
+                    {
+                        outRec.status = QueryStatus::kInvalid;
+                        completedBatch.push_back(std::move(outRec));
+                        continue;
+                    }
+
+                    if (iq.type == QueryType::kOcclusion || iq.type == QueryType::kBinaryOcclusion)
+                    {
+                        if (visWords == nullptr)
+                        {
+                            outRec.status = QueryStatus::kInvalid;
+                            completedBatch.push_back(std::move(outRec));
+                            continue;
+                        }
+
+                        bool rangeOk = true;
+                        uint64_t accum = 0;
+                        for (uint32_t sIdx : iq.visibilitySlots)
+                        {
+                            if (sIdx >= frameVisCapacity)
+                            {
+                                rangeOk = false;
+                                break;
+                            }
+                            const uint64_t val = visWords[sIdx];
+                            if (iq.type == QueryType::kBinaryOcclusion)
+                            {
+                                if (val != 0)
+                                {
+                                    accum = 1;
+                                }
+                            }
+                            else
+                            {
+                                if (accum > std::numeric_limits<uint64_t>::max() - val)
+                                {
+                                    accum = std::numeric_limits<uint64_t>::max();
+                                }
+                                else
+                                {
+                                    accum += val;
+                                }
+                            }
+                        }
+
+                        if (!rangeOk)
+                        {
+                            outRec.status = QueryStatus::kInvalid;
+                        }
+                        else
+                        {
+                            outRec.result.samplesPassed = (iq.type == QueryType::kBinaryOcclusion)
+                                ? ((accum != 0) ? 1ull : 0ull) : accum;
+                            outRec.status = QueryStatus::kReady;
+                        }
+                    }
+                    else if (iq.type == QueryType::kTimestamp)
+                    {
+                        if (iq.simulateDisjoint || frameTsDisjoint)
+                        {
+                            outRec.status = QueryStatus::kDisjoint;
+                        }
+                        else if (!iq.hasTimestampSlot || resolvedTsArray == nullptr
+                            || iq.timestampSlot >= resolvedTsCount || !frameTsCalibrated)
+                        {
+                            outRec.status = QueryStatus::kInvalid;
+                        }
+                        else
+                        {
+                            const uint64_t rawTick = iq.simulateErrorValue
+                                ? MTLCounterErrorValue : resolvedTsArray[iq.timestampSlot].timestamp;
+                            if (rawTick == MTLCounterErrorValue || rawTick == 0)
+                            {
+                                outRec.status = QueryStatus::kInvalid;
+                            }
+                            else
+                            {
+                                uint64_t convertedNs = 0;
+                                bool sampleDisjoint = false;
+                                if (TimestampCalibrator::convertGpuTickToNs(
+                                        rawTick, anchorCpuNs, anchorGpuTick, nsPerGpuTick,
+                                        beforeSubmitTsSample.gpuTick, afterCompleteTsSample.gpuTick,
+                                        convertedNs, sampleDisjoint))
+                                {
+                                    outRec.result.timestamp = convertedNs;
+                                    outRec.status = QueryStatus::kReady;
+                                }
+                                else
+                                {
+                                    outRec.status = sampleDisjoint
+                                        ? QueryStatus::kDisjoint : QueryStatus::kInvalid;
+                                }
+                            }
+                        }
+                    }
+                    else
+                    {
+                        outRec.status = QueryStatus::kInvalid;
+                    }
+
+                    completedBatch.push_back(std::move(outRec));
+                }
+
+                queryPublishQueue->pushBatch(std::move(completedBatch));
+                committedQueriesHolder->clear();
+            }
 
             if (committedReadbacksHolder != nullptr)
             {
@@ -13528,6 +14623,460 @@ namespace Tiny3D
             return flushRet;
         }
         return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    RHIQueryPtr MetalContext::createQuery(QueryType type)
+    {
+        if (mImpl == nullptr || mImpl->device == nil)
+        {
+            return nullptr;
+        }
+
+        mImpl->diagnostics.queryCreateCalls++;
+
+        if (!mCapabilities.checkQueryType(LOG_TAG_METALRENDERER, type))
+        {
+            mImpl->diagnostics.queryCreateRejectedCalls++;
+            return nullptr;
+        }
+
+        if (ConsumeFault(mImpl->faultInject.failQueryCreation))
+        {
+            mImpl->diagnostics.queryCreateRejectedCalls++;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createQuery: fault-injected creation failure for %s query !",
+                getQueryTypeName(type));
+            return nullptr;
+        }
+
+        void *nativeObj = nullptr;
+        if (type == QueryType::kOcclusion || type == QueryType::kBinaryOcclusion)
+        {
+            if (!mImpl->visibilityBuffersReady || mImpl->queryFrameSlots[0].visibilityBuffer == nil)
+            {
+                mImpl->diagnostics.queryCreateRejectedCalls++;
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "createQuery: visibilityResultBuffer is not available for %s query !",
+                    getQueryTypeName(type));
+                return nullptr;
+            }
+            nativeObj = (__bridge void *)mImpl->queryFrameSlots[0].visibilityBuffer;
+        }
+        else if (type == QueryType::kTimestamp)
+        {
+            if (mImpl->timestampPath == TimestampSamplingPath::kDisabled
+                || mImpl->queryFrameSlots[0].timestampBuffer == nil)
+            {
+                mImpl->diagnostics.queryCreateRejectedCalls++;
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "createQuery: MTLCounterSampleBuffer is not available for Timestamp query !");
+                return nullptr;
+            }
+            nativeObj = (__bridge void *)mImpl->queryFrameSlots[0].timestampBuffer;
+        }
+        else
+        {
+            mImpl->diagnostics.queryCreateRejectedCalls++;
+            return nullptr;
+        }
+
+        return MetalQuery::create(type, (__bridge const void *)mImpl->device, nativeObj);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult MetalContext::beginQuery(RHIQuery *query)
+    {
+        if (mImpl == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        drainCompletedQueriesNonBlocking();
+
+        if (query == nullptr)
+        {
+            mImpl->diagnostics.queryRejectedCalls++;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "beginQuery: query is null !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (!mImpl->frameActive || mImpl->cmd == nil || mImpl->activeFrameSlot < 0
+            || mImpl->activeFrameSlot >= static_cast<int32_t>(kMetalMaxFramesInFlight))
+        {
+            mImpl->diagnostics.queryRejectedCalls++;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "beginQuery: must be called between beginRender and endRender !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        MetalQuery *metalQuery = dynamic_cast<MetalQuery *>(query);
+        if (metalQuery == nullptr
+            || metalQuery->getDeviceTag() != (__bridge const void *)mImpl->device)
+        {
+            mImpl->diagnostics.queryRejectedCalls++;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "beginQuery: query does not belong to this MetalContext !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const QueryType type = metalQuery->getQueryType();
+        if (type == QueryType::kTimestamp)
+        {
+            mImpl->diagnostics.queryRejectedCalls++;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "beginQuery: Timestamp query has no begin; call endQuery directly !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (type != QueryType::kOcclusion && type != QueryType::kBinaryOcclusion)
+        {
+            mImpl->diagnostics.queryRejectedCalls++;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "beginQuery: unsupported query type %s !", getQueryTypeName(type));
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (!mCapabilities.supportsQuery(type))
+        {
+            mImpl->diagnostics.queryRejectedCalls++;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "beginQuery: %s query is disabled by device capabilities !", getQueryTypeName(type));
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        // Metal 同一时刻只允许一个活跃的遮挡查询，禁止嵌套或重复开启
+        if (mImpl->activeOcclusion.query != nullptr)
+        {
+            mImpl->diagnostics.queryRejectedCalls++;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "beginQuery: nested occlusion query is not allowed while another %s query is active !",
+                getQueryTypeName(mImpl->activeOcclusion.type));
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        // 预检帧槽资源与可用槽位（槽位耗尽在 markBegin 前直接报错，不覆盖在途槽）
+        QueryFrameSlotResources &slotRes = mImpl->queryFrameSlots[mImpl->activeFrameSlot];
+        if (slotRes.visibilityBuffer == nil)
+        {
+            mImpl->diagnostics.queryRejectedCalls++;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "beginQuery: visibilityResultBuffer is null for frame slot %d !", mImpl->activeFrameSlot);
+            return T3D_ERR_METAL_BUFFER;
+        }
+
+        const uint32_t limit = mImpl->effectiveVisibilitySlotLimit(slotRes.visibilityCapacity);
+        if (slotRes.visibilityUsed >= limit)
+        {
+            mImpl->diagnostics.queryRejectedCalls++;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "beginQuery: visibilityResultBuffer slots exhausted (%u/%u) !",
+                slotRes.visibilityUsed, limit);
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        if (!metalQuery->markBegin(LOG_TAG_METALRENDERER))
+        {
+            mImpl->diagnostics.queryRejectedCalls++;
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const uint32_t slotIdx = slotRes.visibilityUsed++;
+        metalQuery->setNativeObject((__bridge void *)slotRes.visibilityBuffer);
+
+        mImpl->activeOcclusion.reset();
+        mImpl->activeOcclusion.query = metalQuery;
+        mImpl->activeOcclusion.type = type;
+        mImpl->activeOcclusion.slotIndices.push_back(slotIdx);
+
+        if (mImpl->encoder != nil)
+        {
+            const MTLVisibilityResultMode mode = (type == QueryType::kBinaryOcclusion)
+                ? MTLVisibilityResultModeBoolean : MTLVisibilityResultModeCounting;
+            mImpl->activeOcclusion.initialSlotUnused = false;
+            [mImpl->encoder setVisibilityResultMode:mode
+                                             offset:static_cast<NSUInteger>(slotIdx) * sizeof(uint64_t)];
+        }
+        else
+        {
+            // encoder 尚未创建：保留预分配的初始槽位，等 ensureEncoder()/applyEncoderState() 启用，
+            // 若期间零 Draw，清零后的初始槽自然输出 0
+            mImpl->activeOcclusion.initialSlotUnused = true;
+        }
+
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult MetalContext::endQuery(RHIQuery *query)
+    {
+        if (mImpl == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        drainCompletedQueriesNonBlocking();
+
+        if (query == nullptr)
+        {
+            mImpl->diagnostics.queryRejectedCalls++;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "endQuery: query is null !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (!mImpl->frameActive || mImpl->cmd == nil || mImpl->activeFrameSlot < 0
+            || mImpl->activeFrameSlot >= static_cast<int32_t>(kMetalMaxFramesInFlight))
+        {
+            mImpl->diagnostics.queryRejectedCalls++;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "endQuery: must be called between beginRender and endRender !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        MetalQuery *metalQuery = dynamic_cast<MetalQuery *>(query);
+        if (metalQuery == nullptr
+            || metalQuery->getDeviceTag() != (__bridge const void *)mImpl->device)
+        {
+            mImpl->diagnostics.queryRejectedCalls++;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "endQuery: query does not belong to this MetalContext !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const QueryType type = metalQuery->getQueryType();
+        QueryFrameSlotResources &slotRes = mImpl->queryFrameSlots[mImpl->activeFrameSlot];
+
+        if (type == QueryType::kOcclusion || type == QueryType::kBinaryOcclusion)
+        {
+            if (mImpl->activeOcclusion.query.get() != metalQuery || !metalQuery->isActive())
+            {
+                mImpl->diagnostics.queryRejectedCalls++;
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "endQuery: %s query does not match currently active occlusion query !",
+                    getQueryTypeName(type));
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            uint32_t serial = 0;
+            if (!metalQuery->markEnd(LOG_TAG_METALRENDERER, serial))
+            {
+                mImpl->diagnostics.queryRejectedCalls++;
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            if (mImpl->encoder != nil)
+            {
+                [mImpl->encoder setVisibilityResultMode:MTLVisibilityResultModeDisabled offset:0];
+            }
+
+            IssuedQueryRecord rec;
+            rec.query = mImpl->activeOcclusion.query;
+            rec.type = type;
+            rec.serial = serial;
+            rec.issueOrder = ++mImpl->nextQueryIssueOrder;
+            rec.failed = mImpl->activeOcclusion.failed;
+            rec.visibilitySlots = std::move(mImpl->activeOcclusion.slotIndices);
+
+            mImpl->currentFrameQueries.push_back(std::move(rec));
+            mImpl->activeOcclusion.reset();
+
+            if (type == QueryType::kOcclusion)
+            {
+                mImpl->diagnostics.queryOcclusionIssues++;
+            }
+            else
+            {
+                mImpl->diagnostics.queryBinaryOcclusionIssues++;
+            }
+            return T3D_OK;
+        }
+
+        if (type == QueryType::kTimestamp)
+        {
+            if (!mCapabilities.supportsTimestampQuery
+                || mImpl->timestampPath == TimestampSamplingPath::kDisabled
+                || slotRes.timestampBuffer == nil)
+            {
+                mImpl->diagnostics.queryRejectedCalls++;
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "endQuery: Timestamp query is not supported on this device !");
+                return T3D_ERR_NOT_IMPLEMENT;
+            }
+
+            // 预检时间戳采样槽（耗尽在 markEnd 前报错，不推进序号、不覆盖在途槽）
+            const uint32_t limit = mImpl->effectiveTimestampSlotLimit(slotRes.timestampCapacity);
+            if (slotRes.timestampUsed >= limit)
+            {
+                mImpl->diagnostics.queryRejectedCalls++;
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "endQuery: MTLCounterSampleBuffer slots exhausted (%u/%u) !",
+                    slotRes.timestampUsed, limit);
+                return T3D_ERR_OUT_OF_BOUND;
+            }
+
+            // 结束命令前先 markEnd 分配本次序号；若后续编码失败则立即将该序号发布 kInvalid
+            uint32_t serial = 0;
+            if (!metalQuery->markEnd(LOG_TAG_METALRENDERER, serial))
+            {
+                mImpl->diagnostics.queryRejectedCalls++;
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            const uint64_t issueOrder = ++mImpl->nextQueryIssueOrder;
+            const uint32_t slotIdx = slotRes.timestampUsed++;
+            metalQuery->setNativeObject((__bridge void *)slotRes.timestampBuffer);
+
+            bool encodeOk = false;
+            const bool injectEncodeFail = ConsumeFault(mImpl->faultInject.failTimestampSampleEncoder);
+
+            if (!injectEncodeFail)
+            {
+                if (@available(macOS 11.0, iOS 14.0, *))
+                {
+                    if (mImpl->timestampPath == TimestampSamplingPath::kDrawOrBlitBoundary)
+                    {
+                        if (mImpl->encoder != nil)
+                        {
+                            [mImpl->encoder sampleCountersInBuffer:slotRes.timestampBuffer
+                                                     atSampleIndex:slotIdx
+                                                       withBarrier:YES];
+                            encodeOk = true;
+                        }
+                        else
+                        {
+                            if (mImpl->hasAnyPendingClear())
+                            {
+                                TResult clrRet = flushPendingClears();
+                                if (T3D_SUCCEEDED(clrRet))
+                                {
+                                    endEncoder();
+                                }
+                            }
+                            id<MTLBlitCommandEncoder> blit = [mImpl->cmd blitCommandEncoder];
+                            if (blit != nil)
+                            {
+                                [blit sampleCountersInBuffer:slotRes.timestampBuffer
+                                               atSampleIndex:slotIdx
+                                                 withBarrier:YES];
+                                [blit endEncoding];
+                                encodeOk = true;
+                            }
+                        }
+                    }
+                    else if (mImpl->timestampPath == TimestampSamplingPath::kStageBoundary)
+                    {
+                        // StageBoundary 路径：切分当前 RenderPass（全部附件已配置 Store 保留内容），
+                        // 通过 MTLFence 与 MTLBlitPassDescriptor::sampleBufferAttachments 保证在精确位置采集真实 GPU 时间戳
+                        bool preClearOk = true;
+                        if (mImpl->encoder == nil && mImpl->hasAnyPendingClear())
+                        {
+                            TResult clrRet = flushPendingClears();
+                            if (T3D_FAILED(clrRet))
+                            {
+                                preClearOk = false;
+                            }
+                        }
+
+                        if (preClearOk)
+                        {
+                            if (mImpl->encoder != nil)
+                            {
+                                // endEncoder 会自动在当前 RenderEncoder 末尾 updateFence:afterStages:Fragment
+                                endEncoder();
+                            }
+
+                            MTLBlitPassDescriptor *blitDesc = [MTLBlitPassDescriptor blitPassDescriptor];
+                            blitDesc.sampleBufferAttachments[0].sampleBuffer = slotRes.timestampBuffer;
+                            blitDesc.sampleBufferAttachments[0].startOfEncoderSampleIndex = MTLCounterDontSample;
+                            blitDesc.sampleBufferAttachments[0].endOfEncoderSampleIndex = slotIdx;
+
+                            id<MTLBlitCommandEncoder> blit = [mImpl->cmd blitCommandEncoderWithDescriptor:blitDesc];
+                            if (blit != nil && mImpl->timestampDummySrc != nil && mImpl->timestampDummyDst != nil)
+                            {
+                                if (mImpl->timestampFenceUpdatedInCmd && mImpl->timestampFence != nil)
+                                {
+                                    [blit waitForFence:mImpl->timestampFence];
+                                }
+                                [blit copyFromBuffer:mImpl->timestampDummySrc
+                                        sourceOffset:0
+                                            toBuffer:mImpl->timestampDummyDst
+                                   destinationOffset:0
+                                                size:16];
+                                if (mImpl->timestampFence != nil)
+                                {
+                                    [blit updateFence:mImpl->timestampFence];
+                                    mImpl->timestampFenceUpdatedInCmd = true;
+                                    mImpl->timestampFencePendingForRender = true;
+                                }
+                                [blit endEncoding];
+                                encodeOk = true;
+                            }
+                            else if (blit != nil)
+                            {
+                                [blit endEncoding];
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!encodeOk)
+            {
+                mImpl->diagnostics.queryRejectedCalls++;
+                CompletedQueryRecord failRec;
+                failRec.query = metalQuery;
+                failRec.serial = serial;
+                failRec.issueOrder = issueOrder;
+                failRec.status = QueryStatus::kInvalid;
+                failRec.result = QueryResult{};
+                failRec.result.type = QueryType::kTimestamp;
+                if (mImpl->queryPublishQueue != nullptr)
+                {
+                    mImpl->queryPublishQueue->pushOne(std::move(failRec));
+                }
+                drainCompletedQueriesNonBlocking();
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "endQuery: failed to encode GPU timestamp sample at slot %u; serial %u published kInvalid !",
+                    slotIdx, serial);
+                return T3D_ERR_METAL_DEVICE;
+            }
+
+            IssuedQueryRecord rec;
+            rec.query = metalQuery;
+            rec.type = QueryType::kTimestamp;
+            rec.serial = serial;
+            rec.issueOrder = issueOrder;
+            rec.failed = false;
+            rec.timestampSlot = slotIdx;
+            rec.hasTimestampSlot = true;
+            rec.simulateErrorValue = ConsumeFault(mImpl->faultInject.simulateTimestampErrorValue);
+            rec.simulateDisjoint = ConsumeFault(mImpl->faultInject.simulateTimestampDisjoint);
+
+            mImpl->currentFrameQueries.push_back(std::move(rec));
+            mImpl->diagnostics.queryTimestampIssues++;
+            return T3D_OK;
+        }
+
+        mImpl->diagnostics.queryRejectedCalls++;
+        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+            "endQuery: unsupported query type %s !", getQueryTypeName(type));
+        return T3D_ERR_INVALID_PARAM;
+    }
+
+    //--------------------------------------------------------------------------
+
+    QueryStatus MetalContext::resolveQuery(RHIQuery *query, QueryResult &result)
+    {
+        if (mImpl != nullptr)
+        {
+            mImpl->diagnostics.queryResolveCalls++;
+            // 纯非阻塞派发已完成的 GPU 查询记录，不提交命令也不等待 GPU
+            drainCompletedQueriesNonBlocking();
+        }
+        return RHIContext::resolveQuery(query, result);
     }
 
     //--------------------------------------------------------------------------
@@ -13684,6 +15233,15 @@ namespace Tiny3D
         {
             diag.readbackStagingPoolBytes = metalCtx->mImpl->readbackStagingPool->getPooledBytes();
         }
+        diag.timestampSupportsStageBoundary = metalCtx->mImpl->timestampSupportsStageBoundary;
+        diag.timestampSupportsDrawBoundary = metalCtx->mImpl->timestampSupportsDrawBoundary;
+        diag.timestampSupportsBlitBoundary = metalCtx->mImpl->timestampSupportsBlitBoundary;
+        diag.timestampSupportsDispatchBoundary = metalCtx->mImpl->timestampSupportsDispatchBoundary;
+        diag.timestampActivePath = static_cast<uint32_t>(metalCtx->mImpl->timestampPath);
+        if (metalCtx->mImpl->timestampCalibrator != nullptr)
+        {
+            diag.timestampGpuFreqMHz = metalCtx->mImpl->timestampCalibrator->getGpuFreqMHz();
+        }
         return diag;
     }
 
@@ -13778,6 +15336,18 @@ namespace Tiny3D
         verState->switchVersion((__bridge void *)privBuf, 0, nullptr, nullptr);
         verState->setLogicalSize(size);
         return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    T3D_METALRENDERER_API void reprobeMetalQueryCapabilitiesForTest(RHIContext *ctx)
+    {
+        MetalContext *metalCtx = dynamic_cast<MetalContext *>(ctx);
+        if (metalCtx == nullptr || metalCtx->mImpl == nullptr)
+        {
+            return;
+        }
+        metalCtx->fillCapabilities();
     }
 
     //--------------------------------------------------------------------------

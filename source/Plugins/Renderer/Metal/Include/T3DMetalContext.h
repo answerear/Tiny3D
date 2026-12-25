@@ -634,6 +634,12 @@ namespace Tiny3D
         TResult beginPass() override;
         TResult endPass() override;
 
+        /// GPU 查询（Occlusion / BinaryOcclusion / Timestamp）
+        RHIQueryPtr createQuery(QueryType type) override;
+        TResult beginQuery(RHIQuery *query) override;
+        TResult endQuery(RHIQuery *query) override;
+        QueryStatus resolveQuery(RHIQuery *query, QueryResult &result) override;
+
         /// 渲染编码器存在时压在编码器上，否则压在命令缓冲上；只在 beginRender / endRender 之间生效
         TResult beginDebugGroup(const String &name) override;
         TResult endDebugGroup() override;
@@ -654,6 +660,11 @@ namespace Tiny3D
         TResult flushPendingClears();
         void abortCurrentFrame();
         void discardReadbacksOnAbortOrDestroy(bool closingPool);
+        void drainCompletedQueriesNonBlocking();
+        void invalidateActiveOcclusionQuery();
+        void discardQueriesOnAbortOrDestroy(bool waitSubmitted);
+        TResult initQueryResources();
+        TResult continueActiveOcclusionOnNewEncoder();
         void reportCommandBufferErrorIfFatal(void *commandBuffer, const char *operation);
         TResult bindCurrentPipeline();
         TResult prepareAndValidateGraphicsSRVs();
@@ -693,6 +704,7 @@ namespace Tiny3D
         friend T3D_METALRENDERER_API void setMetalPrePresentCallback(RHIContext *ctx, MetalPrePresentCallback callback, void *userData);
         friend T3D_METALRENDERER_API TResult waitForMetalFramesIdle(RHIContext *ctx, uint32_t timeoutMs);
         friend T3D_METALRENDERER_API TResult replaceMetalBufferWithPrivateForTest(RHIContext *ctx, RenderBuffer *buffer, size_t size);
+        friend T3D_METALRENDERER_API void reprobeMetalQueryCapabilitiesForTest(RHIContext *ctx);
     };
 
     /// Metal 后端诊断、故障注入与队列查询接口（仅限 Metal 插件与 Metal 探针使用，不修改 Core）
@@ -703,6 +715,7 @@ namespace Tiny3D
     T3D_METALRENDERER_API void setMetalPrePresentCallback(RHIContext *ctx, MetalPrePresentCallback callback, void *userData);
     T3D_METALRENDERER_API TResult waitForMetalFramesIdle(RHIContext *ctx, uint32_t timeoutMs);
     T3D_METALRENDERER_API TResult replaceMetalBufferWithPrivateForTest(RHIContext *ctx, RenderBuffer *buffer, size_t size);
+    T3D_METALRENDERER_API void reprobeMetalQueryCapabilitiesForTest(RHIContext *ctx);
 }
 
 

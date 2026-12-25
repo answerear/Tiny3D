@@ -142,6 +142,25 @@ namespace Tiny3D
         uint64_t readbackSlotReuses            {0};
         uint64_t readbackDiscardedRequests     {0};
         uint64_t readbackMsaaResolves          {0};
+        uint64_t queryCreateCalls              {0};
+        uint64_t queryCreateRejectedCalls      {0};
+        uint64_t queryOcclusionIssues          {0};
+        uint64_t queryBinaryOcclusionIssues    {0};
+        uint64_t queryTimestampIssues          {0};
+        uint64_t queryRejectedCalls            {0};
+        uint64_t queryOcclusionEncoderContinuations {0};
+        uint64_t queryUnclosedInvalidations    {0};
+        uint64_t queryPublishedReady           {0};
+        uint64_t queryPublishedInvalid         {0};
+        uint64_t queryPublishedDisjoint        {0};
+        uint64_t queryStaleFiltered            {0};
+        uint64_t queryResolveCalls             {0};
+        bool     timestampSupportsStageBoundary    {false};
+        bool     timestampSupportsDrawBoundary     {false};
+        bool     timestampSupportsBlitBoundary     {false};
+        bool     timestampSupportsDispatchBoundary {false};
+        uint32_t timestampActivePath           {0};
+        double   timestampGpuFreqMHz           {0.0};
     };
 
     /// Metal 测试用一次性故障注入配置（仅限 Metal 插件与 Metal 探针使用）
@@ -170,6 +189,16 @@ namespace Tiny3D
         bool failReadbackBlitEncoder        {false};
         bool failReadbackOutputAllocation   {false};
         bool simulateReadbackGpuError       {false};
+        bool failQueryCreation              {false};
+        bool forceDisableOcclusionQuery     {false};
+        bool forceDisableBinaryOcclusionQuery {false};
+        bool forceDisableTimestampQuery     {false};
+        uint32_t overrideVisibilitySlotsPerFrame {0};
+        uint32_t overrideTimestampSlotsPerFrame  {0};
+        bool failTimestampSampleEncoder     {false};
+        bool simulateTimestampErrorValue    {false};
+        bool simulateTimestampDisjoint      {false};
+        bool simulateQueryGpuError          {false};
     };
 
     /// Metal 测试用 present 前采集回调（参数为 (__bridge void *)id<MTLCommandBuffer> 与 id<MTLTexture>）
@@ -196,6 +225,7 @@ namespace Tiny3D
     class MetalGeometryShader;
     class MetalPixelShader;
     class MetalComputeShader;
+    class MetalQuery;
 
     T3D_DECLARE_SMART_PTR(MetalRenderer);
     T3D_DECLARE_SMART_PTR(MetalContext);
@@ -218,6 +248,7 @@ namespace Tiny3D
     T3D_DECLARE_SMART_PTR(MetalGeometryShader);
     T3D_DECLARE_SMART_PTR(MetalPixelShader);
     T3D_DECLARE_SMART_PTR(MetalComputeShader);
+    T3D_DECLARE_SMART_PTR(MetalQuery);
 }
 
 
