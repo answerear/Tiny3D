@@ -439,6 +439,54 @@ namespace Tiny3D
             }
         }
 
+        MetalTextureViewCache *GetTextureViewCache(const RHIResourcePtr &res)
+        {
+            if (res == nullptr)
+            {
+                return nullptr;
+            }
+            switch (res->getResourceType())
+            {
+            case RHIResource::ResourceType::kPixelBuffer1D:
+                return &static_cast<MetalPixelBuffer1D *>(res.get())->getViewCache();
+            case RHIResource::ResourceType::kPixelBuffer2D:
+                return &static_cast<MetalPixelBuffer2D *>(res.get())->getViewCache();
+            case RHIResource::ResourceType::kPixelBuffer3D:
+                return &static_cast<MetalPixelBuffer3D *>(res.get())->getViewCache();
+            case RHIResource::ResourceType::kPixelBufferCubemap:
+                return &static_cast<MetalPixelBufferCubemap *>(res.get())->getViewCache();
+            default:
+                return nullptr;
+            }
+        }
+
+        /// 防整数溢出的子资源展开（以剩余量校验 mipCount 与 sliceCount，避免 mipLevel + mipCount 回绕）
+        bool ResolveSubresourceSafe(const TextureSubresource &sub,
+            uint32_t totalMips, uint32_t totalSlices, TextureSubresource &out)
+        {
+            if (totalMips == 0 || totalSlices == 0)
+            {
+                return false;
+            }
+            if (sub.mipLevel >= totalMips || sub.firstSlice >= totalSlices)
+            {
+                return false;
+            }
+            const uint32_t remMips = totalMips - sub.mipLevel;
+            const uint32_t remSlices = totalSlices - sub.firstSlice;
+            const uint32_t mc = (sub.mipCount == 0) ? remMips : sub.mipCount;
+            const uint32_t sc = (sub.sliceCount == 0) ? remSlices : sub.sliceCount;
+            if (mc == 0 || sc == 0 || mc > remMips || sc > remSlices)
+            {
+                return false;
+            }
+            out.mipLevel = sub.mipLevel;
+            out.mipCount = mc;
+            out.firstSlice = sub.firstSlice;
+            out.sliceCount = sc;
+            return true;
+        }
+
         inline bool SafeMulSize(size_t a, size_t b, size_t &out)
         {
             if (a != 0 && b > std::numeric_limits<size_t>::max() / a)
@@ -729,8 +777,11 @@ namespace Tiny3D
 
         struct TexSlot
         {
-            RHIResourcePtr resource;
-            id<MTLTexture> resolvedTex {nil};
+            RHIResourcePtr     resource;
+            TextureSubresource subresource {};
+            id<MTLTexture>     resolvedTex {nil};
+            uint64_t           cachedResourceGen {0};
+            const void        *cachedBaseTexPtr {nullptr};
         };
 
         struct StageBindings
@@ -1194,7 +1245,7 @@ namespace Tiny3D
             {
                 for (const auto &tex : detail.textures)
                 {
-                    shader->setTextureSlotInfo(tex.slot, tex.texType, tex.isMultisample, tex.isDepth);
+                    shader->setTextureSlotInfo(tex.slot, tex.texType, tex.isMultisample, tex.isDepth, tex.is1DArray);
                 }
             }
         }
@@ -1305,6 +1356,257 @@ namespace Tiny3D
             return static_cast<uint32_t>(tex.arrayLength);
         }
 
+        /// 按 T3DRenderConstant.h 契约计算子资源 SRV 视图目标类型（不合法组合返回 false）
+        bool DetermineSRVViewTextureType(MTLTextureType baseType, bool fullSlices, MTLTextureType &outViewType)
+        {
+            switch (baseType)
+            {
+            case MTLTextureType1D:
+                outViewType = MTLTextureType1D;
+                return true;
+            case MTLTextureType1DArray:
+                outViewType = MTLTextureType1DArray;
+                return true;
+            case MTLTextureType2D:
+                outViewType = MTLTextureType2D;
+                return true;
+            case MTLTextureType2DMultisample:
+                outViewType = MTLTextureType2DMultisample;
+                return fullSlices;
+            case MTLTextureType2DArray:
+                // 即使只选单层，仍保持 2DArray 视图，不降级为 2D
+                outViewType = MTLTextureType2DArray;
+                return true;
+            case MTLTextureType3D:
+                // 3D 纹理仅支持选 mip，不把 Z 切片视为数组层
+                outViewType = MTLTextureType3D;
+                return fullSlices;
+            case MTLTextureTypeCube:
+                // 选中全部 6 面保留 Cube（含仅选部分 mip）；选部分面统一为 2DArray，单面也不降为 2D
+                outViewType = fullSlices ? MTLTextureTypeCube : MTLTextureType2DArray;
+                return true;
+            case MTLTextureTypeCubeArray:
+                // 选中全部层保留 CubeArray；选部分层（含 6 面子集）统一为 2DArray
+                outViewType = fullSlices ? MTLTextureTypeCubeArray : MTLTextureType2DArray;
+                return true;
+            default:
+                return false;
+            }
+        }
+
+        bool MatchesShaderTextureSlot(id<MTLTexture> viewTex, const MetalShaderTextureSlotInfo &slotInfo, bool texIsDepth)
+        {
+            if (viewTex == nil || !slotInfo.bound)
+            {
+                return true;
+            }
+            const MTLTextureType vt = viewTex.textureType;
+            const bool viewIsMS = (vt == MTLTextureType2DMultisample || vt == MTLTextureType2DMultisampleArray);
+            if (viewIsMS != slotInfo.isMultisample)
+            {
+                return false;
+            }
+            if (slotInfo.isDepth && !texIsDepth)
+            {
+                return false;
+            }
+            switch (slotInfo.texType)
+            {
+            case TEXTURE_TYPE::TT_1D:
+                return slotInfo.is1DArray ? (vt == MTLTextureType1DArray) : (vt == MTLTextureType1D);
+            case TEXTURE_TYPE::TT_2D:
+                return slotInfo.isMultisample ? (vt == MTLTextureType2DMultisample) : (vt == MTLTextureType2D);
+            case TEXTURE_TYPE::TT_2D_ARRAY:
+                return slotInfo.isMultisample ? (vt == MTLTextureType2DMultisampleArray) : (vt == MTLTextureType2DArray);
+            case TEXTURE_TYPE::TT_3D:
+                return vt == MTLTextureType3D;
+            case TEXTURE_TYPE::TT_CUBE:
+                return vt == MTLTextureTypeCube;
+            case TEXTURE_TYPE::TT_CUBE_ARRAY:
+                return vt == MTLTextureTypeCubeArray;
+            default:
+                return false;
+            }
+        }
+
+        /// 按展开后的子资源范围复用原纹理或从资源缓存获取/创建受限 SRV 视图
+        TResult ResolveOrCreateSRVTextureView(
+            const RHIResourcePtr &res,
+            id<MTLTexture> baseTex,
+            uint32_t targetSlot,
+            const TextureSubresource &sub,
+            const char *stageLabel,
+            uint32_t slot,
+            MetalDiagnostics &diag,
+            MetalFaultInjectionConfig &faultInject,
+            __strong id<MTLTexture> &outView)
+        {
+            outView = nil;
+            if (baseTex == nil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "SRV rejected (%s slot %u): base MTLTexture is nil !", stageLabel, slot);
+                return T3D_ERR_INVALID_POINTER;
+            }
+
+            const uint32_t totalMips = static_cast<uint32_t>(baseTex.mipmapLevelCount);
+            const uint32_t totalSlices = GetTextureTotalSlices(baseTex);
+            TextureSubresource resolved {};
+            if (!ResolveSubresourceSafe(sub, totalMips, totalSlices, resolved))
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "SRV rejected (%s slot %u): subresource (mip=%u+%u, slice=%u+%u) out of bounds for %s (mips=%u, slices=%u) !",
+                    stageLabel, slot, sub.mipLevel, sub.mipCount, sub.firstSlice, sub.sliceCount,
+                    GetMTLTextureTypeName(baseTex.textureType), totalMips, totalSlices);
+                return T3D_ERR_OUT_OF_BOUND;
+            }
+
+            const bool fullMips = (resolved.mipLevel == 0 && resolved.mipCount == totalMips);
+            const bool fullSlices = (resolved.firstSlice == 0 && resolved.sliceCount == totalSlices);
+
+            MTLTextureType viewType = baseTex.textureType;
+            if (!DetermineSRVViewTextureType(baseTex.textureType, fullSlices, viewType))
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "SRV rejected (%s slot %u): unsupported native view combination for base type %s (mip=%u+%u, slice=%u+%u) !",
+                    stageLabel, slot, GetMTLTextureTypeName(baseTex.textureType),
+                    resolved.mipLevel, resolved.mipCount, resolved.firstSlice, resolved.sliceCount);
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            if (fullMips && fullSlices && viewType == baseTex.textureType)
+            {
+                outView = baseTex;
+                diag.srvViewReusesOriginal++;
+                return T3D_OK;
+            }
+
+            // MSAA 纹理仅支持全范围，不创建子资源视图
+            if (baseTex.sampleCount > 1)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "SRV rejected (%s slot %u): multisample texture cannot create restricted subresource view !",
+                    stageLabel, slot);
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            MetalTextureViewCache *cache = GetTextureViewCache(res);
+            MetalTextureViewKey key {};
+            key.resourceGeneration = (cache != nullptr) ? cache->getResourceGeneration() : 0;
+            key.targetSlot = targetSlot;
+            key.mtlTextureType = static_cast<uint32_t>(viewType);
+            key.mtlPixelFormat = static_cast<uint32_t>(baseTex.pixelFormat);
+            key.resolvedRange = resolved;
+
+            if (cache != nullptr)
+            {
+                void *cachedPtr = cache->find(key);
+                if (cachedPtr != nullptr)
+                {
+                    outView = (__bridge id<MTLTexture>)cachedPtr;
+                    diag.srvViewCacheHits++;
+                    return T3D_OK;
+                }
+            }
+
+            diag.srvViewCacheMisses++;
+            id<MTLTexture> view = nil;
+            if (!ConsumeFault(faultInject.failTextureViewCreation))
+            {
+                view = [baseTex newTextureViewWithPixelFormat:baseTex.pixelFormat
+                    textureType:viewType
+                    levels:NSMakeRange(resolved.mipLevel, resolved.mipCount)
+                    slices:NSMakeRange(resolved.firstSlice, resolved.sliceCount)];
+            }
+            if (view == nil
+                || view.textureType != viewType
+                || view.pixelFormat != baseTex.pixelFormat
+                || view.mipmapLevelCount != resolved.mipCount
+                || GetTextureTotalSlices(view) != resolved.sliceCount)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "SRV rejected (%s slot %u): newTextureViewWithPixelFormat failed for %s -> %s (mip=%u+%u, slice=%u+%u, fmt=%lu) !",
+                    stageLabel, slot, GetMTLTextureTypeName(baseTex.textureType),
+                    GetMTLTextureTypeName(viewType), resolved.mipLevel, resolved.mipCount,
+                    resolved.firstSlice, resolved.sliceCount, (unsigned long)baseTex.pixelFormat);
+                return T3D_ERR_METAL_TEXTURE;
+            }
+
+            if (cache != nullptr)
+            {
+                cache->insert(key, (__bridge void *)view);
+            }
+            diag.srvViewCreations++;
+            outView = view;
+            return T3D_OK;
+        }
+
+        /// 校验单层渲染目标附件子资源（忽略 mipCount 并规范为 1，拒绝多层或越界）
+        TResult ResolveSingleLayerAttachmentSubresource(
+            id<MTLTexture> tex,
+            const TextureSubresource &sub,
+            const char *attachLabel,
+            uint32_t &outLevel,
+            uint32_t &outSlice)
+        {
+            outLevel = 0;
+            outSlice = 0;
+            if (tex == nil)
+            {
+                return T3D_ERR_INVALID_POINTER;
+            }
+
+            const uint32_t totalMips = static_cast<uint32_t>(tex.mipmapLevelCount);
+            const uint32_t totalSlices = GetTextureTotalSlices(tex);
+            if (totalMips == 0 || totalSlices == 0)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "setRenderTarget: %s has zero mip levels (%u) or slices (%u) !",
+                    attachLabel, totalMips, totalSlices);
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            // 附件只用 mipLevel，忽略 mipCount，先校验 mip 起点并将级数规范为 1
+            if (sub.mipLevel >= totalMips)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "setRenderTarget: %s mipLevel=%u out of bounds (totalMips=%u) !",
+                    attachLabel, sub.mipLevel, totalMips);
+                return T3D_ERR_OUT_OF_BOUND;
+            }
+            if (sub.firstSlice >= totalSlices)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "setRenderTarget: %s firstSlice=%u out of bounds (totalSlices=%u) !",
+                    attachLabel, sub.firstSlice, totalSlices);
+                return T3D_ERR_OUT_OF_BOUND;
+            }
+
+            const uint32_t remSlices = totalSlices - sub.firstSlice;
+            const uint32_t resolvedSliceCount = (sub.sliceCount == 0) ? remSlices : sub.sliceCount;
+            if (resolvedSliceCount == 0 || resolvedSliceCount > remSlices)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "setRenderTarget: %s slice range [%u, +%u) exceeds totalSlices=%u !",
+                    attachLabel, sub.firstSlice, sub.sliceCount, totalSlices);
+                return T3D_ERR_OUT_OF_BOUND;
+            }
+
+            // supportsLayeredRendering 为 false：选中多层（含数组/Cube 默认全层）明确拒绝，不得偷选首层
+            if (resolvedSliceCount != 1)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "setRenderTarget: %s selects %u slices (firstSlice=%u, totalSlices=%u), "
+                    "but layered rendering is not supported on Metal; mount one slice at a time via TextureSubresource::slice(s, mip) !",
+                    attachLabel, resolvedSliceCount, sub.firstSlice, totalSlices);
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            outLevel = sub.mipLevel;
+            outSlice = sub.firstSlice;
+            return T3D_OK;
+        }
+
         bool ValidateFiniteNonNegativeInteger(Real value, uint32_t &outValue)
         {
             const double d = static_cast<double>(value);
@@ -1411,10 +1713,14 @@ namespace Tiny3D
         id<MTLTexture>              currentColors[T3D_MAX_RENDER_TARGET] {nil};
         id<MTLTexture>              currentResolves[T3D_MAX_RENDER_TARGET] {nil};
         MetalPixelBuffer2DPtr       currentColorPBs[T3D_MAX_RENDER_TARGET];
+        uint32_t                    currentColorLevels[T3D_MAX_RENDER_TARGET] {};
+        uint32_t                    currentColorSlices[T3D_MAX_RENDER_TARGET] {};
         bool                        activeColorResolvesInPass[T3D_MAX_RENDER_TARGET] {};
         uint32_t                    currentColorCount {0};
         id<MTLTexture>              currentDepth {nil};
         MetalPixelBuffer2DPtr       currentDepthPB;
+        uint32_t                    currentDepthLevel {0};
+        uint32_t                    currentDepthSlice {0};
         id<MTLDepthStencilState>    defaultDSS {nil};
 
         MetalWindowPtr              window;
@@ -1606,6 +1912,32 @@ namespace Tiny3D
                 }
             }
             slot.retainedBuffers.push_back(buf);
+        }
+
+        void retainTextureInCurrentFrame(id<MTLTexture> tex)
+        {
+            if (tex == nil || !frameActive || activeFrameSlot < 0
+                || activeFrameSlot >= static_cast<int32_t>(kMetalMaxFramesInFlight)
+                || frameSync == nullptr)
+            {
+                return;
+            }
+
+            const uint32_t slotIdx = static_cast<uint32_t>(activeFrameSlot);
+            std::lock_guard<std::mutex> lock(frameSync->mutex);
+            FrameSlotData &slot = frameSync->slots[slotIdx];
+            if (!slot.inUse)
+            {
+                return;
+            }
+            for (id<MTLTexture> existing : slot.retainedTextures)
+            {
+                if (existing == tex)
+                {
+                    return;
+                }
+            }
+            slot.retainedTextures.push_back(tex);
         }
 
         void markTextureUsedInCurrentFrame(const RHIResourcePtr &res)
@@ -2030,6 +2362,10 @@ namespace Tiny3D
         mCapabilities.supportsTimestampQuery = false;
         mCapabilities.supportsPipelineStatisticsQuery = false;
         mCapabilities.supportsPredication = false;
+        // Metal 支持通过 newTextureViewWithPixelFormat:textureType:levels:slices: 创建子资源 SRV 视图；
+        // 分层渲染（单次 Draw 多层输出）保持关闭，多面/数组渲染通过 TextureSubresource::slice 逐层挂载
+        mCapabilities.supportsTextureSubresourceViews = (mImpl != nullptr && mImpl->device != nil);
+        mCapabilities.supportsLayeredRendering = false;
         mCapabilities.supportsDebugAnnotations = true;
         // Source1Color 等双源因子在引擎支持的 macOS 10.12 / iOS 11 以上都可用
         mCapabilities.supportsDualSourceBlend = true;
@@ -2130,8 +2466,10 @@ namespace Tiny3D
         {
             if (mImpl->currentColors[i] != nil)
             {
-                width = static_cast<uint32_t>(mImpl->currentColors[i].width);
-                height = static_cast<uint32_t>(mImpl->currentColors[i].height);
+                width = TextureSubresource::getMipSize(
+                    static_cast<uint32_t>(mImpl->currentColors[i].width), mImpl->currentColorLevels[i]);
+                height = TextureSubresource::getMipSize(
+                    static_cast<uint32_t>(mImpl->currentColors[i].height), mImpl->currentColorLevels[i]);
                 return;
             }
         }
@@ -2153,8 +2491,10 @@ namespace Tiny3D
 
         if (mImpl->currentDepth != nil)
         {
-            width = static_cast<uint32_t>(mImpl->currentDepth.width);
-            height = static_cast<uint32_t>(mImpl->currentDepth.height);
+            width = TextureSubresource::getMipSize(
+                static_cast<uint32_t>(mImpl->currentDepth.width), mImpl->currentDepthLevel);
+            height = TextureSubresource::getMipSize(
+                static_cast<uint32_t>(mImpl->currentDepth.height), mImpl->currentDepthLevel);
             return;
         }
 
@@ -2272,13 +2612,19 @@ namespace Tiny3D
 
         id<MTLTexture> colorTexs[T3D_MAX_RENDER_TARGET] {nil};
         id<MTLTexture> resolveTexs[T3D_MAX_RENDER_TARGET] {nil};
+        uint32_t colorLevels[T3D_MAX_RENDER_TARGET] {};
+        uint32_t colorSlices[T3D_MAX_RENDER_TARGET] {};
         uint32_t colorCount = mImpl->currentColorCount;
         for (uint32_t i = 0; i < colorCount && i < T3D_MAX_RENDER_TARGET; ++i)
         {
             colorTexs[i] = mImpl->currentColors[i];
             resolveTexs[i] = mImpl->currentResolves[i];
+            colorLevels[i] = mImpl->currentColorLevels[i];
+            colorSlices[i] = mImpl->currentColorSlices[i];
         }
         id<MTLTexture> depthTex = mImpl->currentDepth;
+        uint32_t depthLevel = mImpl->currentDepthLevel;
+        uint32_t depthSlice = mImpl->currentDepthSlice;
 
         if (colorCount == 0
             && (mImpl->currentRT == nullptr
@@ -2300,6 +2646,8 @@ namespace Tiny3D
                 return T3D_ERR_METAL_DRAWABLE;
             }
             colorTexs[0] = drawable.texture;
+            colorLevels[0] = 0;
+            colorSlices[0] = 0;
             colorCount = 1;
         }
 
@@ -2353,9 +2701,11 @@ namespace Tiny3D
                 mImpl->windowDepthTex = newWindowDepth;
             }
             depthTex = mImpl->windowDepthTex;
+            depthLevel = 0;
+            depthSlice = 0;
         }
 
-        // 从首个有效渲染附件（纯深度用深度）取得基准尺寸与真实采样数，并逐一检查全部颜色/Resolve/深度附件
+        // 从首个有效渲染附件（纯深度用深度）按所选 mip 取得基准尺寸与真实采样数，并逐一检查全部颜色/Resolve/深度附件
         uint32_t passTargetW = 0;
         uint32_t passTargetH = 0;
         uint32_t detectedSampleCount = 0;
@@ -2365,8 +2715,17 @@ namespace Tiny3D
             {
                 continue;
             }
-            const uint32_t tw = static_cast<uint32_t>(colorTexs[i].width);
-            const uint32_t th = static_cast<uint32_t>(colorTexs[i].height);
+            if (colorLevels[i] >= colorTexs[i].mipmapLevelCount
+                || colorSlices[i] >= GetTextureTotalSlices(colorTexs[i]))
+            {
+                mImpl->diagnostics.rejectedAttachments++;
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "ensureEncoder: color attachment %u level=%u / slice=%u out of bounds !",
+                    i, colorLevels[i], colorSlices[i]);
+                return T3D_ERR_OUT_OF_BOUND;
+            }
+            const uint32_t tw = TextureSubresource::getMipSize(static_cast<uint32_t>(colorTexs[i].width), colorLevels[i]);
+            const uint32_t th = TextureSubresource::getMipSize(static_cast<uint32_t>(colorTexs[i].height), colorLevels[i]);
             const uint32_t sc = std::max<uint32_t>(1u, static_cast<uint32_t>(colorTexs[i].sampleCount));
             if (tw == 0 || th == 0)
             {
@@ -2387,8 +2746,8 @@ namespace Tiny3D
                 {
                     mImpl->diagnostics.rejectedAttachments++;
                     T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                        "ensureEncoder: color attachment %u size (%ux%u) mismatches reference (%ux%u) !",
-                        i, tw, th, passTargetW, passTargetH);
+                        "ensureEncoder: color attachment %u mip %u size (%ux%u) mismatches reference (%ux%u) !",
+                        i, colorLevels[i], tw, th, passTargetW, passTargetH);
                     return T3D_ERR_INVALID_PARAM;
                 }
                 if (sc != detectedSampleCount)
@@ -2411,6 +2770,8 @@ namespace Tiny3D
                     return T3D_ERR_INVALID_PARAM;
                 }
                 if (resolveTexs[i] == colorTexs[i]
+                    || colorLevels[i] != 0
+                    || colorSlices[i] != 0
                     || resolveTexs[i].sampleCount != 1
                     || resolveTexs[i].pixelFormat != colorTexs[i].pixelFormat
                     || resolveTexs[i].width != colorTexs[i].width
@@ -2430,8 +2791,17 @@ namespace Tiny3D
 
         if (depthTex != nil)
         {
-            const uint32_t dw = static_cast<uint32_t>(depthTex.width);
-            const uint32_t dh = static_cast<uint32_t>(depthTex.height);
+            if (depthLevel >= depthTex.mipmapLevelCount
+                || depthSlice >= GetTextureTotalSlices(depthTex))
+            {
+                mImpl->diagnostics.rejectedAttachments++;
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "ensureEncoder: depth attachment level=%u / slice=%u out of bounds !",
+                    depthLevel, depthSlice);
+                return T3D_ERR_OUT_OF_BOUND;
+            }
+            const uint32_t dw = TextureSubresource::getMipSize(static_cast<uint32_t>(depthTex.width), depthLevel);
+            const uint32_t dh = TextureSubresource::getMipSize(static_cast<uint32_t>(depthTex.height), depthLevel);
             const uint32_t dsc = std::max<uint32_t>(1u, static_cast<uint32_t>(depthTex.sampleCount));
             if (dw == 0 || dh == 0)
             {
@@ -2452,8 +2822,8 @@ namespace Tiny3D
                 {
                     mImpl->diagnostics.rejectedAttachments++;
                     T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                        "ensureEncoder: depth attachment size (%ux%u) mismatches color attachments (%ux%u) !",
-                        dw, dh, passTargetW, passTargetH);
+                        "ensureEncoder: depth attachment mip %u size (%ux%u) mismatches color attachments (%ux%u) !",
+                        depthLevel, dw, dh, passTargetW, passTargetH);
                     return T3D_ERR_INVALID_PARAM;
                 }
                 if (dsc != detectedSampleCount)
@@ -2498,6 +2868,8 @@ namespace Tiny3D
             if (colorTexs[i] == nil)
                 continue;
             pass.colorAttachments[i].texture = colorTexs[i];
+            pass.colorAttachments[i].level = colorLevels[i];
+            pass.colorAttachments[i].slice = colorSlices[i];
             if (mImpl->pendingColorClears[i])
             {
                 pass.colorAttachments[i].loadAction = MTLLoadActionClear;
@@ -2517,6 +2889,8 @@ namespace Tiny3D
                     // 同时保留原多采样样本（供同帧/跨 Pass Load）并输出最新单采样 Resolve
                     pass.colorAttachments[i].storeAction = MTLStoreActionStoreAndMultisampleResolve;
                     pass.colorAttachments[i].resolveTexture = resolveTexs[i];
+                    pass.colorAttachments[i].resolveLevel = 0;
+                    pass.colorAttachments[i].resolveSlice = 0;
                     passResolves[i] = true;
                     ++passStoreAndResolveCount;
                 }
@@ -2541,6 +2915,8 @@ namespace Tiny3D
         {
             // 外挂深度/模板（含 MSAA）及可能同帧重开的窗口深度/模板均使用 Store，确保拆 Pass 后 Load 与跨 Pass 采样完整
             pass.depthAttachment.texture = depthTex;
+            pass.depthAttachment.level = depthLevel;
+            pass.depthAttachment.slice = depthSlice;
             if (mImpl->pendingDepthClear)
             {
                 pass.depthAttachment.loadAction = MTLLoadActionClear;
@@ -2558,6 +2934,8 @@ namespace Tiny3D
             if (HasStencil(depthTex.pixelFormat))
             {
                 pass.stencilAttachment.texture = depthTex;
+                pass.stencilAttachment.level = depthLevel;
+                pass.stencilAttachment.slice = depthSlice;
                 if (mImpl->pendingStencilClear)
                 {
                     pass.stencilAttachment.loadAction = MTLLoadActionClear;
@@ -3036,22 +3414,22 @@ namespace Tiny3D
         }
 
         // 收集当前渲染目标上全部仍可写的原生附件，禁止在同一 Pass 中作为 SRV 采样
-        std::vector<const void *> activeWritableAttachments;
+        std::vector<id<MTLTexture>> activeWritableAttachments;
         activeWritableAttachments.reserve(T3D_MAX_RENDER_TARGET * 2 + 2);
         for (uint32_t i = 0; i < mImpl->currentColorCount && i < T3D_MAX_RENDER_TARGET; ++i)
         {
             if (mImpl->currentColors[i] != nil)
             {
-                activeWritableAttachments.push_back((__bridge const void *)mImpl->currentColors[i]);
+                activeWritableAttachments.push_back(mImpl->currentColors[i]);
             }
             if (mImpl->currentResolves[i] != nil)
             {
-                activeWritableAttachments.push_back((__bridge const void *)mImpl->currentResolves[i]);
+                activeWritableAttachments.push_back(mImpl->currentResolves[i]);
             }
         }
         if (mImpl->currentDepth != nil)
         {
-            activeWritableAttachments.push_back((__bridge const void *)mImpl->currentDepth);
+            activeWritableAttachments.push_back(mImpl->currentDepth);
         }
         if (mImpl->currentColorCount == 0
             && (mImpl->currentRT == nullptr || mImpl->currentRT->getType() == RenderTarget::Type::E_RT_WINDOW)
@@ -3060,11 +3438,11 @@ namespace Tiny3D
             id<CAMetalDrawable> drawable = (__bridge id<CAMetalDrawable>)mImpl->window->getDrawable();
             if (drawable != nil && drawable.texture != nil)
             {
-                activeWritableAttachments.push_back((__bridge const void *)drawable.texture);
+                activeWritableAttachments.push_back(drawable.texture);
             }
             if (mImpl->windowDepthTex != nil)
             {
-                activeWritableAttachments.push_back((__bridge const void *)mImpl->windowDepthTex);
+                activeWritableAttachments.push_back(mImpl->windowDepthTex);
             }
         }
 
@@ -3074,10 +3452,9 @@ namespace Tiny3D
             {
                 return false;
             }
-            const void *ptr = (__bridge const void *)tex;
-            for (const void *att : activeWritableAttachments)
+            for (id<MTLTexture> att : activeWritableAttachments)
             {
-                if (att == ptr)
+                if (AreTexturesAliased(tex, att))
                 {
                     return true;
                 }
@@ -3100,23 +3477,34 @@ namespace Tiny3D
                     if (ts.resolvedTex != nil)
                     {
                         ts.resolvedTex = nil;
+                        ts.cachedResourceGen = 0;
+                        ts.cachedBaseTexPtr = nullptr;
                         bindings.texDirtyMask |= (1u << slot);
                     }
                     continue;
                 }
 
+                auto failAndClearSlot = [&](TResult err) -> TResult
+                {
+                    ts = TexSlot{};
+                    bindings.texDirtyMask |= (1u << slot);
+                    mImpl->diagnostics.rejectedSrvBindings++;
+                    return err;
+                };
+
                 void *rawNative = ts.resource->getNativeObject();
                 if (rawNative == nullptr)
                 {
-                    mImpl->diagnostics.rejectedSrvBindings++;
                     T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                         "SRV rejected (%s slot %u): native MTLTexture is null !", stageLabel, slot);
-                    return T3D_ERR_INVALID_POINTER;
+                    return failAndClearSlot(T3D_ERR_INVALID_POINTER);
                 }
 
                 id<MTLTexture> nativeTex = (__bridge id<MTLTexture>)rawNative;
                 const MetalShaderTextureSlotInfo &slotInfo = shader->getTextureSlotInfo(slot);
-                id<MTLTexture> chosenTex = nil;
+                id<MTLTexture> chosenBaseTex = nil;
+                uint32_t targetSlot = 0;
+                bool texIsDepth = IsDepthPixelFormat(nativeTex.pixelFormat);
 
                 if (ts.resource->getResourceType() == RHIResource::ResourceType::kPixelBuffer2D)
                 {
@@ -3127,44 +3515,42 @@ namespace Tiny3D
                     // 1. 禁止在同一 Pass 中采样仍可写的颜色/Resolve/深度附件
                     if (isActiveWritable(nativeTex) || isActiveWritable(resolveTex))
                     {
-                        mImpl->diagnostics.rejectedSrvBindings++;
                         T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                             "SRV rejected (%s slot %u): cannot sample texture that is currently bound as a writable render attachment !",
                             stageLabel, slot);
+                        mImpl->diagnostics.rejectedSrvBindings++;
                         return T3D_ERR_INVALID_PARAM;
                     }
 
                     const uint32_t sc = std::max<uint32_t>(1u, static_cast<uint32_t>(nativeTex.sampleCount));
-                    const bool texIsDepth = pb2d->isDepth() || IsDepthPixelFormat(nativeTex.pixelFormat);
+                    texIsDepth = pb2d->isDepth() || IsDepthPixelFormat(nativeTex.pixelFormat);
 
                     // 2. 按着色器反射类型选择单采样 Resolve 或可读的多采样原纹理
                     if (slotInfo.bound && slotInfo.isMultisample)
                     {
                         if (sc <= 1)
                         {
-                            mImpl->diagnostics.rejectedSrvBindings++;
                             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                                 "SRV rejected (%s slot %u): shader expects multisample texture, but bound texture is 1x !",
                                 stageLabel, slot);
-                            return T3D_ERR_INVALID_PARAM;
+                            return failAndClearSlot(T3D_ERR_INVALID_PARAM);
                         }
                         if ((nativeTex.usage & MTLTextureUsageShaderRead) == 0)
                         {
-                            mImpl->diagnostics.rejectedSrvBindings++;
                             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                                 "SRV rejected (%s slot %u): multisample texture lacks MTLTextureUsageShaderRead !",
                                 stageLabel, slot);
-                            return T3D_ERR_INVALID_PARAM;
+                            return failAndClearSlot(T3D_ERR_INVALID_PARAM);
                         }
                         if (slotInfo.isDepth && !texIsDepth)
                         {
-                            mImpl->diagnostics.rejectedSrvBindings++;
                             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                                 "SRV rejected (%s slot %u): shader expects depth2d_ms, but bound texture is not depth !",
                                 stageLabel, slot);
-                            return T3D_ERR_INVALID_PARAM;
+                            return failAndClearSlot(T3D_ERR_INVALID_PARAM);
                         }
-                        chosenTex = nativeTex;
+                        chosenBaseTex = nativeTex;
+                        targetSlot = 0;
                     }
                     else
                     {
@@ -3172,21 +3558,18 @@ namespace Tiny3D
                         {
                             if (texIsDepth)
                             {
-                                // 多采样深度无匹配的深度解析纹理与确定的深度过滤语义，拒绝单采样读取
-                                mImpl->diagnostics.rejectedSrvBindings++;
                                 T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                                     "SRV rejected (%s slot %u): single-sample shader input cannot sample multisample depth texture (%ux) !",
                                     stageLabel, slot, sc);
-                                return T3D_ERR_INVALID_PARAM;
+                                return failAndClearSlot(T3D_ERR_INVALID_PARAM);
                             }
                             if (resolveTex == nil || resolveTex.sampleCount != 1
                                 || (resolveTex.usage & MTLTextureUsageShaderRead) == 0)
                             {
-                                mImpl->diagnostics.rejectedSrvBindings++;
                                 T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                                     "SRV rejected (%s slot %u): multisample color texture has no readable single-sample resolve texture !",
                                     stageLabel, slot);
-                                return T3D_ERR_INVALID_PARAM;
+                                return failAndClearSlot(T3D_ERR_INVALID_PARAM);
                             }
                             if (pb2d->isResolveDirty())
                             {
@@ -3197,27 +3580,27 @@ namespace Tiny3D
                                     return resRet;
                                 }
                             }
-                            chosenTex = resolveTex;
+                            chosenBaseTex = resolveTex;
+                            targetSlot = 1;
                         }
                         else
                         {
                             if ((nativeTex.usage & MTLTextureUsageShaderRead) == 0)
                             {
-                                mImpl->diagnostics.rejectedSrvBindings++;
                                 T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                                     "SRV rejected (%s slot %u): texture lacks MTLTextureUsageShaderRead !",
                                     stageLabel, slot);
-                                return T3D_ERR_INVALID_PARAM;
+                                return failAndClearSlot(T3D_ERR_INVALID_PARAM);
                             }
                             if (slotInfo.bound && slotInfo.isDepth && !texIsDepth)
                             {
-                                mImpl->diagnostics.rejectedSrvBindings++;
                                 T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                                    "SRV rejected (%s slot %u): shader expects depth2d, but bound texture is not depth !",
+                                    "SRV rejected (%s slot %u): shader expects depth texture, but bound texture is not depth !",
                                     stageLabel, slot);
-                                return T3D_ERR_INVALID_PARAM;
+                                return failAndClearSlot(T3D_ERR_INVALID_PARAM);
                             }
-                            chosenTex = nativeTex;
+                            chosenBaseTex = nativeTex;
+                            targetSlot = 0;
                         }
                     }
                 }
@@ -3225,26 +3608,61 @@ namespace Tiny3D
                 {
                     if (isActiveWritable(nativeTex))
                     {
-                        mImpl->diagnostics.rejectedSrvBindings++;
                         T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                             "SRV rejected (%s slot %u): cannot sample active writable attachment !",
                             stageLabel, slot);
+                        mImpl->diagnostics.rejectedSrvBindings++;
                         return T3D_ERR_INVALID_PARAM;
                     }
                     if ((nativeTex.usage & MTLTextureUsageShaderRead) == 0)
                     {
-                        mImpl->diagnostics.rejectedSrvBindings++;
                         T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                             "SRV rejected (%s slot %u): texture lacks MTLTextureUsageShaderRead !",
                             stageLabel, slot);
-                        return T3D_ERR_INVALID_PARAM;
+                        return failAndClearSlot(T3D_ERR_INVALID_PARAM);
                     }
-                    chosenTex = nativeTex;
+                    chosenBaseTex = nativeTex;
+                    targetSlot = 0;
                 }
 
-                if (ts.resolvedTex != chosenTex)
+                // 3. 按当前资源代次与基础纹理核对/重新解析子资源视图（底层替换/Resolve 切换自动失效重建）
+                const MetalTextureViewCache *viewCache = GetTextureViewCache(ts.resource);
+                const uint64_t curGen = (viewCache != nullptr) ? viewCache->getResourceGeneration() : 0;
+                const void *curBasePtr = (__bridge const void *)chosenBaseTex;
+
+                id<MTLTexture> chosenView = ts.resolvedTex;
+                if (chosenView == nil || ts.cachedResourceGen != curGen || ts.cachedBaseTexPtr != curBasePtr)
                 {
-                    ts.resolvedTex = chosenTex;
+                    TResult viewRet = ResolveOrCreateSRVTextureView(
+                        ts.resource, chosenBaseTex, targetSlot, ts.subresource,
+                        stageLabel, slot, mImpl->diagnostics, mImpl->faultInject, chosenView);
+                    if (T3D_FAILED(viewRet))
+                    {
+                        return failAndClearSlot(viewRet);
+                    }
+                }
+
+                // 4. 核对视图维度与 MSL 着色器槽位反射是否一致，冲突时清除槽位并拒绝，不退回整图
+                if (slotInfo.bound && !MatchesShaderTextureSlot(chosenView, slotInfo, texIsDepth))
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "SRV rejected (%s slot %u): view textureType %s conflicts with shader reflection "
+                        "(expected texType=%u, is1DArray=%d, ms=%d, depth=%d) !",
+                        stageLabel, slot, GetMTLTextureTypeName(chosenView.textureType),
+                        static_cast<uint32_t>(slotInfo.texType),
+                        slotInfo.is1DArray ? 1 : 0,
+                        slotInfo.isMultisample ? 1 : 0,
+                        slotInfo.isDepth ? 1 : 0);
+                    return failAndClearSlot(T3D_ERR_INVALID_PARAM);
+                }
+
+                if (ts.resolvedTex != chosenView
+                    || ts.cachedResourceGen != curGen
+                    || ts.cachedBaseTexPtr != curBasePtr)
+                {
+                    ts.resolvedTex = chosenView;
+                    ts.cachedResourceGen = curGen;
+                    ts.cachedBaseTexPtr = curBasePtr;
                     bindings.texDirtyMask |= (1u << slot);
                 }
             }
@@ -3400,6 +3818,10 @@ namespace Tiny3D
                 {
                     mImpl->markTextureUsedInCurrentFrame(mImpl->vsBindings.tex[i].resource);
                 }
+                if (mImpl->vsBindings.tex[i].resolvedTex != nil)
+                {
+                    mImpl->retainTextureInCurrentFrame(mImpl->vsBindings.tex[i].resolvedTex);
+                }
                 mImpl->vsBindings.texDirtyMask &= ~bit;
             }
         }
@@ -3488,6 +3910,10 @@ namespace Tiny3D
                 if (mImpl->psBindings.tex[i].resource != nullptr)
                 {
                     mImpl->markTextureUsedInCurrentFrame(mImpl->psBindings.tex[i].resource);
+                }
+                if (mImpl->psBindings.tex[i].resolvedTex != nil)
+                {
+                    mImpl->retainTextureInCurrentFrame(mImpl->psBindings.tex[i].resolvedTex);
                 }
                 mImpl->psBindings.texDirtyMask &= ~bit;
             }
@@ -3879,6 +4305,15 @@ namespace Tiny3D
                     std::to_string(static_cast<unsigned long long>(index)) + ") '" + expTex->name +
                     "': multisample mismatch (Metal=" + std::to_string(mtlIsMS ? 1 : 0) +
                     ", MSLReflect=" + std::to_string(expTex->isMultisample ? 1 : 0) + ")";
+                return false;
+            }
+            const bool mtlIs1DArray = (mtlTexType == MTLTextureType1DArray);
+            if (mtlIs1DArray != expTex->is1DArray)
+            {
+                outDiff = String(stageLabel) + " texture(" +
+                    std::to_string(static_cast<unsigned long long>(index)) + ") '" + expTex->name +
+                    "': 1DArray mismatch (Metal=" + std::to_string(mtlIs1DArray ? 1 : 0) +
+                    ", MSLReflect=" + std::to_string(expTex->is1DArray ? 1 : 0) + ")";
                 return false;
             }
 
@@ -4445,84 +4880,153 @@ namespace Tiny3D
 
     RHIPixelBuffer2DPtr MetalContext::createRenderTexture(PixelBuffer2D *buffer)
     {
-        if (buffer == nullptr || mImpl->device == nil)
-        {
+        auto rejectCreate = [this]() -> RHIPixelBuffer2DPtr {
+            if (mImpl != nullptr)
+            {
+                mImpl->diagnostics.textureCreateRejectedCalls++;
+            }
             return nullptr;
+        };
+
+        if (buffer == nullptr || mImpl == nullptr || mImpl->device == nil)
+        {
+            return rejectCreate();
         }
 
         const PixelBuffer2DDesc &desc = buffer->getDescriptor();
+        const uint32_t maxDim = GetMaxTextureDimension1D2D(mImpl->device);
+        const uint32_t maxArray = GetMaxTextureArrayLength(mImpl->device);
+
+        if (desc.width == 0 || desc.height == 0 || desc.width > maxDim || desc.height > maxDim)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createRenderTexture: invalid dimensions %ux%u (max=%u, fmt=%s) !",
+                desc.width, desc.height, maxDim, PixelFormatUtil::getName(desc.format));
+            return rejectCreate();
+        }
+
         const MTLPixelFormat format = MetalMapPixelFormat(desc.format);
         if (format == MTLPixelFormatInvalid)
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                "createRenderTexture: unsupported pixel format (%d) !", static_cast<int>(desc.format));
-            return nullptr;
+                "createRenderTexture: unsupported pixel format [%s] (%d) !",
+                PixelFormatUtil::getName(desc.format), static_cast<int>(desc.format));
+            return rejectCreate();
         }
 
-        const uint32_t width = std::max(1u, desc.width);
-        const uint32_t height = std::max(1u, desc.height);
         const uint32_t requestedSamples = (desc.sampleDesc.Count == 0) ? 1u : desc.sampleDesc.Count;
+        const uint32_t mipLevels = (desc.mipmaps == 0) ? 1u : desc.mipmaps;
+        const uint32_t arraySize = (desc.arraySize == 0) ? 1u : desc.arraySize;
         const bool isDepth = IsDepthFormat(desc.format);
+        const uint32_t gpuAccess = buffer->getGPUAccess();
+        const bool wantsUAV = (gpuAccess & kGPUUnorderedAccess) != 0;
+        const bool wantsGenMips = (gpuAccess & kGPUGenerateMips) != 0;
 
         if (!mCapabilities.checkRenderTextureFormat(LOG_TAG_METALRENDERER, "createRenderTexture", desc.format,
-            requestedSamples, (buffer->getGPUAccess() & kGPUUnorderedAccess) != 0))
+            requestedSamples, wantsUAV))
         {
-            return nullptr;
+            return rejectCreate();
+        }
+
+        if (!mCapabilities.checkRenderTextureLayout(LOG_TAG_METALRENDERER, "createRenderTexture", desc, gpuAccess))
+        {
+            return rejectCreate();
         }
 
         if (requestedSamples > 1 && ![mImpl->device supportsTextureSampleCount:requestedSamples])
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                "createRenderTexture: device does not support requested MSAA sampleCount=%u (format=%d, %ux%u) !",
-                requestedSamples, static_cast<int>(desc.format), width, height);
-            return nullptr;
+                "createRenderTexture: device does not support requested MSAA sampleCount=%u (format=%s, %ux%u) !",
+                requestedSamples, PixelFormatUtil::getName(desc.format), desc.width, desc.height);
+            return rejectCreate();
         }
 
-        if (desc.arraySize > 1 || desc.cubemap || desc.mipmaps > 1)
+        if (arraySize > maxArray)
         {
-            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "createRenderTexture : array / cube / multi-mip render textures "
-                "are not supported on Metal yet (layers %u, cube %d, mips %u) !", desc.arraySize, desc.cubemap ? 1 : 0, desc.mipmaps);
-            return nullptr;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createRenderTexture: arraySize=%u exceeds device limit %u (cube=%d, %ux%u, fmt=%s) !",
+                arraySize, maxArray, desc.cubemap ? 1 : 0, desc.width, desc.height,
+                PixelFormatUtil::getName(desc.format));
+            return rejectCreate();
         }
 
+        MTLTextureType textureType = MTLTextureType2D;
+        uint32_t mtlArrayLength = 1u;
+        if (desc.cubemap)
+        {
+            const uint32_t cubeCount = arraySize / PixelBufferCubemap::FACE_COUNT;
+            if (cubeCount == 0 || (arraySize % PixelBufferCubemap::FACE_COUNT) != 0)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "createRenderTexture: cube render texture arraySize=%u must be 6*N !", arraySize);
+                return rejectCreate();
+            }
+            if (cubeCount > 1 && !SupportsCubeTextureArray(mImpl->device))
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "createRenderTexture: MTLTextureTypeCubeArray (cubes=%u) is not supported on this device !",
+                    cubeCount);
+                return rejectCreate();
+            }
+            textureType = (cubeCount > 1) ? MTLTextureTypeCubeArray : MTLTextureTypeCube;
+            mtlArrayLength = cubeCount;
+        }
+        else if (requestedSamples > 1)
+        {
+            textureType = MTLTextureType2DMultisample;
+            mtlArrayLength = 1u;
+        }
+        else
+        {
+            textureType = (arraySize > 1) ? MTLTextureType2DArray : MTLTextureType2D;
+            mtlArrayLength = arraySize;
+        }
+
+        // 非深度 RT 默认允许着色器采样；带 kGPUGenerateMips 时同样需要 ShaderRead
         const bool shaderReadable = !isDepth || desc.shaderReadable
-            || ((buffer->getGPUAccess() & kGPUShaderResource) != 0);
+            || ((gpuAccess & kGPUShaderResource) != 0) || wantsGenMips;
+        const bool allowShaderWrite = wantsUAV
+            && mCapabilities.supportsUnorderedAccess
+            && !isDepth
+            && requestedSamples <= 1
+            && mCapabilities.supportsFormat(desc.format, kFormatSupportUnorderedAccess);
 
         MTLTextureDescriptor *td = [[MTLTextureDescriptor alloc] init];
+        td.textureType = textureType;
         td.pixelFormat = format;
-        td.width = width;
-        td.height = height;
-        td.mipmapLevelCount = 1;
+        td.width = desc.width;
+        td.height = desc.height;
+        td.depth = 1;
+        td.mipmapLevelCount = mipLevels;
+        td.arrayLength = mtlArrayLength;
+        td.sampleCount = requestedSamples;
         td.storageMode = MTLStorageModePrivate;
         td.usage = MTLTextureUsageRenderTarget;
         if (shaderReadable)
         {
             td.usage |= MTLTextureUsageShaderRead;
         }
-
-        if (requestedSamples > 1)
+        if (allowShaderWrite)
         {
-            td.textureType = MTLTextureType2DMultisample;
-            td.sampleCount = requestedSamples;
-        }
-        else
-        {
-            td.textureType = MTLTextureType2D;
-            td.sampleCount = 1;
+            td.usage |= MTLTextureUsageShaderWrite;
         }
 
         id<MTLTexture> tex = [mImpl->device newTextureWithDescriptor:td];
         if (tex == nil
+            || tex.textureType != textureType
             || tex.sampleCount != requestedSamples
-            || tex.width != width
-            || tex.height != height
+            || tex.width != desc.width
+            || tex.height != desc.height
+            || tex.mipmapLevelCount != mipLevels
+            || tex.arrayLength != mtlArrayLength
             || tex.pixelFormat != format)
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                "createRenderTexture: allocation failed or mismatch (req=%ux%u fmt=%lu sc=%u; got=%s) !",
-                width, height, (unsigned long)format, requestedSamples,
+                "createRenderTexture: allocation failed or mismatch (type=%s req=%ux%u mips=%u arrayLen=%u fmt=%s sc=%u; got=%s) !",
+                GetMTLTextureTypeName(textureType), desc.width, desc.height, mipLevels, mtlArrayLength,
+                PixelFormatUtil::getName(desc.format), requestedSamples,
                 tex != nil ? "mismatched" : "nil");
-            return nullptr;
+            return rejectCreate();
         }
 
         MetalPixelBuffer2DPtr metalBuffer = MetalPixelBuffer2D::create();
@@ -4537,8 +5041,8 @@ namespace Tiny3D
             MTLTextureDescriptor *resolveDesc = [[MTLTextureDescriptor alloc] init];
             resolveDesc.textureType = MTLTextureType2D;
             resolveDesc.pixelFormat = format;
-            resolveDesc.width = width;
-            resolveDesc.height = height;
+            resolveDesc.width = desc.width;
+            resolveDesc.height = desc.height;
             resolveDesc.mipmapLevelCount = 1;
             resolveDesc.sampleCount = 1;
             resolveDesc.storageMode = MTLStorageModePrivate;
@@ -4546,14 +5050,14 @@ namespace Tiny3D
             id<MTLTexture> resolveTex = [mImpl->device newTextureWithDescriptor:resolveDesc];
             if (resolveTex == nil
                 || resolveTex.sampleCount != 1
-                || resolveTex.width != width
-                || resolveTex.height != height
+                || resolveTex.width != desc.width
+                || resolveTex.height != desc.height
                 || resolveTex.pixelFormat != format)
             {
                 T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                    "createRenderTexture: failed to create valid MSAA resolve texture %ux%u fmt=%lu !",
-                    width, height, (unsigned long)format);
-                return nullptr;
+                    "createRenderTexture: failed to create valid MSAA resolve texture %ux%u fmt=%s !",
+                    desc.width, desc.height, PixelFormatUtil::getName(desc.format));
+                return rejectCreate();
             }
             metalBuffer->setResolveNative((__bridge void *)resolveTex);
         }
@@ -4565,19 +5069,35 @@ namespace Tiny3D
 
     TResult MetalContext::setRenderTarget(RenderTarget *renderTarget)
     {
-        // 1. 先校验候选目标，合法后才结束旧 encoder 并落实旧目标的 pending 清屏
+        auto rejectAttach = [this](TResult err) -> TResult {
+            if (mImpl != nullptr)
+            {
+                mImpl->diagnostics.rejectedAttachments++;
+            }
+            return err;
+        };
+
+        // 1. 先全量校验候选目标（含只读深度、单层子资源、所选级尺寸、样本数与写入别名），失败绝不修改旧绑定
         if (!mCapabilities.checkReadOnlyDepthStencil(LOG_TAG_METALRENDERER, "setRenderTarget", renderTarget))
         {
-            return T3D_ERR_INVALID_PARAM;
+            return rejectAttach(T3D_ERR_INVALID_PARAM);
         }
 
         MetalWindowPtr nextWindow = mImpl->window;
         id<MTLTexture> nextColors[T3D_MAX_RENDER_TARGET] {nil};
         id<MTLTexture> nextResolves[T3D_MAX_RENDER_TARGET] {nil};
         MetalPixelBuffer2DPtr nextColorPBs[T3D_MAX_RENDER_TARGET];
+        uint32_t nextColorLevels[T3D_MAX_RENDER_TARGET] {};
+        uint32_t nextColorSlices[T3D_MAX_RENDER_TARGET] {};
         uint32_t nextColorCount = 0;
         id<MTLTexture> nextDepth = nil;
         MetalPixelBuffer2DPtr nextDepthPB;
+        uint32_t nextDepthLevel = 0;
+        uint32_t nextDepthSlice = 0;
+
+        uint32_t refW = 0;
+        uint32_t refH = 0;
+        uint32_t refSamples = 0;
 
         if (renderTarget != nullptr)
         {
@@ -4588,10 +5108,23 @@ namespace Tiny3D
                 {
                     T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                         "setRenderTarget: window render target has no valid RHI render window !");
-                    return T3D_ERR_INVALID_POINTER;
+                    return rejectAttach(T3D_ERR_INVALID_POINTER);
                 }
                 nextWindow = static_cast<MetalWindow *>(
                     renderTarget->getRenderWindow()->getRHIRenderWindow());
+                id<CAMetalDrawable> drawable = (__bridge id<CAMetalDrawable>)nextWindow->getDrawable();
+                if (drawable != nil && drawable.texture != nil)
+                {
+                    refW = static_cast<uint32_t>(drawable.texture.width);
+                    refH = static_cast<uint32_t>(drawable.texture.height);
+                    refSamples = std::max<uint32_t>(1u, static_cast<uint32_t>(drawable.texture.sampleCount));
+                }
+                else
+                {
+                    refW = nextWindow->getWidth();
+                    refH = nextWindow->getHeight();
+                    refSamples = 1u;
+                }
             }
             else if (renderTarget->getNumOfRenderTextures() > 0)
             {
@@ -4600,7 +5133,7 @@ namespace Tiny3D
                     T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                         "setRenderTarget: color attachment count %u exceeds max %u !",
                         renderTarget->getNumOfRenderTextures(), T3D_MAX_RENDER_TARGET);
-                    return T3D_ERR_OUT_OF_BOUND;
+                    return rejectAttach(T3D_ERR_OUT_OF_BOUND);
                 }
                 nextColorCount = renderTarget->getNumOfRenderTextures();
                 for (uint32_t i = 0; i < nextColorCount; ++i)
@@ -4615,18 +5148,116 @@ namespace Tiny3D
                     {
                         T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                             "setRenderTarget: color attachment %u has no valid native MTLTexture !", i);
-                        return T3D_ERR_INVALID_POINTER;
+                        return rejectAttach(T3D_ERR_INVALID_POINTER);
                     }
-                    nextColors[i] = tex;
-                    MetalPixelBuffer2D *pb = GetMetalPB2D(color);
-                    if (pb != nullptr)
+                    if ((tex.usage & MTLTextureUsageRenderTarget) == 0 || IsDepthPixelFormat(tex.pixelFormat))
                     {
-                        nextColorPBs[i] = pb;
-                        if (pb->getResolveNative() != nullptr)
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "setRenderTarget: color attachment %u is not a renderable color texture (fmt=%lu, usage=%lu) !",
+                            i, (unsigned long)tex.pixelFormat, (unsigned long)tex.usage);
+                        return rejectAttach(T3D_ERR_INVALID_PARAM);
+                    }
+
+                    uint32_t level = 0;
+                    uint32_t slice = 0;
+                    char attachLabel[48];
+                    snprintf(attachLabel, sizeof(attachLabel), "color attachment %u", i);
+                    TResult subRet = ResolveSingleLayerAttachmentSubresource(
+                        tex, renderTarget->getColorSubresource(i), attachLabel, level, slice);
+                    if (T3D_FAILED(subRet))
+                    {
+                        return rejectAttach(subRet);
+                    }
+
+                    const uint32_t tw = TextureSubresource::getMipSize(static_cast<uint32_t>(tex.width), level);
+                    const uint32_t th = TextureSubresource::getMipSize(static_cast<uint32_t>(tex.height), level);
+                    const uint32_t sc = std::max<uint32_t>(1u, static_cast<uint32_t>(tex.sampleCount));
+                    if (tw == 0 || th == 0)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "setRenderTarget: color attachment %u mip %u has zero dimension !", i, level);
+                        return rejectAttach(T3D_ERR_INVALID_PARAM);
+                    }
+
+                    if (refSamples == 0)
+                    {
+                        refW = tw;
+                        refH = th;
+                        refSamples = sc;
+                    }
+                    else
+                    {
+                        if (tw != refW || th != refH)
                         {
-                            nextResolves[i] = (__bridge id<MTLTexture>)pb->getResolveNative();
+                            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                                "setRenderTarget: color attachment %u mip %u size (%ux%u) mismatches reference (%ux%u) !",
+                                i, level, tw, th, refW, refH);
+                            return rejectAttach(T3D_ERR_INVALID_PARAM);
+                        }
+                        if (sc != refSamples)
+                        {
+                            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                                "setRenderTarget: color attachment %u sampleCount (%u) mismatches reference (%u) !",
+                                i, sc, refSamples);
+                            return rejectAttach(T3D_ERR_INVALID_PARAM);
                         }
                     }
+
+                    id<MTLTexture> resolveTex = nil;
+                    MetalPixelBuffer2D *pb = GetMetalPB2D(color);
+                    if (pb != nullptr && pb->getResolveNative() != nullptr)
+                    {
+                        resolveTex = (__bridge id<MTLTexture>)pb->getResolveNative();
+                        if (sc <= 1
+                            || AreTexturesAliased(resolveTex, tex)
+                            || level != 0 || slice != 0
+                            || resolveTex.sampleCount != 1
+                            || resolveTex.pixelFormat != tex.pixelFormat
+                            || resolveTex.width != tex.width
+                            || resolveTex.height != tex.height)
+                        {
+                            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                                "setRenderTarget: color attachment %u has incompatible MSAA resolve texture !", i);
+                            return rejectAttach(T3D_ERR_INVALID_PARAM);
+                        }
+                    }
+
+                    // 写入别名检查：禁止两个颜色槽写同一底层纹理的同一 (level, slice)，或与已有 Resolve 冲突
+                    for (uint32_t prev = 0; prev < i; ++prev)
+                    {
+                        if (nextColors[prev] != nil
+                            && AreTexturesAliased(nextColors[prev], tex)
+                            && nextColorLevels[prev] == level
+                            && nextColorSlices[prev] == slice)
+                        {
+                            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                                "setRenderTarget: color attachments %u and %u alias the same subresource (level=%u, slice=%u) !",
+                                prev, i, level, slice);
+                            return rejectAttach(T3D_ERR_INVALID_PARAM);
+                        }
+                        if (nextResolves[prev] != nil && AreTexturesAliased(nextResolves[prev], tex))
+                        {
+                            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                                "setRenderTarget: color attachment %u aliases color attachment %u resolve texture !",
+                                i, prev);
+                            return rejectAttach(T3D_ERR_INVALID_PARAM);
+                        }
+                        if (resolveTex != nil
+                            && (AreTexturesAliased(resolveTex, nextColors[prev])
+                                || (nextResolves[prev] != nil && AreTexturesAliased(resolveTex, nextResolves[prev]))))
+                        {
+                            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                                "setRenderTarget: color attachment %u resolve texture aliases color attachment %u !",
+                                i, prev);
+                            return rejectAttach(T3D_ERR_INVALID_PARAM);
+                        }
+                    }
+
+                    nextColors[i] = tex;
+                    nextResolves[i] = resolveTex;
+                    nextColorPBs[i] = pb;
+                    nextColorLevels[i] = level;
+                    nextColorSlices[i] = slice;
                 }
             }
 
@@ -4637,9 +5268,77 @@ namespace Tiny3D
                 {
                     T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                         "setRenderTarget: depth-stencil attachment has no valid native MTLTexture !");
-                    return T3D_ERR_INVALID_POINTER;
+                    return rejectAttach(T3D_ERR_INVALID_POINTER);
                 }
+                if ((nextDepth.usage & MTLTextureUsageRenderTarget) == 0 || !IsDepthPixelFormat(nextDepth.pixelFormat))
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "setRenderTarget: depth-stencil attachment is not a renderable depth texture (fmt=%lu, usage=%lu) !",
+                        (unsigned long)nextDepth.pixelFormat, (unsigned long)nextDepth.usage);
+                    return rejectAttach(T3D_ERR_INVALID_PARAM);
+                }
+
+                TResult dSubRet = ResolveSingleLayerAttachmentSubresource(
+                    nextDepth, renderTarget->getDepthStencilSubresource(),
+                    "depth-stencil attachment", nextDepthLevel, nextDepthSlice);
+                if (T3D_FAILED(dSubRet))
+                {
+                    return rejectAttach(dSubRet);
+                }
+
+                const uint32_t dw = TextureSubresource::getMipSize(static_cast<uint32_t>(nextDepth.width), nextDepthLevel);
+                const uint32_t dh = TextureSubresource::getMipSize(static_cast<uint32_t>(nextDepth.height), nextDepthLevel);
+                const uint32_t dsc = std::max<uint32_t>(1u, static_cast<uint32_t>(nextDepth.sampleCount));
+                if (dw == 0 || dh == 0)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "setRenderTarget: depth-stencil attachment mip %u has zero dimension !", nextDepthLevel);
+                    return rejectAttach(T3D_ERR_INVALID_PARAM);
+                }
+
+                if (refSamples == 0)
+                {
+                    refW = dw;
+                    refH = dh;
+                    refSamples = dsc;
+                }
+                else
+                {
+                    if (dw != refW || dh != refH)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "setRenderTarget: depth-stencil attachment mip %u size (%ux%u) mismatches color attachments (%ux%u) !",
+                            nextDepthLevel, dw, dh, refW, refH);
+                        return rejectAttach(T3D_ERR_INVALID_PARAM);
+                    }
+                    if (dsc != refSamples)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "setRenderTarget: depth-stencil attachment sampleCount (%u) mismatches color attachments (%u) !",
+                            dsc, refSamples);
+                        return rejectAttach(T3D_ERR_INVALID_PARAM);
+                    }
+                }
+
+                for (uint32_t i = 0; i < nextColorCount; ++i)
+                {
+                    if ((nextColors[i] != nil && AreTexturesAliased(nextColors[i], nextDepth))
+                        || (nextResolves[i] != nil && AreTexturesAliased(nextResolves[i], nextDepth)))
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "setRenderTarget: depth-stencil attachment aliases color attachment %u !", i);
+                        return rejectAttach(T3D_ERR_INVALID_PARAM);
+                    }
+                }
+
                 nextDepthPB = GetMetalPB2D(renderTarget->getDepthStencil().get());
+            }
+
+            if (refSamples > 1 && ![mImpl->device supportsTextureSampleCount:refSamples])
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "setRenderTarget: device does not support attachment sampleCount (%u) !", refSamples);
+                return rejectAttach(T3D_ERR_INVALID_PARAM);
             }
         }
 
@@ -4653,7 +5352,7 @@ namespace Tiny3D
             return flushRet;
         }
 
-        // 3. 切换到新目标
+        // 3. 切换到新目标（含附件 level / slice 选择）
         mImpl->currentRT = renderTarget;
         mImpl->window = nextWindow;
         for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
@@ -4661,12 +5360,16 @@ namespace Tiny3D
             mImpl->currentColors[i] = nextColors[i];
             mImpl->currentResolves[i] = nextResolves[i];
             mImpl->currentColorPBs[i] = nextColorPBs[i];
+            mImpl->currentColorLevels[i] = nextColorLevels[i];
+            mImpl->currentColorSlices[i] = nextColorSlices[i];
             mImpl->activeColorResolvesInPass[i] = false;
             mImpl->colorFormats[i] = MTLPixelFormatInvalid;
         }
         mImpl->currentColorCount = nextColorCount;
         mImpl->currentDepth = nextDepth;
         mImpl->currentDepthPB = nextDepthPB;
+        mImpl->currentDepthLevel = nextDepthLevel;
+        mImpl->currentDepthSlice = nextDepthSlice;
         mImpl->activeColorAttachmentCount = 0;
         mImpl->depthFormat = MTLPixelFormatInvalid;
         mImpl->stencilFormat = MTLPixelFormatInvalid;
@@ -4696,12 +5399,16 @@ namespace Tiny3D
             mImpl->currentColors[i] = nil;
             mImpl->currentResolves[i] = nil;
             mImpl->currentColorPBs[i] = nullptr;
+            mImpl->currentColorLevels[i] = 0;
+            mImpl->currentColorSlices[i] = 0;
             mImpl->activeColorResolvesInPass[i] = false;
             mImpl->colorFormats[i] = MTLPixelFormatInvalid;
         }
         mImpl->currentColorCount = 0;
         mImpl->currentDepth = nil;
         mImpl->currentDepthPB = nullptr;
+        mImpl->currentDepthLevel = 0;
+        mImpl->currentDepthSlice = 0;
         mImpl->activeColorAttachmentCount = 0;
         mImpl->depthFormat = MTLPixelFormatInvalid;
         mImpl->stencilFormat = MTLPixelFormatInvalid;
@@ -6460,11 +7167,14 @@ namespace Tiny3D
         return T3D_OK;
     }
 
-    static TResult stageSetTextures(StageBindings &bindings, const char *funcName,
-        uint32_t startSlot, const PixelBuffers &buffers)
+    static TResult stageSetTextures(StageBindings &bindings, const MetalShader *shader,
+        MetalDiagnostics &diag, MetalFaultInjectionConfig &faultInject,
+        const char *funcName, const char *stageLabel,
+        uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
     {
         if (startSlot > kMetalMaxTextureSlots || buffers.size() > kMetalMaxTextureSlots - startSlot)
         {
+            diag.rejectedSrvBindings++;
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                 "%s: slot range [%u, %zu) exceeds max texture slots (%u) !",
                 funcName, startSlot, static_cast<size_t>(startSlot) + buffers.size(),
@@ -6472,34 +7182,104 @@ namespace Tiny3D
             return T3D_ERR_OUT_OF_BOUND;
         }
 
+        if (!subresources.empty() && subresources.size() != buffers.size())
+        {
+            diag.rejectedSrvBindings++;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "%s: subresources length (%zu) must be 0 or match buffers length (%zu) !",
+                funcName, subresources.size(), buffers.size());
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        TResult firstErr = T3D_OK;
+        std::vector<TexSlot> staged(buffers.size());
+        std::vector<bool> failedMask(buffers.size(), false);
+
         for (size_t i = 0; i < buffers.size(); ++i)
         {
+            const uint32_t slot = startSlot + static_cast<uint32_t>(i);
             if (buffers[i] == nullptr)
             {
+                staged[i] = TexSlot{};
                 continue;
             }
+
             RHIResourcePtr res = buffers[i]->getRHIResource();
             if (res == nullptr || res->getNativeObject() == nullptr)
             {
                 T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                    "%s: texture at slot %u has no valid native MTLTexture !",
-                    funcName, startSlot + static_cast<uint32_t>(i));
-                return T3D_ERR_INVALID_POINTER;
+                    "%s: texture at slot %u has no valid native MTLTexture !", funcName, slot);
+                failedMask[i] = true;
+                if (T3D_SUCCEEDED(firstErr))
+                {
+                    firstErr = T3D_ERR_INVALID_POINTER;
+                }
+                continue;
             }
+
+            const TextureSubresource sub = subresources.empty() ? TextureSubresource{} : subresources[i];
+            id<MTLTexture> nativeTex = (__bridge id<MTLTexture>)res->getNativeObject();
+            id<MTLTexture> chosenBaseTex = nativeTex;
+            uint32_t targetSlot = 0;
+
+            if (res->getResourceType() == RHIResource::ResourceType::kPixelBuffer2D)
+            {
+                MetalPixelBuffer2D *pb2d = static_cast<MetalPixelBuffer2D *>(res.get());
+                const uint32_t sc = std::max<uint32_t>(1u, static_cast<uint32_t>(nativeTex.sampleCount));
+                const bool texIsDepth = pb2d->isDepth() || IsDepthPixelFormat(nativeTex.pixelFormat);
+                const bool shaderWantsMS = (shader != nullptr
+                    && shader->getTextureSlotInfo(slot).bound
+                    && shader->getTextureSlotInfo(slot).isMultisample);
+
+                if (sc > 1 && !shaderWantsMS && !texIsDepth && pb2d->getResolveNative() != nullptr)
+                {
+                    chosenBaseTex = (__bridge id<MTLTexture>)pb2d->getResolveNative();
+                    targetSlot = 1;
+                }
+            }
+
+            id<MTLTexture> viewTex = nil;
+            TResult viewRet = ResolveOrCreateSRVTextureView(
+                res, chosenBaseTex, targetSlot, sub,
+                stageLabel, slot, diag, faultInject, viewTex);
+            if (T3D_FAILED(viewRet))
+            {
+                failedMask[i] = true;
+                if (T3D_SUCCEEDED(firstErr))
+                {
+                    firstErr = viewRet;
+                }
+                continue;
+            }
+
+            const MetalTextureViewCache *viewCache = GetTextureViewCache(res);
+            staged[i].resource = res;
+            staged[i].subresource = sub;
+            staged[i].resolvedTex = viewTex;
+            staged[i].cachedResourceGen = (viewCache != nullptr) ? viewCache->getResourceGeneration() : 0;
+            staged[i].cachedBaseTexPtr = (__bridge const void *)chosenBaseTex;
+        }
+
+        if (T3D_FAILED(firstErr))
+        {
+            // 越界、类型冲突或视图创建失败：清除受影响槽与 Pending，绝不退回整图或残留旧绑定
+            diag.rejectedSrvBindings++;
+            for (size_t i = 0; i < buffers.size(); ++i)
+            {
+                if (failedMask[i])
+                {
+                    const uint32_t slot = startSlot + static_cast<uint32_t>(i);
+                    bindings.tex[slot] = TexSlot{};
+                    bindings.texDirtyMask |= (1u << slot);
+                }
+            }
+            return firstErr;
         }
 
         for (size_t i = 0; i < buffers.size(); ++i)
         {
             const uint32_t slot = startSlot + static_cast<uint32_t>(i);
-            if (buffers[i] != nullptr)
-            {
-                bindings.tex[slot].resource = buffers[i]->getRHIResource();
-                bindings.tex[slot].resolvedTex = nil;
-            }
-            else
-            {
-                bindings.tex[slot] = TexSlot{};
-            }
+            bindings.tex[slot] = staged[i];
             bindings.texDirtyMask |= (1u << slot);
         }
 
@@ -6554,8 +7334,8 @@ namespace Tiny3D
 
     TResult MetalContext::setVSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
     {
-        (void)subresources;
-        return stageSetTextures(mImpl->vsBindings, "setVSPixelBuffers", startSlot, buffers);
+        return stageSetTextures(mImpl->vsBindings, mImpl->vs.get(), mImpl->diagnostics, mImpl->faultInject,
+            "setVSPixelBuffers", "VS", startSlot, buffers, subresources);
     }
 
     TResult MetalContext::setVSSamplers(uint32_t startSlot, const Samplers &samplers)
@@ -6623,8 +7403,8 @@ namespace Tiny3D
 
     TResult MetalContext::setPSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
     {
-        (void)subresources;
-        return stageSetTextures(mImpl->psBindings, "setPSPixelBuffers", startSlot, buffers);
+        return stageSetTextures(mImpl->psBindings, mImpl->ps.get(), mImpl->diagnostics, mImpl->faultInject,
+            "setPSPixelBuffers", "PS", startSlot, buffers, subresources);
     }
 
     TResult MetalContext::setPSSamplers(uint32_t startSlot, const Samplers &samplers)
@@ -6993,12 +7773,16 @@ namespace Tiny3D
             mImpl->currentColors[i] = nil;
             mImpl->currentResolves[i] = nil;
             mImpl->currentColorPBs[i] = nullptr;
+            mImpl->currentColorLevels[i] = 0;
+            mImpl->currentColorSlices[i] = 0;
             mImpl->activeColorResolvesInPass[i] = false;
             mImpl->colorFormats[i] = MTLPixelFormatInvalid;
         }
         mImpl->currentColorCount = 0;
         mImpl->currentDepth = nil;
         mImpl->currentDepthPB = nullptr;
+        mImpl->currentDepthLevel = 0;
+        mImpl->currentDepthSlice = 0;
         mImpl->activeColorAttachmentCount = 0;
         mImpl->depthFormat = MTLPixelFormatInvalid;
         mImpl->stencilFormat = MTLPixelFormatInvalid;
@@ -7339,8 +8123,8 @@ namespace Tiny3D
         const uint32_t srcSlices = GetTextureTotalSlices(srcEp.tex);
         const uint32_t dstSlices = GetTextureTotalSlices(dstEp.tex);
         TextureSubresource resolvedSrc {}, resolvedDst {};
-        if (!srcEp.effSub.resolve(static_cast<uint32_t>(srcEp.tex.mipmapLevelCount), srcSlices, resolvedSrc)
-            || !dstEp.effSub.resolve(static_cast<uint32_t>(dstEp.tex.mipmapLevelCount), dstSlices, resolvedDst))
+        if (!ResolveSubresourceSafe(srcEp.effSub, static_cast<uint32_t>(srcEp.tex.mipmapLevelCount), srcSlices, resolvedSrc)
+            || !ResolveSubresourceSafe(dstEp.effSub, static_cast<uint32_t>(dstEp.tex.mipmapLevelCount), dstSlices, resolvedDst))
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
                 "blit : subresource out of native mip/slice bounds !");
@@ -7419,10 +8203,11 @@ namespace Tiny3D
             && (srcEp.tex.sampleCount == 1) && (dstEp.tex.sampleCount == 1);
 
         id<MTLTexture> sampledSrcTex = nil;
+        bool createdTempSrcView = false;
         id<MTLRenderPipelineState> blitPSO = nil;
         BlitSourceKind srcKind = BlitSourceKind::k2D;
         uint32_t sampledSrcMip = resolvedSrc.mipLevel;
-        uint32_t sampledSrcSlice = resolvedSrc.firstSlice;
+        uint32_t sampledSrcBaseSlice = resolvedSrc.firstSlice;
 
         if (useNativeCopy)
         {
@@ -7445,14 +8230,7 @@ namespace Tiny3D
         }
         else
         {
-            // 渲染式 Blit（缩放、跨格式或 framebufferOnly 可渲染目标）：本阶段仅支持单层，多层留到 07
-            if (resolvedSrc.sliceCount > 1)
-            {
-                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                    "blit : multi-slice scaled/cross-format render blit is not supported yet (sliceCount=%u) !",
-                    resolvedSrc.sliceCount);
-                return rejectBlit(T3D_ERR_NOT_IMPLEMENT);
-            }
+            // 渲染式 Blit（缩放、跨格式或 framebufferOnly 可渲染目标；支持连续多层 2DArray/Cube/CubeArray）
             if (aliased)
             {
                 T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
@@ -7495,28 +8273,44 @@ namespace Tiny3D
             {
                 sampledSrcTex = srcEp.tex;
                 srcKind = BlitSourceKind::k2D;
+                sampledSrcMip = resolvedSrc.mipLevel;
+                sampledSrcBaseSlice = 0;
             }
             else if (srcEp.tex.textureType == MTLTextureType2DArray)
             {
                 sampledSrcTex = srcEp.tex;
                 srcKind = BlitSourceKind::k2DArray;
+                sampledSrcMip = resolvedSrc.mipLevel;
+                sampledSrcBaseSlice = resolvedSrc.firstSlice;
             }
             else if (srcEp.tex.textureType == MTLTextureTypeCube
                 || srcEp.tex.textureType == MTLTextureTypeCubeArray)
             {
-                sampledSrcTex = [srcEp.tex newTextureViewWithPixelFormat:srcEp.tex.pixelFormat
-                    textureType:MTLTextureType2D
-                    levels:NSMakeRange(resolvedSrc.mipLevel, 1)
-                    slices:NSMakeRange(resolvedSrc.firstSlice, 1)];
+                // Cube / CubeArray 按 2DArray 视图直接访问目标连续面区间与单级 mip：
+                // 视图内相对 mip=0、相对层=0..sliceCount-1，避免重复偏移、立方体采样翻面或跨面边界串色
+                if (mImpl->faultInject.failTextureViewCreation)
+                {
+                    mImpl->faultInject.failTextureViewCreation = false;
+                    sampledSrcTex = nil;
+                }
+                else
+                {
+                    sampledSrcTex = [srcEp.tex newTextureViewWithPixelFormat:srcEp.tex.pixelFormat
+                        textureType:MTLTextureType2DArray
+                        levels:NSMakeRange(resolvedSrc.mipLevel, 1)
+                        slices:NSMakeRange(resolvedSrc.firstSlice, resolvedSrc.sliceCount)];
+                }
                 if (sampledSrcTex == nil)
                 {
                     T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                        "blit : failed to create 2D view for cubemap slice during render blit !");
+                        "blit : failed to create 2DArray view for cubemap slices [%u, %u) mip %u during render blit !",
+                        resolvedSrc.firstSlice, resolvedSrc.firstSlice + resolvedSrc.sliceCount, resolvedSrc.mipLevel);
                     return rejectBlit(T3D_ERR_METAL_TEXTURE);
                 }
-                srcKind = BlitSourceKind::k2D;
+                createdTempSrcView = true;
+                srcKind = BlitSourceKind::k2DArray;
                 sampledSrcMip = 0;
-                sampledSrcSlice = 0;
+                sampledSrcBaseSlice = 0;
             }
             else
             {
@@ -7692,23 +8486,8 @@ namespace Tiny3D
                 return T3D_OK;
             }
 
-            // 渲染式 Blit（单层、保留局部写入外像素、UV 限制在源矩形内不漏采哨兵、绝不污染用户状态）
+            // 渲染式 Blit（按 sliceCount 逐层将 src.firstSlice+i 渲染到 dst.firstSlice+i，保留局部写入外像素）
             const bool fullDstCoverage = (dstX == 0 && dstY == 0 && dstRectW == dstMipW && dstRectH == dstMipH);
-            MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];
-            rpd.colorAttachments[0].texture = dstEp.tex;
-            rpd.colorAttachments[0].level = resolvedDst.mipLevel;
-            rpd.colorAttachments[0].slice = resolvedDst.firstSlice;
-            rpd.colorAttachments[0].loadAction = fullDstCoverage ? MTLLoadActionDontCare : MTLLoadActionLoad;
-            rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
-
-            id<MTLRenderCommandEncoder> enc = [targetCmd renderCommandEncoderWithDescriptor:rpd];
-            if (enc == nil)
-            {
-                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                    "blit : failed to create builtin render blit encoder !");
-                return T3D_ERR_METAL_DEVICE;
-            }
-
             MTLViewport vp {
                 static_cast<double>(dstX),
                 static_cast<double>(dstY),
@@ -7718,9 +8497,6 @@ namespace Tiny3D
                 1.0
             };
             MTLScissorRect sc { dstX, dstY, dstRectW, dstRectH };
-            [enc setViewport:vp];
-            [enc setScissorRect:sc];
-            [enc setRenderPipelineState:blitPSO];
 
             MetalBlitUniforms u {};
             const float invSrcW = 1.0f / static_cast<float>(srcMipW);
@@ -7740,12 +8516,44 @@ namespace Tiny3D
             u.uvMax[0] = (static_cast<float>(srcX + srcRectW) - 0.5f) * invSrcW;
             u.uvMax[1] = (static_cast<float>(srcY + srcRectH) - 0.5f) * invSrcH;
             u.srcMip = sampledSrcMip;
-            u.srcSlice = sampledSrcSlice;
 
-            [enc setFragmentBytes:&u length:sizeof(u) atIndex:0];
-            [enc setFragmentTexture:sampledSrcTex atIndex:0];
-            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-            [enc endEncoding];
+            for (uint32_t i = 0; i < resolvedSrc.sliceCount; ++i)
+            {
+                const uint32_t dstSlice = resolvedDst.firstSlice + i;
+                const uint32_t logicalSrcSlice = resolvedSrc.firstSlice + i;
+                MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+                rpd.colorAttachments[0].texture = dstEp.tex;
+                rpd.colorAttachments[0].level = resolvedDst.mipLevel;
+                rpd.colorAttachments[0].slice = dstSlice;
+                rpd.colorAttachments[0].loadAction = fullDstCoverage ? MTLLoadActionDontCare : MTLLoadActionLoad;
+                rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+
+                id<MTLRenderCommandEncoder> enc = nil;
+                if (mImpl->faultInject.failRenderEncoder)
+                {
+                    mImpl->faultInject.failRenderEncoder = false;
+                }
+                else
+                {
+                    enc = [targetCmd renderCommandEncoderWithDescriptor:rpd];
+                }
+                if (enc == nil)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "blit : failed to create builtin render blit encoder at slice index %u (srcSlice=%u -> dstSlice=%u, dstMip=%u) !",
+                        i, logicalSrcSlice, dstSlice, resolvedDst.mipLevel);
+                    return T3D_ERR_METAL_DEVICE;
+                }
+
+                u.srcSlice = sampledSrcBaseSlice + i;
+                [enc setViewport:vp];
+                [enc setScissorRect:sc];
+                [enc setRenderPipelineState:blitPSO];
+                [enc setFragmentBytes:&u length:sizeof(u) atIndex:0];
+                [enc setFragmentTexture:sampledSrcTex atIndex:0];
+                [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+                [enc endEncoding];
+            }
             return T3D_OK;
         };
 
@@ -7784,7 +8592,15 @@ namespace Tiny3D
         else
         {
             // 帧外独立提交：纯资源操作，任一步失败绝不提交残缺命令缓冲
-            id<MTLCommandBuffer> standaloneCmd = [mImpl->queue commandBuffer];
+            id<MTLCommandBuffer> standaloneCmd = nil;
+            if (mImpl->faultInject.failTextureBlitCommandBuffer)
+            {
+                mImpl->faultInject.failTextureBlitCommandBuffer = false;
+            }
+            else
+            {
+                standaloneCmd = [mImpl->queue commandBuffer];
+            }
             if (standaloneCmd == nil)
             {
                 T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
@@ -7835,12 +8651,25 @@ namespace Tiny3D
             {
                 mImpl->markTextureUsedInCurrentFrame(dstTexObj->getPixelBuffer()->getRHIResource());
             }
+            if (srcEp.pb2d != nullptr)
+            {
+                mImpl->markTextureUsedInCurrentFrame(srcEp.pb2d);
+            }
+            if (dstEp.pb2d != nullptr)
+            {
+                mImpl->markTextureUsedInCurrentFrame(dstEp.pb2d);
+            }
+            if (createdTempSrcView && sampledSrcTex != nil)
+            {
+                mImpl->retainTextureInCurrentFrame(sampledSrcTex);
+            }
         }
         if (dstEp.pb2d != nullptr)
         {
             dstEp.pb2d->markNativeModified();
         }
         mImpl->diagnostics.blitCalls++;
+        mImpl->diagnostics.blitSlicePasses += resolvedSrc.sliceCount;
         if (useNativeCopy)
         {
             mImpl->diagnostics.blitNativeCopyCalls++;
@@ -7878,11 +8707,181 @@ namespace Tiny3D
         return blitInternal(src, nullptr, dst, nullptr, srcOffset, size, dstOffset, srcSubresource, dstSubresource);
     }
 
-    TResult MetalContext::generateMips(PixelBuffer *)
+    //--------------------------------------------------------------------------
+
+    TResult MetalContext::generateMips(PixelBuffer *buffer)
     {
-        // 渲染纹理目前只有单级 mip，createRenderTexture 已拒绝 mipmaps > 1
-        T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "generateMips : multi-mip render textures are not supported on Metal yet !");
-        return T3D_ERR_INVALID_PARAM;
+        if (mImpl == nullptr || mImpl->device == nil || mImpl->queue == nil)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        auto rejectGenMips = [this](TResult err) -> TResult {
+            mImpl->diagnostics.generateMipsRejectedCalls++;
+            return err;
+        };
+
+        // 1. 先走 Core 公共前置校验（非空、RenderTexture、kGPUGenerateMips、mipmaps > 1）
+        if (!mCapabilities.checkGenerateMips(LOG_TAG_METALRENDERER, "generateMips", buffer))
+        {
+            return rejectGenMips(T3D_ERR_INVALID_PARAM);
+        }
+
+        RHIResourcePtr res = buffer->getRHIResource();
+        if (res == nullptr || res->getNativeObject() == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "generateMips : native MTLTexture is null !");
+            return rejectGenMips(T3D_ERR_INVALID_POINTER);
+        }
+
+        id<MTLTexture> tex = (__bridge id<MTLTexture>)res->getNativeObject();
+        if (tex == nil)
+        {
+            return rejectGenMips(T3D_ERR_INVALID_POINTER);
+        }
+
+        // 2. 核对真实原生纹理属性：严禁视图、多采样、单级、深度/整型/压缩、不可过滤、framebufferOnly 或缺失 usage
+        if (tex.parentTexture != nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "generateMips : cannot generate mipmaps on a texture view !");
+            return rejectGenMips(T3D_ERR_INVALID_PARAM);
+        }
+
+        const bool validType = (tex.textureType == MTLTextureType2D
+            || tex.textureType == MTLTextureType2DArray
+            || tex.textureType == MTLTextureTypeCube
+            || tex.textureType == MTLTextureTypeCubeArray);
+        if (!validType)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "generateMips : unsupported native textureType (%s) !",
+                GetMTLTextureTypeName(tex.textureType));
+            return rejectGenMips(T3D_ERR_INVALID_PARAM);
+        }
+
+        if (tex.sampleCount != 1 || tex.mipmapLevelCount <= 1 || tex.framebufferOnly)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "generateMips : texture must be single-sample, non-framebufferOnly, with mipmapLevelCount > 1 "
+                "(samples=%lu, mips=%lu, fbOnly=%d) !",
+                (unsigned long)tex.sampleCount, (unsigned long)tex.mipmapLevelCount, tex.framebufferOnly ? 1 : 0);
+            return rejectGenMips(T3D_ERR_INVALID_PARAM);
+        }
+
+        if (IsDepthPixelFormat(tex.pixelFormat)
+            || IsIntegerPixelFormat(tex.pixelFormat)
+            || IsCompressedPixelFormat(tex.pixelFormat)
+            || !SupportsLinearFilterForNativeFormat(mImpl->device, tex.pixelFormat)
+            || !IsSupportedBlitRenderTargetFormat(tex.pixelFormat))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "generateMips : native pixelFormat (%lu) is not color-renderable and filterable !",
+                (unsigned long)tex.pixelFormat);
+            return rejectGenMips(T3D_ERR_INVALID_PARAM);
+        }
+
+        if ((tex.usage & MTLTextureUsageShaderRead) == 0
+            || (tex.usage & MTLTextureUsageRenderTarget) == 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "generateMips : native texture lacks required ShaderRead/RenderTarget usage (usage=%lu) !",
+                (unsigned long)tex.usage);
+            return rejectGenMips(T3D_ERR_INVALID_PARAM);
+        }
+
+        // 3. 帧内/帧外统一编码与提交
+        auto encodeGenMips = [&](id<MTLCommandBuffer> targetCmd) -> TResult {
+            id<MTLBlitCommandEncoder> blitEnc = nil;
+            if (mImpl->faultInject.failTextureBlitEncoder)
+            {
+                mImpl->faultInject.failTextureBlitEncoder = false;
+            }
+            else
+            {
+                blitEnc = [targetCmd blitCommandEncoder];
+            }
+            if (blitEnc == nil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "generateMips : failed to create MTLBlitCommandEncoder !");
+                return T3D_ERR_METAL_DEVICE;
+            }
+            [blitEnc generateMipmapsForTexture:tex];
+            [blitEnc endEncoding];
+            return T3D_OK;
+        };
+
+        if (mImpl->frameActive)
+        {
+            if (mImpl->cmd == nil)
+            {
+                return rejectGenMips(T3D_ERR_METAL_DEVICE);
+            }
+
+            // 帧内顺序：先结束活跃渲染 encoder 并落实所有挂起清屏，再在原纹理上编码 generateMipmapsForTexture:
+            endEncoder();
+            {
+                TResult flushRet = flushPendingClears();
+                if (T3D_FAILED(flushRet))
+                {
+                    abortCurrentFrame();
+                    return rejectGenMips(flushRet);
+                }
+            }
+
+            TResult encRet = encodeGenMips(mImpl->cmd);
+            if (T3D_FAILED(encRet))
+            {
+                return rejectGenMips(encRet);
+            }
+
+            mImpl->markTextureUsedInCurrentFrame(res);
+        }
+        else
+        {
+            id<MTLCommandBuffer> standaloneCmd = nil;
+            if (mImpl->faultInject.failTextureBlitCommandBuffer)
+            {
+                mImpl->faultInject.failTextureBlitCommandBuffer = false;
+            }
+            else
+            {
+                standaloneCmd = [mImpl->queue commandBuffer];
+            }
+            if (standaloneCmd == nil)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "generateMips : failed to create out-of-frame command buffer !");
+                return rejectGenMips(T3D_ERR_METAL_DEVICE);
+            }
+
+            TResult encRet = encodeGenMips(standaloneCmd);
+            if (T3D_FAILED(encRet))
+            {
+                return rejectGenMips(encRet);
+            }
+
+            [standaloneCmd commit];
+            [standaloneCmd waitUntilCompleted];
+            if (standaloneCmd.status != MTLCommandBufferStatusCompleted)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "generateMips : out-of-frame command buffer did not complete (status=%ld, err=%s) !",
+                    (long)standaloneCmd.status,
+                    standaloneCmd.error != nil ? [[standaloneCmd.error localizedDescription] UTF8String] : "none");
+                return rejectGenMips(T3D_ERR_METAL_DEVICE);
+            }
+            mImpl->diagnostics.generateMipsOutOfFrameCommits++;
+        }
+
+        if (res->getResourceType() == RHIResource::ResourceType::kPixelBuffer2D)
+        {
+            static_cast<MetalPixelBuffer2D *>(res.get())->markNativeModified();
+        }
+        mImpl->diagnostics.generateMipsCalls++;
+        return T3D_OK;
     }
 
     //--------------------------------------------------------------------------

@@ -29,6 +29,8 @@
 #include "T3DMetalPrerequisites.h"
 #include "Render/T3DVertexAttribute.h"
 
+#include <vector>
+
 
 namespace Tiny3D
 {
@@ -187,6 +189,56 @@ namespace Tiny3D
         uint64_t mUsedSlotGen[kMetalMaxFramesInFlight] {0};
     };
 
+    /// 纹理子资源 SRV 视图缓存键（保留完整未截位字段，避免 TextureSubresource::key() 截位碰撞）
+    struct MetalTextureViewKey
+    {
+        uint64_t            resourceGeneration {0}; ///< 底层原生/Resolve 纹理替换代次
+        uint32_t            targetSlot {0};         ///< 0 = 主原生纹理，1 = Resolve 纹理
+        uint32_t            mtlTextureType {0};     ///< 目标视图 MTLTextureType 枚举值
+        uint32_t            mtlPixelFormat {0};     ///< 目标视图 MTLPixelFormat 枚举值
+        TextureSubresource  resolvedRange {};       ///< 展开后的完整范围（mipLevel, mipCount, firstSlice, sliceCount）
+
+        bool operator==(const MetalTextureViewKey &other) const
+        {
+            return resourceGeneration == other.resourceGeneration
+                && targetSlot == other.targetSlot
+                && mtlTextureType == other.mtlTextureType
+                && mtlPixelFormat == other.mtlPixelFormat
+                && resolvedRange == other.resolvedRange;
+        }
+    };
+
+    /// 纯 C++ 纹理子资源 SRV 视图缓存（ObjC 对象统一通过 MetalRetain / MetalRelease / MetalAssign 持有）
+    class MetalTextureViewCache
+    {
+    public:
+        MetalTextureViewCache() = default;
+        ~MetalTextureViewCache();
+
+        MetalTextureViewCache(const MetalTextureViewCache &) = delete;
+        MetalTextureViewCache &operator=(const MetalTextureViewCache &) = delete;
+
+        void *find(const MetalTextureViewKey &key) const;
+        void insert(const MetalTextureViewKey &key, void *nativeView);
+        void clear();
+
+        /// 底层原生纹理或 Resolve 纹理替换/重建/Resize 时清空全部缓存视图并推进资源代次
+        void onNativeReplaced();
+
+        uint64_t getResourceGeneration() const { return mResourceGeneration; }
+        size_t size() const { return mEntries.size(); }
+
+    private:
+        struct Entry
+        {
+            MetalTextureViewKey key {};
+            void               *nativeView {nullptr};
+        };
+
+        std::vector<Entry>  mEntries;
+        uint64_t            mResourceGeneration {1};
+    };
+
     class MetalPixelBuffer1D : public RHIPixelBuffer1D
     {
     public:
@@ -201,11 +253,15 @@ namespace Tiny3D
         MetalTextureAccessTracker &getAccessTracker() { return mAccessTracker; }
         const MetalTextureAccessTracker &getAccessTracker() const { return mAccessTracker; }
 
+        MetalTextureViewCache &getViewCache() { return mViewCache; }
+        const MetalTextureViewCache &getViewCache() const { return mViewCache; }
+
     protected:
         MetalPixelBuffer1D() = default;
 
         void *mNative {nullptr};
         MetalTextureAccessTracker mAccessTracker;
+        MetalTextureViewCache     mViewCache;
     };
 
     class MetalPixelBuffer2D : public RHIPixelBuffer2D
@@ -247,6 +303,9 @@ namespace Tiny3D
         MetalTextureAccessTracker &getAccessTracker() { return mAccessTracker; }
         const MetalTextureAccessTracker &getAccessTracker() const { return mAccessTracker; }
 
+        MetalTextureViewCache &getViewCache() { return mViewCache; }
+        const MetalTextureViewCache &getViewCache() const { return mViewCache; }
+
     protected:
         MetalPixelBuffer2D() = default;
 
@@ -258,6 +317,7 @@ namespace Tiny3D
         uint64_t     mNativeVersion {0};
         uint64_t     mResolveVersion {0};
         MetalTextureAccessTracker mAccessTracker;
+        MetalTextureViewCache     mViewCache;
     };
 
     class MetalPixelBuffer3D : public RHIPixelBuffer3D
@@ -274,11 +334,15 @@ namespace Tiny3D
         MetalTextureAccessTracker &getAccessTracker() { return mAccessTracker; }
         const MetalTextureAccessTracker &getAccessTracker() const { return mAccessTracker; }
 
+        MetalTextureViewCache &getViewCache() { return mViewCache; }
+        const MetalTextureViewCache &getViewCache() const { return mViewCache; }
+
     protected:
         MetalPixelBuffer3D() = default;
 
         void *mNative {nullptr};
         MetalTextureAccessTracker mAccessTracker;
+        MetalTextureViewCache     mViewCache;
     };
 
     class MetalPixelBufferCubemap : public RHIPixelBufferCubemap
@@ -295,11 +359,15 @@ namespace Tiny3D
         MetalTextureAccessTracker &getAccessTracker() { return mAccessTracker; }
         const MetalTextureAccessTracker &getAccessTracker() const { return mAccessTracker; }
 
+        MetalTextureViewCache &getViewCache() { return mViewCache; }
+        const MetalTextureViewCache &getViewCache() const { return mViewCache; }
+
     protected:
         MetalPixelBufferCubemap() = default;
 
         void *mNative {nullptr};
         MetalTextureAccessTracker mAccessTracker;
+        MetalTextureViewCache     mViewCache;
     };
 }
 

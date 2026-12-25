@@ -210,6 +210,60 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    MetalTextureViewCache::~MetalTextureViewCache()
+    {
+        clear();
+    }
+
+    void *MetalTextureViewCache::find(const MetalTextureViewKey &key) const
+    {
+        for (const auto &entry : mEntries)
+        {
+            if (entry.key == key)
+            {
+                return entry.nativeView;
+            }
+        }
+        return nullptr;
+    }
+
+    void MetalTextureViewCache::insert(const MetalTextureViewKey &key, void *nativeView)
+    {
+        if (nativeView == nullptr)
+        {
+            return;
+        }
+        for (auto &entry : mEntries)
+        {
+            if (entry.key == key)
+            {
+                MetalAssign(entry.nativeView, nativeView);
+                return;
+            }
+        }
+        Entry e;
+        e.key = key;
+        e.nativeView = MetalRetain(nativeView);
+        mEntries.push_back(e);
+    }
+
+    void MetalTextureViewCache::clear()
+    {
+        for (auto &entry : mEntries)
+        {
+            MetalRelease(entry.nativeView);
+        }
+        mEntries.clear();
+    }
+
+    void MetalTextureViewCache::onNativeReplaced()
+    {
+        clear();
+        ++mResourceGeneration;
+    }
+
+    //--------------------------------------------------------------------------
+
     MetalPixelBuffer1DPtr MetalPixelBuffer1D::create()
     {
         return T3D_NEW MetalPixelBuffer1D();
@@ -217,6 +271,7 @@ namespace Tiny3D
 
     MetalPixelBuffer1D::~MetalPixelBuffer1D()
     {
+        mViewCache.clear();
         MetalRelease(mNative);
     }
 
@@ -228,6 +283,7 @@ namespace Tiny3D
     void MetalPixelBuffer1D::setNativeObject(void *texture)
     {
         MetalAssign(mNative, texture);
+        mViewCache.onNativeReplaced();
         mAccessTracker.clearUsedSlots();
     }
 
@@ -240,6 +296,7 @@ namespace Tiny3D
 
     MetalPixelBuffer2D::~MetalPixelBuffer2D()
     {
+        mViewCache.clear();
         MetalRelease(mResolveNative);
         MetalRelease(mNative);
     }
@@ -254,6 +311,7 @@ namespace Tiny3D
         MetalAssign(mNative, texture);
         mNativeVersion = 0;
         mResolveVersion = 0;
+        mViewCache.onNativeReplaced();
         mAccessTracker.clearUsedSlots();
     }
 
@@ -261,6 +319,7 @@ namespace Tiny3D
     {
         MetalAssign(mResolveNative, texture);
         mResolveVersion = 0;
+        mViewCache.onNativeReplaced();
     }
 
     //--------------------------------------------------------------------------
@@ -272,6 +331,7 @@ namespace Tiny3D
 
     MetalPixelBuffer3D::~MetalPixelBuffer3D()
     {
+        mViewCache.clear();
         MetalRelease(mNative);
     }
 
@@ -283,6 +343,7 @@ namespace Tiny3D
     void MetalPixelBuffer3D::setNativeObject(void *texture)
     {
         MetalAssign(mNative, texture);
+        mViewCache.onNativeReplaced();
         mAccessTracker.clearUsedSlots();
     }
 
@@ -295,6 +356,7 @@ namespace Tiny3D
 
     MetalPixelBufferCubemap::~MetalPixelBufferCubemap()
     {
+        mViewCache.clear();
         MetalRelease(mNative);
     }
 
@@ -306,6 +368,7 @@ namespace Tiny3D
     void MetalPixelBufferCubemap::setNativeObject(void *texture)
     {
         MetalAssign(mNative, texture);
+        mViewCache.onNativeReplaced();
         mAccessTracker.clearUsedSlots();
     }
 

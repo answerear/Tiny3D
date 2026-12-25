@@ -701,14 +701,21 @@ namespace Tiny3D
         }
 
         bool lookupTextureType(const String &rawType, TEXTURE_TYPE &outType,
-            bool &outIsMultisample, bool &outIsDepth)
+            bool &outIsMultisample, bool &outIsDepth, bool &outIs1DArray)
         {
             const String t = stripMetalNamespace(rawType);
             outIsMultisample = false;
             outIsDepth = false;
-            if (t == "texture1d" || t == "texture1d_array")
+            outIs1DArray = false;
+            if (t == "texture1d")
             {
                 outType = TEXTURE_TYPE::TT_1D;
+                return true;
+            }
+            if (t == "texture1d_array")
+            {
+                outType = TEXTURE_TYPE::TT_1D;
+                outIs1DArray = true;
                 return true;
             }
             if (t == "texture2d")
@@ -2378,7 +2385,8 @@ namespace Tiny3D
                     TEXTURE_TYPE texType = TEXTURE_TYPE::TT_2D;
                     bool isMultisample = false;
                     bool isDepth = false;
-                    if (!lookupTextureType(baseType, texType, isMultisample, isDepth))
+                    bool is1DArray = false;
+                    if (!lookupTextureType(baseType, texType, isMultisample, isDepth, is1DArray))
                     {
                         logReflectError(stage, varName, varLine, varCol,
                             "Unsupported texture type '" + baseType + "'");
@@ -2392,7 +2400,7 @@ namespace Tiny3D
                     }
 
                     parsed.detail.textures.push_back(
-                        MetalMSLTextureReflection{varName, slot, texType, isMultisample, isDepth});
+                        MetalMSLTextureReflection{varName, slot, texType, isMultisample, isDepth, is1DArray});
                 }
                 else if (samplerAttr != nullptr)
                 {

@@ -101,6 +101,14 @@ namespace Tiny3D
         uint64_t rejectedRasterStates          {0};
         uint64_t samplerCreations              {0};
         uint64_t rejectedSamplers              {0};
+        uint64_t srvViewCacheHits              {0};
+        uint64_t srvViewCacheMisses            {0};
+        uint64_t srvViewCreations              {0};
+        uint64_t srvViewReusesOriginal         {0};
+        uint64_t blitSlicePasses               {0};
+        uint64_t generateMipsCalls             {0};
+        uint64_t generateMipsOutOfFrameCommits {0};
+        uint64_t generateMipsRejectedCalls     {0};
     };
 
     /// Metal 测试用一次性故障注入配置（仅限 Metal 插件与 Metal 探针使用）
@@ -118,6 +126,7 @@ namespace Tiny3D
         bool forceUnsupportedDepthClamp     {false};
         bool forceUnsupportedBorderColor    {false};
         bool failSamplerCreation            {false};
+        bool failTextureViewCreation        {false};
     };
 
     /// Metal 测试用 present 前采集回调（参数为 (__bridge void *)id<MTLCommandBuffer> 与 id<MTLTexture>）

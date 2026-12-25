@@ -66,6 +66,7 @@ namespace Tiny3D
         TEXTURE_TYPE texType {TEXTURE_TYPE::TT_2D};
         bool         isMultisample {false};
         bool         isDepth {false};
+        bool         is1DArray {false};
     };
 
     /// 单个 [[sampler(N)]] 绑定描述
