@@ -117,6 +117,52 @@ void main()
 }
 )";
 
+        const char *kCommonVSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct Tiny3DPerDraw
+{
+    float4x4 tiny3d_ObjectToWorld;
+    float4x4 tiny3d_WorldToObject;
+};
+
+struct Tiny3DPerFrame
+{
+    float4x4 tiny3d_MatrixV;
+    float4x4 tiny3d_MatrixP;
+    float4x4 tiny3d_MatrixVP;
+};
+
+struct VSIn
+{
+    float3 position [[attribute(0)]];
+    float3 normal   [[attribute(1)]];
+    float3 color    [[attribute(2)]];
+};
+
+struct VSOut
+{
+    float4 position [[position]];
+    float3 worldPos;
+    float3 worldNormal;
+    float3 color;
+};
+
+vertex VSOut main0(
+    VSIn in [[stage_in]],
+    constant Tiny3DPerDraw &perDraw [[buffer(0)]],
+    constant Tiny3DPerFrame &perFrame [[buffer(1)]])
+{
+    VSOut out;
+    float4 worldPos = float4(in.position, 1.0f) * perDraw.tiny3d_ObjectToWorld;
+    out.position = worldPos * perFrame.tiny3d_MatrixVP;
+    out.worldPos = worldPos.xyz;
+    out.worldNormal = (float4(in.normal, 0.0f) * perDraw.tiny3d_ObjectToWorld).xyz;
+    out.color = in.color;
+    return out;
+}
+)";
+
         // =====================================================================
         // 1. Shadow Distance PS：输出归一化线性距离矩 (d, d^2)
         // =====================================================================
@@ -160,6 +206,31 @@ void main()
 {
     float d = length(in_var_TEXCOORD0 - PLShadowParams.gLightPosRange.xyz) / PLShadowParams.gLightPosRange.w;
     out_var_SV_Target = vec4(d, d * d, 0.0, 1.0);
+}
+)";
+
+        const char *kShadowDistancePSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct type_PLShadowParams
+{
+    float4 gLightPosRange;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float3 worldPos;
+    float3 worldNormal;
+    float3 color;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant type_PLShadowParams &PLShadowParams [[buffer(0)]])
+{
+    float d = length(in.worldPos - PLShadowParams.gLightPosRange.xyz) / PLShadowParams.gLightPosRange.w;
+    return float4(d, d * d, 0.0f, 1.0f);
 }
 )";
 
@@ -262,6 +333,57 @@ void main()
 }
 )";
 
+        const char *kLitRoomPSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct type_PLSceneParams
+{
+    float4 gLightPosRange;
+    float4 gLightColor;
+    float4 gShadowParams;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float3 worldPos;
+    float3 worldNormal;
+    float3 color;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant type_PLSceneParams &PLSceneParams [[buffer(0)]],
+    texturecube<float> gDistanceCube [[texture(0)]],
+    sampler samplergDistanceCube [[sampler(0)]])
+{
+    float3 n = normalize(in.worldNormal);
+    float3 toLight = PLSceneParams.gLightPosRange.xyz - in.worldPos;
+    float dist = max(length(toLight), 1e-4f);
+    float3 l = toLight / dist;
+    float ndl = saturate(dot(n, l));
+    float atten = saturate(1.0f - dist / PLSceneParams.gLightPosRange.w);
+    atten *= atten;
+
+    float lit = 1.0f;
+    if (PLSceneParams.gShadowParams.w > 0.5f)
+    {
+        float2 m = gDistanceCube.sample(samplergDistanceCube, -l, level(PLSceneParams.gShadowParams.x)).xy;
+        float d = dist / PLSceneParams.gLightPosRange.w;
+        if (d > m.x)
+        {
+            float variance = max(m.y - m.x * m.x, PLSceneParams.gShadowParams.y);
+            float diff = d - m.x;
+            float p = variance / (variance + diff * diff);
+            lit = saturate((p - PLSceneParams.gShadowParams.z) / (1.0f - PLSceneParams.gShadowParams.z));
+        }
+    }
+
+    float3 color = in.color * (0.06f + PLSceneParams.gLightColor.rgb * ndl * atten * lit);
+    return float4(color, 1.0f);
+}
+)";
+
         // =====================================================================
         // 3. Light Marker PS：光源标记小球自发光着色
         // =====================================================================
@@ -293,6 +415,23 @@ layout(location = 0) out vec4 out_var_SV_Target;
 void main()
 {
     out_var_SV_Target = vec4(in_var_TEXCOORD2, 1.0);
+}
+)";
+
+        const char *kLightMarkerPSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct PSIn
+{
+    float4 position [[position]];
+    float3 worldPos;
+    float3 worldNormal;
+    float3 color;
+};
+
+fragment float4 main0(PSIn in [[stage_in]])
+{
+    return float4(in.color, 1.0f);
 }
 )";
 
@@ -362,6 +501,41 @@ void main()
 }
 )";
 
+        const char *kFallbackPSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct type_PLSceneParams
+{
+    float4 gLightPosRange;
+    float4 gLightColor;
+    float4 gShadowParams;
+};
+
+struct PSIn
+{
+    float4 position [[position]];
+    float3 worldPos;
+    float3 worldNormal;
+    float3 color;
+};
+
+fragment float4 main0(
+    PSIn in [[stage_in]],
+    constant type_PLSceneParams &PLSceneParams [[buffer(0)]])
+{
+    float3 n = normalize(in.worldNormal);
+    float3 toLight = PLSceneParams.gLightPosRange.xyz - in.worldPos;
+    float dist = max(length(toLight), 1e-4f);
+    float3 l = toLight / dist;
+    float ndl = saturate(dot(n, l));
+    float atten = saturate(1.0f - dist / PLSceneParams.gLightPosRange.w);
+    atten *= atten;
+
+    float3 color = in.color * (0.06f + PLSceneParams.gLightColor.rgb * ndl * atten);
+    return float4(color, 1.0f);
+}
+)";
+
         const char *getShaderName(PointLightShadowShaderKind kind)
         {
             switch (kind)
@@ -379,18 +553,18 @@ void main()
             }
         }
 
-        const char *getPSCode(PointLightShadowShaderKind kind, bool isGL)
+        const char *getPSCode(PointLightShadowShaderKind kind, bool isGL, bool isMetal)
         {
             switch (kind)
             {
             case PointLightShadowShaderKind::kShadowDistance:
-                return isGL ? kShadowDistancePSGL : kShadowDistancePSHLSL;
+                return isMetal ? kShadowDistancePSMSL : (isGL ? kShadowDistancePSGL : kShadowDistancePSHLSL);
             case PointLightShadowShaderKind::kLitRoom:
-                return isGL ? kLitRoomPSGL : kLitRoomPSHLSL;
+                return isMetal ? kLitRoomPSMSL : (isGL ? kLitRoomPSGL : kLitRoomPSHLSL);
             case PointLightShadowShaderKind::kLightMarker:
-                return isGL ? kLightMarkerPSGL : kLightMarkerPSHLSL;
+                return isMetal ? kLightMarkerPSMSL : (isGL ? kLightMarkerPSGL : kLightMarkerPSHLSL);
             case PointLightShadowShaderKind::kFallback:
-                return isGL ? kFallbackPSGL : kFallbackPSHLSL;
+                return isMetal ? kFallbackPSMSL : (isGL ? kFallbackPSGL : kFallbackPSHLSL);
             default:
                 return nullptr;
             }
@@ -411,7 +585,8 @@ void main()
         const String &rendererName = renderer->getName();
         const bool isD3D11 = (rendererName == RHIRenderer::DIRECT3D11);
         const bool isGL4 = (rendererName == RHIRenderer::OPENGL4);
-        if (!isD3D11 && !isGL4)
+        const bool isMetal = (rendererName == RHIRenderer::METAL);
+        if (!isD3D11 && !isGL4 && !isMetal)
         {
             static bool sWarnedUnsupported = false;
             if (!sWarnedUnsupported)
@@ -424,8 +599,8 @@ void main()
             return nullptr;
         }
 
-        const char *vsCode = isGL4 ? kCommonVSGL : kCommonVSHLSL;
-        const char *psCode = getPSCode(kind, isGL4);
+        const char *vsCode = isMetal ? kCommonVSMSL : (isGL4 ? kCommonVSGL : kCommonVSHLSL);
+        const char *psCode = getPSCode(kind, isGL4, isMetal);
         if (vsCode == nullptr || psCode == nullptr)
         {
             return nullptr;
