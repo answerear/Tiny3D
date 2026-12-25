@@ -756,6 +756,8 @@ namespace Tiny3D
 
         /// KHR_debug 可用，init 时确定
         bool mHasDebugAnnotation {false};
+        /// 主线程缓存：最近一次经 setBlendState 成功绑定的混合状态是否使用双源因子
+        bool mCurrentBlendUsesDualSource {false};
         /// RHI 线程：每个查询只保留最近一次发起
         TMap<GL4Query*, PendingQuery> mPendingQueries;
         /// RHI 线程：当前条件渲染使用的查询，空表示没有条件渲染
