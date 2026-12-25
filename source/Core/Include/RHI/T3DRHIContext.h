@@ -107,6 +107,14 @@ namespace Tiny3D
         const RHICapabilities &getCapabilities() const { return mCapabilities; }
 
         /**
+         * \brief 临时禁用或恢复动态常量缓冲 NO_OVERWRITE 写入能力（仅允许向下禁用，无法超过硬件真实能力）
+         * \param [in] disable : 为 true 时将 supportsConstantBufferNoOverwrite 置为 false；
+         *                       为 false 时恢复为硬件初始化探测到的真实值
+         * \remarks 用于在支持该特性的设备上验证低能力回退与 writeBuffer 前置能力校验；不会强行开启硬件不支持的能力
+         */
+        void setConstantBufferNoOverwriteDisabledForTesting(bool disable);
+
+        /**
          * \brief 获取深度重映射矩阵，用于将 [-1, 1] 深度范围映射到 [0, 1]
          * \return 深度重映射矩阵的常引用；基类默认返回 Matrix4::IDENTITY
          * \remarks GL4 与 GLES3 后端重写并返回将 Z 轴从 [-1, 1] 映射到 [0, 1] 的矩阵；D3D11 与 Vulkan 后端沿用基类默认值
@@ -1019,10 +1027,13 @@ namespace Tiny3D
          * \brief 将 CPU 侧 Buffer 数据写入 GPU 线性渲染缓冲（VB / IB / CB / StructuredBuffer）
          * \param [in] renderBuffer : 目标 GPU 线性缓冲
          * \param [in] buffer : CPU 侧源数据（Data 与 DataSize）
-         * \param [in] discardWholeBuffer : 为 true 时表示丢弃原有缓冲内容并重写（D3D11 使用 MAP_WRITE_DISCARD，GL4/GLES3 使用 glNamedBufferData/glBufferData）；为 false 时使用局部更新（D3D11 使用 MAP_WRITE_NO_OVERWRITE，GL4/GLES3 使用 SubData）
+         * \param [in] discardWholeBuffer : 为 true 时表示丢弃原有缓冲内容并重写（D3D11 使用 MAP_WRITE_DISCARD，GL4/GLES3 使用 glNamedBufferData/glBufferData）；为 false 时使用非丢弃写入（D3D11 使用 MAP_WRITE_NO_OVERWRITE，GL4/GLES3 使用 SubData）
          * \param [in] dstOffset : 目标缓冲起始字节偏移；discardWholeBuffer 为 true 时须为 0
-         * \return 调用成功返回 T3D_OK；用途不匹配、目标为纹理、dstOffset 与 discardWholeBuffer 冲突或参数越界时返回对应错误码
-         * \remarks 本接口仅用于线性缓冲，更新纹理请使用 updateTexture()。D3D11 要求 Usage::kDynamic；GL4 与 GLES3 禁止写入 Usage::kImmutable；Vulkan 通过宿主可见内存映射写入
+         * \return 调用成功返回 T3D_OK；指针为空或 RHI 资源无效返回 T3D_ERR_INVALID_POINTER；越界返回 T3D_ERR_OUT_OF_BOUND；
+         *         动态常量缓冲在 supportsConstantBufferNoOverwrite == false 时传 discardWholeBuffer == false 返回 T3D_ERR_NOT_IMPLEMENT；
+         *         用途不匹配、缺少 kCPUWrite、目标为纹理、DataSize == 0 或 dstOffset 与 discardWholeBuffer 冲突返回 T3D_ERR_INVALID_PARAM
+         * \remarks 本接口仅用于线性缓冲，更新纹理请使用 updateTexture()。所有后端入队前统一经 RHICapabilities::checkWriteBuffer 校验。
+         *          D3D11 要求 Usage::kDynamic；GL4 / GLES3 / Vulkan / Metal 禁止写入 Usage::kImmutable；所有后端均要求具备 kCPUWrite
          */
         virtual TResult writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer = false, size_t dstOffset = 0) = 0;
 
@@ -1259,6 +1270,10 @@ namespace Tiny3D
         bool mReversedZActive {false};
         /// 当前后端的能力集，默认初始化为全 false/0，由后端初始化阶段填充
         RHICapabilities mCapabilities {};
+        /// 是否已快照硬件真实 supportsConstantBufferNoOverwrite 值（用于测试期向下禁用后恢复）
+        bool mHardwareCBNoOverwriteCaptured {false};
+        /// 硬件初始化探测到的 supportsConstantBufferNoOverwrite 真实值
+        bool mHardwareCBNoOverwrite {false};
         /// 原子设备丢失标志，供主线程与 RHI 线程无锁快速查询
         std::atomic<bool> mDeviceLost {false};
         /// 保护 mDeviceLostInfo 与 mDeviceLostPendingDispatch 的互斥锁

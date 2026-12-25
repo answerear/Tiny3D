@@ -68,6 +68,18 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    void RHIContext::setConstantBufferNoOverwriteDisabledForTesting(bool disable)
+    {
+        if (!mHardwareCBNoOverwriteCaptured)
+        {
+            mHardwareCBNoOverwrite = mCapabilities.supportsConstantBufferNoOverwrite;
+            mHardwareCBNoOverwriteCaptured = true;
+        }
+        mCapabilities.supportsConstantBufferNoOverwrite = disable ? false : mHardwareCBNoOverwrite;
+    }
+
+    //--------------------------------------------------------------------------
+
     RHIQueryPtr RHIContext::createQuery(QueryType type)
     {
         T3D_ASSERT(!mCapabilities.supportsQuery(type));

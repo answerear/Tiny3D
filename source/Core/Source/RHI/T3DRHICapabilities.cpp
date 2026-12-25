@@ -1053,6 +1053,99 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    TResult RHICapabilities::checkWriteBuffer(const char *tag, const char *func,
+        const RenderBuffer *renderBuffer, const Buffer &buffer,
+        bool discardWholeBuffer, size_t dstOffset,
+        bool requireDynamicUsage) const
+    {
+        if (renderBuffer == nullptr || !renderBuffer->hasValidRHIResource())
+        {
+            T3D_LOG_ERROR(tag, "%s : renderBuffer is null or has no valid RHI resource !", func);
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        if (buffer.Data == nullptr)
+        {
+            T3D_LOG_ERROR(tag, "%s : source buffer data is null !", func);
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        if (buffer.DataSize == 0)
+        {
+            T3D_LOG_ERROR(tag, "%s : source buffer DataSize is 0 !", func);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const RHIResource::ResourceType resType = renderBuffer->getRHIResource()->getResourceType();
+        if (resType == RHIResource::ResourceType::kPixelBuffer1D
+            || resType == RHIResource::ResourceType::kPixelBuffer2D
+            || resType == RHIResource::ResourceType::kPixelBuffer3D
+            || resType == RHIResource::ResourceType::kPixelBufferCubemap)
+        {
+            T3D_LOG_ERROR(tag, "%s : texture resources are not supported, use updateTexture() instead !", func);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (resType != RHIResource::ResourceType::kVertexBuffer
+            && resType != RHIResource::ResourceType::kIndexBuffer
+            && resType != RHIResource::ResourceType::kConstantBuffer
+            && resType != RHIResource::ResourceType::kStructuredBuffer)
+        {
+            T3D_LOG_ERROR(tag, "%s : unsupported non-linear resource type [%u] !",
+                func, static_cast<uint32_t>(resType));
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (renderBuffer->getUsage() == Usage::kImmutable)
+        {
+            T3D_LOG_ERROR(tag, "%s : cannot write to Usage::kImmutable buffer !", func);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (requireDynamicUsage && renderBuffer->getUsage() != Usage::kDynamic)
+        {
+            T3D_LOG_ERROR(tag, "%s : usage must be Usage::kDynamic when writing buffer (got %u) !",
+                func, static_cast<uint32_t>(renderBuffer->getUsage()));
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if ((renderBuffer->getCPUAccessMode() & kCPUWrite) == 0)
+        {
+            T3D_LOG_ERROR(tag, "%s : buffer does not have kCPUWrite CPU access !", func);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (discardWholeBuffer && dstOffset != 0)
+        {
+            T3D_LOG_ERROR(tag, "%s : dstOffset [%zu] must be 0 when discardWholeBuffer is true !",
+                func, dstOffset);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const size_t totalBufferSize = renderBuffer->getGPUSizeInBytes();
+        if (dstOffset > totalBufferSize || buffer.DataSize > totalBufferSize - dstOffset)
+        {
+            T3D_LOG_ERROR(tag, "%s : range [%zu, +%zu) exceeds buffer size [%zu] !",
+                func, dstOffset, buffer.DataSize, totalBufferSize);
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
+        if (resType == RHIResource::ResourceType::kConstantBuffer
+            && renderBuffer->getUsage() == Usage::kDynamic
+            && !discardWholeBuffer
+            && !supportsConstantBufferNoOverwrite)
+        {
+            T3D_LOG_ERROR(tag, "%s : non-discard write (NO_OVERWRITE) to dynamic constant buffer is not supported "
+                "on this device (supportsConstantBufferNoOverwrite == false); use discardWholeBuffer = true with dstOffset = 0 !",
+                func);
+            return T3D_ERR_NOT_IMPLEMENT;
+        }
+
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
     bool RHICapabilities::checkQueryType(const char *tag, QueryType type) const
     {
         if (!supportsQuery(type))

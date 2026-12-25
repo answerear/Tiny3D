@@ -89,12 +89,12 @@ namespace Tiny3D
          * \brief 经 RHI 写入 buffer，并在 CPU 镜像指针非空时同步这一段
          * \param [in] offset : 目标缓冲的起始字节偏移，同时传给 RHIContext::writeBuffer
          * \param [in] buffer : 待写入数据，整体传给 RHIContext::writeBuffer
-         * \param [in] discardWholeBuffer : 原样传给 RHIContext::writeBuffer；为 true 时 offset 须为 0
+         * \param [in] discardWholeBuffer : 原样传给 RHIContext::writeBuffer；为 true 时 offset 须为 0；
+         *                                  对动态常量缓冲传 false 时要求 supportsConstantBufferNoOverwrite == true
          * \return 写入成功返回 buffer.DataSize。usage 为 kImmutable、访问模式不含 kCPUWrite、
-         *         offset + buffer.DataSize 大于 CPU 镜像大小，或 writeBuffer 失败时返回 0。
-         *         不检查活动 RHI 上下文是否为空，为空时会解引用
-         * \remarks 成功且 CPU 镜像指针非空、buffer.DataSize 大于 0 时，从 offset 拷入镜像，不修改 DataSize。
-         *          不检查 buffer.Data 是否为空
+         *         buffer.Data 为空或 DataSize 为 0、无活动 RHI 上下文、范围超出缓冲容量，
+         *         或 writeBuffer 失败（含不支持动态 CB NO_OVERWRITE）时返回 0，且保持 CPU 镜像不变
+         * \remarks 成功且 CPU 镜像指针非空、区间在镜像容量内时，从 offset 拷入镜像，不修改 DataSize
          */
         virtual size_t writeData(size_t offset, const Buffer &buffer, bool discardWholeBuffer = false);
 

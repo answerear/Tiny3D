@@ -477,8 +477,12 @@ void main()
         Buffer slice;
         slice.Data = mRingStaging.data();
         slice.DataSize = activeBytes;
-        mRingCB->writeData(mRingCurrentBaseOffset, slice, discardWhole);
+        const size_t written = mRingCB->writeData(mRingCurrentBaseOffset, slice, discardWhole);
         slice.Data = nullptr;
+        if (written != activeBytes)
+        {
+            return false;
+        }
 
         mRingCBReady = true;
         return true;

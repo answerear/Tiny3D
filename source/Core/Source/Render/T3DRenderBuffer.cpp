@@ -195,7 +195,7 @@ namespace Tiny3D
             if (mUsage == Usage::kImmutable)
             {
                 // 不可写缓冲区，无法写
-                T3D_LOG_ERROR(LOG_TAG_ENGINE, "Static buffer could not be written !");
+                T3D_LOG_ERROR(LOG_TAG_ENGINE, "Immutable buffer could not be written !");
                 break;
             }
 
@@ -206,15 +206,28 @@ namespace Tiny3D
                 break;
             }
 
-            if (offset + buffer.DataSize > mBuffer.DataSize)
+            if (buffer.Data == nullptr || buffer.DataSize == 0)
             {
-                // 偏移和长度会超过缓冲区大小
+                T3D_LOG_ERROR(LOG_TAG_ENGINE, "Source buffer data is null or empty !");
+                break;
+            }
+
+            const size_t capacity = getGPUSizeInBytes();
+            if (offset > capacity || buffer.DataSize > capacity - offset)
+            {
+                // 偏移和长度会超过缓冲区大小（防 size_t 加法溢出）
                 T3D_LOG_ERROR(LOG_TAG_ENGINE, "Out of bound of the buffer !");
                 break;
             }
-            
+
             // 通过 RHIContext 写数据
             RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
+            if (ctx == nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_ENGINE, "RenderBuffer::writeData : no active RHI context !");
+                break;
+            }
+
             TResult ret = ctx->writeBuffer(this, buffer, discardWholeBuffer, offset);
             if (T3D_FAILED(ret))
             {
@@ -222,7 +235,7 @@ namespace Tiny3D
             }
 
             // CPU 镜像按容量保留：只写了一部分时不能把 DataSize 缩成这次的长度，否则下次写满会被判越界
-            if (mBuffer.Data != nullptr && buffer.DataSize > 0)
+            if (mBuffer.Data != nullptr && offset <= mBuffer.DataSize && buffer.DataSize <= mBuffer.DataSize - offset)
             {
                 memcpy(mBuffer.Data + offset, buffer.Data, buffer.DataSize);
             }

@@ -526,6 +526,25 @@ namespace Tiny3D
             bool require256ByteSizeAlignment = false) const;
 
         /**
+         * \brief 在入队前校验 writeBuffer 的线性缓冲类型、用途、CPU 写权限、范围边界与动态常量缓冲 NO_OVERWRITE 能力
+         * \param [in] tag : 错误日志标签
+         * \param [in] func : 写入日志的调用方函数名
+         * \param [in] renderBuffer : 目标线性缓冲（VB / IB / CB / StructuredBuffer）
+         * \param [in] buffer : CPU 侧源数据（Data 与 DataSize）
+         * \param [in] discardWholeBuffer : 为 true 时丢弃整块缓冲（此时 dstOffset 须为 0）；为 false 时执行非丢弃写入
+         * \param [in] dstOffset : 目标起始字节偏移
+         * \param [in] requireDynamicUsage : 为 true 时要求 Usage::kDynamic（D3D11 Map 路径）
+         * \return 合法返回 T3D_OK；缓冲/RHI 资源/源数据指针为空返回 T3D_ERR_INVALID_POINTER；
+         *         越界或偏移加法溢出返回 T3D_ERR_OUT_OF_BOUND；
+         *         动态常量缓冲在 supportsConstantBufferNoOverwrite == false 时执行非丢弃写入返回 T3D_ERR_NOT_IMPLEMENT；
+         *         纹理资源、DataSize==0、不可变/非法用途、缺少 kCPUWrite 或 discardWholeBuffer && dstOffset!=0 返回 T3D_ERR_INVALID_PARAM
+         */
+        TResult checkWriteBuffer(const char *tag, const char *func,
+            const RenderBuffer *renderBuffer, const Buffer &buffer,
+            bool discardWholeBuffer, size_t dstOffset,
+            bool requireDynamicUsage = false) const;
+
+        /**
          * \brief 检查 createQuery 要创建的类型
          * \param [in] tag : 警告日志标签
          * \param [in] type : 查询类型，先交给 supportsQuery
