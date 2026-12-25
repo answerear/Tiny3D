@@ -144,6 +144,10 @@ TResult MetalRHIProbeApp::go(int32_t argc, char *argv[])
     {
         mCase = createSubresourcesProbeCase();
     }
+    else if (mCaseName == "readonly-depth")
+    {
+        mCase = createReadOnlyDepthProbeCase();
+    }
     else
     {
         fprintf(stderr, "MetalRHIProbe: unknown case '%s'\n", mCaseName.c_str());

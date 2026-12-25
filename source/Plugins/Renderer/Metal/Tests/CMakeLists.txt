@@ -38,6 +38,7 @@ set(PROBE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/CaseBlitCopy.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/CaseTextureUpload.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/CaseSubresources.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/CaseReadOnlyDepth.mm"
     "${TINY3D_SAMPLES_COMMON_DIR}/SampleApp.h"
     "${TINY3D_SAMPLES_COMMON_DIR}/SampleApp.cpp"
     "${TINY3D_SAMPLES_COMMON_DIR}/main.cpp"
