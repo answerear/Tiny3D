@@ -332,6 +332,11 @@ namespace Tiny3D
 
         // SRC1_COLOR 等双源因子从 FL 10.0 起可用
         mCapabilities.supportsDualSourceBlend = (mFeatureLevel >= D3D_FEATURE_LEVEL_10_0);
+        // D3D11 FL 10.0+ 支持 8 个同时绑定的颜色渲染目标，FL 9.3 为 4，更低为 1
+        const uint32_t d3dMaxRTs = (mFeatureLevel >= D3D_FEATURE_LEVEL_10_0)
+            ? D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT
+            : ((mFeatureLevel >= D3D_FEATURE_LEVEL_9_3) ? 4u : 1u);
+        mCapabilities.maxColorAttachments = std::min<uint32_t>(d3dMaxRTs, T3D_MAX_RENDER_TARGET);
         // PS 写 UAV（OMSetRenderTargetsAndUnorderedAccessViews 带 UAV）与 CS 的 UAV 同属 FL 11.0
         mCapabilities.supportsPixelShaderUnorderedAccess = hasFullCompute;
         // ClearUnorderedAccessView* 与 UAV 一起从 FL 11.0 起可用
@@ -2250,17 +2255,36 @@ namespace Tiny3D
     TResult D3D11Context::setRenderTarget(const RenderTexturePtr *renderTextures, uint32_t numOfTextures, RenderTexture *depthStencil,
         const TextureSubresource *colorSubs, const TextureSubresource &depthSub, uint32_t depthReadOnly)
     {
+        if (numOfTextures > T3D_MAX_RENDER_TARGET)
+        {
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "setRenderTarget : color attachment count %u exceeds T3D_MAX_RENDER_TARGET (%u) !",
+                numOfTextures, T3D_MAX_RENDER_TARGET);
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+
         using D3D11PixelBuffers = TArray<D3D11PixelBuffer2DPtr>;
         D3D11PixelBuffers colorBuffers(numOfTextures, nullptr);
         TextureSubresources subs(numOfTextures);
         for (uint32_t i = 0; i < numOfTextures; ++i)
         {
+            if (renderTextures == nullptr || renderTextures[i] == nullptr
+                || renderTextures[i]->getPixelBuffer() == nullptr
+                || renderTextures[i]->getPixelBuffer()->getRHIResource() == nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "setRenderTarget : color attachment %u has no valid D3D11 resource !", i);
+                return T3D_ERR_INVALID_POINTER;
+            }
             colorBuffers[i] = smart_pointer_cast<D3D11PixelBuffer2D>(renderTextures[i]->getPixelBuffer()->getRHIResource());
-            subs[i] = colorSubs[i];
+            subs[i] = (colorSubs != nullptr) ? colorSubs[i] : TextureSubresource{};
         }
         D3D11PixelBuffer2D *pD3DDepthStencil = nullptr;
         if (depthStencil != nullptr)
         {
+            if (depthStencil->getPixelBuffer() == nullptr || depthStencil->getPixelBuffer()->getRHIResource() == nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "setRenderTarget : depth-stencil attachment has no valid D3D11 resource !");
+                return T3D_ERR_INVALID_POINTER;
+            }
             pD3DDepthStencil = static_cast<D3D11PixelBuffer2D*>(depthStencil->getPixelBuffer()->getRHIResource().get());
         }
 
@@ -2305,11 +2329,10 @@ namespace Tiny3D
             return resetRenderTarget();
         }
 
-        TResult ret = T3D_OK;
-
-        if (!mCapabilities.checkReadOnlyDepthStencil(LOG_TAG_D3D11RENDERER, "setRenderTarget", renderTarget))
+        TResult ret = mCapabilities.checkRenderTarget(LOG_TAG_D3D11RENDERER, "setRenderTarget", renderTarget);
+        if (T3D_FAILED(ret))
         {
-            return T3D_ERR_INVALID_PARAM;
+            return ret;
         }
 
         switch (renderTarget->getType())
@@ -2322,18 +2345,20 @@ namespace Tiny3D
             break;
         case RenderTarget::Type::E_RT_TEXTURE:
             {
+                const uint32_t numRT = std::min<uint32_t>(renderTarget->getNumOfRenderTextures(), T3D_MAX_RENDER_TARGET);
                 TextureSubresource colorSubs[T3D_MAX_RENDER_TARGET];
-                for (uint32_t i = 0; i < renderTarget->getNumOfRenderTextures(); ++i)
+                for (uint32_t i = 0; i < numRT; ++i)
                 {
                     colorSubs[i] = renderTarget->getColorSubresource(i);
                 }
-                ret = setRenderTarget(renderTarget->getRenderTextures(), renderTarget->getNumOfRenderTextures(),
+                ret = setRenderTarget(renderTarget->getRenderTextures(), numRT,
                     renderTarget->getDepthStencil(), colorSubs, renderTarget->getDepthStencilSubresource(),
                     renderTarget->getDepthStencilReadOnly());
             }
             break;
         default:
             T3D_ASSERT(false);
+            ret = T3D_ERR_INVALID_PARAM;
             break;
         }
 
@@ -2966,13 +2991,24 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_D3D11RENDERER, "setBlendState",
+            state->getStateDesc(), mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         auto lambda = [this](const D3D11BlendStatePtr &d3dState)
         {
             mD3DDeviceContext->OMSetBlendState(d3dState->D3DBlendState, mBlendConstant, 0xFFFFFFFF);
             return T3D_OK;
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, smart_pointer_cast<D3D11BlendState>(state->getRHIState()));
+        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, smart_pointer_cast<D3D11BlendState>(state->getRHIState()));
+        if (T3D_SUCCEEDED(ret))
+        {
+            mCurrentBlendUsesDualSource = RHICapabilities::usesDualSourceBlend(state->getStateDesc());
+        }
+        return ret;
     }
 
     //--------------------------------------------------------------------------
@@ -5421,6 +5457,12 @@ namespace Tiny3D
     
     TResult D3D11Context::render(uint32_t indexCount, uint32_t startIndex, uint32_t baseVertex)
     {
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_D3D11RENDERER, "render",
+            mCurrentBlendUsesDualSource, mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         auto lambda = [this](uint32_t indexCount, uint32_t startIndex, uint32_t baseVertex)
         {
             mD3DDeviceContext->DrawIndexed(indexCount, startIndex, baseVertex);
@@ -5434,6 +5476,12 @@ namespace Tiny3D
 
     TResult D3D11Context::render(uint32_t vertexCount, uint32_t startVertex)
     {
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_D3D11RENDERER, "render",
+            mCurrentBlendUsesDualSource, mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         auto lambda = [this](uint32_t vertexCount, uint32_t startVertex)
         {
             mD3DDeviceContext->Draw(vertexCount, startVertex);
@@ -5447,6 +5495,12 @@ namespace Tiny3D
 
     TResult D3D11Context::renderIndexedInstanced(uint32_t indexCount, uint32_t instanceCount, uint32_t startIndex, int32_t baseVertex, uint32_t startInstance)
     {
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_D3D11RENDERER, "renderIndexedInstanced",
+            mCurrentBlendUsesDualSource, mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         if (instanceCount == 0)
         {
             // 与 D3D11 的行为一致（不画任何东西），但显式返回省掉一次驱动往返
@@ -5466,6 +5520,12 @@ namespace Tiny3D
 
     TResult D3D11Context::renderInstanced(uint32_t vertexCount, uint32_t instanceCount, uint32_t startVertex, uint32_t startInstance)
     {
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_D3D11RENDERER, "renderInstanced",
+            mCurrentBlendUsesDualSource, mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         if (instanceCount == 0)
         {
             return T3D_OK;
@@ -5484,6 +5544,12 @@ namespace Tiny3D
 
     TResult D3D11Context::renderIndexedIndirect(RenderBuffer *argsBuffer, size_t argsOffset)
     {
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_D3D11RENDERER, "renderIndexedIndirect",
+            mCurrentBlendUsesDualSource, mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         TResult ret = validateIndirectArgs(argsBuffer, argsOffset, sizeof(DrawIndexedIndirectArgs));
         if (T3D_FAILED(ret))
         {
@@ -5504,6 +5570,12 @@ namespace Tiny3D
 
     TResult D3D11Context::renderIndirect(RenderBuffer *argsBuffer, size_t argsOffset)
     {
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_D3D11RENDERER, "renderIndirect",
+            mCurrentBlendUsesDualSource, mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         TResult ret = validateIndirectArgs(argsBuffer, argsOffset, sizeof(DrawIndirectArgs));
         if (T3D_FAILED(ret))
         {
@@ -5525,6 +5597,7 @@ namespace Tiny3D
     TResult D3D11Context::reset()
     {
         mCurrentRenderTarget = nullptr;
+        mCurrentBlendUsesDualSource = false;
 
         auto lambda = [this]()
         {
