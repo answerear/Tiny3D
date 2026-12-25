@@ -72,6 +72,7 @@ ComputeShaderSource pointExpandFullscreenGSSource();
 ComputeShaderSource combineHighSlotSRVAndVSColorPSSource();
 ComputeShaderSource psUavWritePSSource();
 ComputeShaderSource csUavWriteTexSource();
+ComputeShaderSource vertexColorWithTwoCBColorsPSSource();
 
 
 #endif  /*__COMPUTE_SHADER_SOURCES_H__*/

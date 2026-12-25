@@ -1955,3 +1955,32 @@ void main()
 )";
     return make(hlsl, gl, nullptr);
 }
+
+ComputeShaderSource vertexColorWithTwoCBColorsPSSource()
+{
+    static const char *hlsl = R"(
+cbuffer DynCBWriteParams : register(b0)
+{
+    float4 gMulColor;
+    float4 gAddColor;
+};
+float4 main(float4 position : SV_POSITION, float4 color : COLOR0) : SV_TARGET
+{
+    return saturate(color * gMulColor + gAddColor);
+}
+)";
+    static const char *gl = R"(#version 450
+layout(std140, binding = 0) uniform DynCBWriteParams
+{
+    vec4 gMulColor;
+    vec4 gAddColor;
+};
+layout(location = 0) in vec4 in_var_COLOR0;
+layout(location = 0) out vec4 out_var_SV_TARGET;
+void main()
+{
+    out_var_SV_TARGET = clamp(in_var_COLOR0 * gMulColor + gAddColor, 0.0, 1.0);
+}
+)";
+    return make(hlsl, gl, nullptr);
+}

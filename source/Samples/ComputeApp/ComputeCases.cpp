@@ -7727,6 +7727,575 @@ namespace
 
         uint32_t                mFailures {0};
     };
+
+    //--------------------------------------------------------------------------
+    // K43 : G-13 动态常量缓冲写入能力前置校验（supportsConstantBufferNoOverwrite）
+    //       禁用 NO_OVERWRITE 明确拒绝 + 保留未写区间 + 整缓冲 DISCARD + 非零偏移拒绝
+    //       + 能力开启时 4 槽环形与槽内局部写入 + 普通动态 VB / IB 非丢弃写入无回归
+    //--------------------------------------------------------------------------
+    class CaseDynamicCBWriteCapabilityContract : public ComputeCase
+    {
+    public:
+        const char *getName() const override { return "K43_DynamicCBWriteCapabilityContract"; }
+
+        uint32_t getBackendMask() const override { return kBackendD3D11 | kBackendGL4; }
+
+        uint32_t getRequiredCaps() const override { return kNeedReadback; }
+
+        TResult setup() override
+        {
+            if (T3D_FAILED(mDraw.setup()))
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            mVS = ComputeKernel::compileGraphics("K43-PosColVS", SHADER_STAGE::kVertex,
+                semanticPositionColorVSSource(), mDummyVS);
+            mPS = ComputeKernel::compileGraphics("K43-DynCBPS", SHADER_STAGE::kPixel,
+                vertexColorWithTwoCBColorsPSSource(), mDummyPS);
+            if (mVS == nullptr || mPS == nullptr)
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            VertexAttributes attribs;
+            attribs.push_back(VertexAttribute(0, 0, VertexAttribute::Type::E_VAT_FLOAT3,
+                VertexAttribute::Semantic::E_VAS_POSITION, 0));
+            attribs.push_back(VertexAttribute(0, sizeof(float) * 3, VertexAttribute::Type::E_VAT_FLOAT4,
+                VertexAttribute::Semantic::E_VAS_DIFFUSE, 0));
+            mDecl = T3D_RENDER_BUFFER_MGR.addVertexDeclaration(attribs, mVS.get());
+            if (mDecl == nullptr)
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            const RHICapabilities &caps = T3D_AGENT.getRenderCapabilities();
+            mCBStride = std::max<size_t>(256u, static_cast<size_t>(caps.constantBufferOffsetAlignment));
+            mCBTotalSize = mCBStride * kRingSlots;
+
+            // 6 个顶点（两个覆盖全屏的三角形：0..2 与 3..5）
+            Buffer vbInit = allocBytes(sizeof(K43Vertex) * 6u);
+            memset(vbInit.Data, 0, vbInit.DataSize);
+            mDynVB = T3D_RENDER_BUFFER_MGR.loadVertexBuffer(sizeof(K43Vertex), 6u, vbInit,
+                MemoryType::kBoth, Usage::kDynamic, kCPUWrite);
+            vbInit.release();
+
+            Buffer ibInit = allocBytes(sizeof(uint16_t) * 6u);
+            const uint16_t initIndices[6] = { 0, 1, 2, 3, 4, 5 };
+            memcpy(ibInit.Data, initIndices, sizeof(initIndices));
+            mDynIB = T3D_RENDER_BUFFER_MGR.loadIndexBuffer(IndexType::E_IT_16BITS, 6u, ibInit,
+                MemoryType::kBoth, Usage::kDynamic, kCPUWrite);
+            ibInit.release();
+
+            // 4 槽环形动态 CB（kVRAM 与 kBoth 各一，分别覆盖无镜像与带 CPU 镜像路径）
+            Buffer vramInit;
+            vramInit.Data = nullptr;
+            vramInit.DataSize = mCBTotalSize;
+            mDynCB = T3D_RENDER_BUFFER_MGR.loadConstantBuffer("DynCBWriteParams", 0, vramInit,
+                MemoryType::kVRAM, Usage::kDynamic, kCPUWrite);
+
+            Buffer cbInit = allocBytes(mCBTotalSize);
+            memset(cbInit.Data, 0, cbInit.DataSize);
+            mBothCB = T3D_RENDER_BUFFER_MGR.loadConstantBuffer("DynCBWriteParamsBoth", 0, cbInit,
+                MemoryType::kBoth, Usage::kDynamic, kCPUWrite);
+            mImmutableCB = T3D_RENDER_BUFFER_MGR.loadConstantBuffer("DynCBImmutable", 0, cbInit,
+                MemoryType::kBoth, Usage::kImmutable, kCPUNone);
+            mNoWriteCB = T3D_RENDER_BUFFER_MGR.loadConstantBuffer("DynCBNoWrite", 0, cbInit,
+                MemoryType::kBoth, Usage::kDynamic, kCPUNone);
+            mStaticCB = T3D_RENDER_BUFFER_MGR.loadConstantBuffer("DynCBStatic", 0, cbInit,
+                MemoryType::kBoth, Usage::kStatic, kCPUWrite);
+            cbInit.release();
+
+            mOutTex = createColorRT("K43-Out16", 16, 16, PixelFormat::E_PF_R8G8B8A8, 1, kCPURead);
+            if (!mDynVB || !mDynIB || !mDynCB || !mBothCB || !mImmutableCB || !mNoWriteCB || !mStaticCB || !mOutTex)
+            {
+                return T3D_ERR_FAIL;
+            }
+            mOutRT = RenderTarget::create(mOutTex);
+            return mOutRT != nullptr ? T3D_OK : T3D_ERR_FAIL;
+        }
+
+        TResult record() override
+        {
+            RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
+            if (ctx == nullptr)
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            mFailures = 0;
+
+            struct ScopedDisableNoOverwrite
+            {
+                RHIContext *context;
+                explicit ScopedDisableNoOverwrite(RHIContext *c) : context(c) {}
+                ~ScopedDisableNoOverwrite()
+                {
+                    if (context != nullptr)
+                    {
+                        context->setConstantBufferNoOverwriteDisabledForTesting(false);
+                    }
+                }
+            };
+            ScopedDisableNoOverwrite restoreGuard(ctx);
+
+            auto check = [&](const char *label, bool cond)
+            {
+                if (!cond)
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : %s", getName(), label);
+                    ++mFailures;
+                }
+            };
+
+            auto toU8 = [](float v) -> uint8_t
+            {
+                const float c = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+                return static_cast<uint8_t>(std::lround(c * 255.0f));
+            };
+
+            auto makeCBSlotData = [](const ColorRGBA &mulCol, const ColorRGBA &addCol, uint8_t *dst)
+            {
+                float *f = reinterpret_cast<float *>(dst);
+                f[0] = mulCol.red(); f[1] = mulCol.green(); f[2] = mulCol.blue(); f[3] = mulCol.alpha();
+                f[4] = addCol.red(); f[5] = addCol.green(); f[6] = addCol.blue(); f[7] = addCol.alpha();
+            };
+
+            auto fillTriVerts = [](K43Vertex *dst, const ColorRGBA &col)
+            {
+                const float pos[3][3] = {
+                    { -1.0f, -1.0f, 0.0f },
+                    {  3.0f, -1.0f, 0.0f },
+                    { -1.0f,  3.0f, 0.0f }
+                };
+                for (int i = 0; i < 3; ++i)
+                {
+                    dst[i].x = pos[i][0];
+                    dst[i].y = pos[i][1];
+                    dst[i].z = pos[i][2];
+                    dst[i].r = col.red();
+                    dst[i].g = col.green();
+                    dst[i].b = col.blue();
+                    dst[i].a = col.alpha();
+                }
+            };
+
+            auto drawAndVerify = [&](const char *label, ConstantBuffer *cb, const ConstantBufferRange &cbRange,
+                uint32_t startIndex, const ColorRGBA &expected)
+            {
+                ctx->setRenderTarget(mOutRT.get());
+                mDraw.bindStates(ctx);
+                ctx->setViewport(kFullViewport);
+                ctx->clearColor(ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
+                ctx->beginPass();
+
+                ctx->setVertexShader(mVS.get());
+                ctx->setPixelShader(mPS.get());
+                ctx->setVertexDeclaration(mDecl.get());
+
+                VertexBuffers vbs;
+                vbs.push_back(mDynVB);
+                VertexStrides strides;
+                strides.push_back(sizeof(K43Vertex));
+                VertexOffsets offsets;
+                offsets.push_back(0);
+                ctx->setVertexBuffers(0, vbs, strides, offsets);
+                ctx->setIndexBuffer(mDynIB.get());
+
+                ConstantBuffers cbs;
+                cbs.push_back(ConstantBufferPtr(cb));
+                ConstantBufferRanges ranges;
+                if (!cbRange.isDefault())
+                {
+                    ranges.push_back(cbRange);
+                }
+                TResult bindRet = ctx->setPSConstantBuffers(0, cbs, ranges);
+                if (T3D_FAILED(bindRet))
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : %s (setPSConstantBuffers failed: %d)", getName(), label, bindRet);
+                    ++mFailures;
+                    ctx->endPass();
+                    ctx->resetRenderTarget();
+                    return;
+                }
+
+                ctx->setPrimitiveType(PrimitiveType::kTriangleList);
+                ctx->render(3, startIndex, 0);
+                ctx->endPass();
+                ctx->resetRenderTarget();
+
+                ReadbackHandle handle = ctx->map(mOutTex->getPixelBuffer(),
+                    ReadbackRegion{0, 0, Vector3::ZERO, Vector3::ZERO});
+                if (!handle.isValid())
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : %s (map failed)", getName(), label);
+                    ++mFailures;
+                    return;
+                }
+                Buffer dst;
+                if (T3D_FAILED(ctx->unmap(handle, dst)) || dst.Data == nullptr
+                    || dst.DataSize < 16u * 16u * 4u)
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : %s (unmap failed)", getName(), label);
+                    ++mFailures;
+                    dst.release();
+                    return;
+                }
+
+                const uint8_t exp[4] = {
+                    toU8(expected.red()), toU8(expected.green()),
+                    toU8(expected.blue()), toU8(expected.alpha())
+                };
+                uint32_t bad = 0;
+                uint8_t firstGot[4] = {};
+                for (uint32_t i = 0; i < 16u * 16u; ++i)
+                {
+                    const uint8_t *px = dst.Data + static_cast<size_t>(i) * 4u;
+                    bool mismatch = false;
+                    for (int c = 0; c < 4; ++c)
+                    {
+                        if (std::abs(static_cast<int>(px[c]) - static_cast<int>(exp[c])) > 2)
+                        {
+                            mismatch = true;
+                            break;
+                        }
+                    }
+                    if (mismatch)
+                    {
+                        if (bad == 0)
+                        {
+                            memcpy(firstGot, px, 4);
+                        }
+                        ++bad;
+                    }
+                }
+                dst.release();
+                if (bad != 0)
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : %s (mismatched=%u, got=(%u,%u,%u,%u), exp=(%u,%u,%u,%u))",
+                        getName(), label, bad,
+                        firstGot[0], firstGot[1], firstGot[2], firstGot[3],
+                        exp[0], exp[1], exp[2], exp[3]);
+                    ++mFailures;
+                }
+            };
+
+            const ColorRGBA kZero(0.0f, 0.0f, 0.0f, 0.0f);
+            const ColorRGBA kWhite(1.0f, 1.0f, 1.0f, 1.0f);
+            const ColorRGBA kRed(1.0f, 0.0f, 0.0f, 1.0f);
+            const ColorRGBA kGreen(0.0f, 1.0f, 0.0f, 1.0f);
+            const ColorRGBA kBlue(0.0f, 0.0f, 1.0f, 1.0f);
+            const ColorRGBA kYellow(1.0f, 1.0f, 0.0f, 1.0f);
+            const ColorRGBA kCyan(0.0f, 1.0f, 1.0f, 1.0f);
+            const ColorRGBA kMagenta(1.0f, 0.0f, 1.0f, 1.0f);
+
+            const bool origNoOverwrite = ctx->getCapabilities().supportsConstantBufferNoOverwrite;
+            const bool hasOffsetBind = ctx->getCapabilities().supportsConstantBufferOffset;
+            const bool isD3D11 = (currentBackendBit() == kBackendD3D11);
+
+            // 初始化动态 VB（0..2 白色，3..5 青色）与 IB（0,1,2, 3,4,5）
+            {
+                K43Vertex initVerts[6] {};
+                fillTriVerts(initVerts, kWhite);
+                fillTriVerts(initVerts + 3, kCyan);
+                Buffer vbView;
+                vbView.Data = reinterpret_cast<uint8_t *>(initVerts);
+                vbView.DataSize = sizeof(initVerts);
+                check("init dynamic VB with DISCARD succeeds",
+                    ctx->writeBuffer(mDynVB.get(), vbView, true, 0) == T3D_OK);
+                vbView.Data = nullptr;
+
+                uint16_t initIdx[6] = { 0, 1, 2, 3, 4, 5 };
+                Buffer ibView;
+                ibView.Data = reinterpret_cast<uint8_t *>(initIdx);
+                ibView.DataSize = sizeof(initIdx);
+                check("init dynamic IB with DISCARD succeeds",
+                    ctx->writeBuffer(mDynIB.get(), ibView, true, 0) == T3D_OK);
+                ibView.Data = nullptr;
+            }
+
+            // 1) 通用入队前参数契约校验
+            {
+                uint8_t dummy[32] = { 0xAB };
+                Buffer validView;
+                validView.Data = dummy;
+                validView.DataSize = sizeof(dummy);
+
+                Buffer nullDataView;
+                nullDataView.Data = nullptr;
+                nullDataView.DataSize = sizeof(dummy);
+
+                Buffer zeroSizeView;
+                zeroSizeView.Data = dummy;
+                zeroSizeView.DataSize = 0;
+
+                Buffer overflowView;
+                overflowView.Data = dummy;
+                overflowView.DataSize = static_cast<size_t>(-1) - 8u;
+
+                check("1a: writeBuffer(nullptr) -> T3D_ERR_INVALID_POINTER",
+                    ctx->writeBuffer(nullptr, validView, true, 0) == T3D_ERR_INVALID_POINTER);
+                check("1b: writeBuffer(null Data) -> T3D_ERR_INVALID_POINTER",
+                    ctx->writeBuffer(mDynCB.get(), nullDataView, true, 0) == T3D_ERR_INVALID_POINTER);
+                check("1c: writeBuffer(DataSize==0) -> T3D_ERR_INVALID_PARAM",
+                    ctx->writeBuffer(mDynCB.get(), zeroSizeView, true, 0) == T3D_ERR_INVALID_PARAM);
+                check("1d: writeBuffer(kImmutable CB) -> T3D_ERR_INVALID_PARAM",
+                    ctx->writeBuffer(mImmutableCB.get(), validView, true, 0) == T3D_ERR_INVALID_PARAM);
+                check("1e: writeBuffer(kDynamic without kCPUWrite) -> T3D_ERR_INVALID_PARAM",
+                    ctx->writeBuffer(mNoWriteCB.get(), validView, true, 0) == T3D_ERR_INVALID_PARAM);
+                if (isD3D11)
+                {
+                    check("1f: D3D11 writeBuffer(kStatic CB) -> T3D_ERR_INVALID_PARAM",
+                        ctx->writeBuffer(mStaticCB.get(), validView, true, 0) == T3D_ERR_INVALID_PARAM);
+                }
+                check("1g: writeBuffer(discard=true, dstOffset!=0) -> T3D_ERR_INVALID_PARAM",
+                    ctx->writeBuffer(mDynCB.get(), validView, true, 16) == T3D_ERR_INVALID_PARAM);
+                check("1h: writeBuffer(dstOffset > capacity) -> T3D_ERR_OUT_OF_BOUND",
+                    ctx->writeBuffer(mDynCB.get(), validView, false, mCBTotalSize + 16) == T3D_ERR_OUT_OF_BOUND);
+                check("1i: writeBuffer(size_t wraparound overflow) -> T3D_ERR_OUT_OF_BOUND",
+                    ctx->writeBuffer(mDynCB.get(), overflowView, false, 16) == T3D_ERR_OUT_OF_BOUND);
+
+                validView.Data = nullptr;
+                zeroSizeView.Data = nullptr;
+                overflowView.Data = nullptr;
+            }
+
+            // 2) 禁用 supportsConstantBufferNoOverwrite 后验证动态 CB 写入能力契约与 VB/IB 无回归
+            {
+                ctx->setConstantBufferNoOverwriteDisabledForTesting(true);
+                check("2a: supportsConstantBufferNoOverwrite disabled to false",
+                    !ctx->getCapabilities().supportsConstantBufferNoOverwrite);
+
+                // 2a: 整缓冲 DISCARD（offset 0）必须成功并可读回正确颜色
+                Buffer fullCB = allocBytes(mCBTotalSize);
+                memset(fullCB.Data, 0, fullCB.DataSize);
+                makeCBSlotData(kRed, kZero, fullCB.Data + 0 * mCBStride);
+                makeCBSlotData(kGreen, kZero, fullCB.Data + 1 * mCBStride);
+                makeCBSlotData(kBlue, kZero, fullCB.Data + 2 * mCBStride);
+                makeCBSlotData(kYellow, kZero, fullCB.Data + 3 * mCBStride);
+
+                check("2a: whole-buffer DISCARD writeBuffer(mDynCB, true, 0) succeeds",
+                    ctx->writeBuffer(mDynCB.get(), fullCB, true, 0) == T3D_OK);
+                check("2a: whole-buffer DISCARD mBothCB->writeData(0, fullCB, true) succeeds",
+                    mBothCB->writeData(0, fullCB, true) == mCBTotalSize);
+
+                drawAndVerify("2a: DISCARD slot 0 == Red", mDynCB.get(), ConstantBufferRange(), 0, kRed);
+                if (hasOffsetBind)
+                {
+                    drawAndVerify("2a: DISCARD slot 1 (offset 256) == Green", mDynCB.get(),
+                        ConstantBufferRange{static_cast<uint32_t>(mCBStride), static_cast<uint32_t>(mCBStride)},
+                        0, kGreen);
+                }
+
+                // 2b: 禁用 NO_OVERWRITE 后，动态 CB 的全部非丢弃写入（含 offset 0、非零子偏移、整块大小、writeData 默认 false）
+                //     均必须在入队前明确返回 T3D_ERR_NOT_IMPLEMENT，且不得把局部写偷偷转成 DISCARD 或破坏已有数据
+                uint8_t patchBytes[32] {};
+                makeCBSlotData(kMagenta, kBlue, patchBytes);
+                Buffer patchView;
+                patchView.Data = patchBytes;
+                patchView.DataSize = sizeof(patchBytes);
+
+                Buffer altFullCB = allocBytes(mCBTotalSize);
+                memset(altFullCB.Data, 0, altFullCB.DataSize);
+                makeCBSlotData(kMagenta, kZero, altFullCB.Data);
+
+                check("2b: dynamic CB writeBuffer(discard=false, offset=0) rejected with T3D_ERR_NOT_IMPLEMENT",
+                    ctx->writeBuffer(mDynCB.get(), patchView, false, 0) == T3D_ERR_NOT_IMPLEMENT);
+                check("2b: dynamic CB writeBuffer(discard=false, offset=16) rejected with T3D_ERR_NOT_IMPLEMENT",
+                    ctx->writeBuffer(mDynCB.get(), patchView, false, 16) == T3D_ERR_NOT_IMPLEMENT);
+                check("2b: dynamic CB writeBuffer(discard=false, offset=256) rejected with T3D_ERR_NOT_IMPLEMENT",
+                    ctx->writeBuffer(mDynCB.get(), patchView, false, mCBStride) == T3D_ERR_NOT_IMPLEMENT);
+                check("2b: dynamic CB full-size writeBuffer(discard=false, offset=0) rejected with T3D_ERR_NOT_IMPLEMENT",
+                    ctx->writeBuffer(mDynCB.get(), altFullCB, false, 0) == T3D_ERR_NOT_IMPLEMENT);
+
+                // RenderBuffer::writeData 默认 discardWholeBuffer == false，同样必须被拒绝且保持 CPU 镜像不变
+                check("2b: mDynCB->writeData(0, patch) default false rejected (returns 0)",
+                    mDynCB->writeData(0, patchView) == 0);
+                check("2b: mBothCB->writeData(16, patch) default false rejected (returns 0)",
+                    mBothCB->writeData(16, patchView) == 0);
+                check("2b: mBothCB CPU mirror intact after rejected writeData",
+                    mBothCB->getBuffer().Data != nullptr
+                    && memcmp(mBothCB->getBuffer().Data, fullCB.Data, mCBTotalSize) == 0);
+
+                // 2c: DISCARD + 非零偏移明确拒绝
+                check("2c: dynamic CB writeBuffer(discard=true, offset=256) rejected with T3D_ERR_INVALID_PARAM",
+                    ctx->writeBuffer(mDynCB.get(), patchView, true, mCBStride) == T3D_ERR_INVALID_PARAM);
+
+                // 再次绘制 mDynCB，验证上述被拒绝的写入既没有覆盖也没有 DISCARD 清空原有 GPU 内容
+                drawAndVerify("2b/2c: mDynCB slot 0 preserved as Red after rejected writes",
+                    mDynCB.get(), ConstantBufferRange(), 0, kRed);
+                if (hasOffsetBind)
+                {
+                    drawAndVerify("2b/2c: mDynCB slot 1 preserved as Green after rejected writes",
+                        mDynCB.get(),
+                        ConstantBufferRange{static_cast<uint32_t>(mCBStride), static_cast<uint32_t>(mCBStride)},
+                        0, kGreen);
+                }
+
+                // 2d: 禁用 CB NO_OVERWRITE 不得影响普通动态 VB / IB 的非丢弃写入（含 offset 0 与非零偏移）
+                Buffer whiteCB = allocBytes(mCBStride);
+                memset(whiteCB.Data, 0, whiteCB.DataSize);
+                makeCBSlotData(kWhite, kZero, whiteCB.Data);
+                check("2d: DISCARD mDynCB to White multiplier succeeds",
+                    ctx->writeBuffer(mDynCB.get(), whiteCB, true, 0) == T3D_OK);
+                whiteCB.release();
+
+                drawAndVerify("2d: initial VB tri 0 (indices 0..2) == White",
+                    mDynCB.get(), ConstantBufferRange(), 0, kWhite);
+
+                // 局部非丢弃更新 VB 顶点 3..5（非零偏移）为品红，同时保持顶点 0..2 白色不变
+                K43Vertex magentaVerts[3] {};
+                fillTriVerts(magentaVerts, kMagenta);
+                Buffer vbPatch;
+                vbPatch.Data = reinterpret_cast<uint8_t *>(magentaVerts);
+                vbPatch.DataSize = sizeof(magentaVerts);
+                check("2d: dynamic VB NO_OVERWRITE at non-zero offset succeeds while CB NO_OVERWRITE disabled",
+                    ctx->writeBuffer(mDynVB.get(), vbPatch, false, sizeof(K43Vertex) * 3u) == T3D_OK);
+                vbPatch.Data = nullptr;
+
+                // 局部非丢弃更新 IB：offset 0 改为 {3,4,5}，非零偏移 3*sizeof(uint16_t) 改为 {0,1,2}
+                uint16_t idxSwapA[3] = { 3, 4, 5 };
+                Buffer ibPatchA;
+                ibPatchA.Data = reinterpret_cast<uint8_t *>(idxSwapA);
+                ibPatchA.DataSize = sizeof(idxSwapA);
+                check("2d: dynamic IB NO_OVERWRITE at offset 0 succeeds while CB NO_OVERWRITE disabled",
+                    ctx->writeBuffer(mDynIB.get(), ibPatchA, false, 0) == T3D_OK);
+                ibPatchA.Data = nullptr;
+
+                uint16_t idxSwapB[3] = { 0, 1, 2 };
+                Buffer ibPatchB;
+                ibPatchB.Data = reinterpret_cast<uint8_t *>(idxSwapB);
+                ibPatchB.DataSize = sizeof(idxSwapB);
+                check("2d: dynamic IB NO_OVERWRITE at non-zero offset succeeds while CB NO_OVERWRITE disabled",
+                    ctx->writeBuffer(mDynIB.get(), ibPatchB, false, sizeof(uint16_t) * 3u) == T3D_OK);
+                ibPatchB.Data = nullptr;
+
+                drawAndVerify("2d: after VB/IB NO_OVERWRITE, startIndex 0 -> Magenta",
+                    mDynCB.get(), ConstantBufferRange(), 0, kMagenta);
+                drawAndVerify("2d: after VB/IB NO_OVERWRITE, startIndex 3 -> preserved White",
+                    mDynCB.get(), ConstantBufferRange(), 3, kWhite);
+
+                patchView.Data = nullptr;
+                fullCB.release();
+                altFullCB.release();
+            }
+
+            // 3) 恢复硬件能力：验证 supportsConstantBufferNoOverwrite 开启时的 4 槽环形写入与槽内局部写入
+            {
+                ctx->setConstantBufferNoOverwriteDisabledForTesting(false);
+                check("3a: supportsConstantBufferNoOverwrite restored to hardware capability",
+                    ctx->getCapabilities().supportsConstantBufferNoOverwrite == origNoOverwrite);
+
+                // 恢复 IB 为 {0,1,2, 3,4,5} 使 startIndex 0 对应白色顶点 0..2
+                uint16_t resetIdx[6] = { 0, 1, 2, 3, 4, 5 };
+                Buffer ibReset;
+                ibReset.Data = reinterpret_cast<uint8_t *>(resetIdx);
+                ibReset.DataSize = sizeof(resetIdx);
+                check("3a: reset dynamic IB succeeds",
+                    ctx->writeBuffer(mDynIB.get(), ibReset, true, 0) == T3D_OK);
+                ibReset.Data = nullptr;
+
+                if (origNoOverwrite && hasOffsetBind)
+                {
+                    // 3a: 槽 0 用 DISCARD，槽 1..3 用 NO_OVERWRITE 按 256B 对齐偏移写入
+                    const ColorRGBA slotColors[kRingSlots] = { kRed, kGreen, kBlue, kYellow };
+                    Buffer slotBuf = allocBytes(mCBStride);
+                    for (uint32_t s = 0; s < kRingSlots; ++s)
+                    {
+                        memset(slotBuf.Data, 0, slotBuf.DataSize);
+                        makeCBSlotData(slotColors[s], kZero, slotBuf.Data);
+                        const bool discard = (s == 0);
+                        const size_t offset = static_cast<size_t>(s) * mCBStride;
+                        const String lbl = String("3a: ring slot ") + std::to_string(s)
+                            + (discard ? " DISCARD" : " NO_OVERWRITE");
+                        check(lbl.c_str(),
+                            ctx->writeBuffer(mDynCB.get(), slotBuf, discard, offset) == T3D_OK);
+                    }
+                    slotBuf.release();
+
+                    for (uint32_t s = 0; s < kRingSlots; ++s)
+                    {
+                        const String lbl = String("3a: verify ring slot ") + std::to_string(s);
+                        drawAndVerify(lbl.c_str(), mDynCB.get(),
+                            ConstantBufferRange{static_cast<uint32_t>(s * mCBStride),
+                                static_cast<uint32_t>(mCBStride)},
+                            0, slotColors[s]);
+                    }
+
+                    // 3b: 槽内非零子偏移局部 NO_OVERWRITE：仅覆写槽 1 的 gAddColor (+16 字节) 为 Blue，
+                    //     保留槽 1 的 gMulColor (Green) 与其余槽位不变，输出 Green + Blue == Cyan
+                    const float addBlue[4] = { 0.0f, 0.0f, 1.0f, 0.0f };
+                    Buffer subPatch;
+                    subPatch.Data = reinterpret_cast<uint8_t *>(const_cast<float *>(addBlue));
+                    subPatch.DataSize = sizeof(addBlue);
+                    check("3b: sub-slot NO_OVERWRITE at offset (256 + 16) succeeds",
+                        ctx->writeBuffer(mDynCB.get(), subPatch, false, mCBStride + sizeof(float) * 4u) == T3D_OK);
+
+                    drawAndVerify("3b: slot 1 after sub-slot patch == Cyan (Green + Blue)",
+                        mDynCB.get(),
+                        ConstantBufferRange{static_cast<uint32_t>(mCBStride), static_cast<uint32_t>(mCBStride)},
+                        0, kCyan);
+                    drawAndVerify("3b: slot 0 still Red after slot 1 sub-slot patch",
+                        mDynCB.get(),
+                        ConstantBufferRange{0u, static_cast<uint32_t>(mCBStride)},
+                        0, kRed);
+
+                    // 同步验证 RenderBuffer::writeData 默认 discardWholeBuffer == false 在能力开启时可用且保留镜像前段
+                    check("3b: mBothCB->writeData(256 + 16, subPatch) default false succeeds",
+                        mBothCB->writeData(mCBStride + sizeof(float) * 4u, subPatch) == sizeof(addBlue));
+                    check("3b: mBothCB CPU mirror retains DataSize and updated sub-range",
+                        mBothCB->getBuffer().DataSize == mCBTotalSize
+                        && memcmp(mBothCB->getBuffer().Data + mCBStride + sizeof(float) * 4u,
+                            addBlue, sizeof(addBlue)) == 0);
+                    subPatch.Data = nullptr;
+                }
+            }
+
+            ctx->reset();
+            return T3D_OK;
+        }
+
+        TResult verify() override
+        {
+            if (mFailures > 0)
+            {
+                APP_LOG_DEBUG("[%s] FAILED : total %u sub-checks failed", getName(), mFailures);
+                return T3D_ERR_FAIL;
+            }
+            return T3D_OK;
+        }
+
+    private:
+        struct K43Vertex
+        {
+            float x, y, z;
+            float r, g, b, a;
+        };
+
+        static constexpr uint32_t kRingSlots = 4u;
+
+        FullscreenDraw          mDraw;
+        ShaderVariantPtr        mVS;
+        ShaderPtr               mDummyVS;
+        ShaderVariantPtr        mPS;
+        ShaderPtr               mDummyPS;
+        VertexDeclarationPtr    mDecl;
+
+        VertexBufferPtr         mDynVB;
+        IndexBufferPtr          mDynIB;
+        ConstantBufferPtr       mDynCB;
+        ConstantBufferPtr       mBothCB;
+        ConstantBufferPtr       mImmutableCB;
+        ConstantBufferPtr       mNoWriteCB;
+        ConstantBufferPtr       mStaticCB;
+
+        RenderTexturePtr        mOutTex;
+        RenderTargetPtr         mOutRT;
+
+        size_t                  mCBStride {256};
+        size_t                  mCBTotalSize {1024};
+        uint32_t                mFailures {0};
+    };
 }
 
 
@@ -7774,6 +8343,7 @@ void buildComputeCases(std::vector<ComputeCasePtr> &cases)
     cases.emplace_back(new CaseMRTAttachmentValidationContract());
     cases.emplace_back(new CaseTextureCreationAndResizeContract());
     cases.emplace_back(new CaseBlitStateIsolationContract());
+    cases.emplace_back(new CaseDynamicCBWriteCapabilityContract());
 }
 
 uint32_t currentBackendBit()
