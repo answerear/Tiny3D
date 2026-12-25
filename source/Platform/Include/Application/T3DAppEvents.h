@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -746,7 +746,8 @@ namespace Tiny3D
         AppEventType type {APP_FIRSTEVENT};
         /// 毫秒时间戳
         uint32_t timestamp {0};
-        /// 文件名。SDL 写明 begin 与 complete 时为 NULL，否则需用 SDL_free 释放。本仓库没有调用 SDL_free
+        /// 仅在本次同步事件派发期间借用的只读 UTF-8 路径/文本指针（APP_DROPBEGIN 与 APP_DROPCOMPLETED 时为 nullptr）。
+        /// 派发结束后由 SDLApplication::pollEvents 统一 SDL_free 恰好一次；监听器、窗口层及编辑器不得释放，且拷贝 AppEvent 不会复制字符串，异步使用必须立即深拷贝为 String。
         char *file {nullptr};
         /// 放下时所在窗口的 ID。SDL 写明可以没有对应窗口
         uint32_t windowID {0};

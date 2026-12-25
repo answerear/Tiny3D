@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -112,6 +112,20 @@ namespace Tiny3D
 
     bool SDLApplication::pollEvents()
     {
+        struct ScopedDropPayloadGuard
+        {
+            char *file {nullptr};
+
+            ~ScopedDropPayloadGuard()
+            {
+                if (file != nullptr)
+                {
+                    SDL_free(file);
+                    file = nullptr;
+                }
+            }
+        };
+
         bool ret = true;
         SDL_Event ev;
 
@@ -119,6 +133,12 @@ namespace Tiny3D
         
         while (SDL_PollEvent(&ev) != 0)
         {
+            ScopedDropPayloadGuard dropGuard;
+            if ((ev.type == SDL_DROPFILE || ev.type == SDL_DROPTEXT) && ev.drop.file != nullptr)
+            {
+                dropGuard.file = ev.drop.file;
+            }
+
             T3D_ASSERT(sizeof(AppEvent) == sizeof(SDL_Event));
             memcpy(&evt, &ev, sizeof(AppEvent));
 
