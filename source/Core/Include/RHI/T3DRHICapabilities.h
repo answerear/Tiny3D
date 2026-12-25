@@ -327,6 +327,25 @@ namespace Tiny3D
             uint32_t dimension, uint32_t width, uint32_t height, uint32_t sampleCount, bool wantsUAV) const;
 
         /**
+         * \brief 检查普通纹理（1D / 2D / 2DArray / 3D / Cubemap / CubemapArray）的尺寸、Cube 约束、MSAA 与 mip 链上限
+         * \param [in] tag : 错误日志标签
+         * \param [in] func : 写入日志的调用方函数名
+         * \param [in] dimension : 1、2 或 3
+         * \param [in] width : 宽度（须大于 0）
+         * \param [in] height : 高度（2D / 3D / Cube 须大于 0）
+         * \param [in] depth : 深度（3D 须大于 0）
+         * \param [in] arraySize : 层数；0 按默认（Cube 按 6，其余按 1）处理
+         * \param [in] mipmaps : mip 级数；0 按 1 处理
+         * \param [in] isCubemap : 是否立方体贴图（含立方体数组）
+         * \param [in] sampleCount : 采样数；0 或 1 为非多重采样
+         * \return 参数合法返回 true；尺寸为 0、Cube 非正方形/层数不是 6 的倍数/带 MSAA、
+         *         3D 带 MSAA、MSAA 纹理多 mip、或 mipmaps 超过完整链上限时打错误日志并返回 false
+         */
+        static bool checkTextureLayout(const char *tag, const char *func, uint32_t dimension,
+            uint32_t width, uint32_t height, uint32_t depth, uint32_t arraySize,
+            uint32_t mipmaps, bool isCubemap, uint32_t sampleCount);
+
+        /**
          * \brief 检查渲染纹理的 Cube、层数、mip 数和生成 mip 的格式条件，失败时打错误日志
          * \param [in] tag : 错误日志标签
          * \param [in] func : 写入日志的调用方函数名

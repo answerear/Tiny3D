@@ -62,6 +62,12 @@ namespace Tiny3D
         virtual TResult unloadUnused();
 
         /**
+         * \brief 主动清理缓存中底层异步资源已失效（isInvalidated() == true）的条目
+         * \return 被驱逐并卸载的条目数量
+         */
+        size_t purgeInvalidatedResources();
+
+        /**
          * \brief 克隆资源并放入 UUID 缓存
          * \param [in] src : 源资源
          * \return src 为 nullptr 或 insertCache 返回 false 时返回 nullptr；否则返回克隆体

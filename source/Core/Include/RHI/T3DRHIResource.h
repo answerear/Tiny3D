@@ -29,6 +29,7 @@
 
 #include "T3DPrerequisites.h"
 #include "T3DTypedef.h"
+#include <atomic>
 
 
 namespace Tiny3D
@@ -44,6 +45,18 @@ namespace Tiny3D
 
         /// 默认虚析构
         ~RHIResource() override = default;
+
+        /**
+         * \brief RHI 资源的 GPU 侧创建就绪状态
+         * \remarks 用于区分单线程/同步创建成功（kReady）、RHI 线程异步入队待执行（kPending）与异步执行失败（kFailed）。
+         *          同步/占位后端对象默认构造为 kReady；使用 RHI 线程异步创建的后端在入队前设为 kPending，执行完成后置为 kReady 或 kFailed。
+         */
+        enum class CreationState : uint32_t
+        {
+            kReady = 0,             ///< GPU 对象已创建完成并可用
+            kPending,               ///< 异步创建命令已入队，尚未在 RHI 线程完成执行
+            kFailed,                ///< 异步创建在 RHI 线程执行失败，GPU 对象不可用
+        };
 
         /**
          * \brief RHI 资源类型标识枚举
@@ -90,6 +103,59 @@ namespace Tiny3D
          *            着色器返回 VkShaderModule、查询返回 VkQueryPool；顶点声明与四种渲染状态返回 nullptr
          */
         virtual void *getNativeObject() const = 0;
+
+        /// 获取当前 GPU 创建就绪状态（线程安全）
+        CreationState getCreationState() const
+        {
+            return static_cast<CreationState>(mCreationState.load(std::memory_order_acquire));
+        }
+
+        /// 获取创建失败时的错误码；未失败时为 T3D_OK（线程安全）
+        TResult getCreationError() const
+        {
+            (void)mCreationState.load(std::memory_order_acquire);
+            return mCreationError.load(std::memory_order_relaxed);
+        }
+
+        /// 是否已完成 GPU 对象创建并就绪
+        bool isReady() const { return getCreationState() == CreationState::kReady; }
+
+        /// 是否仍在 RHI 线程队列中等待创建
+        bool isPending() const { return getCreationState() == CreationState::kPending; }
+
+        /// 是否已在 GPU 侧创建失败
+        bool isFailed() const { return getCreationState() == CreationState::kFailed; }
+
+        /// 是否尚未失败（kReady 或 kPending，允许继续在主线程录制命令；kFailed 为 false）
+        bool isUsable() const { return getCreationState() != CreationState::kFailed; }
+
+        /**
+         * \brief 更新底层 GPU 创建状态与错误码（供 RHI 后端在主线程入队前及 RHI 线程执行后调用）
+         * \param [in] state : 目标创建状态
+         * \param [in] error : 失败时的错误码；kReady / kPending 时通常为 T3D_OK
+         */
+        void setCreationState(CreationState state, TResult error = T3D_OK)
+        {
+            mCreationError.store(error, std::memory_order_relaxed);
+            mCreationState.store(static_cast<uint32_t>(state), std::memory_order_release);
+        }
+
+    protected:
+        /// GPU 侧创建状态（原子，acquire/release 同步 mCreationError）
+        std::atomic<uint32_t>   mCreationState {static_cast<uint32_t>(CreationState::kReady)};
+        /// 创建失败错误码
+        std::atomic<TResult>    mCreationError {T3D_OK};
+    };
+
+    /**
+     * \brief 异步 RHI 资源创建失败通知条目，由 RHI 线程写入并供主线程查询或消费
+     */
+    struct ResourceCreationFailure
+    {
+        RHIResource::ResourceType   resourceType {RHIResource::ResourceType::kNone};
+        TResult                     errorCode {T3D_OK};
+        String                      resourceName {};
+        String                      message {};
     };
 }
 

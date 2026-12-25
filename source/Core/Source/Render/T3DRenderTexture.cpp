@@ -28,6 +28,7 @@
 #include "Render/T3DRenderResourceManager.h"
 #include "Kernel/T3DAgent.h"
 #include "RHI/T3DRHIContext.h"
+#include "T3DErrorDef.h"
 
 
 namespace Tiny3D
@@ -42,7 +43,10 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
     
     RenderTexture::RenderTexture(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, bool shaderReadable, uint32_t accMode, uint32_t gpuAccess)
-        : Texture2D(name, width, height, format, mipmaps, MSAACount, MSAAQuality, Buffer{}, shaderReadable, Usage::kImmutable, accMode)
+        : Texture2D(name, width, height, format,
+            (mipmaps == 0 && width > 0 && height > 0) ? TextureSubresource::getFullMipCount(width, height) : mipmaps,
+            MSAACount, MSAAQuality, Buffer{}, shaderReadable, Usage::kImmutable, accMode)
+        , mAutoMipmaps(mipmaps == 0)
     {
         mDesc.gpuAccess = gpuAccess;
     }
@@ -50,7 +54,10 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     RenderTexture::RenderTexture(const String &name, uint32_t width, uint32_t height, PixelFormat format, uint32_t mipmaps, uint32_t MSAACount, uint32_t MSAAQuality, const Buffer &data, bool shaderReadable)
-        : Texture2D(name, width, height, format, mipmaps, MSAACount, MSAAQuality, data, shaderReadable)
+        : Texture2D(name, width, height, format,
+            (mipmaps == 0 && width > 0 && height > 0) ? TextureSubresource::getFullMipCount(width, height) : mipmaps,
+            MSAACount, MSAAQuality, data, shaderReadable)
+        , mAutoMipmaps(mipmaps == 0)
     {
         
     }
@@ -88,18 +95,16 @@ namespace Tiny3D
             return nullptr;
         }
 
-        if (mipmaps == 0)
-        {
-            mipmaps = TextureSubresource::getFullMipCount(width, height);
-        }
-
         return T3D_NEW RenderTexture(name, width, height, layers, cubemap, format, mipmaps, shaderReadable, accMode, gpuAccess);
     }
 
     //--------------------------------------------------------------------------
 
     RenderTexture::RenderTexture(const String &name, uint32_t width, uint32_t height, uint32_t layers, bool cubemap, PixelFormat format, uint32_t mipmaps, bool shaderReadable, uint32_t accMode, uint32_t gpuAccess)
-        : Texture2D(name, width, height, format, mipmaps, 1, 0, Buffer{}, shaderReadable, Usage::kImmutable, accMode)
+        : Texture2D(name, width, height, format,
+            (mipmaps == 0 && width > 0 && height > 0) ? TextureSubresource::getFullMipCount(width, height) : mipmaps,
+            1, 0, Buffer{}, shaderReadable, Usage::kImmutable, accMode)
+        , mAutoMipmaps(mipmaps == 0)
     {
         mDesc.arraySize = layers;
         mDesc.cubemap = cubemap;
@@ -153,28 +158,86 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
-        if (mDesc.width == width && mDesc.height == height)
+        if (mDesc.cubemap && width != height)
+        {
+            T3D_LOG_ERROR(LOG_TAG_ENGINE, "RenderTexture::resize : cube render texture [%s] must be square, got [%u x %u] !",
+                getName().c_str(), width, height);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const uint32_t fullMips = TextureSubresource::getFullMipCount(width, height);
+        uint32_t targetMipmaps = 1;
+        if (mAutoMipmaps)
+        {
+            targetMipmaps = fullMips;
+        }
+        else
+        {
+            targetMipmaps = mDesc.mipmaps == 0 ? 1 : mDesc.mipmaps;
+            if (targetMipmaps > fullMips)
+            {
+                T3D_LOG_ERROR(LOG_TAG_ENGINE,
+                    "RenderTexture::resize : explicit mipmaps %u of [%s] exceeds full mip chain %u for [%u x %u] ! "
+                    "(create with mipmaps=0 for automatic full mip chain)",
+                    targetMipmaps, getName().c_str(), fullMips, width, height);
+                return T3D_ERR_INVALID_PARAM;
+            }
+        }
+
+        if (mPixelBuffer != nullptr && mPixelBuffer->getRHIResource() != nullptr
+            && mPixelBuffer->getRHIResource()->isFailed())
+        {
+            T3D_LOG_ERROR(LOG_TAG_ENGINE, "RenderTexture::resize : render texture [%s] has failed RHI resource !",
+                getName().c_str());
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        if (mDesc.width == width && mDesc.height == height && mDesc.mipmaps == targetMipmaps)
         {
             return T3D_OK;
         }
-
-        mDesc.width = width;
-        mDesc.height = height;
 
         if (mPixelBuffer == nullptr || mPixelBuffer->getRHIResource() == nullptr)
         {
             // 还没创建 GPU 资源，改完描述即可，后续 onCreate / onLoad 会按新尺寸创建
+            mDesc.width = width;
+            mDesc.height = height;
+            mDesc.mipmaps = targetMipmaps;
             return T3D_OK;
         }
 
-        return T3D_AGENT.getActiveRHIContext()->resizeRenderTexture(this, width, height);
+        RHIContext *rhi = T3D_AGENT.getActiveRHIContext();
+        if (rhi == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_ENGINE, "RenderTexture::resize : no active RHI context !");
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        const uint32_t oldWidth = mDesc.width;
+        const uint32_t oldHeight = mDesc.height;
+        const uint32_t oldMipmaps = mDesc.mipmaps;
+
+        mDesc.width = width;
+        mDesc.height = height;
+        mDesc.mipmaps = targetMipmaps;
+
+        TResult ret = rhi->resizeRenderTexture(this, width, height);
+        if (T3D_FAILED(ret))
+        {
+            // 重建失败必须回滚描述，避免主线程尺寸/mip 与 GPU 侧撕裂或同尺寸重试误判提前返回
+            mDesc.width = oldWidth;
+            mDesc.height = oldHeight;
+            mDesc.mipmaps = oldMipmaps;
+        }
+        return ret;
     }
 
     //--------------------------------------------------------------------------
 
     ResourcePtr RenderTexture::clone() const
     {
-        RenderTexturePtr texture = create(getName(), mDesc.width, mDesc.height, mDesc.format, mDesc.mipmaps, mDesc.sampleDesc.Count, mDesc.sampleDesc.Quality, mDesc.shaderReadable, mCPUAccessMode, mDesc.gpuAccess);
+        const uint32_t requestedMips = mAutoMipmaps ? 0 : mDesc.mipmaps;
+        RenderTexturePtr texture = create(getName(), mDesc.width, mDesc.height, mDesc.format, requestedMips, mDesc.sampleDesc.Count, mDesc.sampleDesc.Quality, mDesc.shaderReadable, mCPUAccessMode, mDesc.gpuAccess);
         texture->mDesc.arraySize = mDesc.arraySize;
         texture->mDesc.cubemap = mDesc.cubemap;
         texture->cloneProperties(this);
@@ -186,6 +249,7 @@ namespace Tiny3D
     void RenderTexture::cloneProperties(const Resource *const src)
     {
         const RenderTexture * const other = static_cast<const RenderTexture * const>(src);
+        mAutoMipmaps = other->mAutoMipmaps;
     }
 
     //--------------------------------------------------------------------------
@@ -199,10 +263,11 @@ namespace Tiny3D
         }
 
         mPixelBuffer = T3D_RENDER_BUFFER_MGR.loadRenderTexture(&mDesc, MemoryType::kVRAM, Usage::kStatic, mCPUAccessMode);
-        if (mPixelBuffer != nullptr)
+        if (mPixelBuffer == nullptr)
         {
-            mPixelBuffer->setDebugName(getName());
+            return T3D_ERR_RES_LOAD_FAILED;
         }
+        mPixelBuffer->setDebugName(getName());
         if (mDesc.shaderReadable)
         {
             ensureDefaultSampler();
@@ -221,10 +286,11 @@ namespace Tiny3D
         }
 
         mPixelBuffer = T3D_RENDER_BUFFER_MGR.loadRenderTexture(&mDesc, MemoryType::kVRAM, Usage::kStatic, mCPUAccessMode);
-        if (mPixelBuffer != nullptr)
+        if (mPixelBuffer == nullptr)
         {
-            mPixelBuffer->setDebugName(getName());
+            return T3D_ERR_RES_LOAD_FAILED;
         }
+        mPixelBuffer->setDebugName(getName());
         if (mDesc.shaderReadable)
         {
             ensureDefaultSampler();

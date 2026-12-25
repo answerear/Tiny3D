@@ -125,6 +125,71 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    bool RHICapabilities::checkTextureLayout(const char *tag, const char *func, uint32_t dimension,
+        uint32_t width, uint32_t height, uint32_t depth, uint32_t arraySize,
+        uint32_t mipmaps, bool isCubemap, uint32_t sampleCount)
+    {
+        if (width == 0 || (dimension >= 2 && height == 0) || (dimension >= 3 && depth == 0))
+        {
+            T3D_LOG_ERROR(tag, "%s : invalid texture size [%u x %u x %u] for %uD texture !",
+                func, width, height, depth, dimension);
+            return false;
+        }
+
+        const uint32_t effHeight = (dimension >= 2) ? height : 1u;
+        const uint32_t effDepth = (dimension >= 3) ? depth : 1u;
+        const uint32_t effMipmaps = (mipmaps == 0) ? 1u : mipmaps;
+        const uint32_t effSamples = (sampleCount == 0) ? 1u : sampleCount;
+
+        if (isCubemap)
+        {
+            const uint32_t effArraySize = (arraySize == 0) ? PixelBufferCubemap::FACE_COUNT : arraySize;
+            if (effArraySize % PixelBufferCubemap::FACE_COUNT != 0)
+            {
+                T3D_LOG_ERROR(tag, "%s : cubemap needs an array size of 6 * N, got %u !", func, effArraySize);
+                return false;
+            }
+            if (width != effHeight)
+            {
+                T3D_LOG_ERROR(tag, "%s : cubemap must be square, got [%u x %u] !", func, width, effHeight);
+                return false;
+            }
+            if (effSamples > 1)
+            {
+                T3D_LOG_ERROR(tag, "%s : cubemap cannot be multisampled (sampleCount=%u) !", func, effSamples);
+                return false;
+            }
+        }
+        else if (effSamples > 1)
+        {
+            if (dimension != 2 || effMipmaps > 1)
+            {
+                T3D_LOG_ERROR(tag, "%s : multisampled texture must be 2D with 1 mip (dim=%u, mipmaps=%u, sampleCount=%u) !",
+                    func, dimension, effMipmaps, effSamples);
+                return false;
+            }
+        }
+
+        uint32_t maxDim = std::max(width, std::max(effHeight, effDepth));
+        uint32_t fullMips = 1;
+        while (maxDim > 1)
+        {
+            maxDim >>= 1;
+            ++fullMips;
+        }
+
+        if (effMipmaps > fullMips)
+        {
+            T3D_LOG_ERROR(tag, "%s : mipmaps %u exceeds the full mip chain %u of [%u x %u x %u] !",
+                func, effMipmaps, fullMips, width, effHeight, effDepth);
+            return false;
+        }
+
+        return true;
+    }
+
+    //--------------------------------------------------------------------------
+
     bool RHICapabilities::checkRenderTextureLayout(const char *tag, const char *func, const PixelBuffer2DDesc &desc,
         uint32_t gpuAccess) const
     {
@@ -183,9 +248,9 @@ namespace Tiny3D
 
     bool RHICapabilities::checkGenerateMips(const char *tag, const char *func, PixelBuffer *buffer) const
     {
-        if (buffer == nullptr || buffer->getRHIResource() == nullptr)
+        if (buffer == nullptr || !buffer->hasValidRHIResource())
         {
-            T3D_LOG_ERROR(tag, "%s : pixel buffer is null or has no RHI resource !", func);
+            T3D_LOG_ERROR(tag, "%s : pixel buffer is null or has no valid RHI resource !", func);
             return false;
         }
 
@@ -306,7 +371,7 @@ namespace Tiny3D
             }
 
             const PixelBuffer *pb = tex->getPixelBuffer();
-            if (pb == nullptr || pb->getRHIResource() == nullptr)
+            if (pb == nullptr || !pb->hasValidRHIResource())
             {
                 T3D_LOG_ERROR(tag, "%s : %s attachment %u has no valid pixel buffer or RHI resource !",
                     func, role, slot);
@@ -741,9 +806,9 @@ namespace Tiny3D
     bool RHICapabilities::checkClearUnorderedAccess(const char *tag, const char *func, const RenderBuffer *buffer,
         bool asFloat, UAVClearTarget &out) const
     {
-        if (buffer == nullptr || buffer->getRHIResource() == nullptr)
+        if (buffer == nullptr || !buffer->hasValidRHIResource())
         {
-            T3D_LOG_ERROR(tag, "%s : buffer is null or has no RHI resource !", func);
+            T3D_LOG_ERROR(tag, "%s : buffer is null or has no valid RHI resource !", func);
             return false;
         }
 
@@ -1004,9 +1069,9 @@ namespace Tiny3D
         uint32_t mipLevel, uint32_t arraySlice, const TextureBox &box,
         const void *data, uint32_t rowPitch, uint32_t depthPitch, TextureUpdateInfo &out) const
     {
-        if (buffer == nullptr || buffer->getRHIResource() == nullptr)
+        if (buffer == nullptr || !buffer->hasValidRHIResource())
         {
-            T3D_LOG_ERROR(tag, "%s : pixel buffer is null or has no RHI resource !", func);
+            T3D_LOG_ERROR(tag, "%s : pixel buffer is null or has no valid RHI resource !", func);
             return T3D_ERR_INVALID_POINTER;
         }
 
@@ -1301,7 +1366,7 @@ namespace Tiny3D
         else
         {
             const RenderTexturePtr &rt = renderTarget->getRenderTexture(attachmentIndex);
-            if (rt == nullptr || rt->getPixelBuffer() == nullptr || rt->getPixelBuffer()->getRHIResource() == nullptr)
+            if (rt == nullptr || rt->getPixelBuffer() == nullptr || !rt->getPixelBuffer()->hasValidRHIResource())
             {
                 T3D_LOG_ERROR(tag, "%s : color attachment %u has no valid render texture or RHI resource !",
                     func, attachmentIndex);
@@ -1468,9 +1533,9 @@ namespace Tiny3D
             }
 
             if (effectiveTex == nullptr || effectiveTex->getPixelBuffer() == nullptr
-                || effectiveTex->getPixelBuffer()->getRHIResource() == nullptr)
+                || !effectiveTex->getPixelBuffer()->hasValidRHIResource())
             {
-                T3D_LOG_ERROR(tag, "%s : %s texture is null or has no RHI resource !", func, asSource ? "source" : "destination");
+                T3D_LOG_ERROR(tag, "%s : %s texture is null or has no valid RHI resource !", func, asSource ? "source" : "destination");
                 return T3D_ERR_INVALID_POINTER;
             }
 
@@ -1656,10 +1721,10 @@ namespace Tiny3D
     {
         out = TextureCopyInfo();
 
-        if (src == nullptr || src->getRHIResource() == nullptr
-            || dst == nullptr || dst->getRHIResource() == nullptr)
+        if (src == nullptr || !src->hasValidRHIResource()
+            || dst == nullptr || !dst->hasValidRHIResource())
         {
-            T3D_LOG_ERROR(tag, "%s : source or destination pixel buffer is null or has no RHI resource !", func);
+            T3D_LOG_ERROR(tag, "%s : source or destination pixel buffer is null or has no valid RHI resource !", func);
             return T3D_ERR_INVALID_POINTER;
         }
 

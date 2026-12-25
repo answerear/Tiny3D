@@ -91,8 +91,14 @@ namespace Tiny3D
 
     bool PixelBuffer1D::onLoad()
     {
-        mRHIResource = T3D_AGENT.getActiveRHIContext()->createPixelBuffer1D(this);
-        return true;
+        RHIContext *rhi = T3D_AGENT.getActiveRHIContext();
+        if (rhi == nullptr)
+        {
+            mRHIResource = nullptr;
+            return false;
+        }
+        mRHIResource = rhi->createPixelBuffer1D(this);
+        return mRHIResource != nullptr && !mRHIResource->isFailed();
     }
 
     //--------------------------------------------------------------------------
@@ -131,16 +137,22 @@ namespace Tiny3D
 
     bool PixelBuffer2D::onLoad()
     {
+        RHIContext *rhi = T3D_AGENT.getActiveRHIContext();
+        if (rhi == nullptr)
+        {
+            mRHIResource = nullptr;
+            return false;
+        }
         if (mIsRenderTexture)
         {
-            mRHIResource = T3D_AGENT.getActiveRHIContext()->createRenderTexture(this);
+            mRHIResource = rhi->createRenderTexture(this);
         }
         else
         {
-            mRHIResource = T3D_AGENT.getActiveRHIContext()->createPixelBuffer2D(this);
+            mRHIResource = rhi->createPixelBuffer2D(this);
         }
         
-        return true;
+        return mRHIResource != nullptr && !mRHIResource->isFailed();
     }
 
     //--------------------------------------------------------------------------
@@ -170,8 +182,14 @@ namespace Tiny3D
 
     bool PixelBuffer3D::onLoad()
     {
-        mRHIResource = T3D_AGENT.getActiveRHIContext()->createPixelBuffer3D(this);
-        return true;
+        RHIContext *rhi = T3D_AGENT.getActiveRHIContext();
+        if (rhi == nullptr)
+        {
+            mRHIResource = nullptr;
+            return false;
+        }
+        mRHIResource = rhi->createPixelBuffer3D(this);
+        return mRHIResource != nullptr && !mRHIResource->isFailed();
     }
 
     //--------------------------------------------------------------------------
@@ -201,8 +219,14 @@ namespace Tiny3D
 
     bool PixelBufferCubemap::onLoad()
     {
-        mRHIResource = T3D_AGENT.getActiveRHIContext()->createPixelBufferCubemap(this);
-        return true;
+        RHIContext *rhi = T3D_AGENT.getActiveRHIContext();
+        if (rhi == nullptr)
+        {
+            mRHIResource = nullptr;
+            return false;
+        }
+        mRHIResource = rhi->createPixelBufferCubemap(this);
+        return mRHIResource != nullptr && !mRHIResource->isFailed();
     }
 
     //--------------------------------------------------------------------------

@@ -105,6 +105,9 @@ namespace Tiny3D
         /// 返回描述里的 cubemap 标志
         bool isCubemap() const { return mDesc.cubemap; }
 
+        /// 是否按创建时的 mipmaps == 0 自动随尺寸维护完整 mip 链
+        bool isAutoMipmaps() const { return mAutoMipmaps; }
+
         /**
          * \brief 让活动 RHI 上下文为该纹理生成 mip
          * \return mPixelBuffer 为空时打错误日志并返回 T3D_ERR_INVALID_PARAM；否则返回 RHIContext::generateMips(mPixelBuffer)
@@ -113,10 +116,13 @@ namespace Tiny3D
         TResult generateMips();
 
         /**
-         * \brief 修改描述中的宽高。已有 RHI 资源时让活动上下文重建渲染纹理
+         * \brief 修改渲染纹理尺寸并在已有 RHI 资源时执行事务性重建
          * \param [in] width : 新宽度
          * \param [in] height : 新高度
-         * \return width 或 height 为 0 时打错误日志并返回 T3D_ERR_INVALID_PARAM。与 mDesc 宽高都相同则返回 T3D_OK。否则先写入 mDesc；mPixelBuffer 或其 RHI 资源为空时返回 T3D_OK；否则返回 RHIContext::resizeRenderTexture 的结果
+         * \return 合法且重建成功返回 T3D_OK；尺寸为 0、Cube 非正方形、显式 mipmaps 超过目标完整链上限，
+         *         或后端重建失败时返回对应错误码，并保持原尺寸、原 mipmaps、原 GPU 资源内容与视图不变
+         * \remarks 以 mipmaps == 0 创建的渲染纹理（isAutoMipmaps() 为 true）会随新尺寸自动重算完整 mip 链；
+         *          显式 mipmaps 超限时明确拒绝并回滚，不做静默截断
          */
         TResult resize(uint32_t width, uint32_t height);
 
@@ -189,9 +195,12 @@ namespace Tiny3D
         /**
          * \brief 与 onCreate 相同的方式加载渲染纹理像素缓冲
          * \param [in] archive : 函数体不读取
-         * \return 恒返回 T3D_OK，即使 loadRenderTexture 得到空指针。像素缓冲非空时用纹理名调用 setDebugName。mDesc.shaderReadable 为真时调用 ensureDefaultSampler
+         * \return 加载成功返回 T3D_OK；loadRenderTexture 返回空指针时返回 T3D_ERR_RES_LOAD_FAILED
          */
         TResult onLoad(Archive *archive) override;
+
+        /// 创建时传入 mipmaps == 0 置为 true，resize 时自动按新尺寸重算完整 mip 链
+        bool mAutoMipmaps {false};
     };
 }
 

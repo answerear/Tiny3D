@@ -95,6 +95,30 @@ namespace Tiny3D
         /// 获取底层 RHI 资源指针；onLoad 之前或 onUnload 之后为 nullptr
         RHIResourcePtr getRHIResource() const { return mRHIResource; }
 
+        /// 获取底层 RHI 资源创建状态；无底层资源时返回 kFailed
+        RHIResource::CreationState getCreationState() const
+        {
+            return mRHIResource != nullptr ? mRHIResource->getCreationState() : RHIResource::CreationState::kFailed;
+        }
+
+        /// 获取底层 RHI 资源创建失败错误码；无底层资源时返回 T3D_ERR_INVALID_POINTER
+        TResult getCreationError() const
+        {
+            return mRHIResource != nullptr ? mRHIResource->getCreationError() : T3D_ERR_INVALID_POINTER;
+        }
+
+        /// 底层 RHI 资源是否存在且已就绪
+        bool isRHIResourceReady() const { return mRHIResource != nullptr && mRHIResource->isReady(); }
+
+        /// 底层 RHI 资源是否存在且仍在 RHI 线程队列中等待创建
+        bool isRHIResourcePending() const { return mRHIResource != nullptr && mRHIResource->isPending(); }
+
+        /// 底层 RHI 资源是否缺失或已在 GPU 侧创建失败
+        bool isRHIResourceFailed() const { return mRHIResource == nullptr || mRHIResource->isFailed(); }
+
+        /// 底层 RHI 资源是否存在且未失败（kReady 或 kPending）
+        bool hasValidRHIResource() const { return mRHIResource != nullptr && !mRHIResource->isFailed(); }
+
         /**
          * \brief 保存调试名，并在开启 RHI 调试标注且条件满足时转发给当前 RHI 上下文
          * \param [in] name : 写入 mDebugName 的名称；为空字符串时只保存，不调用 RHIContext::setDebugName
