@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -27,6 +27,7 @@
 #include <filesystem>
 #include <windows.h>
 
+#include "Process/T3DProcess.h"
 #include "T3DDir.h"
 #include "T3DLocale.h"
 #include "T3DPlatformErrorDef.h"
@@ -115,6 +116,39 @@ namespace Tiny3D
         } while (false);
         
         return ret;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Win32Process::start(const ProcessStartInfo &info)
+    {
+        // TODO(Win32): 使用 CreateProcessW + Job Object + 独立 stdout/stderr 管道与并发读线程实现
+        (void)info;
+        return T3D_ERR_NOT_IMPLEMENT;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Win32Process::takeOutput(ProcessOutput &out)
+    {
+        // TODO(Win32): 非阻塞取走双流增量 UTF-8 输出缓冲与截断标记
+        out.stdoutText.clear();
+        out.stderrText.clear();
+        out.truncated = false;
+        return T3D_ERR_NOT_IMPLEMENT;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Win32Process::startDetached(const String &exePath,
+                                        const TArray<String> &args,
+                                        const String &workingDir)
+    {
+        // TODO(Win32): 使用 CreateProcessW(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP) 实现脱离启动
+        (void)exePath;
+        (void)args;
+        (void)workingDir;
+        return T3D_ERR_NOT_IMPLEMENT;
     }
     
     //--------------------------------------------------------------------------

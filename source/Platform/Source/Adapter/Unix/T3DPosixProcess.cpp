@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -23,8 +23,10 @@
  ******************************************************************************/
 
 #include "Adapter/Unix/T3DPosixProcess.h"
+#include "Process/T3DProcess.h"
 #include "IO/T3DDir.h"
 #include "T3DCommonErrorDef.h"
+#include "T3DPlatformErrorDef.h"
 #include <chrono>
 #include <errno.h>
 #include <unistd.h>
@@ -215,6 +217,51 @@ namespace Tiny3D
         } while (false);
 
         return ret;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult PosixProcess::start(const ProcessStartInfo &info)
+    {
+        (void)info;
+#if defined(T3D_OS_ANDROID) || defined(T3D_OS_IOS)
+        return T3D_ERR_NOT_SUPPORT;
+#else
+        // TODO(Unix/macOS/Linux): 使用单次 fork + execve + 进程组 + 启动错误管道 + 双流并发 poll 读线程实现
+        return T3D_ERR_NOT_IMPLEMENT;
+#endif
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult PosixProcess::takeOutput(ProcessOutput &out)
+    {
+        out.stdoutText.clear();
+        out.stderrText.clear();
+        out.truncated = false;
+#if defined(T3D_OS_ANDROID) || defined(T3D_OS_IOS)
+        return T3D_ERR_NOT_SUPPORT;
+#else
+        // TODO(Unix/macOS/Linux): 非阻塞取走双流增量 UTF-8 输出缓冲与截断标记
+        return T3D_ERR_NOT_IMPLEMENT;
+#endif
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult PosixProcess::startDetached(const String &exePath,
+                                        const TArray<String> &args,
+                                        const String &workingDir)
+    {
+        (void)exePath;
+        (void)args;
+        (void)workingDir;
+#if defined(T3D_OS_ANDROID) || defined(T3D_OS_IOS)
+        return T3D_ERR_NOT_SUPPORT;
+#else
+        // TODO(Unix/macOS/Linux): 使用双 fork + setsid + execve + 启动错误管道实现脱离启动
+        return T3D_ERR_NOT_IMPLEMENT;
+#endif
     }
 
     //--------------------------------------------------------------------------

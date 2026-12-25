@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -60,6 +60,11 @@ namespace Tiny3D
          * \remarks fork 成功即返回，不检查子进程里 execvp 是否失败。execvp 返回时子进程 _exit(127)
          */
         TResult start(const String &exePath, const String &cmdLine) override;
+        TResult start(const ProcessStartInfo &info) override;
+        TResult takeOutput(ProcessOutput &out) override;
+        TResult startDetached(const String &exePath,
+                              const TArray<String> &args,
+                              const String &workingDir) override;
 
         /**
          * \brief 等待子进程结束并记下退出码

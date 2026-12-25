@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -35,6 +35,30 @@
 namespace Tiny3D
 {
     class IProcess;
+
+    /**
+     * \brief 受控子进程启动配置（所有文本字段均为 UTF-8）
+     */
+    struct ProcessStartInfo
+    {
+        String exePath;
+        TArray<String> args;
+        String workingDir;
+        bool inheritEnvironment {true};
+        TMap<String, String> environment;
+        bool captureStdout {false};
+        bool captureStderr {false};
+    };
+
+    /**
+     * \brief 受控子进程增量输出批次（UTF-8）
+     */
+    struct ProcessOutput
+    {
+        String stdoutText;
+        String stderrText;
+        bool truncated {false};
+    };
     
     /**
      * \brief 子进程门面。构造时创建平台 IProcess；实例方法在该指针为空时走失败路径，否则转发给它
@@ -75,6 +99,31 @@ namespace Tiny3D
          * \remarks Windows 在 exePath 为空或首字符不是 '"' 时给路径加双引号，非空 cmdLine 以空格接在后面，转成 ANSI 后调用 CreateProcess，且不检查是否已有未关闭句柄。POSIX 把 cmdLine 按空格拆成参数并丢掉空片段，不处理引号，argv[0] 为 exePath。fork 成功即返回，不检查子进程中 execvp 是否失败；execvp 返回时子进程 _exit(127)
          */
         TResult start(const String &exePath, const String &cmdLine);
+
+        /**
+         * \brief 以结构化参数启动受控子进程（不经 Shell、逐项传参并可选并发捕获标准流）
+         * \param [in] info : 进程启动配置（UTF-8）
+         * \return 实现未创建返回 T3D_ERR_NOT_SUPPORT；否则返回平台实现结果
+         */
+        TResult start(const ProcessStartInfo &info);
+
+        /**
+         * \brief 非阻塞地取走两路未读输出文本并清空本批
+         * \param [out] out : 标准输出/标准错误文本与截断标记
+         * \return 实现未创建返回 T3D_ERR_NOT_SUPPORT；否则返回平台实现结果
+         */
+        TResult takeOutput(ProcessOutput &out);
+
+        /**
+         * \brief 独立脱离启动外部程序，不纳入父进程受控生命周期
+         * \param [in] exePath : 可执行文件路径或裸命令名（UTF-8）
+         * \param [in] args : 参数列表，不含 argv[0]（UTF-8）
+         * \param [in] workingDir : 工作目录，空串表示继承（UTF-8）
+         * \return 平台未支持返回 T3D_ERR_NOT_SUPPORT；系统确认启动返回 T3D_OK；失败返回错误码
+         */
+        static TResult startDetached(const String &exePath,
+                                     const TArray<String> &args = {},
+                                     const String &workingDir = String());
 
         /**
          * \brief 等待本对象启动的子进程结束
@@ -154,4 +203,4 @@ namespace Tiny3D
     };
 }
 
-#endif  /*__T3D_NONCOPYABLE_H__*/
+#endif  /*__T3D_PROCESS_H__*/
