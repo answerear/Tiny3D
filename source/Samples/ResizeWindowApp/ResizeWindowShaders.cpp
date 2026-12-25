@@ -114,7 +114,7 @@ float4 main(VSOut input) : SV_TARGET
 
         const char *kSample2DPSHLSL = R"(
 Texture2D<float4> uTex : register(t0);
-SamplerState uSamp : register(s0);
+SamplerState sampleruTex : register(s0);
 struct VSOut
 {
     float4 position : SV_POSITION;
@@ -123,7 +123,7 @@ struct VSOut
 };
 float4 main(VSOut input) : SV_TARGET
 {
-    return uTex.Sample(uSamp, input.uv);
+    return uTex.Sample(sampleruTex, input.uv);
 }
 )";
 

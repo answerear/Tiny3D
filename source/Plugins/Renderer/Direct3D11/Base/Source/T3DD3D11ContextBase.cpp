@@ -69,6 +69,13 @@ namespace Tiny3D
         
         do
         {
+            if (shader == nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_D3D11CONTEXTBASE, "Compile shader failed ! ShaderVariant is nullptr !");
+                ret = T3D_ERR_INVALID_POINTER;
+                break;
+            }
+
             String profile;
         
             switch (shader->getShaderStage())
@@ -112,7 +119,21 @@ namespace Tiny3D
             UINT shaderCompileFlags = 0;
 #endif
 
-            String sourceName = shader->getPass()->getTechnique()->getShader()->getName();
+            String sourceName;
+            if (Pass *pass = shader->getPass())
+            {
+                if (Technique *tech = pass->getTechnique())
+                {
+                    if (Shader *ownerShader = tech->getShader())
+                    {
+                        sourceName = ownerShader->getName();
+                    }
+                }
+            }
+            if (sourceName.empty())
+            {
+                sourceName = "AnonymousShader";
+            }
             sourceName = shader->getShaderKeyword().getName() + (!shader->getShaderKeyword().getName().empty() ? "-" : "") + profile + "-" + sourceName;
             
             ID3DBlob *shaderBlob = nullptr;
