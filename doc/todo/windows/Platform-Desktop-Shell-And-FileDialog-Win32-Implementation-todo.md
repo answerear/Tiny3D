@@ -1,4 +1,4 @@
-# Platform 桌面 Shell、文件对话框、路径、受控进程与文件拖放 — Windows (Win32) 实现计划
+# Platform 系统服务、文件对话框、路径与回收站、受控进程与文件拖放 — Windows (Win32) 实现计划
 
 > **对应接口设计**：`doc/todo/platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md`  
 > **归属模块**：`source/Platform/Include/Adapter/Windows/` & `source/Platform/Source/Adapter/Windows/`  
@@ -12,23 +12,23 @@
 
 | 文件路径 | 性质 | 职责 |
 |----------|------|------|
-| `source/Platform/Include/Adapter/Windows/T3DWin32DesktopShell.h` | 新增 | `Win32DesktopShell : public IDesktopShell` |
-| `source/Platform/Source/Adapter/Windows/T3DWin32DesktopShell.cpp` | 新增 | Win32 Shell 实现（`ShellExecuteW`、`SHOpenFolderAndSelectItems`、`IFileOperation`） |
+| `source/Platform/Include/Adapter/Windows/T3DWin32SystemServices.h` | 新增 | `Win32SystemServices : public ISystemServices` |
+| `source/Platform/Source/Adapter/Windows/T3DWin32SystemServices.cpp` | 新增 | Win32 系统服务实现（`ShellExecuteW`、`SHOpenFolderAndSelectItems`） |
 | `source/Platform/Include/Adapter/Windows/T3DWin32FileDialog.h` | 新增 | `Win32FileDialog : public IPlatformFileDialog` |
 | `source/Platform/Source/Adapter/Windows/T3DWin32FileDialog.cpp` | 新增 | Windows COM 现代文件对话框实现（`::IFileOpenDialog` / `::IFileSaveDialog`） |
-| `source/Platform/Include/Adapter/Windows/T3DWin32Dir.h` & `Source/Adapter/Windows/T3DWin32Dir.cpp` | 修改 | 两套目录实现均覆盖路径解析与比较策略 |
+| `source/Platform/Include/Adapter/Windows/T3DWin32Dir.h` & `Source/Adapter/Windows/T3DWin32Dir.cpp` | 修改 | 两套目录实现均覆盖路径解析、比较策略与 COM `::IFileOperation` 回收站 |
 | `source/Platform/Include/Adapter/Windows/T3DWin32Process.h` & `Source/Adapter/Windows/T3DWin32Process.cpp` | 修改 | 扩展 `Win32Process`，实现公共设计 §5.2 的受控启动、取输出、回收与独立脱离启动 |
-| `source/Platform/Include/Adapter/Windows/T3DWin32Factory.h` & `Source/Adapter/Windows/T3DWin32Factory.cpp` | 修改 | 新增 Shell、对话框工厂，沿用 `createPlatformProcess()` |
+| `source/Platform/Include/Adapter/Windows/T3DWin32Factory.h` & `Source/Adapter/Windows/T3DWin32Factory.cpp` | 修改 | 新增系统服务、对话框工厂，沿用 `createPlatformProcess()` |
 | `source/Platform/CMakeLists.txt` | 核对 | 现有 Windows 分组收录新增文件，确认链接 `ole32`、`shell32`、`shlwapi` |
 
 ---
 
-## 2. `Win32DesktopShell` 实现细节
+## 2. `Win32SystemServices` 实现细节
 
-头文件依赖（仅限 `.cpp` 内引入，绝不泄漏到公开头）：`<windows.h>`、`<shellapi.h>`、`<shlobj.h>`、`<shobjidl.h>`。
+头文件依赖（仅限 `.cpp` 内引入，绝不泄漏到公开头）：`<windows.h>`、`<shellapi.h>`、`<shlobj.h>`。
 
 ### 2.1 COM 初始化 RAII 守卫（文件内部局部类）
-在 `T3DWin32DesktopShell.cpp` 与 `T3DWin32FileDialog.cpp` 内部定义局部 RAII 守卫 `ScopedComInit`：
+在 `T3DWin32SystemServices.cpp`、`T3DWin32FileDialog.cpp` 与 `T3DWin32Dir.cpp` 内部使用局部 RAII 守卫 `ScopedComInit`（或提取为 Windows 适配器内部头复用）：
 ```cpp
 class ScopedComInit
 {
@@ -68,14 +68,6 @@ private:
      }
      ```
    - 仅当 `SHOpenFolderAndSelectItems` 失败时，回退 `ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + wPath + L"\"").c_str(), nullptr, SW_SHOWNORMAL)`。
-3. **`moveToTrash(const String &path)`**：
-   - 优先使用现代 Vista+ COM 接口 `::IFileOperation`（支持超长路径且不会受老旧 `SHFileOperationW` MAX_PATH 限制）：
-     - `CoCreateInstance(CLSID_FileOperation, ...)`；
-     - `SetOperationFlags(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOFX_RECYCLEONDELETE)`；
-     - `SHCreateItemFromParsingName(wPath.c_str(), nullptr, IID_PPV_ARGS(&shellItem))`；
-     - `DeleteItem(shellItem, nullptr)` → `PerformOperations()`；
-     - 检查 `GetAnyOperationsAborted(&aborted)`，成功且未中止返回 `T3D_OK`。
-   - 目标卷不支持回收或无法保证可恢复时返回 `T3D_ERR_NOT_SUPPORT`，操作失败返回错误；不回退可能永久删除的 `SHFileOperationW`。
 
 ### 2.3 `Win32Process` 受控启动、回收与脱离启动
 
@@ -121,8 +113,16 @@ private:
    - `resolveExecutablePath(const String &baseDir, const String &appName)`：
      - 若 `appName` 已以 `.exe` 结尾（不区分大小写）则不重复拼接，否则补 `.exe`；
      - 用 `\` 连接 `baseDir` 与 `exeName` 并返回。
+   - `moveToTrash(const String &path)`（仅在 `.cpp` 引入 `<shobjidl.h>`，使用 `ScopedComInit`）：
+     - 规范化为反斜杠并转 UTF-16，使用现代 Vista+ COM 接口 `::IFileOperation`（支持超长路径且不受老旧 `SHFileOperationW` `MAX_PATH` 限制）：
+       - `CoCreateInstance(CLSID_FileOperation, ...)`；
+       - `SetOperationFlags(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOFX_RECYCLEONDELETE)`；
+       - `SHCreateItemFromParsingName(wPath.c_str(), nullptr, IID_PPV_ARGS(&shellItem))`；
+       - `DeleteItem(shellItem, nullptr)` → `PerformOperations()`；
+       - 检查 `GetAnyOperationsAborted(&aborted)`，成功且未中止返回 `T3D_OK`。
+     - 目标卷不支持回收或无法保证可恢复时返回 `T3D_ERR_NOT_SUPPORT`，操作失败返回错误；不回退可能永久删除的 `SHFileOperationW`。
 2. **`T3DWin32Factory.cpp`**：
-   - `createPlatformDesktopShell()` → `return T3D_NEW Win32DesktopShell();`
+   - `createPlatformSystemServices()` → `return T3D_NEW Win32SystemServices();`
    - `createPlatformFileDialog()` → `return T3D_NEW Win32FileDialog();`
    - `createPlatformProcess()` 继续创建 `Win32Process`。文件拖入复用公共设计 §5.3，不注册第二套 `WM_DROPFILES` 处理器。
 
@@ -132,8 +132,8 @@ private:
 
 | 编号 | 测试项 | 预期结果 |
 |------|--------|----------|
-| **W1** | 含中文路径与空格的 `.chm` / `.tscene` 调用 `openFile` 与 `revealInFileManager` | 准确打开文件；资源管理器打开对应文件夹并高亮精确选中目标文件（含逗号文件名也不误切参数） |
-| **W2** | 调用 `moveToTrash` 删除单个文件及非空目录 | 原路径消失，打开 Windows 回收站可见对应文件/目录并能一键还原 |
+| **W1** | 含中文路径与空格的 `.chm` / `.tscene` 调用 `T3D_SYSTEM_SERVICES.openFile` 与 `revealInFileManager` | 准确打开文件；资源管理器打开对应文件夹并高亮精确选中目标文件（含逗号文件名也不误切参数） |
+| **W2** | 调用 `Dir::moveToTrash` 删除单个文件及非空目录 | 原路径消失，打开 Windows 回收站可见对应文件/目录并能一键还原 |
 | **W3** | 调用 `openFile` / `openFiles` / `saveFile` / `openFolder`（初始目录含中文） | 每次均准确落入指定初始目录、返回完整 UTF-8 路径、`saveFile` 自动补全 `.tscene` 且覆盖已存在文件时弹确认框；**对话框关闭前后 `Dir::getCurrentPath()` 字节级一致** |
 | **W4** | 调用 `Process::startDetached` 启动 `TinyPlayer`（带含空格的工程路径参数），随后关闭编辑器 | `TinyPlayer` 独立正常运行，不随编辑器退出被连带终止 |
 | **W5** | `Dir::getAppExecutablePath("scc")` 与 `Dir::pathsEqual("C:/A/b.exe", "c:\\a\\B.EXE")` | 前者返回 `<AppPath>\scc.exe`，后者返回 `true` |
