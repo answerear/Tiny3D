@@ -51,12 +51,16 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -66,8 +70,13 @@ namespace Tiny3D
 {
     namespace
     {
-        static constexpr size_t kMetalDefaultArenaPageSize = 256 * 1024;
-        static constexpr size_t kMetalMaxFreeArenaPages    = 8;
+        static constexpr size_t kMetalDefaultArenaPageSize    = 256 * 1024;
+        static constexpr size_t kMetalMaxFreeArenaPages       = 8;
+        static constexpr size_t kMetalReadbackMinBucketBytes  = 4096;
+        static constexpr size_t kMetalReadbackMaxPooledBytes  = 64ull * 1024ull * 1024ull;
+        static constexpr size_t kMetalReadbackMaxSingleBytes  = 256ull * 1024ull * 1024ull;
+        static constexpr size_t kMetalMaxPendingReadbacks     = 4096u;
+        static constexpr size_t kMetalMaxBlitRowPitchBlocks   = 32767u;
 
         inline bool AlignUp256(size_t value, size_t &outAligned)
         {
@@ -388,6 +397,292 @@ namespace Tiny3D
                 idleCV.notify_all();
             }
         };
+
+        class ReadbackStagingPool;
+
+        /// Shared Staging 缓冲租约：仅在请求已消费/废弃且 GPU 已完成使用（最后一个 shared_ptr 析构）时才归还至池
+        struct ReadbackStagingLease
+        {
+            id<MTLBuffer>                        buffer {nil};
+            std::weak_ptr<ReadbackStagingPool>   pool;
+
+            ReadbackStagingLease(id<MTLBuffer> buf, const std::shared_ptr<ReadbackStagingPool> &owner)
+                : buffer(buf)
+                , pool(owner)
+            {
+            }
+
+            ~ReadbackStagingLease();
+        };
+
+        /// 按容量分桶、限制缓存总量的 GPU Readback Shared Staging 缓冲池（线程安全、独立 shared_ptr 存活）
+        class ReadbackStagingPool : public std::enable_shared_from_this<ReadbackStagingPool>
+        {
+        public:
+            static size_t computeBucketSize(size_t requiredBytes, size_t maxAllowedBytes)
+            {
+                if (requiredBytes == 0 || maxAllowedBytes == 0 || requiredBytes > maxAllowedBytes)
+                {
+                    return 0;
+                }
+
+                constexpr size_t kPow2Threshold = 4ull * 1024ull * 1024ull;
+                constexpr size_t kLargeAlign = 1ull * 1024ull * 1024ull;
+                size_t bucket = kMetalReadbackMinBucketBytes;
+                if (requiredBytes <= kPow2Threshold)
+                {
+                    while (bucket < requiredBytes)
+                    {
+                        if (bucket > std::numeric_limits<size_t>::max() / 2u)
+                        {
+                            bucket = requiredBytes;
+                            break;
+                        }
+                        bucket *= 2u;
+                    }
+                }
+                else
+                {
+                    const size_t rem = requiredBytes % kLargeAlign;
+                    if (rem == 0)
+                    {
+                        bucket = requiredBytes;
+                    }
+                    else
+                    {
+                        const size_t add = kLargeAlign - rem;
+                        bucket = (requiredBytes <= std::numeric_limits<size_t>::max() - add)
+                            ? (requiredBytes + add) : requiredBytes;
+                    }
+                }
+
+                if (bucket > maxAllowedBytes)
+                {
+                    const size_t rem4 = requiredBytes % 4u;
+                    const size_t aligned4 = (rem4 == 0) ? requiredBytes
+                        : ((requiredBytes <= std::numeric_limits<size_t>::max() - (4u - rem4))
+                            ? (requiredBytes + (4u - rem4)) : requiredBytes);
+                    bucket = (aligned4 <= maxAllowedBytes) ? aligned4 : requiredBytes;
+                }
+                return bucket;
+            }
+
+            std::shared_ptr<ReadbackStagingLease> acquire(id<MTLDevice> device,
+                size_t requiredBytes, size_t maxAllowedBytes, bool &outPoolHit)
+            {
+                outPoolHit = false;
+                if (device == nil || requiredBytes == 0 || requiredBytes > maxAllowedBytes)
+                {
+                    return nullptr;
+                }
+
+                const size_t bucketSize = computeBucketSize(requiredBytes, maxAllowedBytes);
+                if (bucketSize == 0 || bucketSize > maxAllowedBytes)
+                {
+                    return nullptr;
+                }
+
+                id<MTLBuffer> reused = nil;
+                {
+                    std::lock_guard<std::mutex> lock(mMutex);
+                    if (mClosed)
+                    {
+                        return nullptr;
+                    }
+                    auto it = mBuckets.find(bucketSize);
+                    if (it != mBuckets.end() && !it->second.empty())
+                    {
+                        reused = it->second.back();
+                        it->second.pop_back();
+                        if (it->second.empty())
+                        {
+                            mBuckets.erase(it);
+                        }
+                        const size_t len = static_cast<size_t>(reused.length);
+                        mPooledBytes = (mPooledBytes >= len) ? (mPooledBytes - len) : 0u;
+                        outPoolHit = true;
+                    }
+                }
+
+                if (reused != nil)
+                {
+                    return std::make_shared<ReadbackStagingLease>(reused, shared_from_this());
+                }
+
+                id<MTLBuffer> fresh = [device newBufferWithLength:bucketSize
+                    options:MTLResourceStorageModeShared];
+                if (fresh == nil)
+                {
+                    return nullptr;
+                }
+                fresh.label = @"T3D_ReadbackStaging";
+                return std::make_shared<ReadbackStagingLease>(fresh, shared_from_this());
+            }
+
+            void recycle(id<MTLBuffer> buf)
+            {
+                if (buf == nil)
+                {
+                    return;
+                }
+
+                const size_t len = static_cast<size_t>(buf.length);
+                if (len == 0 || len > kMetalReadbackMaxPooledBytes)
+                {
+                    return;
+                }
+
+                std::vector<id<MTLBuffer>> evicted;
+                {
+                    std::lock_guard<std::mutex> lock(mMutex);
+                    if (mClosed)
+                    {
+                        return;
+                    }
+
+                    // 若归还后超出总缓存上限，从最大桶开始驱逐空闲块，绝不突破上限
+                    while (mPooledBytes + len > kMetalReadbackMaxPooledBytes && !mBuckets.empty())
+                    {
+                        auto largestIt = std::prev(mBuckets.end());
+                        id<MTLBuffer> victim = largestIt->second.back();
+                        largestIt->second.pop_back();
+                        if (largestIt->second.empty())
+                        {
+                            mBuckets.erase(largestIt);
+                        }
+                        const size_t victimLen = static_cast<size_t>(victim.length);
+                        mPooledBytes = (mPooledBytes >= victimLen) ? (mPooledBytes - victimLen) : 0u;
+                        evicted.push_back(victim);
+                    }
+
+                    if (mPooledBytes + len <= kMetalReadbackMaxPooledBytes)
+                    {
+                        mBuckets[len].push_back(buf);
+                        mPooledBytes += len;
+                    }
+                }
+                // 在锁外释放被驱逐的原生缓冲
+                evicted.clear();
+            }
+
+            void clearIdle()
+            {
+                std::map<size_t, std::vector<id<MTLBuffer>>> toRelease;
+                {
+                    std::lock_guard<std::mutex> lock(mMutex);
+                    toRelease.swap(mBuckets);
+                    mPooledBytes = 0;
+                }
+                toRelease.clear();
+            }
+
+            void closeAndClear()
+            {
+                std::map<size_t, std::vector<id<MTLBuffer>>> toRelease;
+                {
+                    std::lock_guard<std::mutex> lock(mMutex);
+                    mClosed = true;
+                    toRelease.swap(mBuckets);
+                    mPooledBytes = 0;
+                }
+                toRelease.clear();
+            }
+
+            size_t getPooledBytes() const
+            {
+                std::lock_guard<std::mutex> lock(mMutex);
+                return mPooledBytes;
+            }
+
+        private:
+            mutable std::mutex                             mMutex;
+            bool                                           mClosed {false};
+            size_t                                         mPooledBytes {0};
+            std::map<size_t, std::vector<id<MTLBuffer>>>   mBuckets;
+        };
+
+        ReadbackStagingLease::~ReadbackStagingLease()
+        {
+            if (buffer != nil)
+            {
+                id<MTLBuffer> buf = buffer;
+                buffer = nil;
+                if (auto owner = pool.lock())
+                {
+                    owner->recycle(buf);
+                }
+            }
+        }
+
+        /// 单条 GPU 读回请求状态：强持有源资源当前版本、Shared staging 租约与所属 MTLCommandBuffer
+        struct ReadbackRequestState
+        {
+            bool                                    isTexture {false};
+            bool                                    recorded {false};
+            bool                                    submitted {false};
+            bool                                    simulateGpuError {false};
+            std::atomic<bool>                       completed {false};
+            std::atomic<bool>                       gpuError {false};
+            std::atomic<int64_t>                    nativeErrorCode {0};
+
+            RenderBufferPtr                         srcRenderBuffer;
+            RHIResourcePtr                          srcRHIResource;
+            id<MTLBuffer>                           retainedSrcBuffer {nil};
+            id<MTLTexture>                          retainedSrcTexture {nil};
+            std::shared_ptr<BufferArenaPage>        retainedArenaPage;
+
+            std::shared_ptr<ReadbackStagingLease>   stagingLease;
+            id<MTLCommandBuffer>                    commandBuffer {nil};
+
+            size_t                                  stagingDataOffset {0};
+            size_t                                  tightRowPitch {0};
+            size_t                                  alignedRowPitch {0};
+            size_t                                  tightSlicePitch {0};
+            size_t                                  alignedSlicePitch {0};
+            uint32_t                                copyRows {1};
+            uint32_t                                copyDepth {1};
+            size_t                                  totalBytes {0};
+        };
+
+        struct ReadbackSlot
+        {
+            uint32_t                                generation {1};
+            bool                                    occupied {false};
+            std::shared_ptr<ReadbackRequestState>   request;
+        };
+
+        /// 校验 ReadbackRegion 纹素坐标分量（拒绝 NaN/Inf、负数、非整数与溢出）
+        inline bool ParseReadbackTexelCoord(Real val, uint32_t &out)
+        {
+            const double d = static_cast<double>(val);
+            if (!std::isfinite(d) || d < 0.0 || std::floor(d) != d
+                || d > static_cast<double>(std::numeric_limits<uint32_t>::max()))
+            {
+                return false;
+            }
+            out = static_cast<uint32_t>(d);
+            return true;
+        }
+
+        /// 将 Metal 命令缓冲致命错误码映射为引擎设备丢失原因
+        inline DeviceLostReason MapCommandBufferErrorToDeviceLostReason(NSInteger code)
+        {
+            switch (code)
+            {
+            case MTLCommandBufferErrorTimeout:
+                return DeviceLostReason::kDeviceHung;
+            case MTLCommandBufferErrorInternal:
+            case MTLCommandBufferErrorPageFault:
+                return DeviceLostReason::kDriverInternal;
+            case MTLCommandBufferErrorAccessRevoked:
+            case MTLCommandBufferErrorNotPermitted:
+                return DeviceLostReason::kDeviceRemoved;
+            case MTLCommandBufferErrorOutOfMemory:
+                return DeviceLostReason::kOutOfMemory;
+            default:
+                return DeviceLostReason::kNone;
+            }
+        }
 
         bool ConsumeFault(bool &flag)
         {
@@ -1899,11 +2194,76 @@ namespace Tiny3D
         uint32_t                    activeTargetHeight {0};
 
         /// 三帧同步与动态缓冲版本池（独立 shared_ptr 存活以供异步完成回调安全访问）
-        std::shared_ptr<FrameSyncState>     frameSync {std::make_shared<FrameSyncState>()};
-        std::shared_ptr<DynamicBufferPool>  dynamicPool {std::make_shared<DynamicBufferPool>()};
-        bool                                frameActive {false};
-        bool                                frameTicketHeld {false};
-        int32_t                             activeFrameSlot {-1};
+        std::shared_ptr<FrameSyncState>             frameSync {std::make_shared<FrameSyncState>()};
+        std::shared_ptr<DynamicBufferPool>          dynamicPool {std::make_shared<DynamicBufferPool>()};
+        std::shared_ptr<ReadbackStagingPool>        readbackStagingPool {std::make_shared<ReadbackStagingPool>()};
+        std::vector<ReadbackSlot>                   readbackSlots;
+        std::vector<uint32_t>                       freeReadbackSlots;
+        std::vector<std::shared_ptr<ReadbackRequestState>> currentFrameReadbacks;
+        bool                                        frameActive {false};
+        bool                                        frameTicketHeld {false};
+        int32_t                                     activeFrameSlot {-1};
+
+        ReadbackHandle allocateReadbackSlot(const std::shared_ptr<ReadbackRequestState> &req, bool &outReused)
+        {
+            outReused = false;
+            if (req == nullptr)
+            {
+                return ReadbackHandle::invalid();
+            }
+
+            uint32_t idx = 0xFFFFFFFFu;
+            if (!freeReadbackSlots.empty())
+            {
+                idx = freeReadbackSlots.back();
+                freeReadbackSlots.pop_back();
+                outReused = true;
+            }
+            else
+            {
+                if (readbackSlots.size() >= kMetalMaxPendingReadbacks
+                    || readbackSlots.size() >= 0xFFFFFFFFu)
+                {
+                    return ReadbackHandle::invalid();
+                }
+                idx = static_cast<uint32_t>(readbackSlots.size());
+                readbackSlots.emplace_back();
+            }
+
+            ReadbackSlot &slot = readbackSlots[idx];
+            if (slot.generation == 0)
+            {
+                slot.generation = 1;
+            }
+            slot.occupied = true;
+            slot.request = req;
+
+            ReadbackHandle h;
+            h.generation = slot.generation;
+            h.index = idx;
+            return h;
+        }
+
+        void releaseReadbackSlot(uint32_t idx)
+        {
+            if (idx >= readbackSlots.size())
+            {
+                return;
+            }
+            ReadbackSlot &slot = readbackSlots[idx];
+            if (!slot.occupied)
+            {
+                return;
+            }
+            slot.occupied = false;
+            slot.request.reset();
+            ++slot.generation;
+            if (slot.generation == 0)
+            {
+                slot.generation = 1;
+            }
+            freeReadbackSlots.push_back(idx);
+        }
 
         /// 测试侧故障注入与 present 前采集钩子（仅限 Metal 探针配置）
         MetalFaultInjectionConfig           faultInject {};
@@ -2148,16 +2508,35 @@ namespace Tiny3D
                 return nil;
             }
 
-            id<MTLBuffer> buffer = [device newBufferWithLength:size
+            // 物理容量向上对齐至 4 字节（逻辑长度仍精确保存在 MetalBufferVersionState），
+            // 为 macOS 4 字节对齐的 Blit 读回提供有边界保护的尾部填充存储，绝不越界
+            size_t allocSize = size;
+#if TARGET_OS_OSX
+            if (!AlignUpSize(size, 4u, allocSize))
+            {
+                return nil;
+            }
+#endif
+            if (allocSize > static_cast<size_t>([device maxBufferLength]))
+            {
+                return nil;
+            }
+
+            id<MTLBuffer> buffer = [device newBufferWithLength:allocSize
                 options:MTLResourceStorageModeShared];
             if (buffer == nil)
             {
                 return nil;
             }
 
+            uint8_t *dst = static_cast<uint8_t *>([buffer contents]);
             if (data != nullptr)
             {
-                memcpy([buffer contents], data, size);
+                memcpy(dst, data, size);
+            }
+            if (allocSize > size)
+            {
+                memset(dst + size, 0, allocSize - size);
             }
 
             return buffer;
@@ -2415,6 +2794,9 @@ namespace Tiny3D
                 abortCurrentFrame();
             }
 
+            // 收束所有遗留已提交在途读回命令、废弃未消费票据并彻底关闭释放 staging 池
+            discardReadbacksOnAbortOrDestroy(true);
+
             if (mImpl->callbackGuard != nullptr)
             {
                 std::lock_guard<std::mutex> lock(mImpl->callbackGuard->mutex);
@@ -2550,12 +2932,15 @@ namespace Tiny3D
         // Metal 原生使用 [0, 1] 裁剪空间深度，直接支持 Reversed-Z
         mClipDepthZeroToOne = true;
         mCapabilities.supportsReversedZ = true;
+        // 帧内 Blit 快照 + 帧后同步消费（线性缓冲 VB/IB/CB 与非深度纹理，含 MSAA Resolve / BC 块对齐）
+        mCapabilities.supportsReadback = (mImpl != nullptr && mImpl->device != nil);
 
         T3D_LOG_INFO(LOG_TAG_METALRENDERER,
-            "Metal capabilities: supportsTextureSubresourceViews=%d, supportsReadOnlyDepthStencil=%d, supportsReversedZ=%d",
+            "Metal capabilities: supportsTextureSubresourceViews=%d, supportsReadOnlyDepthStencil=%d, supportsReversedZ=%d, supportsReadback=%d",
             mCapabilities.supportsTextureSubresourceViews ? 1 : 0,
             mCapabilities.supportsReadOnlyDepthStencil ? 1 : 0,
-            mCapabilities.supportsReversedZ ? 1 : 0);
+            mCapabilities.supportsReversedZ ? 1 : 0,
+            mCapabilities.supportsReadback ? 1 : 0);
     }
 
     //--------------------------------------------------------------------------
@@ -2764,6 +3149,9 @@ namespace Tiny3D
         // 2. 清除挂起的清屏标志，防止残留污染后续目标或下一帧
         mImpl->clearAllPendingClears();
 
+        // 2.5 收束未提交/在途读回命令、废弃遗留票据并清空空闲 staging 池（保持池可用供后续帧恢复）
+        discardReadbacksOnAbortOrDestroy(false);
+
         // 3. 释放本帧命令缓冲与已获取的全部窗口 drawable，恢复帧外标记
         mImpl->cmd = nil;
         for (const auto &win : mImpl->framePresentedWindows)
@@ -2808,6 +3196,114 @@ namespace Tiny3D
         else
         {
             mImpl->activeFrameSlot = -1;
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void MetalContext::discardReadbacksOnAbortOrDestroy(bool closingPool)
+    {
+        if (mImpl == nullptr)
+        {
+            return;
+        }
+
+        // 1. 收集所有已提交且可能仍在途的唯一 MTLCommandBuffer，避免对未提交命令缓冲等待导致死锁
+        std::vector<id<MTLCommandBuffer>> submittedCmds;
+        auto trackSubmittedCmd = [&submittedCmds](id<MTLCommandBuffer> cb) {
+            if (cb == nil)
+            {
+                return;
+            }
+            for (id<MTLCommandBuffer> existing : submittedCmds)
+            {
+                if (existing == cb)
+                {
+                    return;
+                }
+            }
+            submittedCmds.push_back(cb);
+        };
+
+        for (uint32_t i = 0; i < static_cast<uint32_t>(mImpl->readbackSlots.size()); ++i)
+        {
+            const ReadbackSlot &slot = mImpl->readbackSlots[i];
+            if (slot.occupied && slot.request != nullptr && slot.request->submitted)
+            {
+                trackSubmittedCmd(slot.request->commandBuffer);
+            }
+        }
+
+        // 2. 先收束所有已提交在途命令，确保 GPU 结束引用后再废弃票据与清池
+        for (id<MTLCommandBuffer> cb : submittedCmds)
+        {
+            [cb waitUntilCompleted];
+            if (cb.status == MTLCommandBufferStatusError)
+            {
+                reportCommandBufferErrorIfFatal((__bridge void *)cb, "Readback::drainOnAbortOrDestroy");
+            }
+        }
+        submittedCmds.clear();
+
+        // 3. 废弃所有遗留未消费票据并推进 generation，防止旧票据后续误领
+        for (uint32_t i = 0; i < static_cast<uint32_t>(mImpl->readbackSlots.size()); ++i)
+        {
+            if (mImpl->readbackSlots[i].occupied)
+            {
+                mImpl->releaseReadbackSlot(i);
+                mImpl->diagnostics.readbackDiscardedRequests++;
+            }
+        }
+        mImpl->currentFrameReadbacks.clear();
+
+        // 4. 释放 staging 池中空闲缓冲（销毁时彻底关闭池，阻止迟到回调再归池）
+        if (mImpl->readbackStagingPool != nullptr)
+        {
+            if (closingPool)
+            {
+                mImpl->readbackStagingPool->closeAndClear();
+            }
+            else
+            {
+                mImpl->readbackStagingPool->clearIdle();
+            }
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void MetalContext::reportCommandBufferErrorIfFatal(void *commandBuffer, const char *operation)
+    {
+        if (commandBuffer == nullptr || mImpl == nullptr)
+        {
+            return;
+        }
+
+        id<MTLCommandBuffer> cb = (__bridge id<MTLCommandBuffer>)commandBuffer;
+        if (cb == nil || cb.status != MTLCommandBufferStatusError)
+        {
+            return;
+        }
+
+        NSError *err = cb.error;
+        const NSInteger code = (err != nil) ? err.code : 0;
+        const DeviceLostReason reason = MapCommandBufferErrorToDeviceLostReason(code);
+        if (reason == DeviceLostReason::kNone)
+        {
+            return;
+        }
+
+        if (!isDeviceLost())
+        {
+            DeviceLostInfo info;
+            info.reason = reason;
+            info.nativeCode = static_cast<int64_t>(code);
+            info.backend = "Metal";
+            info.operation = (operation != nullptr) ? String(operation) : String("MTLCommandBuffer");
+            info.message = (err != nil && err.localizedDescription != nil)
+                ? String([err.localizedDescription UTF8String])
+                : String("MTLCommandBuffer completed with fatal GPU error");
+            reportDeviceLost(info);
         }
     }
 
@@ -11407,17 +11903,879 @@ namespace Tiny3D
 
     ReadbackHandle MetalContext::map(RenderBuffer *src, size_t offset, size_t size)
     {
-        T3D_RHI_UNSUPPORTED_VALUE(supportsReadback, ReadbackHandle::invalid());
+        if (!mCapabilities.supportsReadback)
+        {
+            T3D_RHI_UNSUPPORTED_VALUE(supportsReadback, ReadbackHandle::invalid());
+        }
+
+        if (mImpl == nullptr || mImpl->device == nil || mImpl->readbackStagingPool == nullptr)
+        {
+            return ReadbackHandle::invalid();
+        }
+
+        auto rejectMap = [this]() -> ReadbackHandle {
+            mImpl->diagnostics.readbackRejectedCalls++;
+            return ReadbackHandle::invalid();
+        };
+
+        // 1. 仅在 beginRender / endRender 之间接受读回请求
+        if (!mImpl->frameActive || mImpl->cmd == nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(buffer) : readback must be recorded between beginRender() and endRender() !");
+            return rejectMap();
+        }
+
+        // 2. 校验源对象、RHI 对象、类型（仅 VB/IB/CB）与 kCPURead 许可
+        if (src == nullptr || src->getRHIResource() == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(buffer) : source RenderBuffer or its RHI resource is null !");
+            return rejectMap();
+        }
+
+        if ((src->getCPUAccessMode() & kCPURead) == 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(buffer) : source buffer was not created with kCPURead access !");
+            return rejectMap();
+        }
+
+        RHIResourcePtr rhiRes = src->getRHIResource();
+        MetalBufferVersionState *verState = GetLinearBufferVersionState(rhiRes);
+        if (verState == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(buffer) : only VertexBuffer, IndexBuffer and ConstantBuffer are supported (got type=%u) !",
+                static_cast<uint32_t>(rhiRes->getResourceType()));
+            return rejectMap();
+        }
+
+        id<MTLBuffer> srcBuf = (__bridge id<MTLBuffer>)verState->getNativeObject();
+        if (srcBuf == nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(buffer) : source native MTLBuffer is nil !");
+            return rejectMap();
+        }
+
+        // 3. 逻辑边界与物理基址（动态缓冲当前版本）校验，防止无符号溢出
+        const size_t physLen = static_cast<size_t>(srcBuf.length);
+        const size_t baseOffset = verState->getNativeOffset();
+        const size_t logicalLen = (verState->getLogicalSize() > 0) ? verState->getLogicalSize() : physLen;
+
+        if (logicalLen == 0 || offset >= logicalLen)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(buffer) : offset out of bounds (offset=%zu, length=%zu) !", offset, logicalLen);
+            return rejectMap();
+        }
+
+        const size_t copySize = (size == 0) ? (logicalLen - offset) : size;
+        if (copySize == 0 || copySize > logicalLen - offset)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(buffer) : range out of logical bounds (offset=%zu, size=%zu, length=%zu) !",
+                offset, copySize, logicalLen);
+            return rejectMap();
+        }
+
+        if (baseOffset > physLen || offset > physLen - baseOffset || copySize > physLen - baseOffset - offset)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(buffer) : range out of physical MTLBuffer bounds (base=%zu, offset=%zu, size=%zu, physLen=%zu) !",
+                baseOffset, offset, copySize, physLen);
+            return rejectMap();
+        }
+
+        // 4. 按 Metal 要求对齐拷贝范围（macOS 为 4 字节对齐），记录首字节偏移，确保绝不越界
+        const size_t physOffset = baseOffset + offset;
+        size_t alignedSrcOffset = physOffset;
+        size_t leadingPad = 0;
+        size_t alignedCopySize = copySize;
+#if TARGET_OS_OSX
+        constexpr size_t kMetalBlitAlign = 4u;
+        alignedSrcOffset = (physOffset / kMetalBlitAlign) * kMetalBlitAlign;
+        leadingPad = physOffset - alignedSrcOffset;
+        size_t rawEnd = 0;
+        size_t alignedEnd = 0;
+        if (!SafeAddSize(physOffset, copySize, rawEnd)
+            || !AlignUpSize(rawEnd, kMetalBlitAlign, alignedEnd)
+            || alignedEnd < alignedSrcOffset)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(buffer) : aligned copy range overflow (physOffset=%zu, size=%zu) !",
+                physOffset, copySize);
+            return rejectMap();
+        }
+        alignedCopySize = alignedEnd - alignedSrcOffset;
+        if (alignedEnd > physLen)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(buffer) : aligned copy end (%zu) exceeds physical MTLBuffer length (%zu) !",
+                alignedEnd, physLen);
+            return rejectMap();
+        }
+#endif
+
+        const size_t maxAllowedBytes = std::min<size_t>(
+            static_cast<size_t>([mImpl->device maxBufferLength]), kMetalReadbackMaxSingleBytes);
+        if (alignedCopySize == 0 || alignedCopySize > maxAllowedBytes)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(buffer) : staging size %zu exceeds max allowed readback bytes %zu !",
+                alignedCopySize, maxAllowedBytes);
+            return rejectMap();
+        }
+
+        // 5. 申请 Shared staging 与请求槽（全部就绪后再结束编码器并录制 Blit）
+        bool poolHit = false;
+        std::shared_ptr<ReadbackStagingLease> stagingLease;
+        if (!ConsumeFault(mImpl->faultInject.failReadbackStagingAllocation))
+        {
+            stagingLease = mImpl->readbackStagingPool->acquire(
+                mImpl->device, alignedCopySize, maxAllowedBytes, poolHit);
+        }
+        if (stagingLease == nullptr || stagingLease->buffer == nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(buffer) : failed to acquire Shared staging buffer (%zu bytes) !", alignedCopySize);
+            return rejectMap();
+        }
+        if (poolHit)
+        {
+            mImpl->diagnostics.readbackStagingPoolHits++;
+        }
+        else
+        {
+            mImpl->diagnostics.readbackStagingPoolMisses++;
+        }
+
+        auto req = std::make_shared<ReadbackRequestState>();
+        req->isTexture = false;
+        req->srcRenderBuffer = src;
+        req->srcRHIResource = rhiRes;
+        req->retainedSrcBuffer = srcBuf;
+        if (verState->getPoolToken() != nullptr)
+        {
+            BufferPoolToken *tok = static_cast<BufferPoolToken *>(verState->getPoolToken());
+            req->retainedArenaPage = tok->page;
+        }
+        req->stagingLease = stagingLease;
+        req->commandBuffer = mImpl->cmd;
+        req->stagingDataOffset = leadingPad;
+        req->tightRowPitch = copySize;
+        req->alignedRowPitch = alignedCopySize;
+        req->tightSlicePitch = copySize;
+        req->alignedSlicePitch = alignedCopySize;
+        req->copyRows = 1u;
+        req->copyDepth = 1u;
+        req->totalBytes = copySize;
+        req->simulateGpuError = ConsumeFault(mImpl->faultInject.simulateReadbackGpuError);
+
+        bool slotReused = false;
+        ReadbackHandle handle = mImpl->allocateReadbackSlot(req, slotReused);
+        if (!handle.isValid())
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(buffer) : pending readback table is full (limit=%zu) !", kMetalMaxPendingReadbacks);
+            return rejectMap();
+        }
+        if (slotReused)
+        {
+            mImpl->diagnostics.readbackSlotReuses++;
+        }
+
+        // 6. 结束当前渲染编码器、落实挂起清屏，再在当前帧命令缓冲用 Blit 录制快照
+        endEncoder();
+        {
+            TResult flushRet = flushPendingClears();
+            if (T3D_FAILED(flushRet))
+            {
+                mImpl->releaseReadbackSlot(handle.index);
+                abortCurrentFrame();
+                return rejectMap();
+            }
+        }
+
+        id<MTLBlitCommandEncoder> blitEnc = nil;
+        if (!ConsumeFault(mImpl->faultInject.failReadbackBlitEncoder))
+        {
+            blitEnc = [mImpl->cmd blitCommandEncoder];
+        }
+        if (blitEnc == nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(buffer) : failed to create MTLBlitCommandEncoder !");
+            mImpl->releaseReadbackSlot(handle.index);
+            return rejectMap();
+        }
+
+        [blitEnc copyFromBuffer:srcBuf
+                   sourceOffset:alignedSrcOffset
+                       toBuffer:stagingLease->buffer
+              destinationOffset:0
+                           size:alignedCopySize];
+        [blitEnc endEncoding];
+
+        req->recorded = true;
+        mImpl->markBufferUsedInCurrentFrame(*verState);
+        mImpl->retainBufferInCurrentFrame(stagingLease->buffer);
+        mImpl->currentFrameReadbacks.push_back(req);
+        mImpl->diagnostics.readbackBufferCalls++;
+        return handle;
     }
+
+    //--------------------------------------------------------------------------
 
     ReadbackHandle MetalContext::map(RenderBuffer *src, const ReadbackRegion &region)
     {
-        T3D_RHI_UNSUPPORTED_VALUE(supportsReadback, ReadbackHandle::invalid());
+        if (!mCapabilities.supportsReadback)
+        {
+            T3D_RHI_UNSUPPORTED_VALUE(supportsReadback, ReadbackHandle::invalid());
+        }
+
+        if (mImpl == nullptr || mImpl->device == nil || mImpl->readbackStagingPool == nullptr)
+        {
+            return ReadbackHandle::invalid();
+        }
+
+        auto rejectMap = [this]() -> ReadbackHandle {
+            mImpl->diagnostics.readbackRejectedCalls++;
+            return ReadbackHandle::invalid();
+        };
+
+        // 1. 仅在 beginRender / endRender 之间接受读回请求
+        if (!mImpl->frameActive || mImpl->cmd == nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : readback must be recorded between beginRender() and endRender() !");
+            return rejectMap();
+        }
+
+        // 2. 校验源对象、权限、纹理类型与原生纹理
+        if (src == nullptr || src->getRHIResource() == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : source RenderBuffer or its RHI resource is null !");
+            return rejectMap();
+        }
+
+        if ((src->getCPUAccessMode() & kCPURead) == 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : source texture was not created with kCPURead access !");
+            return rejectMap();
+        }
+
+        PixelBuffer *pixelBuf = dynamic_cast<PixelBuffer *>(src);
+        if (pixelBuf == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : source RenderBuffer is not a PixelBuffer !");
+            return rejectMap();
+        }
+
+        RHIResourcePtr rhiRes = src->getRHIResource();
+        const RHIResource::ResourceType resType = rhiRes->getResourceType();
+        if (resType != RHIResource::ResourceType::kPixelBuffer1D
+            && resType != RHIResource::ResourceType::kPixelBuffer2D
+            && resType != RHIResource::ResourceType::kPixelBuffer3D
+            && resType != RHIResource::ResourceType::kPixelBufferCubemap)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : unsupported resource type (%u) for texture readback !",
+                static_cast<uint32_t>(resType));
+            return rejectMap();
+        }
+
+        MetalPixelBuffer2D *pb2d = (resType == RHIResource::ResourceType::kPixelBuffer2D)
+            ? static_cast<MetalPixelBuffer2D *>(rhiRes.get()) : nullptr;
+        if (pb2d != nullptr && pb2d->isDescNativeMismatch())
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : RenderTexture descriptor mismatches native MTLTexture after failed resize !");
+            return rejectMap();
+        }
+
+        id<MTLTexture> nativeTex = (__bridge id<MTLTexture>)rhiRes->getNativeObject();
+        if (nativeTex == nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : source native MTLTexture is nil !");
+            return rejectMap();
+        }
+
+        if (nativeTex.framebufferOnly)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : framebufferOnly texture cannot be read back !");
+            return rejectMap();
+        }
+
+        // 3. 格式校验：拒绝深度/模板与未映射格式；压缩格式须设备支持
+        PixelFormat format = PixelFormat::E_PF_UNKNOWN;
+        switch (resType)
+        {
+        case RHIResource::ResourceType::kPixelBuffer1D:
+            format = static_cast<PixelBuffer1D *>(pixelBuf)->getDescriptor().format;
+            break;
+        case RHIResource::ResourceType::kPixelBuffer2D:
+            format = static_cast<PixelBuffer2D *>(pixelBuf)->getDescriptor().format;
+            break;
+        case RHIResource::ResourceType::kPixelBuffer3D:
+            format = static_cast<PixelBuffer3D *>(pixelBuf)->getDescriptor().format;
+            break;
+        case RHIResource::ResourceType::kPixelBufferCubemap:
+            format = static_cast<PixelBufferCubemap *>(pixelBuf)->getDescriptor().format;
+            break;
+        default:
+            break;
+        }
+        const MTLPixelFormat expectedMtlFmt = MetalMapPixelFormat(format);
+        if (expectedMtlFmt == MTLPixelFormatInvalid
+            || expectedMtlFmt != nativeTex.pixelFormat)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : unsupported or mismatched pixel format [%s] (expected=%lu, native=%lu) !",
+                PixelFormatUtil::getName(format),
+                (unsigned long)expectedMtlFmt,
+                (unsigned long)nativeTex.pixelFormat);
+            return rejectMap();
+        }
+
+        if (PixelFormatUtil::isDepthFormat(format)
+            || IsDepthPixelFormat(nativeTex.pixelFormat)
+            || (pb2d != nullptr && pb2d->isDepth()))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : depth/stencil format [%s] readback is not supported !",
+                PixelFormatUtil::getName(format));
+            return rejectMap();
+        }
+
+        const bool isCompressed = PixelFormatUtil::isCompressed(format)
+            || IsCompressedPixelFormat(nativeTex.pixelFormat);
+        if (isCompressed && !mCapabilities.supportsFormat(format, kFormatSupportTexture))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : compressed format [%s] is not supported by this Metal device !",
+                PixelFormatUtil::getName(format));
+            return rejectMap();
+        }
+
+        const uint32_t blockSize = PixelFormatUtil::getBlockSize(format);
+        const uint32_t bytesPerBlock = PixelFormatUtil::getBytesPerBlock(format);
+        if (blockSize == 0 || bytesPerBlock == 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : invalid block layout for format [%s] (blockSize=%u, bytesPerBlock=%u) !",
+                PixelFormatUtil::getName(format), blockSize, bytesPerBlock);
+            return rejectMap();
+        }
+
+        // 4. 识别纹理维度与 MSAA 预检
+        const bool isMultisample = (nativeTex.sampleCount > 1)
+            || (pb2d != nullptr && pb2d->getSampleCount() > 1);
+        id<MTLTexture> resolveTex = nil;
+        if (isMultisample)
+        {
+            if (pb2d == nullptr || pb2d->getResolveNative() == nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "map(texture) : multisample texture has no valid single-sample resolve target !");
+                return rejectMap();
+            }
+            resolveTex = (__bridge id<MTLTexture>)pb2d->getResolveNative();
+            if (resolveTex == nil
+                || resolveTex.sampleCount != 1
+                || resolveTex.framebufferOnly
+                || resolveTex.pixelFormat != nativeTex.pixelFormat
+                || resolveTex.width != nativeTex.width
+                || resolveTex.height != nativeTex.height)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "map(texture) : multisample resolve texture is invalid or incompatible !");
+                return rejectMap();
+            }
+        }
+
+        id<MTLTexture> layoutTex = isMultisample ? resolveTex : nativeTex;
+        uint32_t dim = 0;
+        switch (layoutTex.textureType)
+        {
+        case MTLTextureType1D:
+        case MTLTextureType1DArray:
+            dim = 1u;
+            break;
+        case MTLTextureType2D:
+        case MTLTextureType2DArray:
+        case MTLTextureTypeCube:
+        case MTLTextureTypeCubeArray:
+            dim = 2u;
+            break;
+        case MTLTextureType3D:
+            dim = 3u;
+            break;
+        default:
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : unsupported MTLTextureType (%lu) !",
+                (unsigned long)layoutTex.textureType);
+            return rejectMap();
+        }
+
+        if (isCompressed && dim != 2u)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : compressed format [%s] only supports 2D/Array/Cube textures on Metal !",
+                PixelFormatUtil::getName(format));
+            return rejectMap();
+        }
+
+        // 5. 校验 mipLevel / arraySlice 与 ReadbackRegion 纹素坐标（拒绝 NaN/Inf/负数/非整数/越界与未用轴）
+        const uint32_t totalMips = static_cast<uint32_t>(layoutTex.mipmapLevelCount);
+        const uint32_t totalSlices = GetTextureTotalSlices(layoutTex);
+        if (region.mipLevel >= totalMips)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : mipLevel %u out of bounds (mipmapLevelCount=%u) !",
+                region.mipLevel, totalMips);
+            return rejectMap();
+        }
+
+        if (dim == 3u)
+        {
+            if (region.arraySlice != 0u)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "map(texture) : 3D texture requires arraySlice == 0 (got %u) !",
+                    region.arraySlice);
+                return rejectMap();
+            }
+        }
+        else if (region.arraySlice >= totalSlices)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : arraySlice %u out of bounds (totalSlices=%u) !",
+                region.arraySlice, totalSlices);
+            return rejectMap();
+        }
+
+        uint32_t offX = 0, offY = 0, offZ = 0;
+        uint32_t reqW = 0, reqH = 0, reqD = 0;
+        if (!ParseReadbackTexelCoord(region.offset.x(), offX)
+            || !ParseReadbackTexelCoord(region.offset.y(), offY)
+            || !ParseReadbackTexelCoord(region.offset.z(), offZ)
+            || !ParseReadbackTexelCoord(region.size.x(), reqW)
+            || !ParseReadbackTexelCoord(region.size.y(), reqH)
+            || !ParseReadbackTexelCoord(region.size.z(), reqD))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : ReadbackRegion offset/size must be finite non-negative integers !");
+            return rejectMap();
+        }
+
+        // 严格校验 1D / 2D 未使用的轴
+        if (dim == 1u && (offY != 0u || offZ != 0u || reqH > 1u || reqD > 1u))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : invalid unused Y/Z axis for 1D texture (offset=[%u,%u,%u], size=[%u,%u,%u]) !",
+                offX, offY, offZ, reqW, reqH, reqD);
+            return rejectMap();
+        }
+        if (dim == 2u && (offZ != 0u || reqD > 1u))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : invalid unused Z axis for 2D/Cube texture (offset=[%u,%u,%u], size=[%u,%u,%u]) !",
+                offX, offY, offZ, reqW, reqH, reqD);
+            return rejectMap();
+        }
+
+        const uint32_t mipW = TextureSubresource::getMipSize(static_cast<uint32_t>(layoutTex.width), region.mipLevel);
+        const uint32_t mipH = (dim >= 2u)
+            ? TextureSubresource::getMipSize(static_cast<uint32_t>(layoutTex.height), region.mipLevel) : 1u;
+        const uint32_t mipD = (dim == 3u)
+            ? TextureSubresource::getMipSize(static_cast<uint32_t>(layoutTex.depth), region.mipLevel) : 1u;
+
+        if (offX >= mipW || offY >= mipH || offZ >= mipD)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : offset [%u,%u,%u] out of mip bounds [%u,%u,%u] (mip=%u) !",
+                offX, offY, offZ, mipW, mipH, mipD, region.mipLevel);
+            return rejectMap();
+        }
+
+        const uint32_t copyW = (reqW == 0u) ? (mipW - offX) : reqW;
+        const uint32_t copyH = (reqH == 0u) ? (mipH - offY) : reqH;
+        const uint32_t copyD = (reqD == 0u) ? (mipD - offZ) : reqD;
+
+        if (copyW == 0u || copyH == 0u || copyD == 0u
+            || copyW > mipW - offX || copyH > mipH - offY || copyD > mipD - offZ)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : region [%u,%u,%u]+[%u,%u,%u] exceeds mip bounds [%u,%u,%u] (mip=%u) !",
+                offX, offY, offZ, copyW, copyH, copyD, mipW, mipH, mipD, region.mipLevel);
+            return rejectMap();
+        }
+
+        // 6. BC 块边界校验（允许末端小 mip 或贴齐边界的末块）
+        if (blockSize > 1u)
+        {
+            const bool alignedX = (offX % blockSize == 0u)
+                && ((copyW % blockSize == 0u) || (offX + copyW == mipW));
+            const bool alignedY = (offY % blockSize == 0u)
+                && ((copyH % blockSize == 0u) || (offY + copyH == mipH));
+            if (!alignedX || !alignedY)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "map(texture) : compressed format [%s] region [%u,%u]+[%u,%u] must align to %ux%u blocks (mip=%ux%u) !",
+                    PixelFormatUtil::getName(format), offX, offY, copyW, copyH, blockSize, blockSize, mipW, mipH);
+                return rejectMap();
+            }
+        }
+
+        // 7. 计算紧凑布局与 Metal Blit 对齐布局，严格防乘加溢出与上限超标
+        const size_t tightRowPitch = PixelFormatUtil::getRowPitch(format, copyW);
+        const uint32_t copyRows = PixelFormatUtil::getRowCount(format, copyH);
+        size_t tightSlicePitch = 0;
+        size_t totalBytes = 0;
+        if (tightRowPitch == 0 || copyRows == 0
+            || !SafeMulSize(tightRowPitch, static_cast<size_t>(copyRows), tightSlicePitch)
+            || !SafeMulSize(tightSlicePitch, static_cast<size_t>(copyD), totalBytes)
+            || totalBytes == 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : tight layout size overflow (%ux%ux%u fmt=%s) !",
+                copyW, copyH, copyD, PixelFormatUtil::getName(format));
+            return rejectMap();
+        }
+
+        size_t alignedRowPitch = tightRowPitch;
+        size_t alignedSlicePitch = tightSlicePitch;
+        size_t blitBytesPerRow = 0;
+        size_t blitBytesPerImage = 0;
+        size_t stagingBytes = 0;
+
+        if (dim == 1u)
+        {
+            // Metal 规范：1D / 1DArray 纹理 copyFromTexture 的 bytesPerRow 与 bytesPerImage 必须为 0
+            alignedRowPitch = tightRowPitch;
+            alignedSlicePitch = tightRowPitch;
+            blitBytesPerRow = 0;
+            blitBytesPerImage = 0;
+            stagingBytes = tightRowPitch;
+        }
+        else
+        {
+            const size_t rowAlign = std::max<size_t>(static_cast<size_t>(bytesPerBlock), 4u);
+            size_t maxRowPitchBytes = 0;
+            if (!AlignUpSize(tightRowPitch, rowAlign, alignedRowPitch)
+                || !SafeMulSize(static_cast<size_t>(bytesPerBlock), kMetalMaxBlitRowPitchBlocks, maxRowPitchBytes)
+                || alignedRowPitch > maxRowPitchBytes
+                || !SafeMulSize(alignedRowPitch, static_cast<size_t>(copyRows), alignedSlicePitch)
+                || !SafeMulSize(alignedSlicePitch, static_cast<size_t>(copyD), stagingBytes))
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "map(texture) : staging layout overflow or bytesPerRow limit exceeded (%ux%ux%u fmt=%s) !",
+                    copyW, copyH, copyD, PixelFormatUtil::getName(format));
+                return rejectMap();
+            }
+            blitBytesPerRow = alignedRowPitch;
+            blitBytesPerImage = (dim == 3u) ? alignedSlicePitch : 0u;
+        }
+
+        const size_t maxAllowedBytes = std::min<size_t>(
+            static_cast<size_t>([mImpl->device maxBufferLength]), kMetalReadbackMaxSingleBytes);
+        if (stagingBytes == 0 || stagingBytes > maxAllowedBytes)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : staging size %zu exceeds max allowed readback bytes %zu !",
+                stagingBytes, maxAllowedBytes);
+            return rejectMap();
+        }
+
+        // 8. 申请 Shared staging 与请求槽
+        bool poolHit = false;
+        std::shared_ptr<ReadbackStagingLease> stagingLease;
+        if (!ConsumeFault(mImpl->faultInject.failReadbackStagingAllocation))
+        {
+            stagingLease = mImpl->readbackStagingPool->acquire(
+                mImpl->device, stagingBytes, maxAllowedBytes, poolHit);
+        }
+        if (stagingLease == nullptr || stagingLease->buffer == nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : failed to acquire Shared staging buffer (%zu bytes) !", stagingBytes);
+            return rejectMap();
+        }
+        if (poolHit)
+        {
+            mImpl->diagnostics.readbackStagingPoolHits++;
+        }
+        else
+        {
+            mImpl->diagnostics.readbackStagingPoolMisses++;
+        }
+
+        auto req = std::make_shared<ReadbackRequestState>();
+        req->isTexture = true;
+        req->srcRenderBuffer = src;
+        req->srcRHIResource = rhiRes;
+        req->retainedSrcTexture = layoutTex;
+        req->stagingLease = stagingLease;
+        req->commandBuffer = mImpl->cmd;
+        req->stagingDataOffset = 0u;
+        req->tightRowPitch = tightRowPitch;
+        req->alignedRowPitch = alignedRowPitch;
+        req->tightSlicePitch = tightSlicePitch;
+        req->alignedSlicePitch = alignedSlicePitch;
+        req->copyRows = copyRows;
+        req->copyDepth = copyD;
+        req->totalBytes = totalBytes;
+        req->simulateGpuError = ConsumeFault(mImpl->faultInject.simulateReadbackGpuError);
+
+        bool slotReused = false;
+        ReadbackHandle handle = mImpl->allocateReadbackSlot(req, slotReused);
+        if (!handle.isValid())
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : pending readback table is full (limit=%zu) !", kMetalMaxPendingReadbacks);
+            return rejectMap();
+        }
+        if (slotReused)
+        {
+            mImpl->diagnostics.readbackSlotReuses++;
+        }
+
+        // 9. 结束当前渲染编码器并落实挂起清屏，再处理 MSAA Resolve（确保从最新有效单采样结果拷贝）
+        endEncoder();
+        {
+            TResult flushRet = flushPendingClears();
+            if (T3D_FAILED(flushRet))
+            {
+                mImpl->releaseReadbackSlot(handle.index);
+                abortCurrentFrame();
+                return rejectMap();
+            }
+        }
+
+        if (isMultisample)
+        {
+            if (pb2d->isResolveDirty())
+            {
+                TResult resRet = ensureResolveUpToDate(pb2d);
+                if (T3D_FAILED(resRet))
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "map(texture) : failed to resolve multisample texture before readback (ret=%d) !",
+                        static_cast<int>(resRet));
+                    mImpl->releaseReadbackSlot(handle.index);
+                    return rejectMap();
+                }
+            }
+            mImpl->diagnostics.readbackMsaaResolves++;
+        }
+
+        // 10. 在当前帧命令缓冲用 Blit 录制快照并结束 Blit（不等待、不自行提交）
+        id<MTLBlitCommandEncoder> blitEnc = nil;
+        if (!ConsumeFault(mImpl->faultInject.failReadbackBlitEncoder))
+        {
+            blitEnc = [mImpl->cmd blitCommandEncoder];
+        }
+        if (blitEnc == nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "map(texture) : failed to create MTLBlitCommandEncoder !");
+            mImpl->releaseReadbackSlot(handle.index);
+            return rejectMap();
+        }
+
+        const NSUInteger srcSlice = (dim == 3u) ? 0u : static_cast<NSUInteger>(region.arraySlice);
+        [blitEnc copyFromTexture:layoutTex
+                     sourceSlice:srcSlice
+                     sourceLevel:region.mipLevel
+                    sourceOrigin:MTLOriginMake(offX, offY, offZ)
+                      sourceSize:MTLSizeMake(copyW, copyH, copyD)
+                        toBuffer:stagingLease->buffer
+               destinationOffset:0
+          destinationBytesPerRow:blitBytesPerRow
+        destinationBytesPerImage:blitBytesPerImage];
+        [blitEnc endEncoding];
+
+        req->recorded = true;
+        mImpl->markTextureUsedInCurrentFrame(rhiRes);
+        mImpl->retainTextureInCurrentFrame(layoutTex);
+        mImpl->retainBufferInCurrentFrame(stagingLease->buffer);
+        mImpl->currentFrameReadbacks.push_back(req);
+        mImpl->diagnostics.readbackTextureCalls++;
+        return handle;
     }
+
+    //--------------------------------------------------------------------------
 
     TResult MetalContext::unmap(ReadbackHandle handle, Buffer &dst)
     {
-        T3D_RHI_UNSUPPORTED(supportsReadback);
+        // 无论成功或失败均先清空输出，保证失败路径保持 dst 为空
+        dst.release();
+        dst.DataSize = 0;
+
+        if (!mCapabilities.supportsReadback)
+        {
+            T3D_RHI_UNSUPPORTED(supportsReadback);
+        }
+
+        if (mImpl == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        // 1. 校验票据有效性、世代与是否已消费
+        if (!handle.isValid() || handle.index >= mImpl->readbackSlots.size())
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "unmap : invalid readback handle (index=%u, gen=%u) !",
+                handle.index, handle.generation);
+            mImpl->diagnostics.readbackRejectedCalls++;
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        ReadbackSlot &slot = mImpl->readbackSlots[handle.index];
+        if (!slot.occupied || slot.generation != handle.generation || slot.request == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "unmap : expired or already consumed readback handle (index=%u, gen=%u, slotGen=%u, occupied=%d) !",
+                handle.index, handle.generation, slot.generation, slot.occupied ? 1 : 0);
+            mImpl->diagnostics.readbackRejectedCalls++;
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        // 有效票据只消费一次：无论成功失败均移除槽位并推进世代
+        std::shared_ptr<ReadbackRequestState> req = slot.request;
+        mImpl->releaseReadbackSlot(handle.index);
+
+        // 2. 检查录制与提交状态：禁止在 endRender 提交前等待未提交命令或拆帧
+        if (!req->recorded || !req->submitted || req->commandBuffer == nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "unmap : readback command buffer has not been submitted yet (recorded=%d, submitted=%d). "
+                "map() must be called inside beginRender/endRender and unmap() after endRender() !",
+                req->recorded ? 1 : 0, req->submitted ? 1 : 0);
+            mImpl->diagnostics.readbackRejectedCalls++;
+            return T3D_ERR_FAIL;
+        }
+
+        // 3. 等待对应已提交命令完成
+        [req->commandBuffer waitUntilCompleted];
+
+        const MTLCommandBufferStatus status = req->commandBuffer.status;
+        NSError *cbErr = req->commandBuffer.error;
+        const bool simulatedErr = req->simulateGpuError;
+        if (status != MTLCommandBufferStatusCompleted
+            || cbErr != nil
+            || req->gpuError.load(std::memory_order_acquire)
+            || simulatedErr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "unmap : readback command buffer failed (status=%ld, simulated=%d, err=%s) !",
+                static_cast<long>(status),
+                simulatedErr ? 1 : 0,
+                (cbErr != nil && cbErr.localizedDescription != nil)
+                    ? [cbErr.localizedDescription UTF8String] : "none");
+            reportCommandBufferErrorIfFatal((__bridge void *)req->commandBuffer, "MetalContext::unmap");
+            mImpl->diagnostics.readbackRejectedCalls++;
+            return isDeviceLost() ? T3D_ERR_RENDER_DEVICE_LOST : T3D_ERR_METAL_DEVICE;
+        }
+
+        // 4. 校验 staging 内存与布局边界
+        id<MTLBuffer> staging = (req->stagingLease != nullptr) ? req->stagingLease->buffer : nil;
+        if (staging == nil || [staging contents] == nullptr || req->totalBytes == 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "unmap : invalid staging buffer or zero readback size !");
+            mImpl->diagnostics.readbackRejectedCalls++;
+            return T3D_ERR_METAL_BUFFER;
+        }
+
+        const size_t stagingLen = static_cast<size_t>(staging.length);
+        if (!req->isTexture)
+        {
+            if (req->stagingDataOffset > stagingLen
+                || req->totalBytes > stagingLen - req->stagingDataOffset)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "unmap : linear staging bounds invalid (offset=%zu, bytes=%zu, stagingLen=%zu) !",
+                    req->stagingDataOffset, req->totalBytes, stagingLen);
+                mImpl->diagnostics.readbackRejectedCalls++;
+                return T3D_ERR_METAL_BUFFER;
+            }
+        }
+        else
+        {
+            size_t requiredStaging = 0;
+            if (!SafeMulSize(req->alignedSlicePitch, static_cast<size_t>(req->copyDepth), requiredStaging)
+                || requiredStaging > stagingLen)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "unmap : texture staging bounds invalid (required=%zu, stagingLen=%zu) !",
+                    requiredStaging, stagingLen);
+                mImpl->diagnostics.readbackRejectedCalls++;
+                return T3D_ERR_METAL_BUFFER;
+            }
+        }
+
+        // 5. 按紧凑总量分配输出 Buffer（失败保持为空）
+        uint8_t *outData = nullptr;
+        if (!ConsumeFault(mImpl->faultInject.failReadbackOutputAllocation))
+        {
+            try
+            {
+                outData = T3D_POD_NEW_ARRAY(uint8_t, req->totalBytes);
+            }
+            catch (const std::bad_alloc &)
+            {
+                outData = nullptr;
+            }
+        }
+        if (outData == nullptr)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "unmap : failed to allocate %zu bytes for readback output Buffer !", req->totalBytes);
+            mImpl->diagnostics.readbackRejectedCalls++;
+            return T3D_ERR_FAIL;
+        }
+
+        // 6. 拷贝紧凑数据：线性按指定范围，纹理逐 Z 逐行去除填充
+        const uint8_t *srcBase = static_cast<const uint8_t *>([staging contents]);
+        if (!req->isTexture)
+        {
+            std::memcpy(outData, srcBase + req->stagingDataOffset, req->totalBytes);
+        }
+        else
+        {
+            for (uint32_t z = 0; z < req->copyDepth; ++z)
+            {
+                const uint8_t *srcSlice = srcBase + static_cast<size_t>(z) * req->alignedSlicePitch;
+                uint8_t *dstSlice = outData + static_cast<size_t>(z) * req->tightSlicePitch;
+                if (req->alignedRowPitch == req->tightRowPitch)
+                {
+                    std::memcpy(dstSlice, srcSlice, req->tightSlicePitch);
+                }
+                else
+                {
+                    for (uint32_t y = 0; y < req->copyRows; ++y)
+                    {
+                        std::memcpy(dstSlice + static_cast<size_t>(y) * req->tightRowPitch,
+                            srcSlice + static_cast<size_t>(y) * req->alignedRowPitch,
+                            req->tightRowPitch);
+                    }
+                }
+            }
+        }
+
+        dst.Data = outData;
+        dst.DataSize = req->totalBytes;
+        mImpl->diagnostics.readbackUnmapCalls++;
+        return T3D_OK;
     }
 
     TResult MetalContext::writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer, size_t dstOffset)
@@ -12096,10 +13454,44 @@ namespace Tiny3D
         MetalContext *self = this;
         const bool simulateCompletedError = ConsumeFault(mImpl->faultInject.simulateCompletedHandlerError);
 
+        // 本帧录制的所有读回请求标为已提交，并移交一份引用给完成回调，
+        // 保证 GPU 真正结束使用前 staging 绝不会归池复用
+        std::vector<std::shared_ptr<ReadbackRequestState>> committedReadbacks;
+        committedReadbacks.swap(mImpl->currentFrameReadbacks);
+        for (const auto &rb : committedReadbacks)
+        {
+            if (rb != nullptr)
+            {
+                rb->submitted = true;
+            }
+        }
+        auto committedReadbacksHolder =
+            std::make_shared<std::vector<std::shared_ptr<ReadbackRequestState>>>(std::move(committedReadbacks));
+
         // 成功提交后，无论是否已设备丢失或 GPU 报错，addCompletedHandler 都恰好归还一次槽、在途引用与票
         [commitCmd addCompletedHandler:^(id<MTLCommandBuffer> cb) {
             const bool realError = (cb.status == MTLCommandBufferStatusError);
             const bool hadError = realError || simulateCompletedError;
+            NSError *err = cb.error;
+            const NSInteger code = (err != nil) ? err.code : 0;
+
+            if (committedReadbacksHolder != nullptr)
+            {
+                for (const auto &rb : *committedReadbacksHolder)
+                {
+                    if (rb != nullptr)
+                    {
+                        if (realError)
+                        {
+                            rb->nativeErrorCode.store(static_cast<int64_t>(code), std::memory_order_release);
+                            rb->gpuError.store(true, std::memory_order_release);
+                        }
+                        rb->completed.store(true, std::memory_order_release);
+                    }
+                }
+                // 释放在途引用：若该请求已被 unmap 消费或废弃，stagingLease 在此处引用归零并安全归池
+                committedReadbacksHolder->clear();
+            }
 
             if (syncState != nullptr)
             {
@@ -12111,26 +13503,9 @@ namespace Tiny3D
                 return;
             }
 
-            NSError *err = cb.error;
-            const NSInteger code = (err != nil) ? err.code : 0;
-            DeviceLostReason reason = DeviceLostReason::kNone;
-            switch (code)
+            const DeviceLostReason reason = MapCommandBufferErrorToDeviceLostReason(code);
+            if (reason == DeviceLostReason::kNone)
             {
-            case MTLCommandBufferErrorTimeout:
-                reason = DeviceLostReason::kDeviceHung;
-                break;
-            case MTLCommandBufferErrorInternal:
-            case MTLCommandBufferErrorPageFault:
-                reason = DeviceLostReason::kDriverInternal;
-                break;
-            case MTLCommandBufferErrorBlacklisted:
-            case MTLCommandBufferErrorNotPermitted:
-                reason = DeviceLostReason::kDeviceRemoved;
-                break;
-            case MTLCommandBufferErrorOutOfMemory:
-                reason = DeviceLostReason::kOutOfMemory;
-                break;
-            default:
                 return;
             }
 
@@ -12140,18 +13515,7 @@ namespace Tiny3D
                 return;
             }
 
-            if (!self->isDeviceLost())
-            {
-                DeviceLostInfo info;
-                info.reason = reason;
-                info.nativeCode = static_cast<int64_t>(code);
-                info.backend = "Metal";
-                info.operation = "MTLCommandBuffer::commit";
-                info.message = (err != nil && err.localizedDescription != nil)
-                    ? String([err.localizedDescription UTF8String])
-                    : String("MTLCommandBuffer completed with fatal GPU error");
-                self->reportDeviceLost(info);
-            }
+            self->reportCommandBufferErrorIfFatal((__bridge void *)cb, "MTLCommandBuffer::commit");
         }];
 
         // 帧槽与票的所有权已移交至 GPU 完成回调
@@ -12350,6 +13714,10 @@ namespace Tiny3D
             diag.completedErrorCallbacks = metalCtx->mImpl->frameSync->completedErrorCallbacks;
             diag.availableFrameSlots = metalCtx->mImpl->frameSync->availableSlotCount;
         }
+        if (metalCtx->mImpl->readbackStagingPool != nullptr)
+        {
+            diag.readbackStagingPoolBytes = metalCtx->mImpl->readbackStagingPool->getPooledBytes();
+        }
         return diag;
     }
 
@@ -12427,7 +13795,14 @@ namespace Tiny3D
         {
             return T3D_ERR_INVALID_PARAM;
         }
-        id<MTLBuffer> privBuf = [metalCtx->mImpl->device newBufferWithLength:size
+        size_t allocSize = size;
+#if TARGET_OS_OSX
+        if (!AlignUpSize(size, 4u, allocSize))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+#endif
+        id<MTLBuffer> privBuf = [metalCtx->mImpl->device newBufferWithLength:allocSize
             options:MTLResourceStorageModePrivate];
         if (privBuf == nil)
         {

@@ -132,6 +132,16 @@ namespace Tiny3D
         uint64_t windowDrawableToMsaaSyncs     {0};
         uint64_t windowPausedSkips             {0};
         uint64_t presentCalls                  {0};
+        uint64_t readbackBufferCalls           {0};
+        uint64_t readbackTextureCalls          {0};
+        uint64_t readbackUnmapCalls            {0};
+        uint64_t readbackRejectedCalls         {0};
+        uint64_t readbackStagingPoolHits       {0};
+        uint64_t readbackStagingPoolMisses     {0};
+        uint64_t readbackStagingPoolBytes      {0};
+        uint64_t readbackSlotReuses            {0};
+        uint64_t readbackDiscardedRequests     {0};
+        uint64_t readbackMsaaResolves          {0};
     };
 
     /// Metal 测试用一次性故障注入配置（仅限 Metal 插件与 Metal 探针使用）
@@ -156,6 +166,10 @@ namespace Tiny3D
         bool failResizeResolveAllocation    {false};
         bool failWindowMsaaColorAllocation  {false};
         bool failWindowDepthAllocation      {false};
+        bool failReadbackStagingAllocation  {false};
+        bool failReadbackBlitEncoder        {false};
+        bool failReadbackOutputAllocation   {false};
+        bool simulateReadbackGpuError       {false};
     };
 
     /// Metal 测试用 present 前采集回调（参数为 (__bridge void *)id<MTLCommandBuffer> 与 id<MTLTexture>）

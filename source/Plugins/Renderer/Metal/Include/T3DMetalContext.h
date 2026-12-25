@@ -623,7 +623,7 @@ namespace Tiny3D
         TResult updateTexture(PixelBuffer *buffer, uint32_t mipLevel, uint32_t arraySlice,
             const TextureBox &box, const void *data, uint32_t rowPitch = 0, uint32_t depthPitch = 0) override;
 
-        /// GPU 读回未实现
+        /// GPU 异步读回（帧内 Blit 录制快照、endRender 后同步消费紧凑数据）
         ReadbackHandle map(RenderBuffer *src, size_t offset, size_t size) override;
         ReadbackHandle map(RenderBuffer *src, const ReadbackRegion &region) override;
         TResult unmap(ReadbackHandle handle, Buffer &dst) override;
@@ -653,6 +653,8 @@ namespace Tiny3D
         TResult ensureEncoder();
         TResult flushPendingClears();
         void abortCurrentFrame();
+        void discardReadbacksOnAbortOrDestroy(bool closingPool);
+        void reportCommandBufferErrorIfFatal(void *commandBuffer, const char *operation);
         TResult bindCurrentPipeline();
         TResult prepareAndValidateGraphicsSRVs();
         TResult ensureResolveUpToDate(MetalPixelBuffer2D *pb, void *commandBuffer = nullptr);
