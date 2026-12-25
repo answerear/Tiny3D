@@ -2033,6 +2033,7 @@ namespace Tiny3D
         mCapabilities.supportsDebugAnnotations = true;
         // Source1Color 等双源因子在引擎支持的 macOS 10.12 / iOS 11 以上都可用
         mCapabilities.supportsDualSourceBlend = true;
+        mCapabilities.maxColorAttachments = std::min<uint32_t>(8u, T3D_MAX_RENDER_TARGET);
         mCapabilities.supportsConstantBufferOffset = true;
         mCapabilities.supportsConstantBufferNoOverwrite = true;
         mCapabilities.constantBufferOffsetAlignment = 256u;

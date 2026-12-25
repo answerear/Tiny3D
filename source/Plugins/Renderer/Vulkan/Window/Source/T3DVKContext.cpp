@@ -601,6 +601,7 @@ namespace Tiny3D
         mCapabilities.supportsPredication = false;
         mCapabilities.supportsDebugAnnotations = (mVkCmdBeginDebugUtilsLabel != nullptr);
         mCapabilities.supportsDualSourceBlend = mDualSrcBlendEnabled;
+        mCapabilities.maxColorAttachments = std::min<uint32_t>(props.limits.maxColorAttachments, T3D_MAX_RENDER_TARGET);
         mCapabilities.supportsConstantBufferOffset = true;
         mCapabilities.supportsConstantBufferNoOverwrite = true;
         mCapabilities.constantBufferOffsetAlignment = static_cast<uint32_t>(props.limits.minUniformBufferOffsetAlignment);
@@ -1860,13 +1861,19 @@ namespace Tiny3D
 
     TResult VKContext::setRenderTarget(RenderTarget *renderTarget)
     {
-        if (!mCapabilities.checkReadOnlyDepthStencil(LOG_TAG_VKRENDERER, "setRenderTarget", renderTarget))
+        if (renderTarget == nullptr)
         {
-            return T3D_ERR_INVALID_PARAM;
+            return resetRenderTarget();
+        }
+
+        TResult ret = mCapabilities.checkRenderTarget(LOG_TAG_VKRENDERER, "setRenderTarget", renderTarget);
+        if (T3D_FAILED(ret))
+        {
+            return ret;
         }
 
         // 窗口 pass 只用交换链自带的深度，外挂深度在这里不生效，只读也就无从谈起
-        if (renderTarget != nullptr && renderTarget->getType() == RenderTarget::Type::E_RT_WINDOW
+        if (renderTarget->getType() == RenderTarget::Type::E_RT_WINDOW
             && renderTarget->getDepthStencilReadOnly() != kDepthStencilWritable)
         {
             T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "setRenderTarget : read-only depth stencil is only supported on render texture targets !");
@@ -2325,6 +2332,11 @@ namespace Tiny3D
             if (state->getRHIState() == nullptr)
             {
                 T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "setBlendState : blend state was rejected by createBlendState !");
+                return T3D_ERR_INVALID_PARAM;
+            }
+            if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_VKRENDERER, "setBlendState",
+                state->getStateDesc(), mCurrentRenderTarget.get()))
+            {
                 return T3D_ERR_INVALID_PARAM;
             }
             mCurrentBlendDesc = state->getStateDesc();
@@ -3989,6 +4001,12 @@ namespace Tiny3D
     TResult VKContext::renderIndexedInstanced(uint32_t indexCount, uint32_t instanceCount,
         uint32_t startIndex, int32_t baseVertex, uint32_t startInstance)
     {
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_VKRENDERER, "renderIndexedInstanced",
+            mCurrentBlendDesc, mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         VkCommandBuffer cmdBuf = VK_NULL_HANDLE;
         TResult ret = prepareDrawCall(cmdBuf);
         if (T3D_FAILED(ret))
@@ -4003,6 +4021,12 @@ namespace Tiny3D
     TResult VKContext::renderInstanced(uint32_t vertexCount, uint32_t instanceCount,
         uint32_t startVertex, uint32_t startInstance)
     {
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_VKRENDERER, "renderInstanced",
+            mCurrentBlendDesc, mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         VkCommandBuffer cmdBuf = VK_NULL_HANDLE;
         TResult ret = prepareDrawCall(cmdBuf);
         if (T3D_FAILED(ret))

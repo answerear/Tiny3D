@@ -268,6 +268,15 @@ namespace Tiny3D
         mCapabilities.supportsReadOnlyDepthStencil = true;
         // 双源混合（GL_SRC1_COLOR 与 layout(index = 1)）是 GL 3.3 核心功能
         mCapabilities.supportsDualSourceBlend = true;
+        {
+            GLint maxColorAtt = 0;
+            GLint maxDrawBufs = 0;
+            glGetIntegerv(GL_MAX_COLOR_ATTACHMENTS, &maxColorAtt);
+            glGetIntegerv(GL_MAX_DRAW_BUFFERS, &maxDrawBufs);
+            const uint32_t glMaxRTs = (maxColorAtt > 0 && maxDrawBufs > 0)
+                ? static_cast<uint32_t>(std::min(maxColorAtt, maxDrawBufs)) : 0u;
+            mCapabilities.maxColorAttachments = std::min<uint32_t>(glMaxRTs, T3D_MAX_RENDER_TARGET);
+        }
         // 4.3 核心规范要求片元阶段至少 8 个 SSBO 块与 8 个 image uniform，image 与 atomic counter 4.2 就有
         mCapabilities.supportsPixelShaderUnorderedAccess = has43;
         // glClearBufferData 是 4.3，glClearTexImage 是 4.4。两个入口都在才报告清除能力

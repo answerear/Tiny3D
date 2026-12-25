@@ -1758,10 +1758,12 @@ namespace
             mWidth = rw->getDescriptor().Width;
             mHeight = rw->getDescriptor().Height;
             const uint32_t samples = std::max<uint32_t>(rw->getDescriptor().MSAA.Count, 1);
+            const uint32_t sampleQuality = (samples > 1) ? rw->getDescriptor().MSAA.Quality : 0u;
 
             mDepth = T3D_TEXTURE_MGR.createRenderTexture("K19-Depth", mWidth, mHeight,
-                PixelFormat::E_PF_D24_UNORM_S8_UINT, 1, samples, 0, false, kCPUNone);
-            mPrepassColor = createColorRT("K19-Prepass", mWidth, mHeight, PixelFormat::E_PF_R8G8B8A8, samples, kCPUNone);
+                PixelFormat::E_PF_D24_UNORM_S8_UINT, 1, samples, sampleQuality, false, kCPUNone);
+            mPrepassColor = T3D_TEXTURE_MGR.createRenderTexture("K19-Prepass", mWidth, mHeight,
+                PixelFormat::E_PF_R8G8B8A8, 1, samples, sampleQuality, false, kCPUNone);
             mCapture = createColorRT("K19-Capture", mWidth, mHeight, PixelFormat::E_PF_B8G8R8A8, 1, kCPURead);
             if (mDepth == nullptr || mPrepassColor == nullptr || mCapture == nullptr) return T3D_ERR_FAIL;
 
@@ -6075,6 +6077,420 @@ namespace
     private:
         uint32_t mFailures {0};
     };
+
+    //--------------------------------------------------------------------------
+    // K40 : MRT 附件布局与绑定校验 RHI 契约（G-21）
+    //--------------------------------------------------------------------------
+
+    /**
+     * \brief G-21 MRT 附件数量、下标、空槽、用途、子资源、兼容性与双源混合限制回归
+     * \remarks
+     *   1. 覆盖 0 / 1 / 8 / 9 个颜色附件（9 附件在 create 写入固定数组前明确返回 nullptr）；
+     *   2. 覆盖越界索引（setColorSubresource 返回 T3D_ERR_OUT_OF_BOUND，getRenderTexture/getColorSubresource 安全返回）；
+     *   3. 覆盖稀疏 MRT 空槽（RenderTarget::create 含 nullptr 槽位明确返回 nullptr）；
+     *   4. 覆盖空 RT（0 色 + 0 深）、颜色/深度用途错配、非法 mip/slice（含 mipCount > 1 与防溢出）、
+     *      所选 mip 尺寸不匹配、层数不匹配、MSAA 采样数/质量不匹配；
+     *   5. 验证所有非法 setRenderTarget 均在提交前失败且不破坏已有 RT 绑定（哨兵色读回核验）；
+     *   6. 验证双源混合单颜色输出限制（MRT 上 setBlendState 拒绝、切 MRT 后直接 render 拒绝）；
+     *   7. 验证合法的 depth-only、Cube 单面渲染、mip1(16x16)+depth(16x16)、8 附件 MRT 清屏与 4x MSAA 均可用。
+     */
+    class CaseMRTAttachmentValidationContract : public ComputeCase
+    {
+    public:
+        const char *getName() const override { return "K40 MRT attachment validation RHI contract"; }
+        uint32_t getRequiredCaps() const override { return kNeedReadback; }
+        uint32_t getBackendMask() const override { return kBackendD3D11 | kBackendGL4; }
+
+        TResult setup() override
+        {
+            if (T3D_FAILED(mDraw.setup()))
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            constexpr uint32_t kSize = 16u;
+            constexpr uint32_t kBigSize = 32u;
+
+            for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
+            {
+                const String name = String("K40-Color16-") + std::to_string(i);
+                mColors16[i] = T3D_TEXTURE_MGR.createRenderTexture(name, kSize, kSize,
+                    PixelFormat::E_PF_R8G8B8A8, 1, 1, 0, false, kCPURead);
+                if (mColors16[i] == nullptr)
+                {
+                    return T3D_ERR_FAIL;
+                }
+            }
+
+            mColorExtra16 = T3D_TEXTURE_MGR.createRenderTexture("K40-Color16-Extra", kSize, kSize,
+                PixelFormat::E_PF_R8G8B8A8, 1, 1, 0, false, kCPURead);
+            mColor32Mip2 = T3D_TEXTURE_MGR.createRenderTexture("K40-Color32-Mip2", kBigSize, kBigSize,
+                PixelFormat::E_PF_R8G8B8A8, 2, 1, 0, false, kCPURead);
+            mDepth16 = T3D_TEXTURE_MGR.createRenderTexture("K40-Depth16", kSize, kSize,
+                PixelFormat::E_PF_D24_UNORM_S8_UINT, 1, 1, 0, false, kCPUNone);
+            mDepth32Mip2 = T3D_TEXTURE_MGR.createRenderTexture("K40-Depth32-Mip2", kBigSize, kBigSize,
+                PixelFormat::E_PF_D24_UNORM_S8_UINT, 2, 1, 0, false, kCPUNone);
+
+            mCubeColor = T3D_TEXTURE_MGR.createRenderTexture("K40-CubeColor", TEXTURE_TYPE::TT_CUBE,
+                kSize, kSize, 1, PixelFormat::E_PF_R8G8B8A8, 1, false, kCPURead);
+            mCubeDepth = T3D_TEXTURE_MGR.createRenderTexture("K40-CubeDepth", TEXTURE_TYPE::TT_CUBE,
+                kSize, kSize, 1, PixelFormat::E_PF_D24_UNORM_S8_UINT, 1, false, kCPUNone);
+
+            mColor4xQ0 = T3D_TEXTURE_MGR.createRenderTexture("K40-Color4x-Q0", kSize, kSize,
+                PixelFormat::E_PF_R8G8B8A8, 1, 4, 0, false, kCPUNone);
+            mDepth4xQ0 = T3D_TEXTURE_MGR.createRenderTexture("K40-Depth4x-Q0", kSize, kSize,
+                PixelFormat::E_PF_D24_UNORM_S8_UINT, 1, 4, 0, false, kCPUNone);
+            mDepth4xQ1 = T3D_TEXTURE_MGR.createRenderTexture("K40-Depth4x-Q1", kSize, kSize,
+                PixelFormat::E_PF_D24_UNORM_S8_UINT, 1, 4, 1, false, kCPUNone);
+
+            BlendDesc normalDesc;
+            mNormalBlend = T3D_RENDER_STATE_MGR.loadBlendState(normalDesc);
+
+            const RHICapabilities &caps = T3D_AGENT.getActiveRHIContext()->getCapabilities();
+            if (caps.supportsDualSourceBlend)
+            {
+                BlendDesc dualDesc;
+                dualDesc.RenderTargetStates[0].BlendEnable = true;
+                dualDesc.RenderTargetStates[0].SrcBlend = BlendFactor::kOne;
+                dualDesc.RenderTargetStates[0].DestBlend = BlendFactor::kSrc1Color;
+                dualDesc.RenderTargetStates[0].SrcBlendAlpha = BlendFactor::kOne;
+                dualDesc.RenderTargetStates[0].DstBlendAlpha = BlendFactor::kZero;
+                mDualSrcBlend = T3D_RENDER_STATE_MGR.loadBlendState(dualDesc);
+            }
+
+            if (mColorExtra16 == nullptr || mColor32Mip2 == nullptr || mDepth16 == nullptr
+                || mDepth32Mip2 == nullptr || mCubeColor == nullptr || mCubeDepth == nullptr
+                || mColor4xQ0 == nullptr || mDepth4xQ0 == nullptr || mDepth4xQ1 == nullptr
+                || mNormalBlend == nullptr)
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            return T3D_OK;
+        }
+
+        TResult record() override
+        {
+            mFailures = 0;
+            mTested8MRT = false;
+
+            RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
+            if (ctx == nullptr)
+            {
+                ++mFailures;
+                return T3D_ERR_FAIL;
+            }
+
+            const RHICapabilities &caps = ctx->getCapabilities();
+            auto check = [this](const char *label, bool ok)
+            {
+                if (!ok)
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : %s", getName(), label);
+                    ++mFailures;
+                }
+            };
+
+            // 1. 能力上限
+            check("maxColorAttachments in [1, T3D_MAX_RENDER_TARGET]",
+                caps.maxColorAttachments >= 1u && caps.maxColorAttachments <= T3D_MAX_RENDER_TARGET);
+
+            // 2. 9 个颜色附件（超限）必须在 create 写入固定数组前明确拒绝
+            {
+                RenderTextures colors9;
+                for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
+                {
+                    colors9.push_back(mColors16[i].get());
+                }
+                colors9.push_back(mColorExtra16.get());
+                RenderTargetPtr rt9 = RenderTarget::create(colors9, mDepth16.get());
+                check("9 color attachments rejected at RenderTarget::create", rt9 == nullptr);
+            }
+
+            // 3. 空槽（稀疏 MRT）必须在 create 时明确拒绝
+            {
+                RenderTextures sparseMiddle = { mColors16[0].get(), nullptr, mColors16[1].get() };
+                RenderTextures sparseHead = { nullptr, mColors16[0].get() };
+                RenderTextures sparseTail = { mColors16[0].get(), nullptr };
+                check("sparse MRT (middle null) rejected", RenderTarget::create(sparseMiddle, mDepth16.get()) == nullptr);
+                check("sparse MRT (head null) rejected", RenderTarget::create(sparseHead, mDepth16.get()) == nullptr);
+                check("sparse MRT (tail null) rejected", RenderTarget::create(sparseTail, nullptr) == nullptr);
+            }
+
+            // 4. 越界下标防护（setColorSubresource / getRenderTexture / getColorSubresource）
+            {
+                RenderTargetPtr rt1 = RenderTarget::create(mColors16[0].get(), mDepth16.get());
+                RenderTargetPtr rtDepthOnly = RenderTarget::create(static_cast<RenderTexture *>(nullptr), mDepth16.get());
+                check("setColorSubresource(0) on 1-color RT succeeds",
+                    rt1 != nullptr && rt1->setColorSubresource(0, TextureSubresource::mip(0)) == T3D_OK);
+                check("setColorSubresource(1) on 1-color RT returns OUT_OF_BOUND",
+                    rt1 != nullptr && rt1->setColorSubresource(1, TextureSubresource::mip(0)) == T3D_ERR_OUT_OF_BOUND);
+                check("setColorSubresource(8) returns OUT_OF_BOUND",
+                    rt1 != nullptr && rt1->setColorSubresource(8, TextureSubresource::mip(0)) == T3D_ERR_OUT_OF_BOUND);
+                check("setColorSubresource(0) on 0-color depth-only RT returns OUT_OF_BOUND",
+                    rtDepthOnly != nullptr && rtDepthOnly->setColorSubresource(0, TextureSubresource::mip(0)) == T3D_ERR_OUT_OF_BOUND);
+                check("getRenderTexture(8) safely returns nullptr", rt1 != nullptr && rt1->getRenderTexture(8) == nullptr);
+                check("getColorSubresource(8) safely returns default",
+                    rt1 != nullptr && rt1->getColorSubresource(8).isDefault());
+            }
+
+            // 5. 先绑定哨兵 RT 并清为红，随后执行全部非法 setRenderTarget，验证均失败且不破坏已有绑定
+            RenderTargetPtr sentinelRT = RenderTarget::create(mColors16[0].get(), mDepth16.get());
+            check("bind sentinel RT succeeds", T3D_SUCCEEDED(ctx->setRenderTarget(sentinelRT.get())));
+            check("clear sentinel RT red succeeds", T3D_SUCCEEDED(ctx->clearColor(ColorRGBA(1.0f, 0.0f, 0.0f, 1.0f))));
+
+            // 5a. 空 RT（0 颜色 + 0 深度）
+            {
+                RenderTargetPtr emptySingle = RenderTarget::create(static_cast<RenderTexture *>(nullptr), nullptr);
+                RenderTargetPtr emptyList = RenderTarget::create(RenderTextures{}, nullptr);
+                check("setRenderTarget(empty single RT) fails",
+                    emptySingle != nullptr && T3D_FAILED(ctx->setRenderTarget(emptySingle.get())));
+                check("setRenderTarget(empty list RT) fails",
+                    emptyList != nullptr && T3D_FAILED(ctx->setRenderTarget(emptyList.get())));
+            }
+
+            // 5b. 颜色 / 深度用途错配
+            {
+                RenderTargetPtr depthAsColor = RenderTarget::create(mDepth16.get(), nullptr);
+                RenderTargetPtr colorAsDepth = RenderTarget::create(mColors16[0].get(), mColors16[1].get());
+                check("depth texture in color slot rejected",
+                    ctx->setRenderTarget(depthAsColor.get()) == T3D_ERR_INVALID_PARAM);
+                check("color texture in depth slot rejected",
+                    ctx->setRenderTarget(colorAsDepth.get()) == T3D_ERR_INVALID_PARAM);
+            }
+
+            // 5c. 非法 mip / slice 子资源
+            {
+                RenderTargetPtr badMip = RenderTarget::create(mColor32Mip2.get(), TextureSubresource::mip(2),
+                    nullptr, TextureSubresource{});
+                RenderTargetPtr badMipCount = RenderTarget::create(mColor32Mip2.get(), TextureSubresource{0, 2, 0, 1},
+                    nullptr, TextureSubresource{});
+                RenderTargetPtr badSlice2D = RenderTarget::create(mColors16[0].get(), TextureSubresource::slice(1),
+                    nullptr, TextureSubresource{});
+                RenderTargetPtr badSliceCube = RenderTarget::create(mCubeColor.get(), TextureSubresource::slice(6),
+                    nullptr, TextureSubresource{});
+                RenderTargetPtr badSliceRange = RenderTarget::create(mCubeColor.get(), TextureSubresource{0, 1, 4, 3},
+                    nullptr, TextureSubresource{});
+                RenderTargetPtr badSliceOverflow = RenderTarget::create(mCubeColor.get(), TextureSubresource{0, 1, 1, 0xFFFFFFFFu},
+                    nullptr, TextureSubresource{});
+                RenderTargetPtr badDepthMip = RenderTarget::create(static_cast<RenderTexture *>(nullptr), TextureSubresource{},
+                    mDepth32Mip2.get(), TextureSubresource::mip(2));
+
+                check("mipLevel out of range rejected", ctx->setRenderTarget(badMip.get()) == T3D_ERR_OUT_OF_BOUND);
+                check("mipCount > 1 rejected", ctx->setRenderTarget(badMipCount.get()) == T3D_ERR_INVALID_PARAM);
+                check("2D slice out of range rejected", ctx->setRenderTarget(badSlice2D.get()) == T3D_ERR_OUT_OF_BOUND);
+                check("cube slice 6 out of range rejected", ctx->setRenderTarget(badSliceCube.get()) == T3D_ERR_OUT_OF_BOUND);
+                check("cube slice range overflow rejected", ctx->setRenderTarget(badSliceRange.get()) == T3D_ERR_OUT_OF_BOUND);
+                check("sliceCount uint32 wraparound rejected", ctx->setRenderTarget(badSliceOverflow.get()) == T3D_ERR_OUT_OF_BOUND);
+                check("depth mipLevel out of range rejected", ctx->setRenderTarget(badDepthMip.get()) == T3D_ERR_OUT_OF_BOUND);
+            }
+
+            // 5d. 尺寸与层数不匹配
+            {
+                RenderTextures sizeMismatchColors = { mColors16[0].get(), mColor32Mip2.get() };
+                RenderTargetPtr rtColorSizeMismatch = RenderTarget::create(sizeMismatchColors, nullptr);
+                RenderTargetPtr rtDepthSizeMismatch = RenderTarget::create(mColors16[0].get(), mDepth32Mip2.get());
+                RenderTargetPtr rtMipSizeMismatch = RenderTarget::create(mColor32Mip2.get(), TextureSubresource::mip(0),
+                    mDepth32Mip2.get(), TextureSubresource::mip(1));
+                RenderTargetPtr rtLayerMismatch = RenderTarget::create(mCubeColor.get(), TextureSubresource::slice(0),
+                    mCubeDepth.get(), TextureSubresource{});
+
+                check("color-color size mismatch rejected",
+                    ctx->setRenderTarget(rtColorSizeMismatch.get()) == T3D_ERR_INVALID_PARAM);
+                check("color-depth size mismatch rejected",
+                    ctx->setRenderTarget(rtDepthSizeMismatch.get()) == T3D_ERR_INVALID_PARAM);
+                check("mip0 color + mip1 depth size mismatch rejected",
+                    ctx->setRenderTarget(rtMipSizeMismatch.get()) == T3D_ERR_INVALID_PARAM);
+                check("single slice color + layered depth mismatch rejected",
+                    ctx->setRenderTarget(rtLayerMismatch.get()) == T3D_ERR_INVALID_PARAM);
+            }
+
+            // 5e. MSAA 采样数与质量不匹配
+            {
+                RenderTargetPtr rtSampleColorDepth = RenderTarget::create(mColor4xQ0.get(), mDepth16.get());
+                RenderTextures msaaMixedColors = { mColor4xQ0.get(), mColors16[0].get() };
+                RenderTargetPtr rtSampleColorColor = RenderTarget::create(msaaMixedColors, nullptr);
+                RenderTargetPtr rtQualityMismatch = RenderTarget::create(mColor4xQ0.get(), mDepth4xQ1.get());
+
+                check("4x color + 1x depth mismatch rejected",
+                    ctx->setRenderTarget(rtSampleColorDepth.get()) == T3D_ERR_INVALID_PARAM);
+                check("4x color + 1x color mismatch rejected",
+                    ctx->setRenderTarget(rtSampleColorColor.get()) == T3D_ERR_INVALID_PARAM);
+                check("4x quality 0 + 4x quality 1 mismatch rejected",
+                    ctx->setRenderTarget(rtQualityMismatch.get()) == T3D_ERR_INVALID_PARAM);
+            }
+
+            // 5f. 不重新 setRenderTarget，直接对仍保持绑定的 sentinelRT 清屏为绿色，验证旧绑定未被破坏
+            check("clear sentinel RT green without rebinding succeeds",
+                T3D_SUCCEEDED(ctx->clearColor(ColorRGBA(0.0f, 1.0f, 0.0f, 1.0f))));
+            const ReadbackRegion fullRegion{0, 0, Vector3::ZERO, Vector3::ZERO};
+            mRbSentinel = ctx->map(mColors16[0]->getPixelBuffer(), fullRegion);
+
+            // 6. 合法组合验证：mip1 (16x16) + 16x16 depth、4x MSAA 同质、depth-only、Cube 单面
+            {
+                RenderTargetPtr mipMatchRT = RenderTarget::create(mColor32Mip2.get(), TextureSubresource::mip(1),
+                    mDepth16.get(), TextureSubresource::mip(0));
+                check("32x32 mip1 (16x16) + 16x16 depth succeeds", T3D_SUCCEEDED(ctx->setRenderTarget(mipMatchRT.get())));
+                check("clear mip1 color succeeds", T3D_SUCCEEDED(ctx->clearColor(ColorRGBA(0.0f, 0.0f, 1.0f, 1.0f))));
+
+                RenderTargetPtr msaaMatchRT = RenderTarget::create(mColor4xQ0.get(), mDepth4xQ0.get());
+                check("4x color + 4x depth (same quality) succeeds", T3D_SUCCEEDED(ctx->setRenderTarget(msaaMatchRT.get())));
+                check("clear 4x color succeeds", T3D_SUCCEEDED(ctx->clearColor(ColorRGBA(0.5f, 0.5f, 0.5f, 1.0f))));
+
+                RenderTargetPtr depthOnlySingle = RenderTarget::create(static_cast<RenderTexture *>(nullptr), mDepth16.get());
+                RenderTargetPtr depthOnlyEmptyList = RenderTarget::create(RenderTextures{}, mDepth16.get());
+                check("depth-only (single overload) succeeds", T3D_SUCCEEDED(ctx->setRenderTarget(depthOnlySingle.get())));
+                check("depth-only clearDepthStencil succeeds", T3D_SUCCEEDED(ctx->clearDepthStencil(1.0f, 0)));
+                check("depth-only clearColor(0) returns OUT_OF_BOUND",
+                    ctx->clearColor(0, ColorRGBA(1.0f, 0.0f, 0.0f, 1.0f)) == T3D_ERR_OUT_OF_BOUND);
+                check("depth-only (empty list overload) succeeds", T3D_SUCCEEDED(ctx->setRenderTarget(depthOnlyEmptyList.get())));
+
+                RenderTargetPtr cubeFace0 = RenderTarget::create(mCubeColor.get(), TextureSubresource::slice(0),
+                    mCubeDepth.get(), TextureSubresource::slice(0));
+                RenderTargetPtr cubeFace2 = RenderTarget::create(mCubeColor.get(), TextureSubresource::slice(2),
+                    mCubeDepth.get(), TextureSubresource::slice(2));
+                check("cube face 0 bind succeeds", T3D_SUCCEEDED(ctx->setRenderTarget(cubeFace0.get())));
+                check("cube face 0 clear blue succeeds", T3D_SUCCEEDED(ctx->clearColor(ColorRGBA(0.0f, 0.0f, 1.0f, 1.0f))));
+                check("cube face 2 bind succeeds", T3D_SUCCEEDED(ctx->setRenderTarget(cubeFace2.get())));
+                check("cube face 2 clear green succeeds", T3D_SUCCEEDED(ctx->clearColor(ColorRGBA(0.0f, 1.0f, 0.0f, 1.0f))));
+                mRbCubeFace0 = ctx->map(mCubeColor->getPixelBuffer(), ReadbackRegion{0, 0, Vector3::ZERO, Vector3::ZERO});
+                mRbCubeFace2 = ctx->map(mCubeColor->getPixelBuffer(), ReadbackRegion{0, 2, Vector3::ZERO, Vector3::ZERO});
+            }
+
+            // 7. 8 颜色附件 MRT 绑定与批量清屏读回
+            if (caps.maxColorAttachments >= T3D_MAX_RENDER_TARGET)
+            {
+                mTested8MRT = true;
+                RenderTextures colors8;
+                ColorArray clearColors8;
+                for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
+                {
+                    colors8.push_back(mColors16[i].get());
+                    clearColors8.push_back(ColorRGBA(static_cast<Real>(i + 1) / 8.0f,
+                        static_cast<Real>(8 - i) / 8.0f, 0.25f, 1.0f));
+                }
+                RenderTargetPtr rt8 = RenderTarget::create(colors8, mDepth16.get());
+                check("8 color attachments create succeeds", rt8 != nullptr && rt8->getNumOfRenderTextures() == T3D_MAX_RENDER_TARGET);
+                check("8 color attachments setRenderTarget succeeds", rt8 != nullptr && T3D_SUCCEEDED(ctx->setRenderTarget(rt8.get())));
+                check("8 color attachments clearColor(ColorArray) succeeds", T3D_SUCCEEDED(ctx->clearColor(clearColors8)));
+                mRbMrt0 = ctx->map(mColors16[0]->getPixelBuffer(), fullRegion);
+                mRbMrt7 = ctx->map(mColors16[7]->getPixelBuffer(), fullRegion);
+            }
+
+            // 8. 双源混合单颜色输出限制
+            if (caps.supportsDualSourceBlend && mDualSrcBlend != nullptr)
+            {
+                RenderTextures mrt2 = { mColors16[0].get(), mColors16[1].get() };
+                RenderTargetPtr rt2 = RenderTarget::create(mrt2, mDepth16.get());
+                RenderTargetPtr rt1 = RenderTarget::create(mColors16[0].get(), mDepth16.get());
+
+                // 顺序 A：先绑 2-MRT，再 setBlendState(dualSrc) 必须被拒绝
+                check("bind 2-MRT for dual-source check succeeds", T3D_SUCCEEDED(ctx->setRenderTarget(rt2.get())));
+                check("setBlendState(normal) on 2-MRT succeeds", T3D_SUCCEEDED(ctx->setBlendState(mNormalBlend.get())));
+                check("setBlendState(dual-source) on 2-MRT rejected",
+                    ctx->setBlendState(mDualSrcBlend.get()) == T3D_ERR_INVALID_PARAM);
+
+                // 顺序 B：先在单颜色 RT 绑双源混合，再切到 2-MRT 不换 BlendState 直接绘制必须被拒绝；换回普通 BlendState 后恢复
+                check("bind 1-RT for dual-source succeeds", T3D_SUCCEEDED(ctx->setRenderTarget(rt1.get())));
+                mDraw.bindStates(ctx);
+                ctx->setViewport(kFullViewport);
+                check("setBlendState(dual-source) on 1-RT succeeds", T3D_SUCCEEDED(ctx->setBlendState(mDualSrcBlend.get())));
+                check("switch to 2-MRT after dual-source succeeds", T3D_SUCCEEDED(ctx->setRenderTarget(rt2.get())));
+                ctx->beginPass();
+                ctx->setVertexShader(mDraw.vs());
+                ctx->setPixelShader(mDraw.whitePS());
+                check("draw on 2-MRT with active dual-source blend rejected",
+                    mDraw.draw(ctx) == T3D_ERR_INVALID_PARAM);
+                check("switch back to normal blend on 2-MRT succeeds", T3D_SUCCEEDED(ctx->setBlendState(mNormalBlend.get())));
+                check("draw on 2-MRT after switching to normal blend succeeds", T3D_SUCCEEDED(mDraw.draw(ctx)));
+                ctx->endPass();
+            }
+
+            ctx->reset();
+            return T3D_OK;
+        }
+
+        TResult verify() override
+        {
+            RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
+            if (ctx == nullptr)
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            auto toU8 = [](float v) -> uint8_t
+            {
+                const float clamped = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+                return static_cast<uint8_t>(std::lround(clamped * 255.0f));
+            };
+
+            Buffer dst;
+            auto verifySolidRGBA8 = [&](const char *label, ReadbackHandle handle, uint32_t w, uint32_t h, const ColorRGBA &expected)
+            {
+                dst.release();
+                if (T3D_FAILED(ctx->unmap(handle, dst)) || dst.Data == nullptr || dst.DataSize < static_cast<size_t>(w) * h * 4u)
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : %s (unmap failed)", getName(), label);
+                    ++mFailures;
+                    return;
+                }
+                const uint8_t exp[4] = { toU8(expected.red()), toU8(expected.green()), toU8(expected.blue()), toU8(expected.alpha()) };
+                uint32_t bad = 0;
+                for (uint32_t i = 0; i < w * h; ++i)
+                {
+                    const uint8_t *px = dst.Data + static_cast<size_t>(i) * 4u;
+                    for (int c = 0; c < 4; ++c)
+                    {
+                        if (std::abs(static_cast<int>(px[c]) - static_cast<int>(exp[c])) > 1)
+                        {
+                            ++bad;
+                            break;
+                        }
+                    }
+                }
+                if (bad != 0)
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : %s (mismatched=%u)", getName(), label, bad);
+                    ++mFailures;
+                }
+            };
+
+            verifySolidRGBA8("sentinel RT binding preserved (green)", mRbSentinel, 16, 16, ColorRGBA(0.0f, 1.0f, 0.0f, 1.0f));
+            verifySolidRGBA8("cube face 0 preserved (blue)", mRbCubeFace0, 16, 16, ColorRGBA(0.0f, 0.0f, 1.0f, 1.0f));
+            verifySolidRGBA8("cube face 2 cleared (green)", mRbCubeFace2, 16, 16, ColorRGBA(0.0f, 1.0f, 0.0f, 1.0f));
+            if (mTested8MRT)
+            {
+                verifySolidRGBA8("8-MRT slot 0 color", mRbMrt0, 16, 16, ColorRGBA(1.0f / 8.0f, 8.0f / 8.0f, 0.25f, 1.0f));
+                verifySolidRGBA8("8-MRT slot 7 color", mRbMrt7, 16, 16, ColorRGBA(8.0f / 8.0f, 1.0f / 8.0f, 0.25f, 1.0f));
+            }
+
+            dst.release();
+            return (mFailures == 0) ? T3D_OK : T3D_ERR_FAIL;
+        }
+
+    private:
+        FullscreenDraw          mDraw;
+        RenderTexturePtr        mColors16[T3D_MAX_RENDER_TARGET];
+        RenderTexturePtr        mColorExtra16;
+        RenderTexturePtr        mColor32Mip2;
+        RenderTexturePtr        mDepth16;
+        RenderTexturePtr        mDepth32Mip2;
+        RenderTexturePtr        mCubeColor;
+        RenderTexturePtr        mCubeDepth;
+        RenderTexturePtr        mColor4xQ0;
+        RenderTexturePtr        mDepth4xQ0;
+        RenderTexturePtr        mDepth4xQ1;
+        BlendStatePtr           mNormalBlend;
+        BlendStatePtr           mDualSrcBlend;
+
+        ReadbackHandle          mRbSentinel;
+        ReadbackHandle          mRbCubeFace0;
+        ReadbackHandle          mRbCubeFace2;
+        ReadbackHandle          mRbMrt0;
+        ReadbackHandle          mRbMrt7;
+        bool                    mTested8MRT {false};
+        uint32_t                mFailures {0};
+    };
 }
 
 
@@ -6119,6 +6535,7 @@ void buildComputeCases(std::vector<ComputeCasePtr> &cases)
     cases.emplace_back(new CaseTextureUpdateRHIContract());
     cases.emplace_back(new CaseClearColorRHIContract());
     cases.emplace_back(new CaseDeviceLostRHIContract());
+    cases.emplace_back(new CaseMRTAttachmentValidationContract());
 }
 
 uint32_t currentBackendBit()

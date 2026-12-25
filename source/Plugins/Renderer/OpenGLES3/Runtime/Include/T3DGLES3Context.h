@@ -411,6 +411,8 @@ namespace Tiny3D
 
         /// RHI 线程：每个查询只保留最近一次发起
         TMap<GLES3Query*, PendingQuery> mPendingQueries;
+        /// 主线程缓存：最近一次经 setBlendState 成功绑定的混合状态是否使用双源因子
+        bool    mCurrentBlendUsesDualSource {false};
     };
 }
 

@@ -784,11 +784,10 @@ namespace Tiny3D
         const bool isWindow = (renderTarget->getType() == RenderTarget::Type::E_RT_WINDOW);
         const bool useWindowProxy = isWindow && renderTarget->getDepthStencil() != nullptr;
 
-        TResult ret = T3D_OK;
-
-        if (!mCapabilities.checkReadOnlyDepthStencil(LOG_TAG_GL4RENDERER, "setRenderTarget", renderTarget))
+        TResult ret = mCapabilities.checkRenderTarget(LOG_TAG_GL4RENDERER, "setRenderTarget", renderTarget);
+        if (T3D_FAILED(ret))
         {
-            return T3D_ERR_INVALID_PARAM;
+            return ret;
         }
 
         if (useWindowProxy)
@@ -808,8 +807,9 @@ namespace Tiny3D
         }
 
         // 子资源在入队时拷贝，调用方之后改 RenderTarget 上的子资源不会影响这次绑定
-        TextureSubresources colorSubs(renderTarget->getNumOfRenderTextures());
-        for (uint32_t i = 0; i < renderTarget->getNumOfRenderTextures(); ++i)
+        const uint32_t numColorRTs = std::min<uint32_t>(renderTarget->getNumOfRenderTextures(), T3D_MAX_RENDER_TARGET);
+        TextureSubresources colorSubs(numColorRTs);
+        for (uint32_t i = 0; i < numColorRTs; ++i)
         {
             colorSubs[i] = renderTarget->getColorSubresource(i);
         }
@@ -898,8 +898,8 @@ namespace Tiny3D
                                 }
 
                                 const uint32_t numRT = renderTarget->getNumOfRenderTextures();
-                                const uint32_t activeRTs = std::min<uint32_t>(numRT, 8);
-                                GLenum drawBuffers[8] = {};
+                                const uint32_t activeRTs = std::min<uint32_t>(numRT, T3D_MAX_RENDER_TARGET);
+                                GLenum drawBuffers[T3D_MAX_RENDER_TARGET] = {};
                                 for (uint32_t i = 0; i < activeRTs; ++i)
                                 {
                                     drawBuffers[i] = GL_COLOR_ATTACHMENT0 + i;
@@ -914,7 +914,7 @@ namespace Tiny3D
                                     }
                                 }
 
-                                for (uint32_t i = activeRTs; i < glPB->GLAttachedColorCount && i < 8; ++i)
+                                for (uint32_t i = activeRTs; i < glPB->GLAttachedColorCount && i < T3D_MAX_RENDER_TARGET; ++i)
                                 {
                                     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i,
                                         GL_TEXTURE_2D, 0, 0);
@@ -2354,6 +2354,12 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_GL4RENDERER, "setBlendState",
+            state->getStateDesc(), mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         GL4BlendState *glState = static_cast<GL4BlendState*>(state->getRHIState().get());
         const auto &d = glState->data;
 
@@ -2414,7 +2420,12 @@ namespace Tiny3D
             return ret;
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, d);
+        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, d);
+        if (T3D_SUCCEEDED(ret))
+        {
+            mCurrentBlendUsesDualSource = RHICapabilities::usesDualSourceBlend(state->getStateDesc());
+        }
+        return ret;
     }
 
     //--------------------------------------------------------------------------
@@ -4435,6 +4446,12 @@ namespace Tiny3D
 
     TResult GL4Context::render(uint32_t indexCount, uint32_t startIndex, uint32_t baseVertex)
     {
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_GL4RENDERER, "render",
+            mCurrentBlendUsesDualSource, mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         auto lambda = [this](uint32_t indexCount, uint32_t startIndex, uint32_t baseVertex)
         {
             TResult ret = T3D_OK;
@@ -4474,6 +4491,12 @@ namespace Tiny3D
 
     TResult GL4Context::render(uint32_t vertexCount, uint32_t startVertex)
     {
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_GL4RENDERER, "render",
+            mCurrentBlendUsesDualSource, mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         auto lambda = [this](uint32_t vertexCount, uint32_t startVertex)
         {
             TResult ret = T3D_OK;
@@ -4500,6 +4523,12 @@ namespace Tiny3D
     TResult GL4Context::renderIndexedInstanced(uint32_t indexCount, uint32_t instanceCount,
         uint32_t startIndex, int32_t baseVertex, uint32_t startInstance)
     {
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_GL4RENDERER, "renderIndexedInstanced",
+            mCurrentBlendUsesDualSource, mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         if (startInstance != 0 && !mCapabilities.supportsBaseInstance)
         {
             T3D_LOG_ERROR(LOG_TAG_GL4RENDERER,
@@ -4553,6 +4582,12 @@ namespace Tiny3D
     TResult GL4Context::renderInstanced(uint32_t vertexCount, uint32_t instanceCount,
         uint32_t startVertex, uint32_t startInstance)
     {
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_GL4RENDERER, "renderInstanced",
+            mCurrentBlendUsesDualSource, mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         if (startInstance != 0 && !mCapabilities.supportsBaseInstance)
         {
             T3D_LOG_ERROR(LOG_TAG_GL4RENDERER,
@@ -5472,6 +5507,12 @@ namespace Tiny3D
             T3D_RHI_UNSUPPORTED(supportsIndirectDraw);
         }
 
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_GL4RENDERER, "renderIndexedIndirect",
+            mCurrentBlendUsesDualSource, mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         TResult ret = validateIndirectArgs(argsBuffer, argsOffset, sizeof(DrawIndexedIndirectArgs));
         if (T3D_FAILED(ret))
         {
@@ -5510,6 +5551,12 @@ namespace Tiny3D
             T3D_RHI_UNSUPPORTED(supportsIndirectDraw);
         }
 
+        if (!RHICapabilities::checkDualSourceBlendRenderTarget(LOG_TAG_GL4RENDERER, "renderIndirect",
+            mCurrentBlendUsesDualSource, mCurrentRenderTarget.get()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         TResult ret = validateIndirectArgs(argsBuffer, argsOffset, sizeof(DrawIndirectArgs));
         if (T3D_FAILED(ret))
         {
@@ -5546,6 +5593,7 @@ namespace Tiny3D
     TResult GL4Context::reset()
     {
         mCurrentRenderTarget = nullptr;
+        mCurrentBlendUsesDualSource = false;
         mRenderingToFBO = false;
         mProjectionFlipped = false;
 

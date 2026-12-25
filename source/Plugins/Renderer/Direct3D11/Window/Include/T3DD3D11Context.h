@@ -1502,6 +1502,8 @@ namespace Tiny3D
 
         /// 当前渲染目标，调用 SetRenderTarget 设置进来
         RenderTargetPtr     mCurrentRenderTarget {nullptr};
+        /// 主线程缓存：最近一次经 setBlendState 成功绑定的混合状态是否使用双源因子
+        bool                mCurrentBlendUsesDualSource {false};
 
         BackUpDX11State     mBackupState {};
 

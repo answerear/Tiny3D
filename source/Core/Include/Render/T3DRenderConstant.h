@@ -472,7 +472,7 @@ namespace Tiny3D
             out.mipCount = (mipCount == 0) ? (totalMips - mipLevel) : mipCount;
             out.firstSlice = firstSlice;
             out.sliceCount = (sliceCount == 0) ? (totalSlices - firstSlice) : sliceCount;
-            return out.mipLevel + out.mipCount <= totalMips && out.firstSlice + out.sliceCount <= totalSlices;
+            return out.mipCount <= (totalMips - out.mipLevel) && out.sliceCount <= (totalSlices - out.firstSlice);
         }
 
         /**

@@ -249,6 +249,9 @@ namespace Tiny3D
         /// 带计数器的结构化缓冲 UAV 可用槽位数，槽号须小于该值。
         /// GL 取 atomic counter 绑定数与 maxUnorderedAccessSlots 的较小值；D3D11 与 maxUnorderedAccessSlots 相同
         uint32_t    maxCounterUnorderedAccessSlots {0};
+        /// 可同时绑定的颜色渲染目标（MRT）数量上限，不超过 T3D_MAX_RENDER_TARGET。
+        /// D3D11 FL 10.0+ 为 8；GL4 / GLES3 取 GL_MAX_COLOR_ATTACHMENTS 与 GL_MAX_DRAW_BUFFERS 的较小值；Vulkan 取 maxColorAttachments；未填写时为 0
+        uint32_t    maxColorAttachments {0};
 
         /// 按 PixelFormat 下标存放的 PixelFormatSupportFlags 组合。下标 0 是 E_PF_UNKNOWN
         uint32_t    formatSupport[kPixelFormatCount] {};
@@ -371,6 +374,19 @@ namespace Tiny3D
             uint32_t parts);
 
         /**
+         * \brief 绑定渲染目标前统一校验所有附件的有效性、用途、子资源、兼容性和后端上限
+         * \param [in] tag : 错误日志标签
+         * \param [in] func : 写入日志的调用方函数名
+         * \param [in] renderTarget : 待绑定的渲染目标；nullptr 返回 T3D_OK（对应解绑）
+         * \return 合法返回 T3D_OK；附件数超限或子资源越界返回 T3D_ERR_OUT_OF_BOUND；
+         *         空槽、窗口或附件缺少有效 RHI 资源返回 T3D_ERR_INVALID_POINTER；
+         *         空 RT、颜色/深度用途错配、mipCount > 1、不支持分层、只读深度非法、
+         *         或附件间所选 mip 尺寸 / MSAA 采样数与质量 / 层数不匹配返回 T3D_ERR_INVALID_PARAM
+         * \remarks 拒绝稀疏 MRT（空槽）；允许 0 个颜色附件配有效深度附件的 depth-only RT
+         */
+        TResult checkRenderTarget(const char *tag, const char *func, const RenderTarget *renderTarget) const;
+
+        /**
          * \brief 检查混合状态里的双源因子
          * \param [in] tag : 错误日志标签
          * \param [in] func : 写入日志的调用方函数名
@@ -381,6 +397,35 @@ namespace Tiny3D
          *         未启用混合的目标不读因子。其余情况返回 true
          */
         bool checkBlendDesc(const char *tag, const char *func, const BlendDesc &desc) const;
+
+        /**
+         * \brief 判断混合状态描述中启用了混合的目标是否使用了双源混合因子
+         * \param [in] desc : 混合状态描述
+         * \return 任一启用了混合的有效槽位使用了 kSrc1* 因子返回 true，否则返回 false
+         */
+        static bool usesDualSourceBlend(const BlendDesc &desc);
+
+        /**
+         * \brief 校验双源混合状态与当前渲染目标的单颜色输出限制（颜色输出数不得大于 1）
+         * \param [in] tag : 错误日志标签
+         * \param [in] func : 写入日志的调用方函数名
+         * \param [in] desc : 待绑定或当前混合状态描述
+         * \param [in] renderTarget : 当前渲染目标，可为 nullptr
+         * \return 未使用双源混合或当前颜色输出数 <= 1 时返回 true；否则打错误日志并返回 false
+         */
+        static bool checkDualSourceBlendRenderTarget(const char *tag, const char *func,
+            const BlendDesc &desc, const RenderTarget *renderTarget);
+
+        /**
+         * \brief 校验双源混合标志与当前渲染目标的单颜色输出限制（颜色输出数不得大于 1）
+         * \param [in] tag : 错误日志标签
+         * \param [in] func : 写入日志的调用方函数名
+         * \param [in] usesDualSource : 当前混合状态是否启用了双源混合因子
+         * \param [in] renderTarget : 当前渲染目标，可为 nullptr
+         * \return usesDualSource 为 false 或当前颜色输出数 <= 1 时返回 true；否则打错误日志并返回 false
+         */
+        static bool checkDualSourceBlendRenderTarget(const char *tag, const char *func,
+            bool usesDualSource, const RenderTarget *renderTarget);
 
         /**
          * \brief 检查采样器描述中的归约模式（Min / Max）与比较采样冲突
