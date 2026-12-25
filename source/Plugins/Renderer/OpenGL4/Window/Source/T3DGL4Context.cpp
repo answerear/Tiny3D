@@ -6624,60 +6624,15 @@ namespace Tiny3D
 
     TResult GL4Context::writeBuffer(RenderBuffer *renderBuffer, const Buffer &buffer, bool discardWholeBuffer, size_t dstOffset)
     {
-        if (renderBuffer == nullptr || renderBuffer->getRHIResource() == nullptr)
+        TResult ret = mCapabilities.checkWriteBuffer(LOG_TAG_GL4RENDERER, "writeBuffer",
+            renderBuffer, buffer, discardWholeBuffer, dstOffset, /*requireDynamicUsage=*/false);
+        if (T3D_FAILED(ret))
         {
-            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "writeBuffer : renderBuffer or its RHI resource is null !");
-            return T3D_ERR_INVALID_POINTER;
+            return ret;
         }
 
         auto rhiRes = renderBuffer->getRHIResource();
-        const RHIResource::ResourceType resType = rhiRes->getResourceType();
-        if (resType == RHIResource::ResourceType::kPixelBuffer1D
-            || resType == RHIResource::ResourceType::kPixelBuffer2D
-            || resType == RHIResource::ResourceType::kPixelBuffer3D
-            || resType == RHIResource::ResourceType::kPixelBufferCubemap)
-        {
-            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "writeBuffer : texture resources are not supported, use updateTexture() instead !");
-            return T3D_ERR_GL4_UNSUPPORTED_OPERATION;
-        }
-
-        if (buffer.Data == nullptr || buffer.DataSize == 0)
-        {
-            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "writeBuffer : source buffer data is null or empty !");
-            return T3D_ERR_INVALID_PARAM;
-        }
-
-        if (renderBuffer->getUsage() == Usage::kImmutable)
-        {
-            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "writeBuffer : cannot write to an immutable resource !");
-            return T3D_ERR_GL4_INVALID_USAGE;
-        }
-
         const size_t totalBufferSize = renderBuffer->getGPUSizeInBytes();
-
-        switch (resType)
-        {
-        case RHIResource::ResourceType::kVertexBuffer:
-        case RHIResource::ResourceType::kIndexBuffer:
-        case RHIResource::ResourceType::kConstantBuffer:
-        case RHIResource::ResourceType::kStructuredBuffer:
-            if (discardWholeBuffer && dstOffset != 0)
-            {
-                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "writeBuffer : dstOffset [%zu] must be 0 when discardWholeBuffer is true !",
-                    dstOffset);
-                return T3D_ERR_INVALID_PARAM;
-            }
-            if (dstOffset + buffer.DataSize > totalBufferSize)
-            {
-                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "writeBuffer : range [%zu, +%zu) exceeds buffer size [%zu] !",
-                    dstOffset, buffer.DataSize, totalBufferSize);
-                return T3D_ERR_OUT_OF_BOUND;
-            }
-            break;
-        default:
-            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "Unsupported resource type for writeBuffer");
-            return T3D_ERR_GL4_INVALID_USAGE;
-        }
 
         // Deep copy Buffer.Data to avoid dangling pointer in multi-threaded mode.
         // The lambda executes on the RHI thread after the caller's stack frame is gone.
