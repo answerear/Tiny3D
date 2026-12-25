@@ -305,7 +305,7 @@ bool ResizeWindowApp::initResources()
     for (uint32_t i = 0; i < 8; ++i)
     {
         char cbName[32];
-        std::snprintf(cbName, sizeof(cbName), "ResizeDemoCB_%u", i);
+        snprintf(cbName, sizeof(cbName), "ResizeDemoCB_%u", i);
         mCBs[i] = T3D_RENDER_BUFFER_MGR.loadConstantBuffer(
             cbName, 0,
             makeOwnedBuffer(&zeroCB, sizeof(zeroCB)),
@@ -841,7 +841,7 @@ void ResizeWindowApp::updateWindowTitle()
     const double fps = T3D_AGENT.getCurrentFPS();
 
     char titleBuf[512];
-    std::snprintf(titleBuf, sizeof(titleBuf),
+    snprintf(titleBuf, sizeof(titleBuf),
         "ResizeWindowApp [%s] | Win:%ux%u MSAA:%ux | OffscreenRT:%ux%u (%s, #%llu) | Scissor:%s | FPS:%.1f | [R/C/P/M/ESC]",
         rendererName,
         desc.Width, desc.Height, desc.MSAA.Count,
