@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -34,6 +34,7 @@
 
 #include "T3DDir.h"
 #include "T3DLocale.h"
+#include "T3DPlatformErrorDef.h"
 #include "IO/T3DFileDataStream.h"
 
 
@@ -350,6 +351,33 @@ namespace Tiny3D
     char Win32Dir::getNativeSeparator() const
     {
         return '\\';
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool Win32Dir::isCaseSensitiveFileSystem() const
+    {
+        // TODO(Win32): Windows 默认文件系统不区分大小写
+        return false;
+    }
+
+    //--------------------------------------------------------------------------
+
+    String Win32Dir::resolveExecutablePath(const String &baseDir, const String &appName) const
+    {
+        // TODO(Win32): 补齐 .exe 后缀（不区分大小写去重）并以 '\\' 拼接 baseDir
+        (void)baseDir;
+        (void)appName;
+        return String();
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Win32Dir::moveToTrash(const String &path)
+    {
+        // TODO(Win32): 使用 COM ::IFileOperation（FOFX_RECYCLEONDELETE）实现回收站删除
+        (void)path;
+        return T3D_ERR_NOT_IMPLEMENT;
     }
 
     //--------------------------------------------------------------------------
@@ -865,6 +893,33 @@ namespace Tiny3D
         }
 
         return fs;
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool Win32Dir::isCaseSensitiveFileSystem() const
+    {
+        // TODO(Win32): Windows 默认文件系统不区分大小写
+        return false;
+    }
+
+    //--------------------------------------------------------------------------
+
+    String Win32Dir::resolveExecutablePath(const String &baseDir, const String &appName) const
+    {
+        // TODO(Win32): 补齐 .exe 后缀（不区分大小写去重）并以 '\\' 拼接 baseDir
+        (void)baseDir;
+        (void)appName;
+        return String();
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Win32Dir::moveToTrash(const String &path)
+    {
+        // TODO(Win32): 使用 COM ::IFileOperation（FOFX_RECYCLEONDELETE）实现回收站删除
+        (void)path;
+        return T3D_ERR_NOT_IMPLEMENT;
     }
 
     //--------------------------------------------------------------------------

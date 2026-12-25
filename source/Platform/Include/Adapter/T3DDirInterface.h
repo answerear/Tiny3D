@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -241,6 +241,27 @@ namespace Tiny3D
          * \remarks Windows 与 Unix 打开 FileDataStream；Android 从 assets 拷贝到 MemoryDataStream
          */
         virtual DataStream *openAsset(const String &path) const = 0;
+
+        /**
+         * \brief 当前平台默认文件系统是否大小写敏感
+         * \return Windows 与 macOS（APFS 默认）返回 false；Linux 返回 true
+         */
+        virtual bool isCaseSensitiveFileSystem() const = 0;
+
+        /**
+         * \brief 按平台惯例解析基目录下的可执行文件完整路径
+         * \param [in] baseDir : 基目录路径（UTF-8）
+         * \param [in] appName : 应用名称（UTF-8）
+         * \return 解析后的候选可执行文件完整路径
+         */
+        virtual String resolveExecutablePath(const String &baseDir, const String &appName) const = 0;
+
+        /**
+         * \brief 将指定文件或目录移入系统回收站（而非直接永久删除）
+         * \param [in] path : 目标文件或目录路径（UTF-8）
+         * \return 成功返回 T3D_OK；不支持的环境返回 T3D_ERR_NOT_SUPPORT；失败返回错误码
+         */
+        virtual TResult moveToTrash(const String &path) = 0;
     };
 }
 

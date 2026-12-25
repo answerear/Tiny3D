@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -30,6 +30,7 @@
 #include "Adapter/T3DFactoryInterface.h"
 #include "Adapter/T3DDirInterface.h"
 #include "T3DPlatform.h"
+#include "T3DPlatformErrorDef.h"
 #include "T3DType.h"
 
 #if defined (USE_CPP_17)
@@ -804,6 +805,116 @@ namespace Tiny3D
         }        
         
         return ret;
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool Dir::isCaseSensitiveFileSystem()
+    {
+        if (nullptr == sDir)
+            sDir = T3D_PLATFORM_FACTORY.createPlatformDir();
+
+        if (sDir != nullptr)
+        {
+            return sDir->isCaseSensitiveFileSystem();
+        }
+
+        return true;
+    }
+
+    //--------------------------------------------------------------------------
+
+    String Dir::getExecutablePath(const String &baseDir, const String &appName)
+    {
+        if (nullptr == sDir)
+            sDir = T3D_PLATFORM_FACTORY.createPlatformDir();
+
+        if (sDir != nullptr)
+        {
+            return sDir->resolveExecutablePath(baseDir, appName);
+        }
+
+        return String();
+    }
+
+    //--------------------------------------------------------------------------
+
+    String Dir::getAppExecutablePath(const String &appName)
+    {
+        return getExecutablePath(getAppPath(), appName);
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool Dir::pathsEqual(const String &lhs, const String &rhs)
+    {
+        if (lhs.empty() && rhs.empty())
+        {
+            return true;
+        }
+
+        if (lhs.empty() || rhs.empty())
+        {
+            return false;
+        }
+
+        const String normLhs = formatPath(lhs);
+        const String normRhs = formatPath(rhs);
+
+        if (isCaseSensitiveFileSystem())
+        {
+            return normLhs == normRhs;
+        }
+
+        if (normLhs.size() != normRhs.size())
+        {
+            return false;
+        }
+
+        for (size_t i = 0; i < normLhs.size(); ++i)
+        {
+            char c1 = normLhs[i];
+            char c2 = normRhs[i];
+            if (c1 >= 'A' && c1 <= 'Z')
+            {
+                c1 = static_cast<char>(c1 - 'A' + 'a');
+            }
+            if (c2 >= 'A' && c2 <= 'Z')
+            {
+                c2 = static_cast<char>(c2 - 'A' + 'a');
+            }
+            if (c1 != c2)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Dir::moveToTrash(const String &path)
+    {
+        if (path.empty())
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (!exists(path))
+        {
+            return T3D_ERR_FILE_NOT_EXIST;
+        }
+
+        if (nullptr == sDir)
+            sDir = T3D_PLATFORM_FACTORY.createPlatformDir();
+
+        if (sDir == nullptr)
+        {
+            return T3D_ERR_NOT_SUPPORT;
+        }
+
+        return sDir->moveToTrash(path);
     }
 
     //--------------------------------------------------------------------------
