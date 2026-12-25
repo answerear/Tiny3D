@@ -225,6 +225,94 @@ void main()
     out_var_SV_Target = vec4(mix(lit, CityParams.gSkyColor.rgb, fog), 1.0);
 }
 )";
+
+        const char *kVSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct Tiny3DPerDraw
+{
+    float4x4 tiny3d_ObjectToWorld;
+    float4x4 tiny3d_WorldToObject;
+};
+
+struct Tiny3DPerFrame
+{
+    float4x4 tiny3d_MatrixV;
+    float4x4 tiny3d_MatrixP;
+    float4x4 tiny3d_MatrixVP;
+    float4x4 tiny3d_MatrixLightSpaceVP;
+};
+
+struct VSIn
+{
+    float3 position [[attribute(0)]];
+    float3 normal   [[attribute(1)]];
+    float3 color    [[attribute(2)]];
+};
+
+struct VSOut
+{
+    float4 position [[position]];
+    float3 world;
+    float3 normal;
+    float3 color;
+};
+
+vertex VSOut main0(
+    VSIn in [[stage_in]],
+    constant Tiny3DPerDraw &perDraw [[buffer(0)]],
+    constant Tiny3DPerFrame &perFrame [[buffer(1)]])
+{
+    VSOut o;
+    float4 worldPos = float4(in.position, 1.0) * perDraw.tiny3d_ObjectToWorld;
+    o.position = worldPos * perFrame.tiny3d_MatrixVP;
+    o.world = worldPos.xyz;
+    float3x3 m3 = float3x3(
+        perDraw.tiny3d_ObjectToWorld[0].xyz,
+        perDraw.tiny3d_ObjectToWorld[1].xyz,
+        perDraw.tiny3d_ObjectToWorld[2].xyz);
+    o.normal = in.normal * m3;
+    o.color = in.color;
+    return o;
+}
+)";
+
+        const char *kPSMSL = R"(#include <metal_stdlib>
+using namespace metal;
+
+struct tiny3d_CameraParams
+{
+    float4 tiny3d_CameraWorldPos;
+};
+
+struct CityParams
+{
+    float4 gToSun;
+    float4 gSkyColor;
+};
+
+struct VSOut
+{
+    float4 position [[position]];
+    float3 world;
+    float3 normal;
+    float3 color;
+};
+
+fragment float4 main0(
+    VSOut in [[stage_in]],
+    constant tiny3d_CameraParams &cam [[buffer(0)]],
+    constant CityParams &city [[buffer(1)]])
+{
+    float3 n = normalize(in.normal);
+    float ndl = saturate(dot(n, city.gToSun.xyz));
+    float hemi = 0.5 + 0.5 * n.y;
+    float3 lit = in.color * (0.22 + 0.18 * hemi + 0.75 * ndl);
+    float dist = length(in.world - cam.tiny3d_CameraWorldPos.xyz);
+    float fog = 1.0 - exp(-dist * city.gSkyColor.w);
+    return float4(mix(lit, city.gSkyColor.rgb, fog), 1.0);
+}
+)";
     }
 
     //--------------------------------------------------------------------------
@@ -256,6 +344,11 @@ void main()
         {
             vsCode = kVSGLES;
             psCode = kPSGLES;
+        }
+        else if (rendererName == RHIRenderer::METAL)
+        {
+            vsCode = kVSMSL;
+            psCode = kPSMSL;
         }
         else
         {
