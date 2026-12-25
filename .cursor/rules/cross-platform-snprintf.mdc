@@ -1,0 +1,36 @@
+---
+description: 跨平台字符串格式化统一使用 T3DMacro.h 提供的 snprintf / vsnprintf，禁止使用 std::snprintf / std::vsnprintf 或平台专有变体
+globs: source/Platform/**/*.{h,hpp,inl,cpp,mm}, source/Log/**/*.{h,hpp,inl,cpp,mm}, source/Utils/**/*.{h,hpp,inl,cpp,mm}, source/Framework/**/*.{h,hpp,inl,cpp,mm}, source/System/**/*.{h,hpp,inl,cpp,mm}, source/Math/**/*.{h,hpp,inl,cpp,mm}, source/Core/**/*.{h,hpp,inl,cpp,mm}, source/Plugins/**/*.{h,hpp,inl,cpp,mm}, source/Editor/**/*.{h,hpp,inl,cpp,mm}, source/Player/**/*.{h,hpp,inl,cpp,mm}, source/Samples/**/*.{h,hpp,inl,cpp,mm}, source/Tools/**/*.{h,hpp,inl,cpp,mm}, source/Tests/**/*.{h,hpp,inl,cpp,mm}
+alwaysApply: false
+---
+
+# 统一使用 `T3DMacro.h` 的 `snprintf` / `vsnprintf`
+
+为了保证 Windows / macOS / iOS / Linux / Android 跨平台一致性，`source/Platform/Include/T3DMacro.h` 在 Windows 下定义了：
+
+```cpp
+#define snprintf    _snprintf
+#define vsnprintf   _vsnprintf
+```
+
+## 规则要点
+
+1. **禁止加 `std::` 前缀**：统一直接调用 `snprintf(...)` 和 `vsnprintf(...)`。写成 `std::snprintf` / `std::vsnprintf` 在 Windows 下会展开为 `std::_snprintf` / `std::_vsnprintf`，触发 MSVC `error C2039`。
+2. **禁止直接调用平台专有变体**：不要直接使用 `_snprintf`、`_vsnprintf`、`sprintf_s` 等平台专用函数，也不要在业务代码中自行 `#define` / `#undef` `snprintf`。
+3. **统一经引擎头文件引入**：`T3DMacro.h` 已随 `T3DPlatform.h` / `<Tiny3D.h>` 传递包含；按需包含 `<cstdio>` 或 `<stdio.h>` 保证各平台声明完整。
+4. **注意空字符结尾**：Windows 下 `_snprintf` 在输出达到缓冲区上限时不保证写入 `'\0'`，有截断风险时需预清零或显式写入 `buf[sizeof(buf) - 1] = '\0'`。
+
+## 示例
+
+```cpp
+// ❌ BAD：Windows 下宏展开为 std::_snprintf，导致 MSVC 编译失败
+char buf[64];
+std::snprintf(buf, sizeof(buf), "CB_%u", index);
+
+// ❌ BAD：使用平台专有函数，破坏跨平台兼容性
+_snprintf(buf, sizeof(buf), "CB_%u", index);
+
+// ✅ GOOD：统一使用 T3DMacro.h 提供的无命名空间前缀调用
+char buf[64] = {0};
+snprintf(buf, sizeof(buf), "CB_%u", index);
+```

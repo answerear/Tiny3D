@@ -655,6 +655,24 @@ T3D_SCENE_MGR       // SceneManager 单例
 T3D_TEXTURE_MGR     // TextureManager 单例
 ```
 
+### 6.10 跨平台字符串格式化（`snprintf` / `vsnprintf`）
+
+`source/Platform/Include/T3DMacro.h` 在 Windows 平台将 `snprintf` / `vsnprintf` 宏映射为 `_snprintf` / `_vsnprintf`，其余平台使用标准库实现。所有自研代码统一直接调用无命名空间前缀的 `snprintf` / `vsnprintf`，以保证跨平台编译一致：
+
+- **禁止**使用 `std::snprintf` / `std::vsnprintf`（Windows 下经 `T3DMacro.h` 展开为 `std::_snprintf` / `std::_vsnprintf`，会触发 MSVC `error C2039`）
+- **禁止**直接调用 `_snprintf`、`_vsnprintf`、`sprintf_s` 等平台专有函数，也不要自行 `#define` / `#undef` `snprintf`
+- 有截断风险时建议缓冲区初始化清零或显式补 `buf[sizeof(buf) - 1] = '\0'`（Windows 下 `_snprintf` 写满时不保证自动补 `'\0'`）
+
+```cpp
+// 正确 ✓
+char buf[64] = {0};
+snprintf(buf, sizeof(buf), "DemoCB_%u", index);
+
+// 错误 ✗
+std::snprintf(buf, sizeof(buf), "DemoCB_%u", index);  // Windows 下宏展开冲突
+_snprintf(buf, sizeof(buf), "DemoCB_%u", index);      // 平台专有，不跨平台
+```
+
 ---
 
 ## 附录：快速检查清单
@@ -676,3 +694,4 @@ T3D_TEXTURE_MGR     // TextureManager 单例
 | 13 | 智能指针 | `T3D_DECLARE_SMART_PTR` |
 | 14 | 对象创建 | `T3D_NEW` |
 | 15 | override | 派生类不重复 `virtual` |
+| 16 | 字符串格式化 | 统一用 `T3DMacro.h` 的 `snprintf` / `vsnprintf`，禁止 `std::snprintf` |
