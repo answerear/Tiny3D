@@ -7017,6 +7017,716 @@ namespace
     private:
         uint32_t mFailures {0};
     };
+
+    //--------------------------------------------------------------------------
+    // K42 : G-23 blit 状态隔离（MRT / PS b0 范围 / GS / 全阶段冲突 SRV / PS&CS UAV / 谓词）
+    //       与提交时子资源快照（连续换面 + 全零默认态固化）契约
+    //--------------------------------------------------------------------------
+    class CaseBlitStateIsolationContract : public ComputeCase
+    {
+    public:
+        const char *getName() const override { return "K42_BlitStateIsolationAndSubresourceSnapshot"; }
+
+        uint32_t getBackendMask() const override { return kBackendD3D11 | kBackendGL4; }
+
+        uint32_t getRequiredCaps() const override { return kNeedReadback; }
+
+        TResult setup() override
+        {
+            if (T3D_FAILED(mDraw.setup()))
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            mMrtCBPS = ComputeKernel::compileGraphics("K42-MrtCBColorsPS", SHADER_STAGE::kPixel,
+                mrtCBColorsPSSource(), mDummyMrtCBPS);
+            if (mMrtCBPS == nullptr)
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            const RHICapabilities &caps = T3D_AGENT.getRenderCapabilities();
+            if (caps.supportsLayeredRendering)
+            {
+                mSampleVS = ComputeKernel::compileGraphics("K42-SampleTexVS", SHADER_STAGE::kVertex,
+                    sampleTextureVSSource(), mDummySampleVS);
+                mExpandGS = ComputeKernel::compileGraphics("K42-PointExpandGS", SHADER_STAGE::kGeometry,
+                    pointExpandFullscreenGSSource(), mDummyExpandGS);
+                mHighSlotPS = ComputeKernel::compileGraphics("K42-CombineHighSlotPS", SHADER_STAGE::kPixel,
+                    combineHighSlotSRVAndVSColorPSSource(), mDummyHighSlotPS);
+                if (mSampleVS == nullptr || mExpandGS == nullptr || mHighSlotPS == nullptr)
+                {
+                    return T3D_ERR_FAIL;
+                }
+
+                VertexAttributes attribs;
+                attribs.push_back(VertexAttribute(0, 0, VertexAttribute::Type::E_VAT_FLOAT3,
+                    VertexAttribute::Semantic::E_VAS_POSITION, 0));
+                mSampleVSDecl = T3D_RENDER_BUFFER_MGR.addVertexDeclaration(attribs, mSampleVS.get());
+
+                const float pt[3] = { 0.0f, 0.0f, 0.0f };
+                Buffer vbData = allocBytes(sizeof(pt));
+                memcpy(vbData.Data, pt, sizeof(pt));
+                mPointVB = T3D_RENDER_BUFFER_MGR.loadVertexBuffer(sizeof(float) * 3, 1, vbData,
+                    MemoryType::kBoth, Usage::kImmutable, kCPUNone);
+                vbData.release();
+                if (mSampleVSDecl == nullptr || mPointVB == nullptr)
+                {
+                    return T3D_ERR_FAIL;
+                }
+            }
+
+            if (caps.supportsPixelShaderUnorderedAccess && caps.supportsCompute && caps.supportsUnorderedAccess
+                && caps.supportsFormat(PixelFormat::E_PF_R8G8B8A8, kFormatSupportUnorderedAccess))
+            {
+                mPsUavPS = ComputeKernel::compileGraphics("K42-PsUavWritePS", SHADER_STAGE::kPixel,
+                    psUavWritePSSource(), mDummyPsUavPS);
+                mCsUavKernel = ComputeKernel::create("K42-CsUavWriteTex", csUavWriteTexSource(), 8, 8, 1);
+                if (mPsUavPS == nullptr || mCsUavKernel == nullptr)
+                {
+                    return T3D_ERR_FAIL;
+                }
+
+                Buffer zeroU32 = allocBytes(sizeof(uint32_t) * 4u);
+                // loadSB 内部使用 MemoryType::kVRAM，成功时会接管 zeroU32 所有权并在 ~RenderBuffer() 释放
+                mPsUavBuf = loadSB(StructuredBufferKind::kStructured, sizeof(uint32_t), 4u,
+                    kGPUUnorderedAccess, kCPURead, zeroU32);
+                if (mPsUavBuf == nullptr)
+                {
+                    zeroU32.release();
+                    return T3D_ERR_FAIL;
+                }
+            }
+
+            SamplerDesc sampDesc;
+            sampDesc.MinFilter = FilterOptions::kPoint;
+            sampDesc.MagFilter = FilterOptions::kPoint;
+            sampDesc.MipFilter = FilterOptions::kNone;
+            sampDesc.AddressU = TextureAddressMode::kClamp;
+            sampDesc.AddressV = TextureAddressMode::kClamp;
+            mPointSampler = T3D_RENDER_STATE_MGR.loadSamplerState(sampDesc);
+            if (mPointSampler == nullptr)
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            // 创建 512 字节 CB：offset 0 为错误哨兵红，offset 256 为预期 3-MRT 颜色
+            const size_t cbStride = std::max<size_t>(256u, static_cast<size_t>(caps.constantBufferOffsetAlignment));
+            mCBOffset = cbStride;
+            Buffer cbBuf = allocBytes(cbStride * 2u);
+            memset(cbBuf.Data, 0, cbBuf.DataSize);
+            auto write3Colors = [&](size_t byteOffset, const ColorRGBA &c0, const ColorRGBA &c1, const ColorRGBA &c2)
+            {
+                float *dst = reinterpret_cast<float *>(cbBuf.Data + byteOffset);
+                dst[0] = c0.red(); dst[1] = c0.green(); dst[2] = c0.blue(); dst[3] = c0.alpha();
+                dst[4] = c1.red(); dst[5] = c1.green(); dst[6] = c1.blue(); dst[7] = c1.alpha();
+                dst[8] = c2.red(); dst[9] = c2.green(); dst[10] = c2.blue(); dst[11] = c2.alpha();
+            };
+            write3Colors(0,
+                ColorRGBA(1.0f, 0.0f, 0.0f, 1.0f),
+                ColorRGBA(1.0f, 0.0f, 0.0f, 1.0f),
+                ColorRGBA(1.0f, 0.0f, 0.0f, 1.0f));
+            write3Colors(mCBOffset,
+                ColorRGBA(0.2f, 0.4f, 0.8f, 1.0f),
+                ColorRGBA(0.8f, 0.2f, 0.4f, 1.0f),
+                ColorRGBA(0.4f, 0.8f, 0.2f, 1.0f));
+            mOffsetCB = T3D_RENDER_BUFFER_MGR.loadConstantBuffer("BlitMRTColors", 0, cbBuf,
+                MemoryType::kBoth, Usage::kStatic, kCPUNone);
+            cbBuf.release();
+            if (mOffsetCB == nullptr)
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            // 创建测试用 RenderTextures
+            for (uint32_t i = 0; i < 3; ++i)
+            {
+                const String name = String("K42-MRT-") + std::to_string(i);
+                mMrtColors[i] = T3D_TEXTURE_MGR.createRenderTexture(name, 16, 16,
+                    PixelFormat::E_PF_R8G8B8A8, 1, 1, 0, false, kCPURead);
+                if (mMrtColors[i] == nullptr) return T3D_ERR_FAIL;
+            }
+
+            // 跨格式 + 缩放源：32x32 RGBA16F（不支持 FP16 时回退 32x32 RGBA8 仅做缩放）
+            const PixelFormat srcFmt = caps.supportsFormat(PixelFormat::E_PF_R16G16B16A16_FLOAT,
+                kFormatSupportTexture | kFormatSupportRenderTarget | kFormatSupportLinearFilter)
+                ? PixelFormat::E_PF_R16G16B16A16_FLOAT
+                : PixelFormat::E_PF_R8G8B8A8;
+            mBlitSrc32 = T3D_TEXTURE_MGR.createRenderTexture("K42-BlitSrc32", 32, 32,
+                srcFmt, 1, 1, 0, false, kCPUNone);
+            mBlitSrc16 = T3D_TEXTURE_MGR.createRenderTexture("K42-BlitSrc16", 16, 16,
+                PixelFormat::E_PF_R8G8B8A8, 1, 1, 0, false, kCPUNone);
+            mBlitDst16 = T3D_TEXTURE_MGR.createRenderTexture("K42-BlitDst16", 16, 16,
+                PixelFormat::E_PF_R8G8B8A8, 1, 1, 0, false, kCPURead);
+            mGsOut16 = T3D_TEXTURE_MGR.createRenderTexture("K42-GsOut16", 16, 16,
+                PixelFormat::E_PF_R8G8B8A8, 1, 1, 0, false, kCPURead);
+            mLowSrvTex16 = T3D_TEXTURE_MGR.createRenderTexture("K42-LowSrvTex16", 16, 16,
+                PixelFormat::E_PF_R8G8B8A8, 1, 1, 0, false, kCPUNone);
+            mPredDraw16 = T3D_TEXTURE_MGR.createRenderTexture("K42-PredDraw16", 16, 16,
+                PixelFormat::E_PF_R8G8B8A8, 1, 1, 0, false, kCPURead);
+            mPredBlitDst16 = T3D_TEXTURE_MGR.createRenderTexture("K42-PredBlitDst16", 16, 16,
+                PixelFormat::E_PF_R8G8B8A8, 1, 1, 0, false, kCPURead);
+            mPredCopyDst16 = T3D_TEXTURE_MGR.createRenderTexture("K42-PredCopyDst16", 16, 16,
+                PixelFormat::E_PF_R8G8B8A8, 1, 1, 0, false, kCPURead);
+
+            if (!mBlitSrc32 || !mBlitSrc16 || !mBlitDst16 || !mGsOut16 || !mLowSrvTex16
+                || !mPredDraw16 || !mPredBlitDst16 || !mPredCopyDst16)
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            if (mPsUavPS != nullptr)
+            {
+                mUavDraw16 = T3D_TEXTURE_MGR.createRenderTexture("K42-UavDraw16", 16, 16,
+                    PixelFormat::E_PF_R8G8B8A8, 1, 1, 0, false, kCPURead);
+                mBlitUavDst16 = T3D_TEXTURE_MGR.createRenderTexture("K42-BlitUavDst16", 16, 16,
+                    PixelFormat::E_PF_R8G8B8A8, 1, 1, 0, false, kCPURead, kGPUUnorderedAccess);
+                if (!mUavDraw16 || !mBlitUavDst16)
+                {
+                    return T3D_ERR_FAIL;
+                }
+            }
+
+            // 子资源快照用 6 面 2-mip Cube RT 及辅助源/目标
+            mCubeDst = T3D_TEXTURE_MGR.createRenderTexture("K42-CubeDst", TEXTURE_TYPE::TT_CUBE,
+                16, 16, 1, PixelFormat::E_PF_R8G8B8A8, 2, false, kCPURead);
+            mCubeSrc = T3D_TEXTURE_MGR.createRenderTexture("K42-CubeSrc", TEXTURE_TYPE::TT_CUBE,
+                16, 16, 1, PixelFormat::E_PF_R8G8B8A8, 2, false, kCPUNone);
+            mFaceSrc[0] = T3D_TEXTURE_MGR.createRenderTexture("K42-FaceSrc0", 16, 16,
+                PixelFormat::E_PF_R8G8B8A8, 1, 1, 0, false, kCPUNone);
+            mFaceSrc[1] = T3D_TEXTURE_MGR.createRenderTexture("K42-FaceSrc1", 16, 16,
+                PixelFormat::E_PF_R8G8B8A8, 1, 1, 0, false, kCPUNone);
+            mFaceOut[0] = T3D_TEXTURE_MGR.createRenderTexture("K42-FaceOut0", 16, 16,
+                PixelFormat::E_PF_R8G8B8A8, 1, 1, 0, false, kCPURead);
+            mFaceOut[1] = T3D_TEXTURE_MGR.createRenderTexture("K42-FaceOut1", 16, 16,
+                PixelFormat::E_PF_R8G8B8A8, 1, 1, 0, false, kCPURead);
+
+            if (!mCubeDst || !mCubeSrc || !mFaceSrc[0] || !mFaceSrc[1] || !mFaceOut[0] || !mFaceOut[1])
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            return T3D_OK;
+        }
+
+        TResult record() override
+        {
+            RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
+            const RHICapabilities &caps = T3D_AGENT.getRenderCapabilities();
+            mFailures = 0;
+
+            auto check = [&](const char *label, bool cond)
+            {
+                if (!cond)
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : %s", getName(), label);
+                    ++mFailures;
+                }
+            };
+
+            auto toU8 = [](float v) -> uint8_t
+            {
+                const float c = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+                return static_cast<uint8_t>(std::lround(c * 255.0f));
+            };
+
+            auto verifySolidRGBA8Now = [&](const char *label, PixelBuffer *pb, uint32_t mip, uint32_t slice,
+                uint32_t w, uint32_t h, const ColorRGBA &expected, int tol = 2)
+            {
+                ReadbackHandle handle = ctx->map(pb, ReadbackRegion{mip, slice, Vector3::ZERO, Vector3::ZERO});
+                if (!handle.isValid())
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : %s (map failed)", getName(), label);
+                    ++mFailures;
+                    return;
+                }
+                Buffer dst;
+                if (T3D_FAILED(ctx->unmap(handle, dst)) || dst.Data == nullptr
+                    || dst.DataSize < static_cast<size_t>(w) * h * 4u)
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : %s (unmap failed)", getName(), label);
+                    ++mFailures;
+                    dst.release();
+                    return;
+                }
+                const uint8_t exp[4] = {
+                    toU8(expected.red()), toU8(expected.green()),
+                    toU8(expected.blue()), toU8(expected.alpha())
+                };
+                uint32_t bad = 0;
+                uint8_t firstGot[4] = {};
+                for (uint32_t i = 0; i < w * h; ++i)
+                {
+                    const uint8_t *px = dst.Data + static_cast<size_t>(i) * 4u;
+                    bool mismatch = false;
+                    for (int c = 0; c < 4; ++c)
+                    {
+                        if (std::abs(static_cast<int>(px[c]) - static_cast<int>(exp[c])) > tol)
+                        {
+                            mismatch = true;
+                            break;
+                        }
+                    }
+                    if (mismatch)
+                    {
+                        if (bad == 0)
+                        {
+                            memcpy(firstGot, px, 4);
+                        }
+                        ++bad;
+                    }
+                }
+                dst.release();
+                if (bad != 0)
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : %s (mismatched=%u, got=(%u,%u,%u,%u), exp=(%u,%u,%u,%u))",
+                        getName(), label, bad,
+                        firstGot[0], firstGot[1], firstGot[2], firstGot[3],
+                        exp[0], exp[1], exp[2], exp[3]);
+                    ++mFailures;
+                }
+            };
+
+            auto clearRT = [&](RenderTexture *rt, const ColorRGBA &col, const TextureSubresource &sub = TextureSubresource())
+            {
+                RenderTargetPtr target = RenderTarget::create(rt, sub, nullptr, TextureSubresource());
+                ctx->setRenderTarget(target.get());
+                ctx->clearColor(col);
+            };
+
+            const ColorRGBA kC0(0.2f, 0.4f, 0.8f, 1.0f);
+            const ColorRGBA kC1(0.8f, 0.2f, 0.4f, 1.0f);
+            const ColorRGBA kC2(0.4f, 0.8f, 0.2f, 1.0f);
+            const ColorRGBA kBlitCol(0.25f, 0.50f, 0.75f, 1.0f);
+
+            // -----------------------------------------------------------------
+            // 1. 3-MRT + 非零偏移 PS b0 + 缩放/跨格式 Blit 后不重绑直接绘制
+            // -----------------------------------------------------------------
+            {
+                clearRT(mBlitSrc32.get(), kBlitCol);
+                clearRT(mBlitDst16.get(), ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
+
+                RenderTextures mrtList = { mMrtColors[0], mMrtColors[1], mMrtColors[2] };
+                RenderTargetPtr mrtRT = RenderTarget::create(mrtList, nullptr);
+                RenderTargetPtr src32RT = RenderTarget::create(mBlitSrc32.get(), nullptr);
+                RenderTargetPtr dst16RT = RenderTarget::create(mBlitDst16.get(), nullptr);
+
+                check("MRT: setRenderTarget(3-MRT) succeeds", T3D_SUCCEEDED(ctx->setRenderTarget(mrtRT.get())));
+                ctx->clearColor(ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
+                mDraw.bindStates(ctx);
+                ctx->setViewport(kFullViewport);
+                ctx->setVertexShader(mDraw.vs());
+                ctx->setPixelShader(mMrtCBPS.get());
+
+                if (caps.supportsConstantBufferOffset)
+                {
+                    ConstantBufferRange range { static_cast<uint32_t>(mCBOffset), static_cast<uint32_t>(mCBOffset) };
+                    check("MRT: setPSConstantBuffer(b0, non-zero offset) succeeds",
+                        T3D_SUCCEEDED(ctx->setPSConstantBuffer(0, mOffsetCB.get(), range)));
+                }
+                else
+                {
+                    ctx->setPSConstantBuffer(0, mOffsetCB.get());
+                }
+
+                // 1a: 缩放+跨格式 blit 到独立 RT，不重绑任何状态直接绘制到 3-MRT
+                check("MRT: scaled cross-format blit to separate RT succeeds",
+                    T3D_SUCCEEDED(ctx->blit(src32RT.get(), dst16RT.get())));
+                check("MRT: draw directly after blit (no rebind) succeeds",
+                    T3D_SUCCEEDED(mDraw.draw(ctx)));
+
+                const ColorRGBA exp0 = caps.supportsConstantBufferOffset ? kC0 : ColorRGBA(1.0f, 0.0f, 0.0f, 1.0f);
+                const ColorRGBA exp1 = caps.supportsConstantBufferOffset ? kC1 : ColorRGBA(1.0f, 0.0f, 0.0f, 1.0f);
+                const ColorRGBA exp2 = caps.supportsConstantBufferOffset ? kC2 : ColorRGBA(1.0f, 0.0f, 0.0f, 1.0f);
+
+                verifySolidRGBA8Now("MRT 1a: blit dst received scaled color",
+                    mBlitDst16->getPixelBuffer(), 0, 0, 16, 16, kBlitCol);
+                verifySolidRGBA8Now("MRT 1a: slot 0 preserved & PS b0 offset intact",
+                    mMrtColors[0]->getPixelBuffer(), 0, 0, 16, 16, exp0);
+                verifySolidRGBA8Now("MRT 1a: slot 1 preserved after blit",
+                    mMrtColors[1]->getPixelBuffer(), 0, 0, 16, 16, exp1);
+                verifySolidRGBA8Now("MRT 1a: slot 2 preserved after blit",
+                    mMrtColors[2]->getPixelBuffer(), 0, 0, 16, 16, exp2);
+
+                // 1b: 直接向当前绑定的 MRT 目标做缩放 blit（覆盖 slot 0），再不重绑直接绘制到全部 3 个附件
+                ctx->setRenderTarget(mrtRT.get());
+                ctx->clearColor(ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
+                mDraw.bindStates(ctx);
+                ctx->setViewport(kFullViewport);
+                ctx->setVertexShader(mDraw.vs());
+                ctx->setPixelShader(mMrtCBPS.get());
+                if (caps.supportsConstantBufferOffset)
+                {
+                    ConstantBufferRange range { static_cast<uint32_t>(mCBOffset), static_cast<uint32_t>(mCBOffset) };
+                    ctx->setPSConstantBuffer(0, mOffsetCB.get(), range);
+                }
+                else
+                {
+                    ctx->setPSConstantBuffer(0, mOffsetCB.get());
+                }
+
+                check("MRT 1b: scaled blit into currently bound MRT attachment 0 succeeds",
+                    T3D_SUCCEEDED(ctx->blit(src32RT.get(), mrtRT.get())));
+                check("MRT 1b: draw directly after self-RT blit succeeds",
+                    T3D_SUCCEEDED(mDraw.draw(ctx)));
+
+                verifySolidRGBA8Now("MRT 1b: slot 0 updated by post-blit draw",
+                    mMrtColors[0]->getPixelBuffer(), 0, 0, 16, 16, exp0);
+                verifySolidRGBA8Now("MRT 1b: slot 1 drawBuffer & RTV intact",
+                    mMrtColors[1]->getPixelBuffer(), 0, 0, 16, 16, exp1);
+                verifySolidRGBA8Now("MRT 1b: slot 2 drawBuffer & RTV intact",
+                    mMrtColors[2]->getPixelBuffer(), 0, 0, 16, 16, exp2);
+            }
+
+            ctx->reset();
+
+            // -----------------------------------------------------------------
+            // 2. GS 隔离 + 跨阶段/高槽位 SRV 冲突（VS t0、PS t0、PS t9）
+            // -----------------------------------------------------------------
+            if (caps.supportsLayeredRendering && mExpandGS != nullptr)
+            {
+                const ColorRGBA kLowCol(0.8f, 0.1f, 0.1f, 1.0f);     // R = 0.8 -> PS t0
+                const ColorRGBA kSrcCol(0.2f, 0.6f, 0.4f, 1.0f);     // G = 0.6 -> PS t9, B = 0.4 -> VS t0
+
+                clearRT(mLowSrvTex16.get(), kLowCol);
+                clearRT(mBlitSrc32.get(), kSrcCol);
+                clearRT(mBlitDst16.get(), ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
+                clearRT(mGsOut16.get(), ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
+
+                RenderTargetPtr gsOutRT = RenderTarget::create(mGsOut16.get(), nullptr);
+                RenderTargetPtr src32RT = RenderTarget::create(mBlitSrc32.get(), nullptr);
+                RenderTargetPtr dst16RT = RenderTarget::create(mBlitDst16.get(), nullptr);
+
+                ctx->setRenderTarget(gsOutRT.get());
+                mDraw.bindStates(ctx);
+                ctx->setViewport(kFullViewport);
+                ctx->setPrimitiveType(PrimitiveType::kPointList);
+                ctx->setVertexDeclaration(mSampleVSDecl.get());
+                VertexBuffers vbs = { mPointVB };
+                VertexStrides strides = { sizeof(float) * 3 };
+                VertexOffsets offsets = { 0 };
+                ctx->setVertexBuffers(0, vbs, strides, offsets);
+                ctx->setVertexShader(mSampleVS.get());
+                ctx->setGeometryShader(mExpandGS.get());
+                ctx->setPixelShader(mHighSlotPS.get());
+
+                // VS t0 与 PS t9 均绑定 mBlitDst16（与即将 blit 的目标冲突，且 PS t9 超出旧版 0..7）
+                PixelBuffers vsTexs = { mBlitDst16->getPixelBuffer() };
+                Samplers vsSamps = { mPointSampler };
+                ctx->setVSPixelBuffers(0, vsTexs);
+                ctx->setVSSamplers(0, vsSamps);
+
+                PixelBuffers psTexs(10, nullptr);
+                psTexs[0] = mLowSrvTex16->getPixelBuffer();
+                psTexs[9] = mBlitDst16->getPixelBuffer();
+                Samplers psSamps(10, mPointSampler);
+                ctx->setPSPixelBuffers(0, psTexs);
+                ctx->setPSSamplers(0, psSamps);
+
+                // 不重绑任何状态：先执行缩放+跨格式 blit 更新 mBlitDst16，再直接画 1 个点让 GS 扩展全屏
+                check("GS+SRV: scaled blit with active GS & VS t0 / PS t9 conflict succeeds",
+                    T3D_SUCCEEDED(ctx->blit(src32RT.get(), dst16RT.get())));
+                check("GS+SRV: draw 1 point via restored GS & conflicting SRVs succeeds",
+                    T3D_SUCCEEDED(ctx->render(1, 0)));
+
+                ctx->setGeometryShader(nullptr);
+
+                verifySolidRGBA8Now("GS+SRV: blitDst updated despite active GS",
+                    mBlitDst16->getPixelBuffer(), 0, 0, 16, 16, kSrcCol);
+                verifySolidRGBA8Now("GS+SRV: gsOut combines PS t0.r + PS t9.g + VS t0.b via GS",
+                    mGsOut16->getPixelBuffer(), 0, 0, 16, 16, ColorRGBA(0.8f, 0.6f, 0.4f, 1.0f));
+            }
+
+            ctx->reset();
+
+            // -----------------------------------------------------------------
+            // 3. PS UAV 保留 + 冲突 CS UAV（与 blit 目标同资源）隔离与恢复
+            // -----------------------------------------------------------------
+            if (mPsUavPS != nullptr && mCsUavKernel != nullptr)
+            {
+                const ColorRGBA kSrcCol(0.2f, 0.6f, 0.4f, 1.0f);
+                const ColorRGBA kCsCol(0.25f, 0.75f, 0.5f, 1.0f);
+
+                clearRT(mBlitSrc32.get(), kSrcCol);
+                clearRT(mBlitUavDst16.get(), ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
+                clearRT(mUavDraw16.get(), ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
+                const uint32_t zeroVal[4] = { 0, 0, 0, 0 };
+                ctx->clearUnorderedAccess(mPsUavBuf.get(), zeroVal);
+
+                RenderTargetPtr uavDrawRT = RenderTarget::create(mUavDraw16.get(), nullptr);
+                RenderTargetPtr src32RT = RenderTarget::create(mBlitSrc32.get(), nullptr);
+                RenderTargetPtr uavDstRT = RenderTarget::create(mBlitUavDst16.get(), nullptr);
+
+                // 绑定 1-RT + PS UAV u1 + 冲突 CS UAV u0 (== mBlitUavDst16)
+                ctx->setRenderTarget(uavDrawRT.get());
+                mDraw.bindStates(ctx);
+                ctx->setViewport(kFullViewport);
+                ctx->setVertexShader(mDraw.vs());
+                ctx->setPixelShader(mPsUavPS.get());
+
+                UnorderedAccessBuffers psUavs = { RenderBufferPtr(mPsUavBuf) };
+                check("UAV: bind PS UAV u1 succeeds",
+                    T3D_SUCCEEDED(ctx->setPSUnorderedAccessBuffers(1, psUavs)));
+
+                UnorderedAccessBuffers csUavs = { RenderBufferPtr(mBlitUavDst16->getPixelBuffer()) };
+                check("UAV: bind conflicting CS UAV u0 succeeds",
+                    T3D_SUCCEEDED(ctx->setCSUnorderedAccessBuffers(0, csUavs)));
+
+                // 执行缩放 blit 到 mBlitUavDst16（与 CS UAV u0 同资源，且此时挂着 PS UAV u1）
+                check("UAV: scaled blit to CS-UAV-bound texture succeeds",
+                    T3D_SUCCEEDED(ctx->blit(src32RT.get(), uavDstRT.get())));
+
+                // 不重绑 OM / PS UAV 直接绘制，验证 PS UAV u1 写入生效且 RTV 完整恢复
+                check("UAV: draw after blit with preserved PS UAV u1 succeeds",
+                    T3D_SUCCEEDED(mDraw.draw(ctx)));
+
+                verifySolidRGBA8Now("UAV: uavDrawRT written by post-blit draw",
+                    mUavDraw16->getPixelBuffer(), 0, 0, 16, 16, kCsCol);
+                verifySolidRGBA8Now("UAV: mBlitUavDst16 received blit color before CS dispatch",
+                    mBlitUavDst16->getPixelBuffer(), 0, 0, 16, 16, kSrcCol);
+
+                // 读回 PS UAV u1 验证魔数
+                {
+                    ReadbackHandle hBuf = mPsUavBuf->map(0, 0);
+                    Buffer bufData;
+                    const bool ok = hBuf.isValid() && T3D_SUCCEEDED(mPsUavBuf->unmap(hBuf, bufData))
+                        && bufData.Data != nullptr && bufData.DataSize >= sizeof(uint32_t)
+                        && (*reinterpret_cast<const uint32_t *>(bufData.Data) == 0x13572468u);
+                    check("UAV: PS UAV u1 retained & written magic 0x13572468 after blit", ok);
+                    bufData.release();
+                }
+
+                // 不重新调用 setCSUnorderedAccessBuffers，直接派发 CS 验证冲突 CS UAV u0 已恢复
+                ctx->setComputeShader(mCsUavKernel->getVariant());
+                check("UAV: CS dispatch directly using restored CS UAV u0 succeeds",
+                    T3D_SUCCEEDED(mCsUavKernel->dispatchThreads(16, 16, 1)));
+                ctx->uavBarrier(csUavs);
+
+                verifySolidRGBA8Now("UAV: mBlitUavDst16 written by restored CS UAV u0",
+                    mBlitUavDst16->getPixelBuffer(), 0, 0, 16, 16, kCsCol);
+            }
+
+            ctx->reset();
+
+            // -----------------------------------------------------------------
+            // 4. 条件渲染谓词（Predication）隔离：假谓词不得跳过 blit，且 blit 后谓词继续生效
+            // -----------------------------------------------------------------
+            if (caps.supportsPredication)
+            {
+                const ColorRGBA kScaledCol(0.2f, 0.4f, 0.8f, 1.0f);
+                const ColorRGBA kCopyCol(0.8f, 0.4f, 0.2f, 1.0f);
+
+                clearRT(mBlitSrc32.get(), kScaledCol);
+                clearRT(mBlitSrc16.get(), kCopyCol);
+                clearRT(mPredDraw16.get(), ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
+                clearRT(mPredBlitDst16.get(), ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
+                clearRT(mPredCopyDst16.get(), ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
+
+                RenderTargetPtr predDrawRT = RenderTarget::create(mPredDraw16.get(), nullptr);
+                RenderTargetPtr predBlitRT = RenderTarget::create(mPredBlitDst16.get(), nullptr);
+                RenderTargetPtr predCopyRT = RenderTarget::create(mPredCopyDst16.get(), nullptr);
+                RenderTargetPtr src32RT = RenderTarget::create(mBlitSrc32.get(), nullptr);
+                RenderTargetPtr src16RT = RenderTarget::create(mBlitSrc16.get(), nullptr);
+
+                // 生成 0 样本通过的二值遮挡谓词（beginQuery 后不绘制任何图元即 endQuery）
+                RHIQueryPtr zeroQuery = ctx->createQuery(QueryType::kBinaryOcclusion);
+                check("Predication: create kBinaryOcclusion query succeeds", zeroQuery != nullptr);
+                if (zeroQuery != nullptr)
+                {
+                    ctx->setRenderTarget(predDrawRT.get());
+                    mDraw.bindStates(ctx);
+                    ctx->setViewport(kFullViewport);
+                    ctx->setVertexShader(mDraw.vs());
+                    ctx->setPixelShader(mDraw.whitePS());
+
+                    check("Predication: begin/end empty occlusion query succeeds",
+                        T3D_SUCCEEDED(ctx->beginQuery(zeroQuery.get()))
+                        && T3D_SUCCEEDED(ctx->endQuery(zeroQuery.get())));
+
+                    check("Predication: setPredication(zeroQuery) succeeds",
+                        T3D_SUCCEEDED(ctx->setPredication(zeroQuery.get())));
+
+                    // 谓词生效期间：先画一次（应被跳过），再分别做缩放 blit 与同尺寸拷贝 blit，再画一次（仍应被跳过）
+                    check("Predication: pre-blit draw call submits", T3D_SUCCEEDED(mDraw.draw(ctx)));
+                    check("Predication: scaled cross-format blit under false predicate succeeds",
+                        T3D_SUCCEEDED(ctx->blit(src32RT.get(), predBlitRT.get())));
+                    check("Predication: same-size copy blit under false predicate succeeds",
+                        T3D_SUCCEEDED(ctx->blit(src16RT.get(), predCopyRT.get())));
+                    check("Predication: post-blit draw call submits", T3D_SUCCEEDED(mDraw.draw(ctx)));
+
+                    check("Predication: clear predication succeeds",
+                        T3D_SUCCEEDED(ctx->setPredication(nullptr)));
+
+                    verifySolidRGBA8Now("Predication: scaled blit NOT skipped by false predicate",
+                        mPredBlitDst16->getPixelBuffer(), 0, 0, 16, 16, kScaledCol);
+                    verifySolidRGBA8Now("Predication: direct copy blit NOT skipped by false predicate",
+                        mPredCopyDst16->getPixelBuffer(), 0, 0, 16, 16, kCopyCol);
+                    verifySolidRGBA8Now("Predication: post-blit draw still culled by restored predicate",
+                        mPredDraw16->getPixelBuffer(), 0, 0, 16, 16, ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
+
+                    // 关闭谓词后再画一次，反向验证管线自身可正常输出白色
+                    check("Predication: unpredicated draw succeeds", T3D_SUCCEEDED(mDraw.draw(ctx)));
+                    verifySolidRGBA8Now("Predication: unpredicated draw writes white",
+                        mPredDraw16->getPixelBuffer(), 0, 0, 16, 16, ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f));
+                }
+            }
+
+            ctx->reset();
+
+            // -----------------------------------------------------------------
+            // 5. 提交时子资源快照（连续换面 + 源 RT 连续换面 + 全零默认态固化）
+            // -----------------------------------------------------------------
+            {
+                const ColorRGBA kSentinel(0.0f, 0.5f, 0.5f, 1.0f);
+                const ColorRGBA kRed(1.0f, 0.0f, 0.0f, 1.0f);
+                const ColorRGBA kGreen(0.0f, 1.0f, 0.0f, 1.0f);
+                const ColorRGBA kCubeFaceCols[6] = {
+                    ColorRGBA(0.10f, 0.20f, 0.30f, 1.0f),
+                    ColorRGBA(0.20f, 0.40f, 0.60f, 1.0f),
+                    ColorRGBA(0.30f, 0.60f, 0.90f, 1.0f),
+                    ColorRGBA(0.40f, 0.80f, 0.20f, 1.0f),
+                    ColorRGBA(0.60f, 0.30f, 0.80f, 1.0f),
+                    ColorRGBA(0.90f, 0.70f, 0.10f, 1.0f),
+                };
+
+                clearRT(mFaceSrc[0].get(), kRed);
+                clearRT(mFaceSrc[1].get(), kGreen);
+                clearRT(mFaceOut[0].get(), kSentinel);
+                clearRT(mFaceOut[1].get(), kSentinel);
+                for (uint32_t f = 0; f < 6; ++f)
+                {
+                    clearRT(mCubeDst.get(), kSentinel, TextureSubresource::slice(f, 0));
+                    clearRT(mCubeDst.get(), kSentinel, TextureSubresource::slice(f, 1));
+                    clearRT(mCubeSrc.get(), kCubeFaceCols[f], TextureSubresource::slice(f, 0));
+                    clearRT(mCubeSrc.get(), kCubeFaceCols[f], TextureSubresource::slice(f, 1));
+                }
+                ctx->resetRenderTarget();
+
+                RenderTargetPtr sharedCubeRT = RenderTarget::create(mCubeDst.get(), nullptr);
+
+                // 5a: 连续提交 face 0、face 1，随后立即修改同一 RT 的附件到 face 2 和 face 5 mip 1（全程不 sync）
+                check("Snapshot 5a: set face 0 succeeds",
+                    T3D_SUCCEEDED(sharedCubeRT->setColorSubresource(0, TextureSubresource::slice(0, 0))));
+                check("Snapshot 5a: blit face0Src -> sharedCubeRT(face 0) succeeds",
+                    T3D_SUCCEEDED(ctx->blit(mFaceSrc[0].get(), sharedCubeRT.get())));
+
+                check("Snapshot 5a: set face 1 succeeds",
+                    T3D_SUCCEEDED(sharedCubeRT->setColorSubresource(0, TextureSubresource::slice(1, 0))));
+                check("Snapshot 5a: blit face1Src -> sharedCubeRT(face 1) succeeds",
+                    T3D_SUCCEEDED(ctx->blit(mFaceSrc[1].get(), sharedCubeRT.get())));
+
+                // 立即改写同一 RT 的附件选择（不提交新 blit），验证先前已提交的两条命令不受影响
+                check("Snapshot 5a: mutate to face 2 succeeds",
+                    T3D_SUCCEEDED(sharedCubeRT->setColorSubresource(0, TextureSubresource::slice(2, 0))));
+                check("Snapshot 5a: mutate to face 5 mip 1 succeeds",
+                    T3D_SUCCEEDED(sharedCubeRT->setColorSubresource(0, TextureSubresource::slice(5, 1))));
+
+                verifySolidRGBA8Now("Snapshot 5a: cube face 0 is red",
+                    mCubeDst->getPixelBuffer(), 0, 0, 16, 16, kRed);
+                verifySolidRGBA8Now("Snapshot 5a: cube face 1 is green",
+                    mCubeDst->getPixelBuffer(), 0, 1, 16, 16, kGreen);
+                for (uint32_t f = 2; f < 6; ++f)
+                {
+                    const String label = String("Snapshot 5a: untouched cube face ") + std::to_string(f) + " mip 0 preserved";
+                    verifySolidRGBA8Now(label.c_str(), mCubeDst->getPixelBuffer(), 0, f, 16, 16, kSentinel);
+                }
+                verifySolidRGBA8Now("Snapshot 5a: untouched cube face 5 mip 1 preserved",
+                    mCubeDst->getPixelBuffer(), 1, 5, 8, 8, kSentinel);
+
+                // 5b: 源 RT 连续换面（face 0 -> out0, face 1 -> out1，随后立即改到 face 2）
+                check("Snapshot 5b: set src face 0 succeeds",
+                    T3D_SUCCEEDED(sharedCubeRT->setColorSubresource(0, TextureSubresource::slice(0, 0))));
+                check("Snapshot 5b: blit sharedCubeRT(face 0) -> faceOut0 succeeds",
+                    T3D_SUCCEEDED(ctx->blit(sharedCubeRT.get(), mFaceOut[0].get())));
+
+                check("Snapshot 5b: set src face 1 succeeds",
+                    T3D_SUCCEEDED(sharedCubeRT->setColorSubresource(0, TextureSubresource::slice(1, 0))));
+                check("Snapshot 5b: blit sharedCubeRT(face 1) -> faceOut1 succeeds",
+                    T3D_SUCCEEDED(ctx->blit(sharedCubeRT.get(), mFaceOut[1].get())));
+
+                check("Snapshot 5b: mutate src RT to face 2 succeeds",
+                    T3D_SUCCEEDED(sharedCubeRT->setColorSubresource(0, TextureSubresource::slice(2, 0))));
+
+                verifySolidRGBA8Now("Snapshot 5b: faceOut0 got face 0 (red)",
+                    mFaceOut[0]->getPixelBuffer(), 0, 0, 16, 16, kRed);
+                verifySolidRGBA8Now("Snapshot 5b: faceOut1 got face 1 (green)",
+                    mFaceOut[1]->getPixelBuffer(), 0, 0, 16, 16, kGreen);
+
+                // 5c: 解析后仍为全零默认值 {0,0,0,0}（整张 6 面 Cube）的快照：
+                // 提交 blit 后立刻把同一 RT 改成单面 slice(3,0)；若执行线程重读 RT 将因 6 vs 1 层数不匹配而失败
+                for (uint32_t f = 0; f < 6; ++f)
+                {
+                    clearRT(mCubeDst.get(), ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f), TextureSubresource::slice(f, 0));
+                }
+                ctx->resetRenderTarget();
+
+                check("Snapshot 5c: set default all-zero subresource succeeds",
+                    T3D_SUCCEEDED(sharedCubeRT->setColorSubresource(0, TextureSubresource())));
+                check("Snapshot 5c: blit 6-face cubeSrc -> sharedCubeRT(default all-zero) succeeds",
+                    T3D_SUCCEEDED(ctx->blit(mCubeSrc.get(), sharedCubeRT.get())));
+                check("Snapshot 5c: immediately mutate sharedCubeRT to single face 3 succeeds",
+                    T3D_SUCCEEDED(sharedCubeRT->setColorSubresource(0, TextureSubresource::slice(3, 0))));
+
+                for (uint32_t f = 0; f < 6; ++f)
+                {
+                    const String label = String("Snapshot 5c: all-zero default snapshot face ") + std::to_string(f);
+                    verifySolidRGBA8Now(label.c_str(), mCubeDst->getPixelBuffer(), 0, f, 16, 16, kCubeFaceCols[f]);
+                }
+            }
+
+            ctx->reset();
+            return T3D_OK;
+        }
+
+        TResult verify() override
+        {
+            if (mFailures > 0)
+            {
+                APP_LOG_DEBUG("[%s] FAILED : total %u sub-checks failed", getName(), mFailures);
+                return T3D_ERR_FAIL;
+            }
+            return T3D_OK;
+        }
+
+    private:
+        FullscreenDraw          mDraw;
+        ShaderVariantPtr        mMrtCBPS;
+        ShaderPtr               mDummyMrtCBPS;
+        ShaderVariantPtr        mSampleVS;
+        ShaderPtr               mDummySampleVS;
+        ShaderVariantPtr        mExpandGS;
+        ShaderPtr               mDummyExpandGS;
+        ShaderVariantPtr        mHighSlotPS;
+        ShaderPtr               mDummyHighSlotPS;
+        ShaderVariantPtr        mPsUavPS;
+        ShaderPtr               mDummyPsUavPS;
+        ComputeKernelPtr        mCsUavKernel;
+
+        VertexDeclarationPtr    mSampleVSDecl;
+        VertexBufferPtr         mPointVB;
+        SamplerStatePtr         mPointSampler;
+        ConstantBufferPtr       mOffsetCB;
+        size_t                  mCBOffset {256};
+        StructuredBufferPtr     mPsUavBuf;
+
+        RenderTexturePtr        mMrtColors[3];
+        RenderTexturePtr        mBlitSrc32;
+        RenderTexturePtr        mBlitSrc16;
+        RenderTexturePtr        mBlitDst16;
+        RenderTexturePtr        mGsOut16;
+        RenderTexturePtr        mLowSrvTex16;
+        RenderTexturePtr        mUavDraw16;
+        RenderTexturePtr        mBlitUavDst16;
+        RenderTexturePtr        mPredDraw16;
+        RenderTexturePtr        mPredBlitDst16;
+        RenderTexturePtr        mPredCopyDst16;
+        RenderTexturePtr        mCubeDst;
+        RenderTexturePtr        mCubeSrc;
+        RenderTexturePtr        mFaceSrc[2];
+        RenderTexturePtr        mFaceOut[2];
+
+        uint32_t                mFailures {0};
+    };
 }
 
 
@@ -7063,6 +7773,7 @@ void buildComputeCases(std::vector<ComputeCasePtr> &cases)
     cases.emplace_back(new CaseDeviceLostRHIContract());
     cases.emplace_back(new CaseMRTAttachmentValidationContract());
     cases.emplace_back(new CaseTextureCreationAndResizeContract());
+    cases.emplace_back(new CaseBlitStateIsolationContract());
 }
 
 uint32_t currentBackendBit()
