@@ -1065,12 +1065,16 @@ namespace Tiny3D
         TResult validateIndirectArgs(RenderBuffer *argsBuffer, size_t argsOffset, size_t argsSize);
 
         /**
-         * \brief 按描述为 d3dBuffer 创建纹理与视图，createRenderTexture 与 resizeRenderTexture 共用
-         * \param [in] buffer : 引擎侧像素缓冲，提供描述与 Usage
+         * \brief 按描述快照为 d3dBuffer 创建纹理与视图，createRenderTexture 与 resizeRenderTexture 共用
+         * \param [in] rtDesc : 渲染纹理描述快照（按值传入，避免跨线程读写 RenderTexture::mDesc 竞争）
+         * \param [in] usage : 缓冲用途
+         * \param [in] cpuAccessMode : CPU 访问许可
+         * \param [in] gpuAccess : GPU 访问标志
          * \param [in] d3dBuffer : 待填充的 RHI 对象，调用前其 COM 成员必须为 nullptr
-         * \return 调用成功返回 T3D_OK
+         * \return 调用成功返回 T3D_OK；失败时清理半成品并返回错误码
          */
-        TResult buildRenderTextureResources(PixelBuffer2D *buffer, D3D11PixelBuffer2D *d3dBuffer);
+        TResult buildRenderTextureResources(const PixelBuffer2DDesc &rtDesc, Usage usage, uint32_t cpuAccessMode,
+            uint32_t gpuAccess, D3D11PixelBuffer2D *d3dBuffer);
 
         /**
          * \brief 释放 d3dBuffer 上的全部 COM 对象，并先解绑管线上可能残留的引用

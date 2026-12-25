@@ -1349,14 +1349,32 @@ namespace Tiny3D
         }
 
         D3D11PixelBuffer2DPtr d3dPixelBuffer = D3D11PixelBuffer2D::create();
+        d3dPixelBuffer->setCreationState(RHIResource::CreationState::kPending);
 
-        auto lambda = [this](const PixelBuffer2DPtr &buffer, const D3D11PixelBuffer2DPtr &d3dPixelBuffer)
+        const PixelBuffer2DDesc descSnapshot = desc;
+        const Usage usage = buffer->getUsage();
+        const uint32_t cpuAccessMode = buffer->getCPUAccessMode();
+        const uint32_t gpuAccess = buffer->getGPUAccess();
+        const String debugName = buffer->getDebugName();
+
+        auto lambda = [this](const PixelBuffer2DDesc &rtDesc, Usage usage, uint32_t cpuAccessMode, uint32_t gpuAccess,
+            const String &debugName, const D3D11PixelBuffer2DPtr &d3dPixelBuffer)
         {
-            return buildRenderTextureResources(buffer.get(), d3dPixelBuffer.get());
+            TResult ret = buildRenderTextureResources(rtDesc, usage, cpuAccessMode, gpuAccess, d3dPixelBuffer.get());
+            if (T3D_SUCCEEDED(ret))
+            {
+                d3dPixelBuffer->setCreationState(RHIResource::CreationState::kReady, T3D_OK);
+            }
+            else
+            {
+                reportResourceCreationFailure(d3dPixelBuffer.get(), ret, debugName,
+                    "D3D11 createRenderTexture failed on RHI execution");
+            }
+            return ret;
         };
 
-        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, PixelBuffer2DPtr(buffer), D3D11PixelBuffer2DPtr(d3dPixelBuffer));
-        if (T3D_FAILED(ret))
+        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, descSnapshot, usage, cpuAccessMode, gpuAccess, debugName, d3dPixelBuffer);
+        if (T3D_FAILED(ret) || d3dPixelBuffer->isFailed())
         {
             d3dPixelBuffer = nullptr;
         }
@@ -1366,33 +1384,34 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult D3D11Context::buildRenderTextureResources(PixelBuffer2D *buffer, D3D11PixelBuffer2D *d3dPixelBuffer)
+    TResult D3D11Context::buildRenderTextureResources(const PixelBuffer2DDesc &rtDesc, Usage usage, uint32_t cpuAccessMode,
+        uint32_t gpuAccess, D3D11PixelBuffer2D *d3dPixelBuffer)
     {
         TResult ret = T3D_OK;
 
         do
         {
-            if (buffer == nullptr || d3dPixelBuffer == nullptr)
+            if (d3dPixelBuffer == nullptr)
             {
-                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "buildRenderTextureResources: buffer is null (dangling pointer?)");
+                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "buildRenderTextureResources: d3dPixelBuffer is null !");
                 ret = T3D_ERR_INVALID_POINTER;
                 break;
             }
 
             // 获取支持的 MSAA
-            UINT uMSAACount = buffer->getDescriptor().sampleDesc.Count;
-            UINT uMSAAQuality = buffer->getDescriptor().sampleDesc.Quality;
+            UINT uMSAACount = rtDesc.sampleDesc.Count;
+            UINT uMSAAQuality = rtDesc.sampleDesc.Quality;
 
-            DXGI_FORMAT format = D3D11Mapping::get(buffer->getDescriptor().format);
+            DXGI_FORMAT format = D3D11Mapping::get(rtDesc.format);
 
             // 走完整映射而不是单独译 CPUAccessMode：渲染纹理是 DEFAULT 资源，
             // kCPURead 只是读回许可，落到原生 CPUAccessFlags 上会让 CreateTexture2D 失败
             D3D11_USAGE d3dUsage = D3D11_USAGE_DEFAULT;
             uint32_t d3dAccess = 0;
-            ret = D3D11Mapping::get(buffer->getUsage(), buffer->getCPUAccessMode(), d3dUsage, d3dAccess);
+            ret = D3D11Mapping::get(usage, cpuAccessMode, d3dUsage, d3dAccess);
             if (T3D_FAILED(ret))
             {
-                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "buildRenderTextureResources : invalid usage [%d] / access mode [%u] !", buffer->getUsage(), buffer->getCPUAccessMode());
+                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "buildRenderTextureResources : invalid usage [%d] / access mode [%u] !", usage, cpuAccessMode);
                 break;
             }
 
@@ -1415,16 +1434,15 @@ namespace Tiny3D
                 {
                     ret = T3D_ERR_D3D11_CHECK_MULTISAMPLE;
                     T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "buildRenderTextureResources : format [%u] does not support %ux MSAA !",
-                        (uint32_t)buffer->getDescriptor().format, uMSAACount);
+                        (uint32_t)rtDesc.format, uMSAACount);
                     break;
                 }
                 
                 uMSAAQuality = uNumQuality - 1;
             }
             
-            const bool isColorRT = !PixelFormatUtil::isDepthFormat(buffer->getDescriptor().format);
+            const bool isColorRT = !PixelFormatUtil::isDepthFormat(rtDesc.format);
 
-            const PixelBuffer2DDesc &rtDesc = buffer->getDescriptor();
             const UINT uMipLevels = rtDesc.mipmaps == 0 ? 1 : rtDesc.mipmaps;
             const UINT uLayers = rtDesc.arraySize == 0 ? 1 : rtDesc.arraySize;
             const bool isCube = rtDesc.cubemap;
@@ -1441,13 +1459,13 @@ namespace Tiny3D
                 texDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE; // 设置纹理绑定标志
                 texDesc.CPUAccessFlags = d3dAccess; // 设置 CPU 访问标志
                 texDesc.MiscFlags = isCube ? D3D11_RESOURCE_MISC_TEXTURECUBE : 0;
-                if ((buffer->getGPUAccess() & kGPUGenerateMips) != 0 && uMipLevels > 1)
+                if ((gpuAccess & kGPUGenerateMips) != 0 && uMipLevels > 1)
                 {
                     // GenerateMips 要求资源同时带 RT 与 SRV 绑定，上面已经有了
                     texDesc.MiscFlags |= D3D11_RESOURCE_MISC_GENERATE_MIPS;
                 }
 
-                const bool wantsUAV = (buffer->getGPUAccess() & kGPUUnorderedAccess) != 0;
+                const bool wantsUAV = (gpuAccess & kGPUUnorderedAccess) != 0;
                 if (wantsUAV)
                 {
                     if (uMSAACount > 1)
@@ -1461,7 +1479,7 @@ namespace Tiny3D
                     }
                 }
 
-                const PixelFormat pixelFormat = buffer->getDescriptor().format;
+                const PixelFormat pixelFormat = rtDesc.format;
                 const DXGI_FORMAT viewFormat = D3D11Mapping::get(pixelFormat);
                 texDesc.Format = D3D11Mapping::getResourceFormat(pixelFormat,
                     (texDesc.BindFlags & D3D11_BIND_UNORDERED_ACCESS) != 0);
@@ -1570,17 +1588,17 @@ namespace Tiny3D
                 DXGI_FORMAT d3dSRVFormat = DXGI_FORMAT_UNKNOWN;
                 D3D11_SRV_DIMENSION srvDimension = D3D11_SRV_DIMENSION_UNKNOWN;
    
-                if (buffer->getDescriptor().shaderReadable)
+                if (rtDesc.shaderReadable)
                 {
                     // 纹理需要在 shader 中读取
                     uBindFlags |= D3D11_BIND_SHADER_RESOURCE;
 
-                    d3dTexFormat = D3D11Mapping::getDepthTypelessFormat(buffer->getDescriptor().format);
-                    d3dSRVFormat = D3D11Mapping::getDepthSRVFormat(buffer->getDescriptor().format);
+                    d3dTexFormat = D3D11Mapping::getDepthTypelessFormat(rtDesc.format);
+                    d3dSRVFormat = D3D11Mapping::getDepthSRVFormat(rtDesc.format);
                     T3D_ASSERT(d3dTexFormat != DXGI_FORMAT_UNKNOWN && d3dSRVFormat != DXGI_FORMAT_UNKNOWN);
 
                     // 给后续创建 SRV 用
-                    d3dDSVFormat = D3D11Mapping::get(buffer->getDescriptor().format);
+                    d3dDSVFormat = D3D11Mapping::get(rtDesc.format);
 
                     if (uMSAACount > 1)
                     {
@@ -1594,7 +1612,7 @@ namespace Tiny3D
                 else
                 {
                     // 纹理不需要在 shader 中读取，后续不创建 SRV
-                    d3dTexFormat = D3D11Mapping::get(buffer->getDescriptor().format);
+                    d3dTexFormat = D3D11Mapping::get(rtDesc.format);
                     d3dDSVFormat = d3dTexFormat;
                 }
                 
@@ -1651,7 +1669,7 @@ namespace Tiny3D
                     break;
                 }
 
-                if (buffer->getDescriptor().shaderReadable)
+                if (rtDesc.shaderReadable)
                 {
                     // 创建 SRV
                     D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc;
@@ -1905,35 +1923,113 @@ namespace Tiny3D
         }
 
         PixelBuffer2D *pixelBuffer = static_cast<PixelBuffer2D *>(rt->getPixelBuffer());
-        if (pixelBuffer == nullptr || pixelBuffer->getRHIResource() == nullptr)
+        if (pixelBuffer == nullptr || !pixelBuffer->hasValidRHIResource())
         {
-            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "resizeRenderTexture : render texture [%s] has no RHI resource !", rt->getName().c_str());
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "resizeRenderTexture : render texture [%s] has no valid RHI resource !", rt->getName().c_str());
             return T3D_ERR_INVALID_POINTER;
         }
 
-        // 调用方（RenderTexture::resize）已经把描述改成新尺寸，这里只做一致性校验
-        if (pixelBuffer->getDescriptor().width != w || pixelBuffer->getDescriptor().height != h)
+        const PixelBuffer2DDesc descSnapshot = pixelBuffer->getDescriptor();
+        // 调用方（RenderTexture::resize）已经把描述改成新尺寸，这里做一致性校验
+        if (descSnapshot.width != w || descSnapshot.height != h)
         {
             T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "resizeRenderTexture : descriptor [%u x %u] does not match requested size [%u x %u] !",
-                pixelBuffer->getDescriptor().width, pixelBuffer->getDescriptor().height, w, h);
+                descSnapshot.width, descSnapshot.height, w, h);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        // 复用创建阶段完整校验（格式 / MSAA / 布局 / Cube 正方形 / mip 链上限 / usage）
+        if (!checkCreateFormat("resizeRenderTexture", descSnapshot.format)
+            || !checkCreateSamples("resizeRenderTexture", mD3DDevice, descSnapshot.format, descSnapshot.sampleDesc.Count)
+            || !mCapabilities.checkRenderTextureFormat(LOG_TAG_D3D11RENDERER, "resizeRenderTexture", descSnapshot.format,
+                descSnapshot.sampleDesc.Count, (pixelBuffer->getGPUAccess() & kGPUUnorderedAccess) != 0)
+            || !mCapabilities.checkRenderTextureLayout(LOG_TAG_D3D11RENDERER, "resizeRenderTexture", descSnapshot, pixelBuffer->getGPUAccess()))
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        D3D11_USAGE d3dUsage;
+        uint32_t d3dAccess = 0;
+        if (T3D_FAILED(D3D11Mapping::get(pixelBuffer->getUsage(), pixelBuffer->getCPUAccessMode(), d3dUsage, d3dAccess)))
+        {
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "resizeRenderTexture : invalid usage [%d] / access mode [%u] !",
+                pixelBuffer->getUsage(), pixelBuffer->getCPUAccessMode());
             return T3D_ERR_INVALID_PARAM;
         }
 
         D3D11PixelBuffer2D *d3dPixelBuffer = static_cast<D3D11PixelBuffer2D *>(pixelBuffer->getRHIResource().get());
+        const Usage usage = pixelBuffer->getUsage();
+        const uint32_t cpuAccessMode = pixelBuffer->getCPUAccessMode();
+        const uint32_t gpuAccess = pixelBuffer->getGPUAccess();
+        const String debugName = pixelBuffer->getDebugName();
 
-        auto lambda = [this](const PixelBuffer2DPtr &pixelBuffer, const D3D11PixelBuffer2DPtr &d3dPixelBuffer, const String &debugName)
+        // 事务性 build-then-swap：先在临时对象上构建新纹理与视图，成功后再解绑释放旧资源并替换，
+        // 失败时原纹理、内容和全部视图完全不受影响
+        TResult execRet = T3D_OK;
+        auto lambda = [this](const PixelBuffer2DDesc &targetDesc, Usage usage, uint32_t cpuAccessMode, uint32_t gpuAccess,
+            const D3D11PixelBuffer2DPtr &d3dPixelBuffer, const String &debugName, TResult *outRet) -> TResult
         {
+            if (d3dPixelBuffer == nullptr || d3dPixelBuffer->isFailed())
+            {
+                if (outRet != nullptr)
+                {
+                    *outRet = T3D_ERR_INVALID_POINTER;
+                }
+                return T3D_ERR_INVALID_POINTER;
+            }
+
+            D3D11PixelBuffer2DPtr tempBuffer = D3D11PixelBuffer2D::create();
+            TResult ret = buildRenderTextureResources(targetDesc, usage, cpuAccessMode, gpuAccess, tempBuffer.get());
+            if (T3D_FAILED(ret))
+            {
+                // 构建失败，保留原 d3dPixelBuffer 的原生纹理、内容与所有视图
+                if (outRet != nullptr)
+                {
+                    *outRet = ret;
+                }
+                return ret;
+            }
+
             releaseRenderTextureResources(d3dPixelBuffer.get());
-            TResult ret = buildRenderTextureResources(pixelBuffer.get(), d3dPixelBuffer.get());
-            if (T3D_SUCCEEDED(ret) && !debugName.empty())
+
+            d3dPixelBuffer->D3DTexture = tempBuffer->D3DTexture;
+            d3dPixelBuffer->D3DSRView = tempBuffer->D3DSRView;
+            d3dPixelBuffer->D3DRTView = tempBuffer->D3DRTView;
+            d3dPixelBuffer->D3DResolveTex = tempBuffer->D3DResolveTex;
+            d3dPixelBuffer->D3DDSView = tempBuffer->D3DDSView;
+            d3dPixelBuffer->D3DUAView = tempBuffer->D3DUAView;
+            tempBuffer->D3DTexture = nullptr;
+            tempBuffer->D3DSRView = nullptr;
+            tempBuffer->D3DRTView = nullptr;
+            tempBuffer->D3DResolveTex = nullptr;
+            tempBuffer->D3DDSView = nullptr;
+            tempBuffer->D3DUAView = nullptr;
+
+            if (!debugName.empty())
             {
                 // 重建出来的是新 COM 对象，名字要重新打
                 applyDebugName(d3dPixelBuffer.get(), debugName);
             }
-            return ret;
+
+            if (outRet != nullptr)
+            {
+                *outRet = T3D_OK;
+            }
+            return T3D_OK;
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, PixelBuffer2DPtr(pixelBuffer), D3D11PixelBuffer2DPtr(d3dPixelBuffer), pixelBuffer->getDebugName());
+        TResult enqueueRet = ENQUEUE_UNIQUE_COMMAND(lambda, descSnapshot, usage, cpuAccessMode, gpuAccess,
+            D3D11PixelBuffer2DPtr(d3dPixelBuffer), debugName, &execRet);
+        if (T3D_FAILED(enqueueRet))
+        {
+            return enqueueRet;
+        }
+        // RHI 线程模式下同步等待重建完成，确保拿到真实 GPU 结果并在失败时由 RenderTexture::resize 精确回滚 mDesc
+        if (T3D_RHI_THREAD.isRunning())
+        {
+            T3D_AGENT.syncRHIThread();
+        }
+        return execRet;
     }
 
     //--------------------------------------------------------------------------
@@ -3868,9 +3964,9 @@ namespace Tiny3D
     {
         const auto &desc = buffer->getDescriptor();
 
-        if (desc.width == 0)
+        if (!RHICapabilities::checkTextureLayout(LOG_TAG_D3D11RENDERER, "createPixelBuffer1D",
+                1, desc.width, 1, 1, desc.arraySize, desc.mipmaps, false, 1))
         {
-            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "createPixelBuffer1D : invalid size [%u] !", desc.width);
             return nullptr;
         }
         if (!checkCreateFormat("createPixelBuffer1D", desc.format)
@@ -3939,8 +4035,10 @@ namespace Tiny3D
         }
 
         D3D11PixelBuffer1DPtr d3dBuffer = D3D11PixelBuffer1D::create();
+        d3dBuffer->setCreationState(RHIResource::CreationState::kPending);
+        const String debugName = buffer->getDebugName();
 
-        auto lambda = [this, uavFormat](const D3D11_TEXTURE1D_DESC &d3dDesc, const D3D11_SHADER_RESOURCE_VIEW_DESC &d3dSRVDesc, const D3D11PixelBuffer1DPtr &d3dBuffer, TArray<D3D11_SUBRESOURCE_DATA> &subresources, Buffer &ownedBuffer)
+        auto lambda = [this, uavFormat](const D3D11_TEXTURE1D_DESC &d3dDesc, const D3D11_SHADER_RESOURCE_VIEW_DESC &d3dSRVDesc, const D3D11PixelBuffer1DPtr &d3dBuffer, TArray<D3D11_SUBRESOURCE_DATA> &subresources, Buffer &ownedBuffer, const String &debugName)
         {
             TResult ret = T3D_OK;
 
@@ -3983,10 +4081,28 @@ namespace Tiny3D
 
             ownedBuffer.release();
 
+            if (T3D_SUCCEEDED(ret))
+            {
+                d3dBuffer->setCreationState(RHIResource::CreationState::kReady, T3D_OK);
+            }
+            else
+            {
+                d3dBuffer->SubViews.release();
+                D3D_SAFE_RELEASE(d3dBuffer->D3DUAView);
+                D3D_SAFE_RELEASE(d3dBuffer->D3DSRView);
+                D3D_SAFE_RELEASE(d3dBuffer->D3DTexture);
+                reportResourceCreationFailure(d3dBuffer.get(), ret, debugName,
+                    "D3D11 createPixelBuffer1D failed on RHI execution");
+            }
+
             return ret;
         };
 
-        ENQUEUE_UNIQUE_COMMAND(lambda, d3dDesc, d3dSRVDesc, d3dBuffer, subresources, ownedBuffer);
+        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, d3dDesc, d3dSRVDesc, d3dBuffer, subresources, ownedBuffer, debugName);
+        if (T3D_FAILED(ret) || d3dBuffer->isFailed())
+        {
+            d3dBuffer = nullptr;
+        }
 
         return d3dBuffer;
     }
@@ -3997,9 +4113,9 @@ namespace Tiny3D
     {
         const auto &desc = buffer->getDescriptor();
 
-        if (desc.width == 0 || desc.height == 0)
+        if (!RHICapabilities::checkTextureLayout(LOG_TAG_D3D11RENDERER, "createPixelBuffer2D",
+                2, desc.width, desc.height, 1, desc.arraySize, desc.mipmaps, false, desc.sampleDesc.Count))
         {
-            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "createPixelBuffer2D : invalid size [%u x %u] !", desc.width, desc.height);
             return nullptr;
         }
         if (!checkCreateFormat("createPixelBuffer2D", desc.format)
@@ -4108,8 +4224,10 @@ namespace Tiny3D
         }
 
         D3D11PixelBuffer2DPtr d3dBuffer = D3D11PixelBuffer2D::create();
+        d3dBuffer->setCreationState(RHIResource::CreationState::kPending);
+        const String debugName = buffer->getDebugName();
 
-        auto lambda = [this, uavFormat](const D3D11_TEXTURE2D_DESC &d3dDesc, const D3D11_SHADER_RESOURCE_VIEW_DESC &d3dSRVDesc, const D3D11PixelBuffer2DPtr &d3dBuffer, TArray<D3D11_SUBRESOURCE_DATA> &subresources, Buffer &ownedBuffer)
+        auto lambda = [this, uavFormat](const D3D11_TEXTURE2D_DESC &d3dDesc, const D3D11_SHADER_RESOURCE_VIEW_DESC &d3dSRVDesc, const D3D11PixelBuffer2DPtr &d3dBuffer, TArray<D3D11_SUBRESOURCE_DATA> &subresources, Buffer &ownedBuffer, const String &debugName)
         {
             TResult ret = T3D_OK;
 
@@ -4152,10 +4270,28 @@ namespace Tiny3D
 
             ownedBuffer.release();
 
+            if (T3D_SUCCEEDED(ret))
+            {
+                d3dBuffer->setCreationState(RHIResource::CreationState::kReady, T3D_OK);
+            }
+            else
+            {
+                d3dBuffer->SubViews.release();
+                D3D_SAFE_RELEASE(d3dBuffer->D3DUAView);
+                D3D_SAFE_RELEASE(d3dBuffer->D3DSRView);
+                D3D_SAFE_RELEASE(d3dBuffer->D3DTexture);
+                reportResourceCreationFailure(d3dBuffer.get(), ret, debugName,
+                    "D3D11 createPixelBuffer2D failed on RHI execution");
+            }
+
             return ret;
         };
 
-        ENQUEUE_UNIQUE_COMMAND(lambda, d3dDesc, d3dSRVDesc, d3dBuffer, subresources, ownedBuffer);
+        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, d3dDesc, d3dSRVDesc, d3dBuffer, subresources, ownedBuffer, debugName);
+        if (T3D_FAILED(ret) || d3dBuffer->isFailed())
+        {
+            d3dBuffer = nullptr;
+        }
 
         return d3dBuffer;
     }
@@ -4166,9 +4302,9 @@ namespace Tiny3D
     {
         const auto &desc = buffer->getDescriptor();
 
-        if (desc.width == 0 || desc.height == 0 || desc.depth == 0)
+        if (!RHICapabilities::checkTextureLayout(LOG_TAG_D3D11RENDERER, "createPixelBuffer3D",
+                3, desc.width, desc.height, desc.depth, 1, desc.mipmaps, false, 1))
         {
-            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "createPixelBuffer3D : invalid size [%u x %u x %u] !", desc.width, desc.height, desc.depth);
             return nullptr;
         }
         if (!checkCreateFormat("createPixelBuffer3D", desc.format)
@@ -4224,8 +4360,10 @@ namespace Tiny3D
         d3dSRVDesc.Texture3D.MipLevels = mipLevels;
 
         D3D11PixelBuffer3DPtr d3dBuffer = D3D11PixelBuffer3D::create();
+        d3dBuffer->setCreationState(RHIResource::CreationState::kPending);
+        const String debugName = buffer->getDebugName();
 
-        auto lambda = [this, uavFormat](const D3D11_TEXTURE3D_DESC &d3dDesc, const D3D11_SHADER_RESOURCE_VIEW_DESC &d3dSRVDesc, const D3D11PixelBuffer3DPtr &d3dBuffer, TArray<D3D11_SUBRESOURCE_DATA> &subresources, Buffer &ownedBuffer)
+        auto lambda = [this, uavFormat](const D3D11_TEXTURE3D_DESC &d3dDesc, const D3D11_SHADER_RESOURCE_VIEW_DESC &d3dSRVDesc, const D3D11PixelBuffer3DPtr &d3dBuffer, TArray<D3D11_SUBRESOURCE_DATA> &subresources, Buffer &ownedBuffer, const String &debugName)
         {
             TResult ret = T3D_OK;
 
@@ -4268,10 +4406,28 @@ namespace Tiny3D
 
             ownedBuffer.release();
 
+            if (T3D_SUCCEEDED(ret))
+            {
+                d3dBuffer->setCreationState(RHIResource::CreationState::kReady, T3D_OK);
+            }
+            else
+            {
+                d3dBuffer->SubViews.release();
+                D3D_SAFE_RELEASE(d3dBuffer->D3DUAView);
+                D3D_SAFE_RELEASE(d3dBuffer->D3DSRView);
+                D3D_SAFE_RELEASE(d3dBuffer->D3DTexture);
+                reportResourceCreationFailure(d3dBuffer.get(), ret, debugName,
+                    "D3D11 createPixelBuffer3D failed on RHI execution");
+            }
+
             return ret;
         };
 
-        ENQUEUE_UNIQUE_COMMAND(lambda, d3dDesc, d3dSRVDesc, d3dBuffer, subresources, ownedBuffer);
+        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, d3dDesc, d3dSRVDesc, d3dBuffer, subresources, ownedBuffer, debugName);
+        if (T3D_FAILED(ret) || d3dBuffer->isFailed())
+        {
+            d3dBuffer = nullptr;
+        }
 
         return d3dBuffer;
     }
@@ -4282,9 +4438,9 @@ namespace Tiny3D
     {
         const auto &desc = buffer->getDescriptor();
 
-        if (desc.width == 0 || desc.height == 0)
+        if (!RHICapabilities::checkTextureLayout(LOG_TAG_D3D11RENDERER, "createPixelBufferCubemap",
+                2, desc.width, desc.height, 1, desc.arraySize, desc.mipmaps, true, desc.sampleDesc.Count))
         {
-            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "createPixelBufferCubemap : invalid size [%u x %u] !", desc.width, desc.height);
             return nullptr;
         }
         if (!checkCreateFormat("createPixelBufferCubemap", desc.format)
@@ -4352,8 +4508,10 @@ namespace Tiny3D
         }
 
         D3D11PixelBufferCubemapPtr d3dBuffer = D3D11PixelBufferCubemap::create();
+        d3dBuffer->setCreationState(RHIResource::CreationState::kPending);
+        const String debugName = buffer->getDebugName();
 
-        auto lambda = [this](const D3D11_TEXTURE2D_DESC &d3dDesc, const D3D11_SHADER_RESOURCE_VIEW_DESC &d3dSRVDesc, const D3D11PixelBufferCubemapPtr &d3dBuffer, TArray<D3D11_SUBRESOURCE_DATA> &subresources, Buffer &ownedBuffer)
+        auto lambda = [this](const D3D11_TEXTURE2D_DESC &d3dDesc, const D3D11_SHADER_RESOURCE_VIEW_DESC &d3dSRVDesc, const D3D11PixelBufferCubemapPtr &d3dBuffer, TArray<D3D11_SUBRESOURCE_DATA> &subresources, Buffer &ownedBuffer, const String &debugName)
         {
             TResult ret = T3D_OK;
 
@@ -4386,10 +4544,27 @@ namespace Tiny3D
 
             ownedBuffer.release();
 
+            if (T3D_SUCCEEDED(ret))
+            {
+                d3dBuffer->setCreationState(RHIResource::CreationState::kReady, T3D_OK);
+            }
+            else
+            {
+                d3dBuffer->SubViews.release();
+                D3D_SAFE_RELEASE(d3dBuffer->D3DSRView);
+                D3D_SAFE_RELEASE(d3dBuffer->D3DTexture);
+                reportResourceCreationFailure(d3dBuffer.get(), ret, debugName,
+                    "D3D11 createPixelBufferCubemap failed on RHI execution");
+            }
+
             return ret;
         };
 
-        ENQUEUE_UNIQUE_COMMAND(lambda, d3dDesc, d3dSRVDesc, d3dBuffer, subresources, ownedBuffer);
+        TResult ret = ENQUEUE_UNIQUE_COMMAND(lambda, d3dDesc, d3dSRVDesc, d3dBuffer, subresources, ownedBuffer, debugName);
+        if (T3D_FAILED(ret) || d3dBuffer->isFailed())
+        {
+            d3dBuffer = nullptr;
+        }
 
         return d3dBuffer;
     }
@@ -6436,9 +6611,9 @@ namespace Tiny3D
     {
         outRequest = nullptr;
 
-        if (src == nullptr || src->getRHIResource() == nullptr)
+        if (src == nullptr || !src->hasValidRHIResource())
         {
-            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "readback : source buffer is null or has no RHI resource !");
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "readback : source buffer is null or has no valid RHI resource !");
             return ReadbackHandle::invalid();
         }
 
@@ -8451,6 +8626,16 @@ namespace Tiny3D
             T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "%s : subresources size %zu must be 0 or equal to buffers size %zu !",
                 func, subresources.size(), buffers.size());
             return T3D_ERR_INVALID_PARAM;
+        }
+
+        for (size_t i = 0; i < buffers.size(); ++i)
+        {
+            if (buffers[i] != nullptr && !buffers[i]->hasValidRHIResource())
+            {
+                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "%s : pixel buffer at slot %zu has invalid or failed RHI resource !",
+                    func, i);
+                return T3D_ERR_INVALID_POINTER;
+            }
         }
 
         auto lambda = [this](SetShaderResources setShaderResources, uint32_t startSlot, const PixelBuffers &buffers,
