@@ -57,6 +57,7 @@ namespace Tiny3D
     std::unique_ptr<IMetalProbeCase> createReadOnlyDepthProbeCase();
     std::unique_ptr<IMetalProbeCase> createResizeProbeCase();
     std::unique_ptr<IMetalProbeCase> createReadbackProbeCase();
+    std::unique_ptr<IMetalProbeCase> createQueriesProbeCase();
 }
 
 

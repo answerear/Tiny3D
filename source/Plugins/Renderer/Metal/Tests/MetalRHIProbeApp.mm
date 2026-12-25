@@ -157,6 +157,10 @@ TResult MetalRHIProbeApp::go(int32_t argc, char *argv[])
     {
         mCase = createReadbackProbeCase();
     }
+    else if (mCaseName == "queries")
+    {
+        mCase = createQueriesProbeCase();
+    }
     else
     {
         fprintf(stderr, "MetalRHIProbe: unknown case '%s'\n", mCaseName.c_str());
