@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * This file is part of Tiny3D (Tiny 3D Graphic Rendering Engine)
  * Copyright (C) 2015-2017  Answer Wong
  * For latest info, see https://github.com/asnwerear/Tiny3D
@@ -157,6 +157,18 @@ namespace Tiny3D
          * \return 返回 new 出的 UnixSharedLibrary，所有权归调用方
          */
         virtual ISharedLibrary *createPlatformSharedLibrary() override;
+
+        /**
+         * \brief 创建 macOS 系统服务对象
+         * \return 返回 new 出的 OSXSystemServices，所有权归调用方
+         */
+        virtual ISystemServices *createPlatformSystemServices() override;
+
+        /**
+         * \brief 创建 macOS 系统文件对话框对象
+         * \return 返回 new 出的 OSXFileDialog，所有权归调用方
+         */
+        virtual IPlatformFileDialog *createPlatformFileDialog() override;
 
         /**
          * \brief 返回本工厂对应的平台枚举

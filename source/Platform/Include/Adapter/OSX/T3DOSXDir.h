@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * This file is part of Tiny3D (Tiny 3D Graphic Rendering Engine)
  * Copyright (C) 2015-2017  Answer Wong
  * For latest info, see https://github.com/asnwerear/Tiny3D
@@ -84,6 +84,10 @@ namespace Tiny3D
          * \return 与 getAppPath() 相同
          */
         virtual String getLibraryPath() const override;
+
+        virtual bool isCaseSensitiveFileSystem() const override;
+        virtual String resolveExecutablePath(const String &baseDir, const String &appName) const override;
+        virtual TResult moveToTrash(const String &path) override;
     };
 }
 

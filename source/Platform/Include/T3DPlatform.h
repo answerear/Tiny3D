@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -38,6 +38,8 @@ namespace Tiny3D
     class ThreadSingleton;
     class ThreadManager;
     class ZipAssetManager;
+    class SystemServices;
+    class FileDialog;
     
     /**
      * \brief 平台单例。构造时创建工厂和平台实现，以及线程、控制台、区域、设备、定时器、Zip 资源管理器
@@ -103,6 +105,8 @@ namespace Tiny3D
         DeviceInfo      *mDeviceInfo {nullptr};
         ThreadSingleton *mThreadSingleton {nullptr};
         ZipAssetManager *mAssetMgr {nullptr};
+        SystemServices  *mSystemServices {nullptr};
+        FileDialog      *mFileDialog {nullptr};
     };
 
     /// 展开为 (Platform::getInstance())。getInstance 对 m_pInstance 解引用

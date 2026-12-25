@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * This file is part of Tiny3D (Tiny 3D Graphic Rendering Engine)
  * Copyright (C) 2015-2017  Answer Wong
  * For latest info, see https://github.com/asnwerear/Tiny3D
@@ -192,6 +192,21 @@ namespace Tiny3D
          * \return 分配失败，或 open(path, FileDataStream::E_MODE_READ_ONLY) 失败时返回 nullptr。成功返回已打开的 FileDataStream，调用方负责释放
          */
         virtual DataStream *openAsset(const String &path) const override;
+
+        /**
+         * \brief 默认文件系统是否大小写敏感（Unix 基类默认返回 true）
+         */
+        virtual bool isCaseSensitiveFileSystem() const override;
+
+        /**
+         * \brief 默认按原生分隔符拼接裸可执行文件名
+         */
+        virtual String resolveExecutablePath(const String &baseDir, const String &appName) const override;
+
+        /**
+         * \brief 默认移入回收站实现（移动端等未支持环境返回 T3D_ERR_NOT_SUPPORT）
+         */
+        virtual TResult moveToTrash(const String &path) override;
 
     protected:
         /**

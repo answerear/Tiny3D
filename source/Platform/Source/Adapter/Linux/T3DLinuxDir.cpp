@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * This file is part of Tiny3D (Tiny 3D Graphic Rendering Engine)
  * Copyright (C) 2015-2017  Answer Wong
  * For latest info, see https://github.com/asnwerear/Tiny3D
@@ -18,6 +18,7 @@
  ******************************************************************************/
 
 #include "Adapter/Linux/T3DLinuxDir.h"
+#include "T3DPlatformErrorDef.h"
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -111,6 +112,25 @@ namespace Tiny3D
     String LinuxDir::getWritablePath() const
     {
         return getAppPath() + "/Documents";
+    }
+
+    bool LinuxDir::isCaseSensitiveFileSystem() const
+    {
+        // TODO(Linux): Linux 默认文件系统区分大小写
+        return true;
+    }
+
+    String LinuxDir::resolveExecutablePath(const String &baseDir, const String &appName) const
+    {
+        // TODO(Linux): 拼接 baseDir + "/" + appName
+        return UnixDir::resolveExecutablePath(baseDir, appName);
+    }
+
+    TResult LinuxDir::moveToTrash(const String &path)
+    {
+        // TODO(Linux): 优先通过受控 Process 调用 gio trash，缺失时回退 kioclient5 move <path> trash:/
+        (void)path;
+        return T3D_ERR_NOT_IMPLEMENT;
     }
 }
 

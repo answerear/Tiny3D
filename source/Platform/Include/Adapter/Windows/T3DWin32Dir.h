@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -197,6 +197,10 @@ namespace Tiny3D
 
         /// 返回 Windows 路径分隔符 '\\'
         virtual char getNativeSeparator() const override;
+
+        virtual bool isCaseSensitiveFileSystem() const override;
+        virtual String resolveExecutablePath(const String &baseDir, const String &appName) const override;
+        virtual TResult moveToTrash(const String &path) override;
 
         /**
          * \brief 从文件路径中提取根目录前缀
@@ -424,6 +428,10 @@ namespace Tiny3D
          * \return 成功返回堆分配的 FileDataStream 指针（所有权归调用方）；内存分配失败或打开失败时释放对象并返回 nullptr
          */
         DataStream *openAsset(const String &path) const override;
+
+        bool isCaseSensitiveFileSystem() const override;
+        String resolveExecutablePath(const String &baseDir, const String &appName) const override;
+        TResult moveToTrash(const String &path) override;
 
         /**
          * \brief 从路径中截取最后一个 '/' 或 '\\'（含分隔符本身）之前的前缀作为根目录

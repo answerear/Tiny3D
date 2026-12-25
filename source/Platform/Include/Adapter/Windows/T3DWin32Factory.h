@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -163,6 +163,18 @@ namespace Tiny3D
          * \return 返回新分配的 Win32SharedLibrary 实例指针，所有权归调用方
          */
         ISharedLibrary *createPlatformSharedLibrary() override;
+
+        /**
+         * \brief 创建系统外部打开与资源管理器定位服务实例
+         * \return 返回新分配的 Win32SystemServices 实例指针，所有权归调用方
+         */
+        ISystemServices *createPlatformSystemServices() override;
+
+        /**
+         * \brief 创建系统文件/文件夹对话框实例
+         * \return 返回新分配的 Win32FileDialog 实例指针，所有权归调用方
+         */
+        IPlatformFileDialog *createPlatformFileDialog() override;
 
         /**
          * \brief 获取当前工厂对应的平台枚举标识

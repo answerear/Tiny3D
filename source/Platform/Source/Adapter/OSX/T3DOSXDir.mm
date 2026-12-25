@@ -19,6 +19,7 @@
 
 #include "Adapter/OSX/T3DOSXDir.h"
 #include "IO/T3DDir.h"
+#include "T3DPlatformErrorDef.h"
 #include <limits.h>
 #include <mach-o/dyld.h>
 #include <string.h>
@@ -232,6 +233,27 @@ namespace Tiny3D
     String OSXDir::getLibraryPath() const
     {
         return getAppPath();
+    }
+
+    bool OSXDir::isCaseSensitiveFileSystem() const
+    {
+        // TODO(OSX): macOS APFS 默认大小写不敏感（可选查 NSURLVolumeSupportsCaseSensitiveNamesKey）
+        return false;
+    }
+
+    String OSXDir::resolveExecutablePath(const String &baseDir, const String &appName) const
+    {
+        // TODO(OSX): 优先探测 <baseDir>/<appName>.app/Contents/MacOS/<appName>，不存在则回退裸二进制路径
+        (void)baseDir;
+        (void)appName;
+        return String();
+    }
+
+    TResult OSXDir::moveToTrash(const String &path)
+    {
+        // TODO(OSX): 使用 NSFileManager trashItemAtURL 实现
+        (void)path;
+        return T3D_ERR_NOT_IMPLEMENT;
     }
 }
 

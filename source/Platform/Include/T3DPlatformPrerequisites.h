@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -58,6 +58,8 @@ namespace Tiny3D
     class TCPConnection;
     class TCPListener;
     class ZipAssetManager;
+    class SystemServices;
+    class FileDialog;
 
     /**
      * \brief 进程枚举回调。参数依次是进程 ID 和进程名

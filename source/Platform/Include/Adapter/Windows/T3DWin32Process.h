@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -62,6 +62,11 @@ namespace Tiny3D
          * \note 内部将路径与命令行转为 ANSI 后调用 CreateProcess，且不检查是否已有未关闭句柄
          */
         TResult start(const String &exePath, const String &cmdList) override;
+        TResult start(const ProcessStartInfo &info) override;
+        TResult takeOutput(ProcessOutput &out) override;
+        TResult startDetached(const String &exePath,
+                              const TArray<String> &args,
+                              const String &workingDir) override;
 
         /**
          * \brief 等待子进程结束

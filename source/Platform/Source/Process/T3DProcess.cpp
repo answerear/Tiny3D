@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -81,6 +81,50 @@ namespace Tiny3D
         }
 
         return T3D_ERR_IMPLEMENT_NOT_CREATED;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Process::start(const ProcessStartInfo &info)
+    {
+        if (mProcess == nullptr)
+        {
+            return T3D_ERR_NOT_SUPPORT;
+        }
+
+        return mProcess->start(info);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Process::takeOutput(ProcessOutput &out)
+    {
+        if (mProcess == nullptr)
+        {
+            out.stdoutText.clear();
+            out.stderrText.clear();
+            out.truncated = false;
+            return T3D_ERR_NOT_SUPPORT;
+        }
+
+        return mProcess->takeOutput(out);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Process::startDetached(const String &exePath,
+                                   const TArray<String> &args,
+                                   const String &workingDir)
+    {
+        IProcess *proc = T3D_PLATFORM_FACTORY.createPlatformProcess();
+        if (proc == nullptr)
+        {
+            return T3D_ERR_NOT_SUPPORT;
+        }
+
+        TResult ret = proc->startDetached(exePath, args, workingDir);
+        T3D_SAFE_DELETE(proc);
+        return ret;
     }
 
     //--------------------------------------------------------------------------

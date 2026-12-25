@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * This file is part of Tiny3D (Tiny 3D Graphic Rendering Engine)
  * Copyright (C) 2015-2017  Answer Wong
  * For latest info, see https://github.com/asnwerear/Tiny3D
@@ -34,6 +34,8 @@
 #include "Adapter/OSX/T3DOSXSyncObject.h"
 #include "Adapter/OSX/T3DOSXFSMonitor.h"
 #include "Adapter/OSX/T3DOSXAssetManager.h"
+#include "Adapter/OSX/T3DOSXSystemServices.h"
+#include "Adapter/OSX/T3DOSXFileDialog.h"
 
 namespace Tiny3D
 {
@@ -145,6 +147,16 @@ namespace Tiny3D
     ISharedLibrary *OSXFactory::createPlatformSharedLibrary()
     {
         return T3D_NEW UnixSharedLibrary();
+    }
+
+    ISystemServices *OSXFactory::createPlatformSystemServices()
+    {
+        return T3D_NEW OSXSystemServices();
+    }
+
+    IPlatformFileDialog *OSXFactory::createPlatformFileDialog()
+    {
+        return T3D_NEW OSXFileDialog();
     }
 
     EPlatform OSXFactory::getPlatform()

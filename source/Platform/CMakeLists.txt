@@ -87,6 +87,8 @@ set_project_files(Include\\\\Locale ${CMAKE_CURRENT_SOURCE_DIR}/Include/Locale/ 
 set_project_files(Include\\\\Network ${CMAKE_CURRENT_SOURCE_DIR}/Include/Network/ .h)
 set_project_files(Include\\\\Memory ${CMAKE_CURRENT_SOURCE_DIR}/Include/Memory/ .h)
 set_project_files(Include\\\\Asset ${CMAKE_CURRENT_SOURCE_DIR}/Include/Asset/ .h)
+set_project_files(Include\\\\System ${CMAKE_CURRENT_SOURCE_DIR}/Include/System/ .h)
+set_project_files(Include\\\\Dialog ${CMAKE_CURRENT_SOURCE_DIR}/Include/Dialog/ .h)
 
 if (TINY3D_OS_WINDOWS)
 	# Windows
@@ -133,6 +135,8 @@ set_project_files(Source\\\\Locale ${CMAKE_CURRENT_SOURCE_DIR}/Source/Locale/ .c
 set_project_files(Source\\\\Network ${CMAKE_CURRENT_SOURCE_DIR}/Source/Network/ .cpp)
 set_project_files(Source\\\\Memory ${CMAKE_CURRENT_SOURCE_DIR}/Source/Memory/ .cpp)
 set_project_files(Source\\\\Asset ${CMAKE_CURRENT_SOURCE_DIR}/Source/Asset/ .cpp)
+set_project_files(Source\\\\System ${CMAKE_CURRENT_SOURCE_DIR}/Source/System/ .cpp)
+set_project_files(Source\\\\Dialog ${CMAKE_CURRENT_SOURCE_DIR}/Source/Dialog/ .cpp)
 
 if (TINY3D_OS_WINDOWS)
 	# Windows

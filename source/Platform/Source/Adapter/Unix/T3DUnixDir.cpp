@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * This file is part of Tiny3D (Tiny 3D Graphic Rendering Engine)
  * Copyright (C) 2015-2017  Answer Wong
  * For latest info, see https://github.com/asnwerear/Tiny3D
@@ -19,6 +19,7 @@
 
 #include "Adapter/Unix/T3DUnixDir.h"
 #include "IO/T3DFileDataStream.h"
+#include "T3DPlatformErrorDef.h"
 #include <sys/stat.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -313,6 +314,37 @@ namespace Tiny3D
         }
 
         return fs;
+    }
+
+    bool UnixDir::isCaseSensitiveFileSystem() const
+    {
+        return true;
+    }
+
+    String UnixDir::resolveExecutablePath(const String &baseDir, const String &appName) const
+    {
+        if (appName.empty())
+        {
+            return String();
+        }
+
+        if (baseDir.empty())
+        {
+            return appName;
+        }
+
+        if (baseDir.back() == '/' || baseDir.back() == '\\')
+        {
+            return baseDir + appName;
+        }
+
+        return baseDir + getNativeSeparator() + appName;
+    }
+
+    TResult UnixDir::moveToTrash(const String &path)
+    {
+        (void)path;
+        return T3D_ERR_NOT_SUPPORT;
     }
 
     bool UnixDir::extractRoot(const String &strPath, String &strRoot)

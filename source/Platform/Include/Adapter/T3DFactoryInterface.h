@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -55,6 +55,8 @@ namespace Tiny3D
     class IFSMonitor;
     class IZipAssetManager;
     class ISharedLibrary;
+    class ISystemServices;
+    class IPlatformFileDialog;
 
     /**
      * \brief 平台类型。各平台工厂的 getPlatform 返回其中对应的一项
@@ -202,6 +204,18 @@ namespace Tiny3D
          * \return 新建的 ISharedLibrary。调用方负责 delete
          */
         virtual ISharedLibrary *createPlatformSharedLibrary() = 0;
+
+        /**
+         * \brief 创建系统外部打开与文件管理器定位服务对象
+         * \return 新建的 ISystemServices，调用方负责 delete。移动端当前返回 nullptr
+         */
+        virtual ISystemServices *createPlatformSystemServices() = 0;
+
+        /**
+         * \brief 创建系统文件/文件夹对话框对象
+         * \return 新建的 IPlatformFileDialog，调用方负责 delete。移动端当前返回 nullptr
+         */
+        virtual IPlatformFileDialog *createPlatformFileDialog() = 0;
 
         /**
          * \brief 当前平台类型

@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * This file is part of Tiny3D (Tiny 3D Graphic Rendering Engine)
  * Copyright (C) 2015-2017  Answer Wong
  * For latest info, see https://github.com/asnwerear/Tiny3D
@@ -81,6 +81,12 @@ namespace Tiny3D
         virtual IConsole *createPlatformConsole() override;
 
         /**
+         * \brief 创建 POSIX 进程对象
+         * \return 返回新分配的 PosixProcess，所有权归调用方
+         */
+        virtual IProcess *createPlatformProcess() override;
+
+        /**
          * \brief Linux 工厂不创建 Zip 资源管理器
          * \return 始终返回 nullptr
          */
@@ -91,6 +97,18 @@ namespace Tiny3D
          * \return 返回 new UnixSharedLibrary()。本函数不保存该指针
          */
         virtual ISharedLibrary *createPlatformSharedLibrary() override;
+
+        /**
+         * \brief 创建 Linux 系统服务对象
+         * \return 返回新分配的 LinuxSystemServices，所有权归调用方
+         */
+        virtual ISystemServices *createPlatformSystemServices() override;
+
+        /**
+         * \brief 创建 Linux 系统文件对话框对象
+         * \return 返回新分配的 LinuxFileDialog，所有权归调用方
+         */
+        virtual IPlatformFileDialog *createPlatformFileDialog() override;
 
         /**
          * \brief 返回 Linux 平台枚举

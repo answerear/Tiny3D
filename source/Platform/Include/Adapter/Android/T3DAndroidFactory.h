@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * This file is part of Tiny3D (Tiny 3D Graphic Rendering Engine)
  * Copyright (C) 2015-2017  Answer Wong
  * For latest info, see https://github.com/asnwerear/Tiny3D
@@ -161,6 +161,18 @@ namespace Tiny3D
          * \return T3D_NEW 得到的 UnixSharedLibrary 指针
          */
         virtual ISharedLibrary *createPlatformSharedLibrary() override;
+
+        /**
+         * \brief Android 平台当前不提供桌面系统服务适配器
+         * \return 固定返回 nullptr
+         */
+        virtual ISystemServices *createPlatformSystemServices() override;
+
+        /**
+         * \brief Android 平台当前不提供系统文件对话框适配器
+         * \return 固定返回 nullptr
+         */
+        virtual IPlatformFileDialog *createPlatformFileDialog() override;
 
         /**
          * \brief 返回当前工厂对应的平台

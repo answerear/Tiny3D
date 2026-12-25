@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -47,6 +47,8 @@
 #include <IO/T3DDir.h>
 #include <IO/T3DFileSystemMonitor.h>
 #include <Asset/T3DZipAssetManager.h>
+#include <System/T3DSystemServices.h>
+#include <Dialog/T3DFileDialog.h>
 #include <Console/T3DConsole.h>
 #include <Device/T3DDeviceInfo.h>
 #include <Thread/T3DQueuedJob.h>

@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -341,6 +341,42 @@ namespace Tiny3D
          * \note 只丢掉独立的 "." 分量。名字里的点（如 ".cxx"）会保留。空串的首字符不是 '.'，结果为空串
          */
         static String formatPath(const String &path);
+
+        /**
+         * \brief 当前平台默认文件系统是否大小写敏感
+         * \return 静态 IDir 存在时返回其 isCaseSensitiveFileSystem() 结果；否则保守返回 true
+         */
+        static bool isCaseSensitiveFileSystem();
+
+        /**
+         * \brief 按平台惯例解析基目录下的可执行文件完整路径
+         * \param [in] baseDir : 基目录路径（UTF-8）
+         * \param [in] appName : 应用名称（UTF-8）
+         * \return 解析后的候选路径；静态 IDir 未创建时返回空串
+         */
+        static String getExecutablePath(const String &baseDir, const String &appName);
+
+        /**
+         * \brief 以 Dir::getAppPath() 为基目录解析可执行文件完整路径
+         * \param [in] appName : 应用名称（UTF-8）
+         * \return 解析后的候选路径
+         */
+        static String getAppExecutablePath(const String &appName);
+
+        /**
+         * \brief 按平台路径规范化规则与大小写敏感策略比较两条路径是否等价
+         * \param [in] lhs : 路径一（UTF-8）
+         * \param [in] rhs : 路径二（UTF-8）
+         * \return 等价返回 true，否则返回 false（不据此判断符号链接的文件身份）
+         */
+        static bool pathsEqual(const String &lhs, const String &rhs);
+
+        /**
+         * \brief 将指定文件或目录安全移入系统回收站（不得回退为永久删除）
+         * \param [in] path : 目标文件或目录路径（UTF-8）
+         * \return path 为空返回 T3D_ERR_INVALID_PARAM；目标不存在返回 T3D_ERR_FILE_NOT_EXIST；平台未支持返回 T3D_ERR_NOT_SUPPORT；成功返回 T3D_OK
+         */
+        static TResult moveToTrash(const String &path);
 
         /**
          * \brief 记下公司名和应用名，供平台缓存路径读取

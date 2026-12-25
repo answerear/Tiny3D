@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -34,6 +34,9 @@
 
 namespace Tiny3D
 {
+    struct ProcessStartInfo;
+    struct ProcessOutput;
+
     /**
      * \brief 启动外部进程，并等待、终止或读取其退出码
      */
@@ -61,6 +64,31 @@ namespace Tiny3D
          * \return 启动成功返回 T3D_OK，失败返回错误码
          */
         virtual TResult start(const String &exePath, const String &cmdLine) = 0;
+
+        /**
+         * \brief 以结构化参数启动受控子进程（不经 Shell、不拼接命令行）
+         * \param [in] info : 进程启动配置（UTF-8）
+         * \return 启动成功返回 T3D_OK，不支持返回 T3D_ERR_NOT_SUPPORT，失败返回错误码
+         */
+        virtual TResult start(const ProcessStartInfo &info) = 0;
+
+        /**
+         * \brief 非阻塞取走未读的标准输出与标准错误文本
+         * \param [out] out : 输出文本与截断标记
+         * \return 成功返回 T3D_OK，不支持返回 T3D_ERR_NOT_SUPPORT，失败返回错误码
+         */
+        virtual TResult takeOutput(ProcessOutput &out) = 0;
+
+        /**
+         * \brief 独立脱离启动外部程序，不纳入当前实例生命周期
+         * \param [in] exePath : 可执行文件路径或裸命令名（UTF-8）
+         * \param [in] args : 参数列表，不含 argv[0]（UTF-8）
+         * \param [in] workingDir : 工作目录，空串表示继承（UTF-8）
+         * \return 系统确认启动后返回 T3D_OK，不支持返回 T3D_ERR_NOT_SUPPORT，失败返回错误码
+         */
+        virtual TResult startDetached(const String &exePath,
+                                      const TArray<String> &args,
+                                      const String &workingDir) = 0;
 
         /**
          * \brief 等待进程结束
