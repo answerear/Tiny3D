@@ -77,6 +77,7 @@ add_subdirectory(SkyboxApp)
 add_subdirectory(ComputeApp)
 add_subdirectory(ResizeWindowApp)
 add_subdirectory(ReadbackApp)
+add_subdirectory(GPUQueryApp)
 
 if (TINY3D_BUILD_RMLUI)
     add_subdirectory(RmlUiApp)
