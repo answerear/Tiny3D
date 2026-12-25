@@ -6302,6 +6302,24 @@ namespace Tiny3D
 
     ReadbackHandle GL4Context::map(RenderBuffer *src, size_t offset, size_t size)
     {
+        if (src != nullptr && src->hasValidRHIResource())
+        {
+            const RHIResource::ResourceType type = src->getRHIResource()->getResourceType();
+            const bool isLinear = (type == RHIResource::ResourceType::kVertexBuffer
+                || type == RHIResource::ResourceType::kIndexBuffer
+                || type == RHIResource::ResourceType::kConstantBuffer
+                || type == RHIResource::ResourceType::kStructuredBuffer);
+            if (isLinear)
+            {
+                const size_t gpuSize = src->getGPUSizeInBytes();
+                if (gpuSize > 0 && (offset >= gpuSize || (size > 0 && size > gpuSize - offset)))
+                {
+                    T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "map : buffer out of range ! [%zu + %zu / %zu]", offset, size, gpuSize);
+                    return ReadbackHandle::invalid();
+                }
+            }
+        }
+
         ReadbackRequest *request = nullptr;
         ReadbackHandle handle = allocReadbackRequest(src, false, request);
         if (!handle.isValid())
@@ -9506,6 +9524,12 @@ namespace Tiny3D
     {
         outRequest = nullptr;
 
+        if (!mInRender)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "readback : map() must be called between beginRender() and endRender() !");
+            return ReadbackHandle::invalid();
+        }
+
         if (src == nullptr || !src->hasValidRHIResource())
         {
             T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "readback : source buffer is null or has no valid RHI resource !");
@@ -9564,6 +9588,9 @@ namespace Tiny3D
 
     TResult GL4Context::finishReadback(ReadbackHandle handle, Buffer &dst)
     {
+        dst.release();
+        dst.DataSize = 0;
+
         auto itr = mPendingReadbacks.find(handle.index);
         if (!handle.isValid() || itr == mPendingReadbacks.end()
             || itr->second.Handle.generation != handle.generation)
@@ -9620,6 +9647,7 @@ namespace Tiny3D
         if (T3D_FAILED(ret))
         {
             dst.release();
+            dst.DataSize = 0;
         }
 
         return ret;
@@ -10131,8 +10159,18 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    TResult GL4Context::beginRender()
+    {
+        mInRender = true;
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
     TResult GL4Context::endRender()
     {
+        mInRender = false;
+
         auto lambda = [this]()
         {
             pollQueries();

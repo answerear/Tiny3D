@@ -207,7 +207,7 @@ namespace Tiny3D
         /// glBeginConditionalRender(GL_QUERY_WAIT)，在 GPU 上等结果，CPU 不阻塞
         TResult setPredication(RHIQuery *query) override;
 
-        TResult beginRender() override { return T3D_OK; }
+        TResult beginRender() override;
 
         /// 轮询已完成的查询结果
         TResult endRender() override;
@@ -749,6 +749,8 @@ namespace Tiny3D
         /// 在持有 GL 上下文的线程上检查 glGetGraphicsResetStatus，检测到重置时上报并返回 true
         bool checkGraphicsResetStatus(const char *operation);
 
+        /// 主线程：当前是否处于 beginRender() / endRender() 渲染帧内
+        bool     mInRender {false};
         uint32_t mNextReadbackIndex {0};
         uint32_t mReadbackGeneration {1};
         TMap<uint32_t, ReadbackRequest> mPendingReadbacks;
