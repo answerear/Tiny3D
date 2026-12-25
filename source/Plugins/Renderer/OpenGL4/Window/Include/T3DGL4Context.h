@@ -355,7 +355,7 @@ namespace Tiny3D
         TResult attachGraphicsShader(ShaderVariant *shader, ShaderVariantPtr &currentVariant, GLenum stageType);
 
         void releaseRenderTextureResources(GL4PixelBuffer2D *pb);
-        TResult buildRenderTextureResources(PixelBuffer2D *buffer, GL4PixelBuffer2D *pb);
+        TResult buildRenderTextureResources(const PixelBuffer2DDesc &desc, uint32_t gpuAccess, GL4PixelBuffer2D *pb);
 
         /// 窗口目标挂外部深度时的前置校验（默认帧缓冲不能挂外部附件，只能改画到中间 FBO）
         TResult checkWindowDepthStencil(RenderTarget *renderTarget) const;
