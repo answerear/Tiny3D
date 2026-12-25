@@ -20,7 +20,7 @@
 
 **G-01～G-19 已有主体实现，但不能整体标为完成。** D3D11 / GL4 的主要场景已有历史验收记录；窗口 Flip 交换链是 D3D11 专项。单项 Sample 通过，并不覆盖错误输入、异步执行、跨 Pass 状态和资源重建。
 
-- **已确认，待修复**：纹理失败传播与 resize（G-22）、blit 状态及子资源快照（G-23）、动态 CB 写入（G-13）、GL4 重置通知能力判断（G-17）、格式与拷贝校验（G-25）。（MRT 附件边界与绑定校验 G-21 已修复并经 D3D11 / GL4 验证。）
+- **已确认，待修复**：blit 状态及子资源快照（G-23）、动态 CB 写入（G-13）、GL4 重置通知能力判断（G-17）、格式与拷贝校验（G-25）。（MRT 附件边界与绑定校验 G-21、纹理失败传播与 resize 回滚 G-22 均已修复并经 D3D11 / GL4 验证。）
 - **需专项验证**：离屏 MSAA 直接采样（G-24）、真实设备重置（G-17）、非主力后端的无效果降级。G-26 / G-27 仅是调研候选，不作为已确认缺陷。
 - **原有功能待办**：sRGB 后缓冲、HDRI / BC6H、普通纹理运行时 mip、SampleMask、G-20 各项、`CascadedShadowApp` 与 RenderDoc 抓帧。内置材质与延迟管线另见 [引擎能力清单](Tiny3D-Capability-Status-todo.md)。
 - **已完成的迁移**：§7.1 所列六个 Sample 已迁至 Core；G-16 由 `ClearColorMRTApp` 与 `ComputeApp` K38 分工。旧版性能及验收数字只作历史基线。
@@ -68,7 +68,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| **状态** | ⚠️ 格式与能力表已实现；创建失败传播见 G-22，RGB24 布局见 G-25。浮点源导入未完成 |
+| **状态** | ⚠️ 格式与能力表已实现，创建失败传播已在 G-22 落地；RGB24 布局见 G-25。浮点源导入未完成 |
 | **实现** | 1) `PixelFormat` 按格式族重排并补齐上述 15 种格式，末尾加 `E_PF_MAX` 哨兵。序列化按枚举名写入，重排不影响已有资源；<br>2) 新增 `PixelFormatUtil`（`Kernel/T3DPixelFormat.h`）集中维护字节数、通道数、类型、是否深度 / 模板，`Image::getBPP`、各后端的深度判断与字节数表都改为调用它；<br>3) `RHICapabilities::formatSupport[]` 按格式记录 `kFormatSupport`* 位（纹理、线性过滤、RT、混合、MSAA、深度模板、UAV、类型化缓冲），提供 `supportsFormat()`，并由 `checkRenderTextureFormat()` 在各后端 `createRenderTexture` 入口统一校验。各后端启动时把整张表打到日志里；<br>4) 填表来源：D3D11 用 `CheckFormatSupport`（深度格式查 typeless / SRV 格式）；GL4.3+ 用 `glGetInternalformativ`，低版本用静态表；GLES3 按 `EXT_color_buffer_float`、`EXT_color_buffer_half_float`、`OES_texture_float_linear`、`EXT_float_blend`、`EXT_texture_norm16` 查表，MSAA 用 ES3.1 的 `GL_NUM_SAMPLE_COUNTS`；Vulkan 用 `vkGetPhysicalDeviceFormatProperties`；Metal 没有查询接口，按 Feature Set Tables 保守填表；<br>5) GL4 / GLES3 的整数格式纹理创建时强制 `GL_NEAREST`，否则纹理不完整；<br>6) 整数格式在所有后端都不报告 MSAA（D3D11 不能 Resolve 整数格式，保持各后端一致）。 |
 | **待做** | `ImageConverter` 与 FreeImage 解码路径仍只输出 8 位格式，`.hdr` / `.exr` 导入随 G-02 的 `imgconv` 扩展一起做；`R8G8B8` / `B8G8R8` 在 D3D11 / Vulkan 上映射到 4 字节格式，而 CPU 侧按 3 字节算，布局与更新问题见 G-25 |
 | **原状** | `PixelFormat`（`T3DConstant.h:38`）只有 `PALETTE8`、5 种 16 位、6 种 8 位 RGBA / BGRA 变体与 4 种深度格式。`D3D11Mapping::get(PixelFormat)`（`T3DD3D11Mapping.cpp:49-89`）也只映射这些 |
@@ -95,7 +95,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| **状态** | ⚠️ D3D11 / GL4 支持数组、Cube 与多 mip；附件组合校验已在 G-21 落地，resize 待修（G-22），分层 CSM 待验。Vulkan 部分支持，GLES3 / Metal 拒绝扩展布局 |
+| **状态** | ⚠️ D3D11 / GL4 支持数组、Cube 与多 mip；附件组合校验（G-21）与 resize 回滚（G-22）已落地，分层 CSM 待验。Vulkan 部分支持，GLES3 / Metal 拒绝扩展布局 |
 | **实现** | 1) 引擎侧：`T3DRenderConstant.h` 新增 `TextureSubresource {mipLevel, mipCount, firstSlice, sliceCount}`（计数为 0 表示「到末尾」），提供 `mip()`、`slice()`、`resolve()`、`key()` 等辅助函数，和 `TextureSubresources` 数组。`TextureManager::createRenderTexture(name, dimension, w, h, arraySize, format, mipmaps, ...)` 接受 `TT_2D` / `TT_2D_ARRAY` / `TT_CUBE` / `TT_CUBE_ARRAY`，`mipmaps = 0` 表示完整 mip 链；`RenderTexture` 记录维度与层数（`getRenderTextureType`、`getArraySize`）；<br>2) `RenderTarget::create(color, colorSub, depth, depthSub)` 与 `setColorSubresource` / `setDepthStencilSubresource` 让附件选中某一级 mip 和层范围。选中多层就是分层渲染，要由 GS 输出 `SV_RenderTargetArrayIndex`，并且后端要有 `supportsLayeredRendering`。`getAttachmentSize` 返回所选 mip 的尺寸，后端的视口、清屏和 framebuffer 尺寸都按它计算；<br>3) `RHICapabilities::checkRenderTextureLayout` 在各后端 `createRenderTexture` 入口统一校验：Cube 宽高相等、层数是 6 的倍数，MSAA 只能配单层、单 mip 的 2D（Cube 与 MSAA 互斥），mip 数不超过完整链，带 `kGPUGenerateMips` 时不能是深度格式、格式要可作 RT 且可线性过滤；<br>4) 视图维度规则在各后端一致：资源只有一层时用 2D 视图；选中全部层时用资源本身的维度（Cube 仍是 Cube）；选中部分层时用 2D 数组；UAV 永远不用 Cube 维度；<br>5) D3D11：`D3D11PixelBuffer2D` 的 SRV / UAV / RTV / DSV 各有一张 `TMap<uint64_t, View*>`，按 `TextureSubresource::key()` 懒创建、随资源释放。Cube 带 `MISC_TEXTURECUBE`，默认 SRV 覆盖全部 mip（以前写死 `MipLevels = 1`）。`setRenderTarget` 按附件子资源取 RTV / DSV，`setViewport` 按所选 mip 计算像素尺寸；<br>6) GL4：数组 / Cube / 多 mip 的渲染纹理用 `glTexStorage2D/3D` 建不可变存储（`glTextureView` 只认不可变存储）。FBO 单层用 `glFramebufferTextureLayer` 挂，Cube 单面用面 target 挂（GL 4.5 之前 `glFramebufferTextureLayer` 不接受 Cube），全部层用 `glFramebufferTexture` 做分层挂载；GL 不能挂「部分多层」，这种选择退化为全部层并打 warning。每次 `setRenderTarget` 按附件子资源重新挂载；<br>7) Vulkan：image 按 mip 与层数创建，Cube 带 `CUBE_COMPATIBLE`；采样视图覆盖全部 mip，附件视图和子资源视图按 key 缓存（第 63 位区分附件视图），framebuffer 的哈希带上子资源，尺寸按 `getAttachmentSize` 计算；<br>8) GLES3、Metal：`createRenderTexture` 遇到 `arraySize > 1`、Cube 或 `mipmaps > 1` 时打 error 并失败。 |
 | **历史验证** | 整个解决方案 Debug 编译通过；新建 `PointLightShadowApp`（见 7.3），六个 Cube 面各用一个 `RenderTarget` 选中对应层，颜色 Cube 和深度 Cube 同时按面挂载，D3D11 与 GL4 上阴影方向正确，日志无 error / warning。ShadowApp、ComputeApp（35 项全过）在 D3D11 与 GL4 上无回归。 |
 | **待做** | Vulkan 按整张 image 追踪 layout，同一张 image 一级读、另一级写的情况没有处理，也不支持分层渲染；GLES3 与 Metal 的数组 / Cube / 多 mip 渲染纹理；`HiZOcclusionApp` 已覆盖 2DArray 拷贝；GS 分层渲染及深度数组 CSM 尚缺 `CascadedShadowApp` 验证 |
@@ -109,7 +109,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| **状态** | ⚠️ 多级渲染纹理主路径已实现；普通纹理尚未开放该接口。D3D11 按格式探测自动生成能力待补（G-25），resize 见 G-22 |
+| **状态** | ⚠️ 多级渲染纹理主路径及 resize 自动链（G-22）已实现；普通纹理尚未开放该接口。D3D11 按格式探测自动生成能力待补（G-25） |
 | **实现** | `RenderTexture::generateMips()` 转发 `RHIContext::generateMips(PixelBuffer *)`。`checkGenerateMips` 要求有效 RHI 资源、渲染纹理、`kGPUGenerateMips` 和 `mipmaps > 1`。`checkRenderTextureLayout` 要求非深度、可过滤且可作 RT |
 | **后端** | D3D11 创建时设置 `D3D11_BIND_RENDER_TARGET`、`D3D11_BIND_SHADER_RESOURCE` 和 `D3D11_RESOURCE_MISC_GENERATE_MIPS`，对整链 SRV 调用 `GenerateMips`；GL4 用 `glGenerateTextureMipmap`；Vulkan 在 render pass 外逐级 `vkCmdBlitImage`；GLES3 / Metal 当前拒绝多级 RT 和生成请求 |
 | **历史验证** | `PointLightShadowApp` 的六面 VSM 与 `ReflectionProbeApp` 的探针 mip 链覆盖 D3D11 / GL4 常用路径，不代表所有格式、普通纹理和 resize 均已验收 |
@@ -372,12 +372,26 @@
 
 ### G-22 纹理创建失败传播与 resize 回滚（P0）
 
-**⚠️ 已确认，待修复。关联 G-01 / G-03 / G-04。**
+**✅ 已实现（D3D11 / GL4 单线程与 RHI 线程双模式实机验证；Vulkan 仅编译；GLES3 / Metal 本机未编译）。关联 G-01 / G-03 / G-04。**
 
-- **同步创建**：`T3DPixelBuffer.cpp` 的 1D / 2D / 3D / Cubemap `onLoad()` 不检查 `mRHIResource` 就返回 `true`。`RenderTexture::onCreate/onLoad` 在 `loadRenderTexture` 失败时仍返回 `T3D_OK`。`RenderBufferManager::loadBuffer` 和 `ResourceManager::createResource` 因而可能无法清理失败对象。
-- **异步创建**：`RHIThread::enqueue_unique_command` 的成功仅表示命令入队，不能证明 GPU 对象创建成功。需区分同步参数拒绝、异步执行失败和可用资源；仅检查前端指针不够。失败通知与缓存失效方式待定。
-- **重建**：`RenderTexture::create` 的维度重载会将 `mipmaps = 0` 展开为完整链。`resize` 只改宽高，未保留自动链意图；D3D11 / GL4 `resizeRenderTexture` 先释放旧资源再创建，未复用创建时的布局检查。失败后描述可能仍是新尺寸，同尺寸重试会提前返回。
-- **验收**：非法 Cube、超长 mip 链、后端创建失败不能留下可用假象或污染同名重试。完整链 `1024² → 256² → 1024²` 应为 `11 → 9 → 11` 级；显式 mip 数超限须有明确策略。重建失败时原尺寸、内容和视图仍可用，重试能成功；单线程与 RHI 线程模式分别验证。
+- **实现（Core 层失败传播、异步状态机与缓存失效）**：
+  - `RHIResource` 新增原子创建状态机 `CreationState { kReady, kPending, kFailed }` 与 `mCreationError`，以及 `ResourceCreationFailure` 诊断结构；`RHIContext` 新增线程安全异步失败上报/消费接口 `reportResourceCreationFailure` / `consumeResourceCreationFailures` / `getResourceCreationFailureCount`；`RenderResource` 提供 `hasValidRHIResource()`、`isRHIResourceFailed()` 等便捷查询；
+  - `PixelBuffer1D/2D/3D/Cubemap::onLoad()` 检查活动 `RHIContext` 非空并返回 `mRHIResource != nullptr && !mRHIResource->isFailed()`；`Texture1D/2D/3D::onCreate/onLoad`、`Cubemap::createCubePixelBuffer`、`RenderTexture::onCreate/onLoad` 在底层 `loadPixelBuffer*` / `loadRenderTexture` 失败时传播 `T3D_ERR_RES_LOAD_FAILED`，不再静默返回 `T3D_OK`；
+  - `Texture` 覆写 `Resource::isInvalidated()`（已加载但底层 RHI 资源缺失或处于 `kFailed`）；修复 `ResourceManager::removeCache` 未擦除 `mResToUUIDMap` 的悬垂指针映射，新增 `purgeInvalidatedResources()`，`createResource` / `load` 命中 `isInvalidated()` 时自动卸载并驱逐缓存支持同名重试，`getResource` 不返回已失效资源；`RenderBufferManager::loadBuffer` 命中 `!hasValidRHIResource()` 时自动驱逐重建；
+  - `RHICapabilities` 新增通用 `checkTextureLayout()`（尺寸 > 0、Cube 正方形与 6 的倍数且禁 MSAA、非 2D/多 mip 禁 MSAA、1D/2D/3D/Cube mip 级数不超过完整链），并将 `checkGenerateMips` / `checkRenderTarget` / `checkClearUnorderedAccess` / `checkUpdateTexture` / `checkClearColorAttachment` / `checkBlitSubresources` / `checkCopyTexture` 全部升级为 `!hasValidRHIResource()` 拦截异步失败资源；
+  - `RenderTexture` 增加 `mAutoMipmaps` 标记（三个构造重载在入参 `mipmaps == 0` 时保留自动完整链意图并随 `clone()` 拷贝）；`resize(width, height)` 在 `mAutoMipmaps == true` 时按新尺寸重算完整 mip 链，显式 mip 数超限时采用明确拒绝策略返回 `T3D_ERR_INVALID_PARAM` 并保持原描述与 GPU 资源不变；底层 `resizeRenderTexture` 失败时精确回滚 `mDesc`（含 `width / height / mipmaps`）；
+  - `NullRenderer` 补齐 `NullPixelBuffer3D` / `NullPixelBufferCubemap` 及 `createRenderTexture` / `createPixelBuffer*` 占位返回，保障离线工具不受失败传播影响。
+- **实现（后端校验、异步隔离与事务性 resize 回滚）**：
+  - **D3D11**：`createRenderTexture` / `createPixelBuffer1D/2D/3D/Cubemap` 补齐 `checkTextureLayout`、检查 `ENQUEUE_UNIQUE_COMMAND` 返回值与 `isFailed()`、维护 `kPending → kReady / kFailed` 并在失败路径完整清理半成品 COM 对象（含 UAV 失败路径）与上报失败通知；`buildRenderTextureResources` 改按 `PixelBuffer2DDesc` 值快照构建；`resizeRenderTexture` 复用创建阶段完整校验、改为临时对象事务性 build-then-swap（并在 RHI 线程运行时 `syncRHIThread()` 回传真实结果），`setPixelBuffers` / `allocReadbackRequest` 拦截已失败资源；
+  - **GL4**：新增 Debug/Release 均生效的 `drainGLErrors()` / `collectGLError()`；`createRenderTexture` / `createPixelBuffer1D/2D/3D/Cubemap` 补齐 `checkTextureLayout`、按值快照 `desc` 消除 RHI 线程读取已卸载 `Texture::mDesc` 悬垂指针的 UAF 缺陷、检查 GL 错误与 FBO 完整性并清理半成品上报失败；`resizeRenderTexture` 复用创建校验并改为事务性 build-then-swap + `syncRHIThread()`；`bindPixelBuffers` / `allocReadbackRequest` 拦截已失败资源；
+  - **Vulkan / GLES3 / Metal 对齐**：Vulkan `resizeRenderTexture` 改为返回 `T3D_ERR_NOT_IMPLEMENT`（不再假成功脏改 `mDesc`）并补齐 `checkTextureLayout`；GLES3 对齐 `drainGLES3Errors` / `collectGLES3Error`、`desc` 值快照、`CreationState` 与事务性 `resizeRenderTexture`；Metal 已有完整创建校验且 `resizeRenderTexture` 沿用基类返回 `T3D_ERR_NOT_IMPLEMENT`。
+- **验证（2026-12-25）**：
+  - 编译通过（0 error）：`T3DCore`、`T3DCoreEditor`、`D3D11Renderer`、`D3D11RendererEditor`、`D3D11RendererConsole`、`GL4Renderer`、`GL4RendererEditor`、`GL4RendererConsole`、`NullRenderer`、`NullRendererEditor`、`VKRenderer`、`ComputeApp`、`TextureUpdateApp`、`PointLightShadowApp`；
+  - 纯 RHI 契约验证（`ComputeApp` 新增 **`K41_TextureCreationAndResizeContract`**，并同步修正 `K37` 遗漏 `Usage::kImmutable` 初始数据的问题）：覆盖非正方形 Cube、非 6 倍数 CubeArray、1D/2D/3D/RT 超长 mip 链的同步拒绝与同名重试；`65536×65536` 超大尺寸触发真实后端失败（单线程直接返回 `nullptr` + 无缓存 + 失败通知 + 同名重试；RHI 线程入队 `kPending → sync → kFailed / isInvalidated()` + 失败通知 + `getResource` 屏蔽 + `setRenderTarget / generateMips / updateTexture / map / setPSPixelBuffers / resize` 全链路拒绝 + 同名自动驱逐缓存重试并渲染读回）；自动完整 mip 链 `1024² → 256² → 1024²`（维度重载与 2D 重载均验证 `11 → 9 → 11` 级并实测底级 mip 8 / mip 10 生成与读回）；显式 `mipmaps = 5` 的 `32²` RT 缩小至 `8²` 拒绝且同尺寸重复调用不提前返回、`16²` 成功；Cube RT 非正方形 `resize(32,16)` 与真实后端失败 `resize(65536,65536)` 事务性回滚（原尺寸、原 GPU 像素内容、原 SRV 缩放 blit、原 RTV 继续绘制全部像素级读回验证通过，同尺寸重试仍拒绝，随后 `resize(32,32)` 成功渲染读回）。**2×2 矩阵全绿**：
+    - **RHI 线程模式（`T3D_ENABLE_RHI_THREAD=1`）**：D3D11 `40 passed, 0 failed, 0 skipped`；OpenGL 4 `40 passed, 0 failed, 0 skipped`；
+    - **单线程模式（`T3D_ENABLE_RHI_THREAD=0`）**：D3D11 `40 passed, 0 failed, 0 skipped`；OpenGL 4 `40 passed, 0 failed, 0 skipped`；
+  - 回归验证（RHI 线程模式，D3D11 与 GL4）：`TextureUpdateApp` D3D11 `PASS=18, FAIL=0, SKIP=0` / GL4 `PASS=17, FAIL=0, SKIP=0`；`PointLightShadowApp` D3D11 与 GL4 Cube mip 0 / mip 2 读回均 `[PASS]`；
+  - **未验证 / 剩余限制**：Vulkan 仅编译通过未实机运行；GLES3 与 Metal 本机未编译未运行；非纹理类资源（如 VB/IB/CB/StructuredBuffer）的异步失败传播未在本条范围扩展。
 
 ### G-23 blit 状态隔离与提交时子资源快照（P0）
 
@@ -440,7 +454,7 @@
 | 建议顺序 | 条目 | 当前状态与下一步 | 主要回归范围 |
 |---|---|---|---|
 | P0-1 | G-21 | ✅ 已完成（D3D11 / GL4 RHI 线程模式验证；单线程与 Vulkan / GLES3 / Metal 未实机跑） | `ComputeApp` K40（39/39）、`ClearColorMRTApp`（23/23）、`OITApp`、`PointLightShadowApp` |
-| P0-2 | G-22 | 待修复：先让同步失败可见，再定异步失败反馈和重建回滚 | 非法创建、同名重试、自动 mip 链缩放、单 / 多线程 |
+| P0-2 | G-22 | ✅ 已完成（D3D11 / GL4 单线程与 RHI 线程双模式验证；Vulkan 仅编译，GLES3 / Metal 未编未跑） | `ComputeApp` K41（40/40 × 单/多线程 × D3D11/GL4）、`TextureUpdateApp`、`PointLightShadowApp` |
 | P0-3 | G-23 | 待修复：D3D11 blit 状态恢复、D3D11 / GL4 默认附件快照 | MRT + CB 范围、连续换面、`ReflectionProbeApp` |
 | P1-1 | G-13、G-17 | 两个独立修复项：动态 CB 写入能力、GL4 重置通知 | 禁用 NO_OVERWRITE；核对实际通知策略及 K39 的测试边界 |
 | P1-2 | G-25 | 待修复：RGB24、自动 mip 能力、深度 / BC / 整数 / 多 mip blit 可分别处理 | `TextureUpdateApp`、`PointLightShadowApp`、`HiZOcclusionApp` |
@@ -770,6 +784,7 @@
 | G-19 | `HiZOcclusionApp` | 第 3 帧提交、第 5 帧读回校验 23 项：6 项负向契约（`IsComparison + kMin/kMax` 互斥拒绝且不破坏原采样器、`copyTo` `kImmutable`/同资源重叠/跨格式/越界/BC3 非 4×4 对齐拒绝）；已知 4×4 `R32_FLOAT` 图案经硬件 `kMin`/`kMax` 采样器单次 `SampleLevel` 降采样至 2×2 的精确浮点值读回（期望 `[0.10, 0.20, 0.05, 0.25]` 与 `[0.90, 0.80, 0.95, 0.75]`）；真实港口场景 Hi-Z `mip 2`（64×64）全局 `minZ <= maxZ` 不变式与剪影深度跨度检验；`copyTexture` 2D 局部盒 + `dstX/dstY`、2D 3 级 mip 整链（64/32/16）、2D→2DArray 指定层 + 同资源 `slice0→slice1`、Cubemap `face4(+Z)→2D`、BC3 4×4 块对齐局部盒逐字节读回。**已实现**：D3D11 与 GL4 均 `23/23` PASS（`maxErr=0.00000`、`mismatched=0`、双后端场景 `edgeTexels=428, peakSpread=0.752` 一致） |
 | G-18 | `ReversedZApp` | 第 3 帧开启验证双相机、第 4 帧调度异步读回、第 6 帧完成 9 项校验：`C01` `supportsReversedZ` / `usesZeroToOneDepth` 能力位；`C02` `perspectiveReversedZ_RH/LH` 近远映射（1→0）及 4000 m vs 4000.1 m FP32 分辨力对比（Reversed-Z `3.129e-10` 可分 vs Standard-Z `0.000e+00` 塌陷）；`C03` `orthographicReversedZ_RH/LH`；`C04` `reverseCompareFunction` 全 8 枚举映射与对合性；`C05` `Camera` 开关与 `getEffectiveClearDepth()` 契约；`C06` `FrustumBound` 6 平面在 Reversed-Z / Standard-Z 下 7 组近/远/极远/外部点裁剪一致性；`C07` 隔离层 3500 m 处相距 0.20 m 绿前板/红后板 GPU 读回对比；`C08` 天空盒远平面 `z=0.0` 不遮挡前景读回；`C09` 主相机自动选用浮点深度格式（`E_PF_D32_FLOAT_S8X24_UINT`）并与方向光阴影共存。**已实现**：D3D11 与 GL4 均 `9/9` PASS（`C07` Reversed-Z `green=576/576, redBleed=0` vs Standard-Z D24 `green=0, redBleed=576`） |
 | G-21 | `ComputeApp` K40 | 0/1/8/9 颜色附件、空槽拒绝、越界子资源读写保护、空 RT、颜色/深度用途错配、非法 mip/slice（含 `mipCount > 1` 与 `uint32_t` 回绕）、尺寸/层数/MSAA 采样数与质量不匹配、非法 `setRenderTarget` 不破坏旧绑定（绿屏哨兵读回）、合法 depth-only / Cube 单面 / `mip1+depth` / 8-MRT 批量清屏读回 / 4× MSAA 同质、双源混合单颜色输出两层校验（`setBlendState` 与 `render`）。**已实现（RHI 线程模式）**：D3D11 与 GL4 全套均 `39/39` PASS；回归 `ClearColorMRTApp` 均 `23/23` PASS、`OITApp` 0 error/warning、`PointLightShadowApp` Cube mip 0 / mip 2 读回 `[PASS]` |
+| G-22 | `ComputeApp` K41 | 非法 Cube/CubeArray 与 1D/2D/3D/RT 超长 mip 链同步拒绝与同名重试；`65536×65536` 真实后端创建失败（单线程直接返回 `nullptr`；RHI 线程 `kPending → kFailed / isInvalidated()`、失败通知、`getResource` 屏蔽、7 类消费 API 拒绝、同名自动驱逐缓存重试并渲染读回）；自动完整 mip 链 `1024²→256²→1024²`（`11→9→11` 级 + 底级 mip 读回）；显式 mip 超限拒绝且不提前返回；Cube 非正方形及 `65536×65536` 真实后端 `resize` 失败事务性回滚（原尺寸、原 GPU 像素内容、原 SRV 缩放 blit、原 RTV 继续绘制全验证，合法重试成功）。**已实现（单线程与 RHI 线程双模式）**：D3D11 与 GL4 四组组合均 `40/40` PASS；回归 `TextureUpdateApp`（D3D11 18/18、GL4 17/17）与 `PointLightShadowApp` 均通过 |
 
 ### 7.5 场景资源从哪来
 
