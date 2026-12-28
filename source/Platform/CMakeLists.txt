@@ -1,4 +1,4 @@
-﻿
+
 #-------------------------------------------------------------------------------
 # This file is part of the CMake build system for Tiny3D
 #
@@ -190,6 +190,9 @@ if (TINY3D_OS_WINDOWS)
 		${LIB_NAME}
 		LINK_PRIVATE ${SDL2_LIBRARY}
 		LINK_PRIVATE Ws2_32
+		LINK_PRIVATE ole32
+		LINK_PRIVATE shell32
+		LINK_PRIVATE shlwapi
 		)
 
 	install(TARGETS ${LIB_NAME}
