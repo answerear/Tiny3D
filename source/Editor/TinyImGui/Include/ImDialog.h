@@ -58,6 +58,9 @@ namespace Tiny3D
          */
         static void poll();
 
+        /// 当前是否存在活跃的模态对话框
+        static bool hasActiveDialog() { return !msDialogStack.empty(); }
+
         /// 析构；不从静态栈或队列中移除自身
         ~ImDialog() override;
 

@@ -26,6 +26,7 @@
 #include "ImWidget.h"
 #include "ImErrors.h"
 #include "ImDialog.h"
+#include "ImWindow.h"
 
 
 namespace Tiny3D
@@ -67,6 +68,7 @@ namespace Tiny3D
 
     void ImWidget::beginUpdate()
     {
+        ImWindow::resetFrameFocusState();
         msInUpdate = true;
     }
 
@@ -1286,6 +1288,7 @@ namespace Tiny3D
 
     void ImWidget::beginUpdate()
     {
+        ImWindow::resetFrameFocusState();
         msInUpdate = true;
     }
 

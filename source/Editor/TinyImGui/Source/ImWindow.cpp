@@ -31,6 +31,30 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     ImWindow *ImWindow::msFocusedWindow = nullptr;
+    ImWindow *ImWindow::msActiveFocusedWindow = nullptr;
+    ImWindow *ImWindow::msHoveredWindow = nullptr;
+
+    //--------------------------------------------------------------------------
+
+    void ImWindow::resetFrameFocusState()
+    {
+        msActiveFocusedWindow = nullptr;
+        msHoveredWindow = nullptr;
+    }
+
+    //--------------------------------------------------------------------------
+
+    ImWindow *ImWindow::getActiveFocusedWindow()
+    {
+        return msActiveFocusedWindow;
+    }
+
+    //--------------------------------------------------------------------------
+
+    ImWindow *ImWindow::getHoveredWindow()
+    {
+        return msHoveredWindow;
+    }
     
     //--------------------------------------------------------------------------
 
@@ -43,7 +67,18 @@ namespace Tiny3D
 
     ImWindow::~ImWindow()
     {
-        
+        if (msActiveFocusedWindow == this)
+        {
+            msActiveFocusedWindow = nullptr;
+        }
+        if (msHoveredWindow == this)
+        {
+            msHoveredWindow = nullptr;
+        }
+        if (msFocusedWindow == this)
+        {
+            msFocusedWindow = nullptr;
+        }
     }
 
     //--------------------------------------------------------------------------
@@ -58,6 +93,7 @@ namespace Tiny3D
             return false;
         }
 
+        updateFocusAndHoverState();
         checkFocused();
 
         return true;
@@ -80,19 +116,47 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    void ImWindow::onDestroy()
+    {
+        if (msActiveFocusedWindow == this)
+        {
+            msActiveFocusedWindow = nullptr;
+        }
+        if (msHoveredWindow == this)
+        {
+            msHoveredWindow = nullptr;
+        }
+        if (msFocusedWindow == this)
+        {
+            msFocusedWindow = nullptr;
+        }
+        ImWidget::onDestroy();
+    }
+
+    //--------------------------------------------------------------------------
+
+    void ImWindow::updateFocusAndHoverState()
+    {
+        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
+        {
+            msActiveFocusedWindow = this;
+            msFocusedWindow = this;
+        }
+
+        if (ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows))
+        {
+            msHoveredWindow = this;
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
     void ImWindow::checkFocused()
     {
-        // if (msFocusedWindow != this && ImGui::IsWindowFocused())
-        // {
-        //     // 获得焦点
-        //     msFocusedWindow = this;
-        // }
-        // else if (msFocusedWindow == this && !ImGui::IsWindowFocused())
-        // {
-        //     // 失去焦点
-        //     msFocusedWindow = nullptr;
-        // }
-        msFocusedWindow = this;
+        if (msFocusedWindow == nullptr)
+        {
+            msFocusedWindow = this;
+        }
     }
 
     //--------------------------------------------------------------------------
