@@ -56,6 +56,42 @@
       "ignoredLegacyFiles": [
         "SampleShaders_msl.h"
       ]
+    },
+    {
+      "id": "ReadbackApp",
+      "sample": "ReadbackApp",
+      "outputDir": "source/Samples/ReadbackApp/Generated",
+      "filePrefix": "ReadbackShaders",
+      "linkage": "internal",
+      "namespace": "Tiny3D::ReadbackGenerated",
+      "managedPattern": "ReadbackShaders_*.h"
+    },
+    {
+      "id": "ResizeWindowApp",
+      "sample": "ResizeWindowApp",
+      "outputDir": "source/Samples/ResizeWindowApp/Generated",
+      "filePrefix": "ResizeWindowShaders",
+      "linkage": "internal",
+      "namespace": "Tiny3D::ResizeWindowGenerated",
+      "managedPattern": "ResizeWindowShaders_*.h"
+    },
+    {
+      "id": "GPUQueryApp",
+      "sample": "GPUQueryApp",
+      "outputDir": "source/Samples/GPUQueryApp/Generated",
+      "filePrefix": "GPUQueryShaders",
+      "linkage": "internal",
+      "namespace": "Tiny3D::GPUQueryGenerated",
+      "managedPattern": "GPUQueryShaders_*.h"
+    },
+    {
+      "id": "OcclusionCullingApp",
+      "sample": "OcclusionCullingApp",
+      "outputDir": "source/Samples/OcclusionCullingApp/Generated",
+      "filePrefix": "OcclusionCullingShaders",
+      "linkage": "internal",
+      "namespace": "Tiny3D::OcclusionCullingGenerated",
+      "managedPattern": "OcclusionCullingShaders_*.h"
     }
   ],
   "shaders": [
@@ -418,6 +454,272 @@
         "essl": { "status": "unsupported", "reason": "SRGBApp is desktop-only in source/Samples/CMakeLists.txt." },
         "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
         "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+      }
+    },
+    {
+      "sample": "ReadbackApp",
+      "output": "ReadbackApp",
+      "id": "readback_solid_vs",
+      "source": "assets/samples/shaders/ReadbackApp/ReadbackSolid.vshader",
+      "stage": "vertex",
+      "entry": "vert",
+      "symbol": "READBACK_SOLID_VS",
+      "targets": ["hlsl", "glsl", "essl", "msl_macos", "msl_ios"],
+      "targetOverrides": {
+        "essl": { "version": "300" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original ReadbackApp; requires separate pipeline/readback verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "ReadbackApp",
+      "output": "ReadbackApp",
+      "id": "readback_spin_vs",
+      "source": "assets/samples/shaders/ReadbackApp/ReadbackSpin.vshader",
+      "stage": "vertex",
+      "entry": "vert",
+      "symbol": "READBACK_SPIN_VS",
+      "targets": ["hlsl", "glsl", "essl", "msl_macos", "msl_ios"],
+      "targetOverrides": {
+        "essl": { "version": "300" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original ReadbackApp; requires separate pipeline/readback verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "ReadbackApp",
+      "output": "ReadbackApp",
+      "id": "readback_solid_ps",
+      "source": "assets/samples/shaders/ReadbackApp/ReadbackSolid.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "READBACK_SOLID_PS",
+      "targets": ["hlsl", "glsl", "essl", "msl_macos", "msl_ios"],
+      "targetOverrides": {
+        "essl": { "version": "300" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original ReadbackApp; requires separate pipeline/readback verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "ReadbackApp",
+      "output": "ReadbackApp",
+      "id": "readback_sample2d_ps",
+      "source": "assets/samples/shaders/ReadbackApp/ReadbackSample2D.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "READBACK_SAMPLE2D_PS",
+      "targets": ["hlsl", "glsl", "essl", "msl_macos", "msl_ios"],
+      "targetOverrides": {
+        "essl": { "version": "300" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original ReadbackApp; requires separate pipeline/readback verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "ResizeWindowApp",
+      "output": "ResizeWindowApp",
+      "id": "resize_solid_vs",
+      "source": "assets/samples/shaders/ResizeWindowApp/ResizeSolid.vshader",
+      "stage": "vertex",
+      "entry": "vert",
+      "symbol": "RESIZE_SOLID_VS",
+      "targets": ["hlsl", "glsl", "essl", "msl_macos", "msl_ios"],
+      "targetOverrides": {
+        "essl": { "version": "300" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original ResizeWindowApp; requires separate swapchain resize verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "ResizeWindowApp",
+      "output": "ResizeWindowApp",
+      "id": "resize_spin_vs",
+      "source": "assets/samples/shaders/ResizeWindowApp/ResizeSpin.vshader",
+      "stage": "vertex",
+      "entry": "vert",
+      "symbol": "RESIZE_SPIN_VS",
+      "targets": ["hlsl", "glsl", "essl", "msl_macos", "msl_ios"],
+      "targetOverrides": {
+        "essl": { "version": "300" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original ResizeWindowApp; requires separate swapchain resize verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "ResizeWindowApp",
+      "output": "ResizeWindowApp",
+      "id": "resize_solid_ps",
+      "source": "assets/samples/shaders/ResizeWindowApp/ResizeSolid.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "RESIZE_SOLID_PS",
+      "targets": ["hlsl", "glsl", "essl", "msl_macos", "msl_ios"],
+      "targetOverrides": {
+        "essl": { "version": "300" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original ResizeWindowApp; requires separate swapchain resize verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "ResizeWindowApp",
+      "output": "ResizeWindowApp",
+      "id": "resize_sample2d_ps",
+      "source": "assets/samples/shaders/ResizeWindowApp/ResizeSample2D.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "RESIZE_SAMPLE2D_PS",
+      "targets": ["hlsl", "glsl", "essl", "msl_macos", "msl_ios"],
+      "targetOverrides": {
+        "essl": { "version": "300" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original ResizeWindowApp; requires separate swapchain resize verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "GPUQueryApp",
+      "output": "GPUQueryApp",
+      "id": "gpuquery_solid_vs",
+      "source": "assets/samples/shaders/GPUQueryApp/GPUQuerySolid.vshader",
+      "stage": "vertex",
+      "entry": "vert",
+      "symbol": "GPUQUERY_SOLID_VS",
+      "targets": ["hlsl", "glsl", "essl", "msl_macos", "msl_ios"],
+      "targetOverrides": {
+        "essl": { "version": "300" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original GPUQueryApp; requires separate query pool verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "GPUQueryApp",
+      "output": "GPUQueryApp",
+      "id": "gpuquery_solid_ps",
+      "source": "assets/samples/shaders/GPUQueryApp/GPUQuerySolid.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "GPUQUERY_SOLID_PS",
+      "targets": ["hlsl", "glsl", "essl", "msl_macos", "msl_ios"],
+      "targetOverrides": {
+        "essl": { "version": "300" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original GPUQueryApp; requires separate query pool verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "GPUQueryApp",
+      "output": "GPUQueryApp",
+      "id": "gpuquery_sample2d_ps",
+      "source": "assets/samples/shaders/GPUQueryApp/GPUQuerySample2D.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "GPUQUERY_SAMPLE2D_PS",
+      "targets": ["hlsl", "glsl", "essl", "msl_macos", "msl_ios"],
+      "targetOverrides": {
+        "essl": { "version": "300" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original GPUQueryApp; requires separate query pool verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "GPUQueryApp",
+      "output": "GPUQueryApp",
+      "id": "gpuquery_workload_ps",
+      "source": "assets/samples/shaders/GPUQueryApp/GPUQueryWorkload.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "GPUQUERY_WORKLOAD_PS",
+      "targets": ["hlsl", "glsl", "essl", "msl_macos", "msl_ios"],
+      "targetOverrides": {
+        "essl": { "version": "300" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original GPUQueryApp; requires separate query pool verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "OcclusionCullingApp",
+      "output": "OcclusionCullingApp",
+      "id": "occlusion_city_vs",
+      "source": "assets/samples/shaders/OcclusionCullingApp/City.vshader",
+      "stage": "vertex",
+      "entry": "vert",
+      "symbol": "OCCLUSION_CITY_VS",
+      "targets": ["hlsl", "glsl", "essl", "msl_macos", "msl_ios"],
+      "targetOverrides": {
+        "essl": { "version": "300" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original OcclusionCullingApp; requires separate Hi-Z/occlusion query verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "OcclusionCullingApp",
+      "output": "OcclusionCullingApp",
+      "id": "occlusion_city_ps",
+      "source": "assets/samples/shaders/OcclusionCullingApp/City.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "OCCLUSION_CITY_PS",
+      "targets": ["hlsl", "glsl", "essl", "msl_macos", "msl_ios"],
+      "targetOverrides": {
+        "essl": { "version": "300" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original OcclusionCullingApp; requires separate Hi-Z/occlusion query verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
       }
     }
   ]
