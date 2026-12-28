@@ -32,7 +32,7 @@
 namespace Tiny3D
 {
     /**
-     * \brief 创建夜间营地不透明几何标准引擎 Shader（Direct3D11 HLSL / OpenGL 4.3 GLSL）
+     * \brief 创建夜间营地不透明几何标准引擎 Shader（通过 scc 离线生成的 HLSL / GLSL / MSL）
      * \return 不支持的后端或编译失败时返回 nullptr
      */
     ShaderPtr createSPCampShader();
