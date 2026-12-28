@@ -62,9 +62,11 @@ namespace Tiny3D
             wglDeleteContext(GLContext);
             GLContext = nullptr;
 
-            if (GL4_CONTEXT != nullptr)
+            GL4Renderer *renderer = GL4Renderer::getInstancePtr();
+            RHIContextPtr ctx = (renderer != nullptr) ? renderer->getContext() : nullptr;
+            if (ctx != nullptr)
             {
-                GL4_CONTEXT->makeDummyCurrent();
+                static_cast<GL4Context *>(ctx.get())->makeDummyCurrent();
             }
         }
         GLDeviceContext = nullptr;
@@ -75,9 +77,11 @@ namespace Tiny3D
             glXDestroyContext(GLDisplay, GLContext);
             GLContext = nullptr;
 
-            if (GL4_CONTEXT != nullptr)
+            GL4Renderer *renderer = GL4Renderer::getInstancePtr();
+            RHIContextPtr ctx = (renderer != nullptr) ? renderer->getContext() : nullptr;
+            if (ctx != nullptr)
             {
-                GL4_CONTEXT->makeDummyCurrent();
+                static_cast<GL4Context *>(ctx.get())->makeDummyCurrent();
             }
         }
         GLDisplay = nullptr;

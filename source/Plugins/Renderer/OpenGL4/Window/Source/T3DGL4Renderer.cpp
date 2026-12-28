@@ -79,8 +79,16 @@ namespace Tiny3D
 
         do
         {
-            // Do NOT cleanup() here. Context destruction is deferred to
-            // ~GL4Renderer() when mRenderers map is cleared.
+            // RHI 线程此时已停止，先绑定 dummy context 再清空缓存的管线状态与
+            // mCurrentRenderTarget 等引用，确保 RenderWindow / RenderTarget 及 GPU 资源
+            // 在 mContext 存活期间按正确顺序释放。
+            // 实际 mContext 销毁仍推迟到 ~GL4Renderer()（unloadPlugins 阶段）。
+            if (mContext != nullptr)
+            {
+                GL4Context *glCtx = static_cast<GL4Context *>(mContext.get());
+                glCtx->makeDummyCurrent();
+                glCtx->reset();
+            }
         } while (false);
 
         return ret;
@@ -97,7 +105,12 @@ namespace Tiny3D
 
     void GL4Renderer::cleanup()
     {
+        // SmartPtr::operator= 先 release 再写入 nullptr；若 ~GL4Context() 期间有子对象
+        // （如 GL4RenderWindow 或 releaseGLObjects）经 GL4Renderer::getContext() 回头取 mContext，
+        // 会把引用计数从 0 拉回 1 再降回 0 触发二次 delete。先用局部强引用摘除 mContext 再释放。
+        RHIContextPtr ctx = mContext;
         mContext = nullptr;
+        ctx = nullptr;
     }
 
     //--------------------------------------------------------------------------

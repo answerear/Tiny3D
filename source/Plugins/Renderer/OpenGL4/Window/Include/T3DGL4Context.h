@@ -764,6 +764,10 @@ namespace Tiny3D
         TMap<GL4Query*, PendingQuery> mPendingQueries;
         /// RHI 线程：当前条件渲染使用的查询，空表示没有条件渲染
         GL4QueryPtr mCurrentPredicate {nullptr};
+        /// 主线程：当前帧内已 begin 尚未 end 的遮挡查询（kOcclusion / kBinaryOcclusion 共享，禁止嵌套）
+        GL4QueryPtr mActiveOcclusionQuery {nullptr};
+        /// 主线程：当前帧内已 begin 尚未 end 的管线统计查询（禁止嵌套）
+        GL4QueryPtr mActivePipelineStatsQuery {nullptr};
 
         /// 主窗口 GL context 句柄（用于 multi-viewport 恢复）
 #if defined(T3D_OS_WINDOWS)

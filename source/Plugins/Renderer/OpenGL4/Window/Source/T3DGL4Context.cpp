@@ -99,6 +99,9 @@ namespace Tiny3D
         makeDummyCurrent();
 
         mCurrentRenderTarget = nullptr;
+        // 若 mCurrentRenderTarget 恰好持有最后一个 RenderWindow，其析构会解除当前线程的 GL 上下文，
+        // 此处重新绑定 dummy context 以保证后续 GL 资源释放有效。
+        makeDummyCurrent();
         mCurrentVertexDecl = nullptr;
         mVertexBufferBindings.clear();
         mCurrentVSVariant = nullptr;
@@ -152,6 +155,8 @@ namespace Tiny3D
 
         mPendingQueries.clear();
         mCurrentPredicate = nullptr;
+        mActiveOcclusionQuery = nullptr;
+        mActivePipelineStatsQuery = nullptr;
     }
 
     //--------------------------------------------------------------------------
@@ -10052,9 +10057,46 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
+        if (!mInRender)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "beginQuery : must be called between beginRender and endRender !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const QueryType type = query->getQueryType();
+        if (type == QueryType::kOcclusion || type == QueryType::kBinaryOcclusion)
+        {
+            if (mActiveOcclusionQuery != nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER,
+                    "beginQuery : nested occlusion query is not allowed while another %s query is active !",
+                    getQueryTypeName(mActiveOcclusionQuery->getQueryType()));
+                return T3D_ERR_INVALID_PARAM;
+            }
+        }
+        else if (type == QueryType::kPipelineStatistics)
+        {
+            if (mActivePipelineStatsQuery != nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER,
+                    "beginQuery : nested PipelineStatistics query is not allowed !");
+                return T3D_ERR_INVALID_PARAM;
+            }
+        }
+
         if (!query->markBegin(LOG_TAG_GL4RENDERER))
         {
             return T3D_ERR_INVALID_PARAM;
+        }
+
+        GL4QueryPtr glQuery(static_cast<GL4Query *>(query));
+        if (type == QueryType::kOcclusion || type == QueryType::kBinaryOcclusion)
+        {
+            mActiveOcclusionQuery = glQuery;
+        }
+        else if (type == QueryType::kPipelineStatistics)
+        {
+            mActivePipelineStatsQuery = glQuery;
         }
 
         auto lambda = [](const GL4QueryPtr &query)
@@ -10067,7 +10109,7 @@ namespace Tiny3D
             return T3D_OK;
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, GL4QueryPtr(static_cast<GL4Query *>(query)));
+        return ENQUEUE_UNIQUE_COMMAND(lambda, glQuery);
     }
 
     //--------------------------------------------------------------------------
@@ -10080,10 +10122,46 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
+        if (!mInRender)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "endQuery : must be called between beginRender and endRender !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const QueryType type = query->getQueryType();
+        if (type == QueryType::kOcclusion || type == QueryType::kBinaryOcclusion)
+        {
+            if (mActiveOcclusionQuery.get() != query)
+            {
+                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER,
+                    "endQuery : %s query does not match currently active occlusion query !",
+                    getQueryTypeName(type));
+                return T3D_ERR_INVALID_PARAM;
+            }
+        }
+        else if (type == QueryType::kPipelineStatistics)
+        {
+            if (mActivePipelineStatsQuery.get() != query)
+            {
+                T3D_LOG_ERROR(LOG_TAG_GL4RENDERER,
+                    "endQuery : PipelineStatistics query does not match currently active query !");
+                return T3D_ERR_INVALID_PARAM;
+            }
+        }
+
         uint32_t serial = 0;
         if (!query->markEnd(LOG_TAG_GL4RENDERER, serial))
         {
             return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (type == QueryType::kOcclusion || type == QueryType::kBinaryOcclusion)
+        {
+            mActiveOcclusionQuery = nullptr;
+        }
+        else if (type == QueryType::kPipelineStatistics)
+        {
+            mActivePipelineStatsQuery = nullptr;
         }
 
         auto lambda = [this](const GL4QueryPtr &query, uint32_t serial)
@@ -10169,15 +10247,66 @@ namespace Tiny3D
 
     TResult GL4Context::endRender()
     {
+        // 跨帧仍未闭合的活跃查询在此自动收尾并作废，防止 GL 目标卡死影响后续帧
+        GL4QueryPtr unclosedOcc = mActiveOcclusionQuery;
+        uint32_t unclosedOccSerial = 0;
+        if (unclosedOcc != nullptr)
+        {
+            if (unclosedOcc->isActive())
+            {
+                unclosedOcc->markEnd(LOG_TAG_GL4RENDERER, unclosedOccSerial);
+            }
+            T3D_LOG_WARNING(LOG_TAG_GL4RENDERER,
+                "endRender : %s query was still active across frame boundary; ending and invalidating serial %u !",
+                getQueryTypeName(unclosedOcc->getQueryType()), unclosedOccSerial);
+            mActiveOcclusionQuery = nullptr;
+        }
+
+        GL4QueryPtr unclosedStats = mActivePipelineStatsQuery;
+        uint32_t unclosedStatsSerial = 0;
+        if (unclosedStats != nullptr)
+        {
+            if (unclosedStats->isActive())
+            {
+                unclosedStats->markEnd(LOG_TAG_GL4RENDERER, unclosedStatsSerial);
+            }
+            T3D_LOG_WARNING(LOG_TAG_GL4RENDERER,
+                "endRender : PipelineStatistics query was still active across frame boundary; ending and invalidating serial %u !",
+                unclosedStatsSerial);
+            mActivePipelineStatsQuery = nullptr;
+        }
+
         mInRender = false;
 
-        auto lambda = [this]()
+        auto lambda = [this](const GL4QueryPtr &occ, uint32_t occSerial,
+                             const GL4QueryPtr &stats, uint32_t statsSerial)
         {
+            auto discardActive = [this](const GL4QueryPtr &q, uint32_t serial)
+            {
+                if (q == nullptr)
+                {
+                    return;
+                }
+                for (uint32_t i = 0; i < q->GLQueryCount; ++i)
+                {
+                    glEndQuery(q->GLTargets[i]);
+                }
+                GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::endRender(discardQuery)");
+                mPendingQueries.erase(q.get());
+                if (serial != 0)
+                {
+                    q->publish(serial, QueryStatus::kInvalid, QueryResult());
+                }
+            };
+
+            discardActive(occ, occSerial);
+            discardActive(stats, statsSerial);
+
             pollQueries();
             return T3D_OK;
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, unclosedOcc, unclosedOccSerial, unclosedStats, unclosedStatsSerial);
     }
 
     //--------------------------------------------------------------------------
