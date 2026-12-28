@@ -443,6 +443,36 @@ namespace Tiny3D
             if (target.language == HLSLTarget::kGlsl || target.language == HLSLTarget::kEssl)
             {
                 renameStorageBuffers(*compiler);
+
+                // ESSL 300 不允许在跨阶段 varying（VS output / PS input）上使用 layout(location = N)，
+                // SPIRV-Cross 省略 location 后只能按变量名链接；而 DXC 分别命名 out.var.* 与 in.var.*，
+                // 直接链接会导致 PS 读到未匹配的未定义输入。按 SPIR-V location 统一重命名跨阶段接口。
+                if (target.language == HLSLTarget::kEssl && opts.version < 310)
+                {
+                    const auto resources = compiler->get_shader_resources();
+                    if (stage != HLSLStage::kPixel)
+                    {
+                        for (const auto &outVar : resources.stage_outputs)
+                        {
+                            if (compiler->has_decoration(outVar.id, spv::DecorationLocation))
+                            {
+                                const uint32_t loc = compiler->get_decoration(outVar.id, spv::DecorationLocation);
+                                compiler->set_name(outVar.id, "t3d_loc" + std::to_string(loc));
+                            }
+                        }
+                    }
+                    if (stage != HLSLStage::kVertex)
+                    {
+                        for (const auto &inVar : resources.stage_inputs)
+                        {
+                            if (compiler->has_decoration(inVar.id, spv::DecorationLocation))
+                            {
+                                const uint32_t loc = compiler->get_decoration(inVar.id, spv::DecorationLocation);
+                                compiler->set_name(inVar.id, "t3d_loc" + std::to_string(loc));
+                            }
+                        }
+                    }
+                }
             }
 
             if (target.language == HLSLTarget::kHlsl)
