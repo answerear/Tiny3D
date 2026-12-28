@@ -27,6 +27,7 @@
 
 
 #include "ImWidget.h"
+#include "ImCommandID.h"
 
 // #define USE_LEGACY_MENU
 
@@ -485,6 +486,9 @@ namespace Tiny3D
     #define IM_MENU_ITEM_DATA(type, menuID, title, shortcut, icon_name, query_enabled, query_checked, clicked) \
         ImMenuItem::addToPool((type), (menuID), (title), (shortcut), (query_enabled), (query_checked), (clicked), (icon_name));
 
+    #define IM_MENU_COMMAND_DATA(type, menuID, commandID, title, icon_name, query_checked) \
+        ImMenuItem::addCommandToPool((type), (menuID), (commandID), (title), (query_checked), (icon_name));
+
     #define IM_MENU_BEGIN(menubar) \
         { \
             ImWidget *parent = menubar;
@@ -506,9 +510,25 @@ namespace Tiny3D
                 T3D_ASSERT(T3D_SUCCEEDED(rt)); \
             }
 
+    #define IM_MENU_ITEM_WITH_CONTEXT(menuID, contextWindowID) \
+            { \
+                ImMenuItem *item = new ImMenuItem(); \
+                item->setContextWindowID(contextWindowID); \
+                TResult rt = item->create(menuID, #menuID, parent); \
+                T3D_ASSERT(T3D_SUCCEEDED(rt)); \
+            }
+
     #define IM_MENU_CHECK(menuID) \
             { \
                 ImMenuItemCheck *item = new ImMenuItemCheck(); \
+                TResult rt = item->create(menuID, #menuID, parent); \
+                T3D_ASSERT(T3D_SUCCEEDED(rt)); \
+            }
+
+    #define IM_MENU_CHECK_WITH_CONTEXT(menuID, contextWindowID) \
+            { \
+                ImMenuItemCheck *item = new ImMenuItemCheck(); \
+                item->setContextWindowID(contextWindowID); \
                 TResult rt = item->create(menuID, #menuID, parent); \
                 T3D_ASSERT(T3D_SUCCEEDED(rt)); \
             }
@@ -560,7 +580,7 @@ namespace Tiny3D
          * \param [in] _clicked : 点击回调，为空时点击改为发送 kEvtMenuItemClicked
          * \param [in] iconName : 图标路径；空串则 icon 保持 nullptr，非空时调用 loadTexture，不另行判断加载结果
          */
-        ImMenuItemData(ImMenuItemType _type, uint32_t _menuID, const String &_title, const String &_shortcut, const ImMenuItemQueryCallback &_queryEnable, const ImMenuItemQueryCallback &_queryCheck, const ImMenuItemClickedCallback &_clicked, const String &iconName);
+        ImMenuItemData(ImMenuItemType _type, uint32_t _menuID, const String &_title, const String &_shortcut, const ImMenuItemQueryCallback &_queryEnable, const ImMenuItemQueryCallback &_queryCheck, const ImMenuItemClickedCallback &_clicked, const String &iconName, ImCommandID _commandID = ImCommandID::kNone);
 
         /**
          * \brief 图标非空时卸载纹理并置空
@@ -569,6 +589,7 @@ namespace Tiny3D
 
         ImMenuItemType type {ImMenuItemType::kNormal};
         uint32_t menuID {0};
+        ImCommandID commandID {ImCommandID::kNone};
         ImTextureID icon {nullptr};
         String title {};
         String shortcut {};
@@ -589,14 +610,20 @@ namespace Tiny3D
          * \param [in] type : 菜单项种类
          * \param [in] menuID : 池的键，也是控件创建时使用的 ID
          * \param [in] title : 显示标题
-         * \param [in] shortcut : 快捷键文本
-         * \param [in] queryEnable : 可用查询，为空时该项保持可用
+         * \param [in] shortcut : 快捷键文本（仅在 commandID == kNone 时使用）
+         * \param [in] queryEnable : 可用查询，为空时该项保持可用（仅在 commandID == kNone 时使用）
          * \param [in] queryCheck : 勾选查询
-         * \param [in] clicked : 点击回调，为空时点击改为发送 kEvtMenuItemClicked
+         * \param [in] clicked : 点击回调，为空时点击改为发送 kEvtMenuItemClicked（仅在 commandID == kNone 时使用）
          * \param [in] iconName : 图标路径；非空时在 ImMenuItemData 构造中加载
-         * \remarks 键已存在时 emplace 不覆盖；临时数据析构时会卸载它刚加载的图标
+         * \param [in] commandID : 可选关联命令 ID；非 kNone 时启用、快捷键展示和派发全部走 ImShortcutManager
+         * \remarks 键已存在时若 commandID 不同则报错并拒绝覆盖
          */
-        static void addToPool(ImMenuItemType type, uint32_t menuID, const String &title, const String &shortcut, const ImMenuItemQueryCallback &queryEnable, const ImMenuItemQueryCallback &queryCheck, const ImMenuItemClickedCallback &clicked, const String &iconName);
+        static void addToPool(ImMenuItemType type, uint32_t menuID, const String &title, const String &shortcut, const ImMenuItemQueryCallback &queryEnable, const ImMenuItemQueryCallback &queryCheck, const ImMenuItemClickedCallback &clicked, const String &iconName, ImCommandID commandID = ImCommandID::kNone);
+
+        /**
+         * \brief 按 menuID 把关联命令的菜单数据放入静态池；拒绝 commandID == ImCommandID::kNone
+         */
+        static void addCommandToPool(ImMenuItemType type, uint32_t menuID, ImCommandID commandID, const String &title, const ImMenuItemQueryCallback &queryCheck, const String &iconName);
 
         /// 清空静态池；其中 ImMenuItemData 析构时卸载已加载图标
         static void GC();
@@ -610,6 +637,12 @@ namespace Tiny3D
         /// 返回 WidgetType::kMenuItem
         WidgetType getWidgetType() const override { return WidgetType::kMenuItem; }
 
+        /// 设置本菜单项实例关联的面板上下文 ID（0 表示全局）
+        void setContextWindowID(uint32_t windowID) { mContextWindowID = windowID; }
+
+        /// 返回本菜单项实例关联的面板上下文 ID
+        uint32_t getContextWindowID() const { return mContextWindowID; }
+
     protected:
         /**
          * \brief 用本控件 ID 在静态池中查找菜单数据并保存迭代器
@@ -618,8 +651,7 @@ namespace Tiny3D
         TResult onCreate() override;
 
         /**
-         * \brief 按池中数据绘制可选图标与 MenuItem，激活时走点击回调或发送事件
-         * \remarks 使用 onCreate 保存的迭代器，此处不检查是否有效。显示标题、快捷键与图标来自池数据。图标非空时先画 20×20 再 SameLine。查询为空时该项可用。快捷键为空串时不传快捷键文本。勾选状态固定传 false
+         * \brief 按池中数据绘制可选图标与 MenuItem，按 commandID 分流到命令管理器或旧回调路径
          */
         void onGUI() override;
 
@@ -629,6 +661,7 @@ namespace Tiny3D
         static ImMenuItemsPool msMenuItemsPool;
 
         uint32_t mMenuID {0};
+        uint32_t mContextWindowID {0};
         ImMenuItemsPool::iterator mItr {};
     };
 

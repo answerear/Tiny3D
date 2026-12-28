@@ -55,21 +55,24 @@ namespace Tiny3D
 
     void ImMenuEventHandler::unregisterAllMenuEvents()
     {
-        ImMenuEventManager::getInstance().unregisterMenuEventHandler(this);
+        if (ImMenuEventManager::getInstancePtr() != nullptr)
+        {
+            ImMenuEventManager::getInstance().unregisterMenuEventHandler(this);
+        }
     }
 
     //--------------------------------------------------------------------------
 
     TResult ImMenuEventHandler::setMenuItemQueryEnabledHandle(uint32_t menuID, const ImMenuQueryHandle &handle)
     {
-        return ImMenuEventManager::getInstance().setMenuItemQueryEnabledHandle(menuID, handle);
+        return ImMenuEventManager::getInstance().setMenuItemQueryEnabledHandle(menuID, this, handle);
     }
     
     //--------------------------------------------------------------------------
 
     TResult ImMenuEventHandler::setMenuItemQueryCheckedHandle(uint32_t menuID, const ImMenuQueryHandle &handle)
     {
-        return ImMenuEventManager::getInstance().setMenuItemQueryCheckedHandle(menuID, handle);
+        return ImMenuEventManager::getInstance().setMenuItemQueryCheckedHandle(menuID, this, handle);
     }
 
     //--------------------------------------------------------------------------
@@ -90,15 +93,35 @@ namespace Tiny3D
 
     TResult ImMenuEventManager::setMenuItemQueryEnabledHandle(uint32_t menuID, const ImMenuQueryHandle &handle)
     {
-        mMenuItemQueryEnabledHandles.emplace(menuID, handle);
-        return T3D_OK;
+        return setMenuItemQueryEnabledHandle(menuID, nullptr, handle);
     }
 
     //--------------------------------------------------------------------------
 
     TResult ImMenuEventManager::setMenuItemQueryCheckedHandle(uint32_t menuID, const ImMenuQueryHandle &handle)
     {
-        mMenuItemQueryCheckedHandles.emplace(menuID, handle);
+        return setMenuItemQueryCheckedHandle(menuID, nullptr, handle);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult ImMenuEventManager::setMenuItemQueryEnabledHandle(uint32_t menuID, ImMenuEventHandler *owner, const ImMenuQueryHandle &handle)
+    {
+        QueryEntry entry;
+        entry.owner = owner;
+        entry.handle = handle;
+        mMenuItemQueryEnabledHandles[menuID] = std::move(entry);
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult ImMenuEventManager::setMenuItemQueryCheckedHandle(uint32_t menuID, ImMenuEventHandler *owner, const ImMenuQueryHandle &handle)
+    {
+        QueryEntry entry;
+        entry.owner = owner;
+        entry.handle = handle;
+        mMenuItemQueryCheckedHandles[menuID] = std::move(entry);
         return T3D_OK;
     }
 
@@ -106,12 +129,17 @@ namespace Tiny3D
 
     bool ImMenuEventManager::onQueryEnabled(ImWidget *menuItem)
     {
+        if (menuItem == nullptr)
+        {
+            return false;
+        }
+
         bool enabled = true;
         
         const auto itr = mMenuItemQueryEnabledHandles.find(menuItem->getID());
-        if (itr != mMenuItemQueryEnabledHandles.end())
+        if (itr != mMenuItemQueryEnabledHandles.end() && itr->second.handle != nullptr)
         {
-            enabled = itr->second(menuItem->getID(), menuItem);
+            enabled = itr->second.handle(menuItem->getID(), menuItem);
         }
         
         return enabled;
@@ -121,15 +149,80 @@ namespace Tiny3D
 
     bool ImMenuEventManager::onQueryChecked(ImWidget *menuItem)
     {
+        if (menuItem == nullptr)
+        {
+            return false;
+        }
+
         bool checked = false;
 
         const auto itr = mMenuItemQueryCheckedHandles.find(menuItem->getID());
-        if (itr != mMenuItemQueryCheckedHandles.end())
+        if (itr != mMenuItemQueryCheckedHandles.end() && itr->second.handle != nullptr)
         {
-            checked = itr->second(menuItem->getID(), menuItem);
+            checked = itr->second.handle(menuItem->getID(), menuItem);
         }
         
         return checked;
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool ImMenuEventManager::hasMenuItemHandler(uint32_t menuID) const
+    {
+        const auto itr = mMenuItemHandlers.find(menuID);
+        return (itr != mMenuItemHandlers.end()) && !itr->second.empty();
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool ImMenuEventManager::isMenuItemEnabled(uint32_t menuID) const
+    {
+        if (!hasMenuItemHandler(menuID))
+        {
+            return false;
+        }
+
+        const auto itr = mMenuItemQueryEnabledHandles.find(menuID);
+        if (itr != mMenuItemQueryEnabledHandles.end() && itr->second.handle != nullptr)
+        {
+            return itr->second.handle(menuID, nullptr);
+        }
+
+        return true;
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool ImMenuEventManager::triggerMenuItem(uint32_t menuID)
+    {
+        const auto itr = mMenuItemHandlers.find(menuID);
+        if (itr == mMenuItemHandlers.end() || itr->second.empty())
+        {
+            return false;
+        }
+
+        // 复制回调列表再派发，防止回调内注销自身导致迭代器失效
+        TArray<ImMenuEventHandle> callbacks;
+        callbacks.reserve(itr->second.size());
+        for (const auto &kv : itr->second)
+        {
+            if (kv.second != nullptr)
+            {
+                callbacks.push_back(kv.second);
+            }
+        }
+
+        if (callbacks.empty())
+        {
+            return false;
+        }
+
+        for (const auto &cb : callbacks)
+        {
+            cb(menuID, nullptr);
+        }
+
+        return true;
     }
     
     //--------------------------------------------------------------------------
@@ -168,10 +261,26 @@ namespace Tiny3D
             if (itr != mMenuItemHandlers.end())
             {
                 itr->second.erase(handler);
+                if (itr->second.empty())
+                {
+                    mMenuItemHandlers.erase(itr);
+                }
             }
             else
             {
                 ret = T3D_ERR_NOT_FOUND;
+            }
+
+            const auto qEnabledItr = mMenuItemQueryEnabledHandles.find(menuID);
+            if (qEnabledItr != mMenuItemQueryEnabledHandles.end() && qEnabledItr->second.owner == handler)
+            {
+                mMenuItemQueryEnabledHandles.erase(qEnabledItr);
+            }
+
+            const auto qCheckedItr = mMenuItemQueryCheckedHandles.find(menuID);
+            if (qCheckedItr != mMenuItemQueryCheckedHandles.end() && qCheckedItr->second.owner == handler)
+            {
+                mMenuItemQueryCheckedHandles.erase(qCheckedItr);
             }
         } while (false);
         
@@ -186,9 +295,41 @@ namespace Tiny3D
 
         do
         {
-            for (auto itr = mMenuItemHandlers.begin(); itr != mMenuItemHandlers.end(); ++itr)
+            for (auto itr = mMenuItemHandlers.begin(); itr != mMenuItemHandlers.end(); )
             {
                 itr->second.erase(handler);
+                if (itr->second.empty())
+                {
+                    itr = mMenuItemHandlers.erase(itr);
+                }
+                else
+                {
+                    ++itr;
+                }
+            }
+
+            for (auto itr = mMenuItemQueryEnabledHandles.begin(); itr != mMenuItemQueryEnabledHandles.end(); )
+            {
+                if (itr->second.owner == handler)
+                {
+                    itr = mMenuItemQueryEnabledHandles.erase(itr);
+                }
+                else
+                {
+                    ++itr;
+                }
+            }
+
+            for (auto itr = mMenuItemQueryCheckedHandles.begin(); itr != mMenuItemQueryCheckedHandles.end(); )
+            {
+                if (itr->second.owner == handler)
+                {
+                    itr = mMenuItemQueryCheckedHandles.erase(itr);
+                }
+                else
+                {
+                    ++itr;
+                }
             }
         } while (false);
 

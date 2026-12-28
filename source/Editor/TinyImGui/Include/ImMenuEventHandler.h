@@ -133,7 +133,7 @@ namespace Tiny3D
         /**
          * \brief 查询菜单项当前是否可用
          * \param [in] menuItem : 菜单控件，须非空；用其 getID 查找查询回调
-         * \return 已登记时返回回调结果，否则返回 true
+         * \return 已登记时返回回调结果，否则返回 true；menuItem 为空时返回 false
          */
         bool onQueryEnabled(ImWidget *menuItem);
 
@@ -144,7 +144,30 @@ namespace Tiny3D
          */
         bool onQueryChecked(ImWidget *menuItem);
 
+        /**
+         * \brief 检查指定 menuID 是否存在已登记的点击处理器
+         */
+        bool hasMenuItemHandler(uint32_t menuID) const;
+
+        /**
+         * \brief 按 menuID 查询旧处理器是否可用（不依赖 ImWidget* 指针）
+         * \return 未登记点击处理器返回 false；已登记启用查询则返回其结果，否则返回 true
+         */
+        bool isMenuItemEnabled(uint32_t menuID) const;
+
+        /**
+         * \brief 按 menuID 触发旧点击处理器（不依赖 ImWidget* 指针）
+         * \return 已找到并派发返回 true；无处理器返回 false
+         */
+        bool triggerMenuItem(uint32_t menuID);
+
     protected:
+        /// 登记菜单项可用状态查询（带所属者，便于成组注销）
+        TResult setMenuItemQueryEnabledHandle(uint32_t menuID, ImMenuEventHandler *owner, const ImMenuQueryHandle &handle);
+
+        /// 登记菜单项勾选状态查询（带所属者，便于成组注销）
+        TResult setMenuItemQueryCheckedHandle(uint32_t menuID, ImMenuEventHandler *owner, const ImMenuQueryHandle &handle);
+
         /**
          * \brief 把点击回调登记到指定菜单 ID 下
          * \param [in] menuID : 菜单项 ID；尚无记录时新建内层表
@@ -156,7 +179,7 @@ namespace Tiny3D
         TResult registerMenuEvent(uint32_t menuID, ImMenuEventHandler *handler, const ImMenuEventHandle &handle);
 
         /**
-         * \brief 删除指定菜单 ID 下属于该 handler 的全部点击回调
+         * \brief 删除指定菜单 ID 下属于该 handler 的全部点击与查询回调
          * \param [in] menuID : 菜单项 ID
          * \param [in] handler : 要移除的处理对象
          * \return menuID 存在时返回 T3D_OK，即使该 handler 没有记录；menuID 不存在时返回 T3D_ERR_NOT_FOUND
@@ -164,10 +187,9 @@ namespace Tiny3D
         TResult unregisterMenuEvent(uint32_t menuID, ImMenuEventHandler *handler);
 
         /**
-         * \brief 从每个菜单 ID 的点击表中删除该 handler
+         * \brief 从全部菜单 ID 的点击表、可用查询表与勾选查询表中成组删除该 handler
          * \param [in] handler : 要移除的处理对象
          * \return 调用成功返回 T3D_OK
-         * \note 不删除已经空的外层记录，也不移除查询回调
          */
         TResult unregisterMenuEventHandler(ImMenuEventHandler *handler);
 
@@ -180,18 +202,24 @@ namespace Tiny3D
         bool onHandleMenuItem(EventParam *param, TINSTANCE sender);
 
     protected:
+        struct QueryEntry
+        {
+            ImMenuEventHandler *owner {nullptr};
+            ImMenuQueryHandle   handle {nullptr};
+        };
+
         using ImMenuItemHandles = TUnorderedMultimap<ImMenuEventHandler*, ImMenuEventHandle>;        
         using ImMenuItemHandlers = TUnorderedMultimap<uint32_t, ImMenuItemHandles>;
 
-        using ImMenuItemQueryHandles = TUnorderedMap<uint32_t, ImMenuQueryHandle>;
+        using ImMenuItemQueryHandles = TUnorderedMap<uint32_t, QueryEntry>;
 
         /// menuID 到「处理对象 → 点击回调」的 multimap
         ImMenuItemHandlers mMenuItemHandlers {};
 
-        /// menuID 到可用状态查询；同一 ID 再次 emplace 不会覆盖
+        /// menuID 到可用状态查询（记录所属者，随 handler 成组注销）
         ImMenuItemQueryHandles mMenuItemQueryEnabledHandles {};
 
-        /// menuID 到勾选状态查询；同一 ID 再次 emplace 不会覆盖
+        /// menuID 到勾选状态查询（记录所属者，随 handler 成组注销）
         ImMenuItemQueryHandles mMenuItemQueryCheckedHandles {};
     };
 }
