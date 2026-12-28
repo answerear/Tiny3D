@@ -1,0 +1,32 @@
+#pragma fragment frag
+#pragma target 4.0
+
+cbuffer tiny3d_CameraParams : register(b0)
+{
+    float4 tiny3d_CameraWorldPos;
+};
+
+cbuffer CityParams : register(b1)
+{
+    float4 gToSun;      // xyz - direction toward the sun
+    float4 gSkyColor;   // rgb - sky color, w - fog density
+};
+
+struct PixelInput
+{
+    float4 position : SV_POSITION;
+    float3 world    : TEXCOORD0;
+    float3 normal   : TEXCOORD1;
+    float3 color    : TEXCOORD2;
+};
+
+float4 frag(PixelInput input) : SV_Target
+{
+    float3 n = normalize(input.normal);
+    float ndl = saturate(dot(n, gToSun.xyz));
+    float hemi = 0.5f + 0.5f * n.y;
+    float3 lit = input.color * (0.22f + 0.18f * hemi + 0.75f * ndl);
+    float dist = length(input.world - tiny3d_CameraWorldPos.xyz);
+    float fog = 1.0f - exp(-dist * gSkyColor.w);
+    return float4(lerp(lit, gSkyColor.rgb, fog), 1.0f);
+}
