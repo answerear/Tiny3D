@@ -81,7 +81,7 @@ protected:  /// from Tiny3D::Application
 private:
     static constexpr uint32_t kSceneW = 256u;
     static constexpr uint32_t kSceneH = 256u;
-    static constexpr uint32_t kRingSlots = 4u;
+    static constexpr uint32_t kRingSlots = 8u;
     static constexpr uint32_t kHistoryLen = 120u;
     static constexpr uint32_t kCanvasW = 960u;
     static constexpr uint32_t kCanvasH = 600u;
@@ -148,7 +148,7 @@ private:
     void releaseResources();
     void runNegativeContractTests(Tiny3D::RHIContext *ctx);
     void pollQueryRing(Tiny3D::RHIContext *ctx, bool waitAll);
-    void renderOffscreenScene(Tiny3D::RHIContext *ctx, FrameQuerySlot &slot);
+    void renderOffscreenScene(Tiny3D::RHIContext *ctx, FrameQuerySlot *slot);
     void renderTimestampWorkload(Tiny3D::RHIContext *ctx, FrameQuerySlot &slot);
     void renderDashboard(Tiny3D::RHIContext *ctx);
     void updateWindowTitle();
@@ -192,6 +192,7 @@ private:
 
     // 跨帧环形查询池
     std::array<FrameQuerySlot, kRingSlots> mRing {};
+    uint32_t                      mNextSlotIdx {0};
 
     // 最新读回到的 GPU 查询指标
     uint64_t                      mLatestOccA    {0};

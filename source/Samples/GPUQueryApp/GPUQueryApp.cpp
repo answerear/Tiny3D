@@ -435,8 +435,8 @@ namespace
         // 1. 顶部状态灯带
         const RGBColor statusCol = s.allOk ? kPassGreen : kFailRed;
         hud.fillRect(16, 12, 540, 30, statusCol);
-        char banner[128];
-        std::snprintf(banner, sizeof(banner), "GPU QUERY LAB [%s] | %s | F#%u",
+        char banner[128] = { 0 };
+        snprintf(banner, sizeof(banner) - 1, "GPU QUERY LAB [%s] | %s | F#%u",
             s.rendererName, s.allOk ? "ALL PASS" : "CHECK", s.frameIdx);
         hud.drawText(26, 20, 2.0f, banner, { 12, 16, 22 });
 
@@ -469,8 +469,8 @@ namespace
         hud.fillRect(28, 550, 14, 14, kColC);
         hud.drawText(48, 551, 1.8f, "C:PARTIAL 2048", kTextWhite);
         hud.fillRect(236, 550, 14, 14, kColD);
-        char dLegend[48];
-        std::snprintf(dLegend, sizeof(dLegend), "D:X=%u BIN=%u",
+        char dLegend[48] = { 0 };
+        snprintf(dLegend, sizeof(dLegend) - 1, "D:X=%u BIN=%u",
             static_cast<unsigned>(s.targetDX), static_cast<unsigned>(s.binD));
         hud.drawText(256, 551, 1.8f, dLegend, s.binD ? kColA : kFailRed);
 
@@ -512,8 +512,8 @@ namespace
                 hud.fillRect(bx + 1.0f, ry + 2.0f, std::max(2.0f, (bw - 2.0f) * frac), bh - 2.0f, rows[i].col);
             }
 
-            char valBuf[32];
-            std::snprintf(valBuf, sizeof(valBuf), "%4llu PX", static_cast<unsigned long long>(rows[i].count));
+            char valBuf[32] = { 0 };
+            snprintf(valBuf, sizeof(valBuf) - 1, "%4llu PX", static_cast<unsigned long long>(rows[i].count));
             hud.drawText(780.0f, ry + 4.0f, 1.8f, valBuf, kTextWhite);
 
             if (rows[i].hasBin)
@@ -569,8 +569,8 @@ namespace
         // 5. 右下模块：GPU Timestamp Light vs Heavy 实时对比 + 历史曲线
         hud.fillRect(474, 406, 470, 178, kPanelBg);
         hud.strokeRect(474, 406, 470, 178, 2, kPanelEdge);
-        char tsTitle[64];
-        std::snprintf(tsTitle, sizeof(tsTitle), "GPU TIMESTAMP (HEAVY=%uX)", s.heavyLayers);
+        char tsTitle[64] = { 0 };
+        snprintf(tsTitle, sizeof(tsTitle) - 1, "GPU TIMESTAMP (HEAVY=%uX)", s.heavyLayers);
         hud.drawText(486, 416, 2.0f, tsTitle, kTextWhite);
 
         // 动态量程缩放
@@ -595,8 +595,8 @@ namespace
         {
             const float f = std::min(1.0f, static_cast<float>(s.lightMs / scaleMaxMs));
             hud.fillRect(tx + 1.0f, 443.0f, std::max(2.0f, (tw - 2.0f) * f), th - 2.0f, kColLightTs);
-            char buf[32];
-            std::snprintf(buf, sizeof(buf), "%.3f MS", s.lightMs);
+            char buf[32] = { 0 };
+            snprintf(buf, sizeof(buf) - 1, "%.3f MS", s.lightMs);
             hud.drawText(812.0f, 444.0f, 1.8f, buf, kTextWhite);
         }
 
@@ -606,8 +606,8 @@ namespace
         {
             const float f = std::min(1.0f, static_cast<float>(s.heavyMs / scaleMaxMs));
             hud.fillRect(tx + 1.0f, 467.0f, std::max(2.0f, (tw - 2.0f) * f), th - 2.0f, kColHeavyTs);
-            char buf[32];
-            std::snprintf(buf, sizeof(buf), "%.3f MS", s.heavyMs);
+            char buf[32] = { 0 };
+            snprintf(buf, sizeof(buf) - 1, "%.3f MS", s.heavyMs);
             hud.drawText(812.0f, 468.0f, 1.8f, buf, kTextWhite);
         }
 
@@ -704,6 +704,7 @@ TResult GPUQueryApp::applicationDidFinishLaunching(int32_t argc, char *argv[])
     if (!initResources())
     {
         T3D_LOG_ERROR(LOG_TAG_APP, "GPUQueryApp: initResources failed !");
+        releaseResources();
         mExitCode = T3D_ERR_FAIL;
         return T3D_ERR_FAIL;
     }
@@ -755,9 +756,9 @@ bool GPUQueryApp::initResources()
     VertexAttributes attrs;
     attrs.emplace_back(0, 0,
         VertexAttribute::Type::E_VAT_FLOAT3, VertexAttribute::Semantic::E_VAS_POSITION, 0);
-    attrs.emplace_back(0, sizeof(float) * 3,
+    attrs.emplace_back(0, static_cast<uint32_t>(sizeof(float) * 3),
         VertexAttribute::Type::E_VAT_FLOAT2, VertexAttribute::Semantic::E_VAS_TEXCOORD, 0);
-    attrs.emplace_back(0, sizeof(float) * 5,
+    attrs.emplace_back(0, static_cast<uint32_t>(sizeof(float) * 5),
         VertexAttribute::Type::E_VAT_FLOAT4, VertexAttribute::Semantic::E_VAS_DIFFUSE, 0);
     mVertexDecl = T3D_RENDER_BUFFER_MGR.addVertexDeclaration(attrs, mShaders.solidVS.get());
 
@@ -807,18 +808,21 @@ bool GPUQueryApp::initResources()
     mPointSampler = T3D_RENDER_STATE_MGR.loadSamplerState(sd);
 
     // 常量缓冲池（避免同帧内多 draw 覆盖）
+    // GL4 / GLES3 按 ConstantBuffer::getName() 与 GLSL uniform block 名匹配绑定，
+    // 必须与着色器内的 `GPUQueryCB` 一致；loadConstantBuffer 每次生成独立 UUID 不会复用。
     QueryCB initCB { { 1.0f, 1.0f, 1.0f, 1.0f }, { 0.0f, 0.0f, 0.0f, 0.0f } };
     for (uint32_t i = 0; i < 16u; ++i)
     {
-        char cbName[48];
-        std::snprintf(cbName, sizeof(cbName), "GPUQueryCB_%u", i);
+        char debugName[48] = { 0 };
+        snprintf(debugName, sizeof(debugName) - 1, "GPUQueryCB_%u", i);
         mCBs[i] = T3D_RENDER_BUFFER_MGR.loadConstantBuffer(
-            cbName, 0u, makeOwnedBuffer(&initCB, sizeof(initCB)),
+            "GPUQueryCB", 0u, makeOwnedBuffer(&initCB, sizeof(initCB)),
             MemoryType::kVRAM, Usage::kDynamic, kCPUWrite);
         if (mCBs[i] == nullptr)
         {
             return false;
         }
+        mCBs[i]->setDebugName(debugName);
     }
 
     // 单采样深度遮挡测试离屏 RenderTarget (256x256 RGBA8 + D24S8)
@@ -933,6 +937,7 @@ void GPUQueryApp::releaseResources()
     {
         slot = FrameQuerySlot {};
     }
+    mNextSlotIdx = 0u;
     mVbHudDynamic = nullptr;
     mVbSceneBlit = nullptr;
     mVbWorkQuad = nullptr;
@@ -1061,13 +1066,13 @@ void GPUQueryApp::runNegativeContractTests(RHIContext *ctx)
 
 void GPUQueryApp::pollQueryRing(RHIContext *ctx, bool waitAll)
 {
+    const auto totalDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
     auto resolveWithOptWait = [&](RHIQuery *q, QueryResult &res) -> QueryStatus
     {
         QueryStatus st = ctx->resolveQuery(q, res);
         if (waitAll)
         {
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-            while (st == QueryStatus::kPending && std::chrono::steady_clock::now() < deadline)
+            while (st == QueryStatus::kPending && std::chrono::steady_clock::now() < totalDeadline)
             {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 st = ctx->resolveQuery(q, res);
@@ -1076,13 +1081,25 @@ void GPUQueryApp::pollQueryRing(RHIContext *ctx, bool waitAll)
         return st;
     };
 
+    // 按 issuedFrame 从旧到新回收，保证历史波形与最新读回值严格按时间顺序推进
+    uint32_t order[kRingSlots];
+    uint32_t orderCount = 0u;
     for (uint32_t i = 0; i < kRingSlots; ++i)
     {
-        FrameQuerySlot &slot = mRing[i];
-        if (!slot.inFlight || slot.resolved)
+        if (mRing[i].inFlight && !mRing[i].resolved)
         {
-            continue;
+            order[orderCount++] = i;
         }
+    }
+    std::sort(order, order + orderCount,
+        [this](uint32_t a, uint32_t b)
+        {
+            return mRing[a].issuedFrame < mRing[b].issuedFrame;
+        });
+
+    for (uint32_t oi = 0; oi < orderCount; ++oi)
+    {
+        FrameQuerySlot &slot = mRing[order[oi]];
 
         // 先检测本槽最后一项是否就绪（非阻塞模式避免提前阻塞）
         RHIQuery *probeQ = mSupportsTimestamp ? slot.tsHeavyEnd.get()
@@ -1111,23 +1128,69 @@ void GPUQueryApp::pollQueryRing(RHIContext *ctx, bool waitAll)
             continue;
         }
 
-        // 该槽 GPU 命令已完成，统一读取所有查询并做严格自检
+        // 统一先采集该槽全部查询状态；多线程后端（如 D3D11/GL4）的 pollQueries 按哈希顺序发布结果，
+        // 即使末尾 probeQ 已就绪，同槽其它查询也可能尚在发布中，非阻塞模式下留待下次轮询即可。
+        QueryResult rOccA {}, rOccB {}, rOccC {}, rOccD {}, rOccZ {};
+        QueryStatus sOccA = QueryStatus::kReady, sOccB = QueryStatus::kReady,
+            sOccC = QueryStatus::kReady, sOccD = QueryStatus::kReady, sOccZ = QueryStatus::kReady;
         if (mSupportsOcclusion)
         {
-            QueryResult rA {}, rB {}, rC {}, rD {}, rZ {};
-            const QueryStatus sA = resolveWithOptWait(slot.occA.get(), rA);
-            const QueryStatus sB = resolveWithOptWait(slot.occB.get(), rB);
-            const QueryStatus sC = resolveWithOptWait(slot.occC.get(), rC);
-            const QueryStatus sD = resolveWithOptWait(slot.occD.get(), rD);
-            const QueryStatus sZ = resolveWithOptWait(slot.occZero.get(), rZ);
-            const uint64_t vA = rA.samplesPassed;
-            const uint64_t vB = rB.samplesPassed;
-            const uint64_t vC = rC.samplesPassed;
-            const uint64_t vD = rD.samplesPassed;
-            const uint64_t vZ = rZ.samplesPassed;
+            sOccA = resolveWithOptWait(slot.occA.get(), rOccA);
+            sOccB = resolveWithOptWait(slot.occB.get(), rOccB);
+            sOccC = resolveWithOptWait(slot.occC.get(), rOccC);
+            sOccD = resolveWithOptWait(slot.occD.get(), rOccD);
+            sOccZ = resolveWithOptWait(slot.occZero.get(), rOccZ);
+            if (!waitAll && (sOccA == QueryStatus::kPending || sOccB == QueryStatus::kPending
+                || sOccC == QueryStatus::kPending || sOccD == QueryStatus::kPending
+                || sOccZ == QueryStatus::kPending))
+            {
+                continue;
+            }
+        }
 
-            const bool allReady = (sA == QueryStatus::kReady && sB == QueryStatus::kReady
-                && sC == QueryStatus::kReady && sD == QueryStatus::kReady && sZ == QueryStatus::kReady);
+        QueryResult rBinA {}, rBinB {}, rBinC {}, rBinD {};
+        QueryStatus sBinA = QueryStatus::kReady, sBinB = QueryStatus::kReady,
+            sBinC = QueryStatus::kReady, sBinD = QueryStatus::kReady;
+        if (mSupportsBinary)
+        {
+            sBinA = resolveWithOptWait(slot.binA.get(), rBinA);
+            sBinB = resolveWithOptWait(slot.binB.get(), rBinB);
+            sBinC = resolveWithOptWait(slot.binC.get(), rBinC);
+            sBinD = resolveWithOptWait(slot.binD.get(), rBinD);
+            if (!waitAll && (sBinA == QueryStatus::kPending || sBinB == QueryStatus::kPending
+                || sBinC == QueryStatus::kPending || sBinD == QueryStatus::kPending))
+            {
+                continue;
+            }
+        }
+
+        QueryResult rLB {}, rLE {}, rHB {}, rHE {};
+        QueryStatus sLB = QueryStatus::kReady, sLE = QueryStatus::kReady,
+            sHB = QueryStatus::kReady, sHE = QueryStatus::kReady;
+        if (mSupportsTimestamp)
+        {
+            sLB = resolveWithOptWait(slot.tsLightBegin.get(), rLB);
+            sLE = resolveWithOptWait(slot.tsLightEnd.get(), rLE);
+            sHB = resolveWithOptWait(slot.tsHeavyBegin.get(), rHB);
+            sHE = resolveWithOptWait(slot.tsHeavyEnd.get(), rHE);
+            if (!waitAll && (sLB == QueryStatus::kPending || sLE == QueryStatus::kPending
+                || sHB == QueryStatus::kPending || sHE == QueryStatus::kPending))
+            {
+                continue;
+            }
+        }
+
+        // 该槽全部 GPU 查询已完成，统一读取并做严格自检
+        if (mSupportsOcclusion)
+        {
+            const uint64_t vA = rOccA.samplesPassed;
+            const uint64_t vB = rOccB.samplesPassed;
+            const uint64_t vC = rOccC.samplesPassed;
+            const uint64_t vD = rOccD.samplesPassed;
+            const uint64_t vZ = rOccZ.samplesPassed;
+
+            const bool allReady = (sOccA == QueryStatus::kReady && sOccB == QueryStatus::kReady
+                && sOccC == QueryStatus::kReady && sOccD == QueryStatus::kReady && sOccZ == QueryStatus::kReady);
             // 允许极少量跨后端光栅化边界舍入容差（±64px）；Metal/D3D11 单采样下精确命中 4096 / 0 / 2048 / 0
             const bool areasOk = allReady
                 && withinTolerance(vA, 4096u, 64u)
@@ -1189,18 +1252,13 @@ void GPUQueryApp::pollQueryRing(RHIContext *ctx, bool waitAll)
 
         if (mSupportsBinary)
         {
-            QueryResult rA {}, rB {}, rC {}, rD {};
-            const QueryStatus sA = resolveWithOptWait(slot.binA.get(), rA);
-            const QueryStatus sB = resolveWithOptWait(slot.binB.get(), rB);
-            const QueryStatus sC = resolveWithOptWait(slot.binC.get(), rC);
-            const QueryStatus sD = resolveWithOptWait(slot.binD.get(), rD);
-            const uint64_t bA = rA.samplesPassed;
-            const uint64_t bB = rB.samplesPassed;
-            const uint64_t bC = rC.samplesPassed;
-            const uint64_t bD = rD.samplesPassed;
+            const uint64_t bA = rBinA.samplesPassed;
+            const uint64_t bB = rBinB.samplesPassed;
+            const uint64_t bC = rBinC.samplesPassed;
+            const uint64_t bD = rBinD.samplesPassed;
 
-            const bool allReady = (sA == QueryStatus::kReady && sB == QueryStatus::kReady
-                && sC == QueryStatus::kReady && sD == QueryStatus::kReady);
+            const bool allReady = (sBinA == QueryStatus::kReady && sBinB == QueryStatus::kReady
+                && sBinC == QueryStatus::kReady && sBinD == QueryStatus::kReady);
             const bool binDomainOk = allReady
                 && (bA == 1u) && (bB == 0u) && (bC == 1u)
                 && (bD == 0u || bD == 1u);
@@ -1231,11 +1289,6 @@ void GPUQueryApp::pollQueryRing(RHIContext *ctx, bool waitAll)
 
         if (mSupportsTimestamp)
         {
-            QueryResult rLB {}, rLE {}, rHB {}, rHE {};
-            const QueryStatus sLB = resolveWithOptWait(slot.tsLightBegin.get(), rLB);
-            const QueryStatus sLE = resolveWithOptWait(slot.tsLightEnd.get(), rLE);
-            const QueryStatus sHB = resolveWithOptWait(slot.tsHeavyBegin.get(), rHB);
-            const QueryStatus sHE = resolveWithOptWait(slot.tsHeavyEnd.get(), rHE);
             const uint64_t tLB = rLB.timestamp;
             const uint64_t tLE = rLE.timestamp;
             const uint64_t tHB = rHB.timestamp;
@@ -1338,7 +1391,7 @@ void GPUQueryApp::onPreRender()
 
 //------------------------------------------------------------------------------
 
-void GPUQueryApp::renderOffscreenScene(RHIContext *ctx, FrameQuerySlot &slot)
+void GPUQueryApp::renderOffscreenScene(RHIContext *ctx, FrameQuerySlot *slot)
 {
     ctx->setRenderTarget(mSceneTarget.get());
     const Viewport fullVP { 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f };
@@ -1366,41 +1419,56 @@ void GPUQueryApp::renderOffscreenScene(RHIContext *ctx, FrameQuerySlot &slot)
     const float ndcOffsetD = (mTargetDX / static_cast<float>(kSceneW)) * 2.0f;
     writeCB(ctx, mCBs[1].get(), 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, ndcOffsetD, 0.0f);
 
-    if (mSupportsOcclusion)
+    if (slot == nullptr || (!mSupportsOcclusion && !mSupportsBinary))
+    {
+        // 所有查询槽仍在在途（或后端不支持遮挡查询）时，照常绘制场景几何以保持画面流畅，不阻塞主线程
+        ctx->setVSConstantBuffers(0, { mCBs[0].get() });
+        bindVB(ctx, mVbTargetA.get());
+        ctx->render(6, 0);
+        bindVB(ctx, mVbTargetB.get());
+        ctx->render(6, 0);
+        bindVB(ctx, mVbTargetC.get());
+        ctx->render(6, 0);
+        ctx->setVSConstantBuffers(0, { mCBs[1].get() });
+        bindVB(ctx, mVbTargetD.get());
+        ctx->render(6, 0);
+    }
+
+    if (slot != nullptr && mSupportsOcclusion)
     {
         // 记录复用前 serial，验证每次 beginQuery/endQuery 单调递增
-        const uint32_t prevSerialA = slot.occA->getIssuedSerial();
+        const uint32_t prevSerialA = slot->occA->getIssuedSerial();
 
         // Target A
         ctx->setVSConstantBuffers(0, { mCBs[0].get() });
-        ctx->beginQuery(slot.occA.get());
+        ctx->beginQuery(slot->occA.get());
         bindVB(ctx, mVbTargetA.get());
         ctx->render(6, 0);
-        ctx->endQuery(slot.occA.get());
+        ctx->endQuery(slot->occA.get());
 
-        if (slot.occA->getIssuedSerial() <= prevSerialA)
+        if (slot->occA->getIssuedSerial() <= prevSerialA)
         {
             mStatus.ringOk = false;
             ++mStatus.totalFail;
         }
-        slot.serialOccA = slot.occA->getIssuedSerial();
+        slot->serialOccA = slot->occA->getIssuedSerial();
 
         // 在第 1 帧顺便执行帧内负例契约校验（嵌套遮挡 / 不匹配 endQuery / 对 Timestamp 调 beginQuery）
         if (mRenderedFrames == 0u)
         {
             bool inFrameNegOk = true;
-            if (ctx->beginQuery(slot.occB.get()) == T3D_OK)
+            if (ctx->beginQuery(slot->occB.get()) == T3D_OK)
             {
-                if (!T3D_FAILED(ctx->beginQuery(slot.occC.get()))) { inFrameNegOk = false; }
-                if (!T3D_FAILED(ctx->endQuery(slot.occC.get())))   { inFrameNegOk = false; }
-                if (mSupportsTimestamp && slot.tsLightBegin != nullptr
-                    && !T3D_FAILED(ctx->beginQuery(slot.tsLightBegin.get())))
+                if (!T3D_FAILED(ctx->beginQuery(slot->occC.get()))) { inFrameNegOk = false; }
+                if (!T3D_FAILED(ctx->endQuery(slot->occC.get())))   { inFrameNegOk = false; }
+                if (mSupportsTimestamp && slot->tsLightBegin != nullptr
+                    && !T3D_FAILED(ctx->beginQuery(slot->tsLightBegin.get())))
                 {
                     inFrameNegOk = false;
                 }
                 bindVB(ctx, mVbTargetB.get());
                 ctx->render(6, 0);
-                if (ctx->endQuery(slot.occB.get()) != T3D_OK) { inFrameNegOk = false; }
+                if (ctx->endQuery(slot->occB.get()) != T3D_OK) { inFrameNegOk = false; }
             }
             else
             {
@@ -1419,55 +1487,55 @@ void GPUQueryApp::renderOffscreenScene(RHIContext *ctx, FrameQuerySlot &slot)
         else
         {
             // Target B（全遮挡）
-            ctx->beginQuery(slot.occB.get());
+            ctx->beginQuery(slot->occB.get());
             bindVB(ctx, mVbTargetB.get());
             ctx->render(6, 0);
-            ctx->endQuery(slot.occB.get());
+            ctx->endQuery(slot->occB.get());
         }
 
         // Target C（半遮挡）
-        ctx->beginQuery(slot.occC.get());
+        ctx->beginQuery(slot->occC.get());
         bindVB(ctx, mVbTargetC.get());
         ctx->render(6, 0);
-        ctx->endQuery(slot.occC.get());
+        ctx->endQuery(slot->occC.get());
 
         // Target D（动态巡游）
         ctx->setVSConstantBuffers(0, { mCBs[1].get() });
-        ctx->beginQuery(slot.occD.get());
+        ctx->beginQuery(slot->occD.get());
         bindVB(ctx, mVbTargetD.get());
         ctx->render(6, 0);
-        ctx->endQuery(slot.occD.get());
+        ctx->endQuery(slot->occD.get());
 
         // 零绘制对照查询
-        ctx->beginQuery(slot.occZero.get());
-        ctx->endQuery(slot.occZero.get());
+        ctx->beginQuery(slot->occZero.get());
+        ctx->endQuery(slot->occZero.get());
     }
 
-    if (mSupportsBinary)
+    if (slot != nullptr && mSupportsBinary)
     {
         // BinaryOcclusion 独立采样 4 个目标（与 Counting 分开，避免嵌套）
         ctx->setVSConstantBuffers(0, { mCBs[0].get() });
-        ctx->beginQuery(slot.binA.get());
+        ctx->beginQuery(slot->binA.get());
         bindVB(ctx, mVbTargetA.get());
         ctx->render(6, 0);
-        ctx->endQuery(slot.binA.get());
+        ctx->endQuery(slot->binA.get());
 
-        ctx->beginQuery(slot.binB.get());
+        ctx->beginQuery(slot->binB.get());
         bindVB(ctx, mVbTargetB.get());
         ctx->render(6, 0);
-        ctx->endQuery(slot.binB.get());
+        ctx->endQuery(slot->binB.get());
 
-        ctx->beginQuery(slot.binC.get());
+        ctx->beginQuery(slot->binC.get());
         bindVB(ctx, mVbTargetC.get());
         ctx->render(6, 0);
-        ctx->endQuery(slot.binC.get());
+        ctx->endQuery(slot->binC.get());
 
         ctx->setVSConstantBuffers(0, { mCBs[1].get() });
-        ctx->beginQuery(slot.binD.get());
+        ctx->beginQuery(slot->binD.get());
         bindVB(ctx, mVbTargetD.get());
         ctx->render(6, 0);
-        ctx->endQuery(slot.binD.get());
-        slot.serialBinD = slot.binD->getIssuedSerial();
+        ctx->endQuery(slot->binD.get());
+        slot->serialBinD = slot->binD->getIssuedSerial();
     }
 
     // 3. 查询结束后，关闭深度测试叠加前景提示框：
@@ -1647,22 +1715,36 @@ void GPUQueryApp::onRender()
         return;
     }
 
-    const uint32_t slotIdx = mRenderedFrames % kRingSlots;
-    FrameQuerySlot &slot = mRing[slotIdx];
-    // 若该槽仍在飞行中，复用前确保已回收
-    if (slot.inFlight && !slot.resolved)
+    // 严格非阻塞：D3D11 / GL4 / GLES3 在 endRender() 中于 RHI 线程轮询发布查询结果，
+    // 绝不能在主线程 onRender() 里自旋等待，否则在 RHI 线程空闲时会死等整个超时窗口导致 FPS 暴跌。
+    pollQueryRing(ctx.get(), false);
+
+    FrameQuerySlot *freeSlot = nullptr;
+    for (uint32_t i = 0; i < kRingSlots; ++i)
     {
-        pollQueryRing(ctx.get(), true);
+        const uint32_t idx = (mNextSlotIdx + i) % kRingSlots;
+        if (!mRing[idx].inFlight || mRing[idx].resolved)
+        {
+            freeSlot = &mRing[idx];
+            mNextSlotIdx = (idx + 1u) % kRingSlots;
+            break;
+        }
     }
 
-    slot.inFlight    = true;
-    slot.resolved    = false;
-    slot.issuedFrame = mRenderedFrames;
-    slot.targetDX    = mTargetDX;
-    slot.heavyLayers = mHeavyLayers;
+    if (freeSlot != nullptr)
+    {
+        freeSlot->inFlight    = true;
+        freeSlot->resolved    = false;
+        freeSlot->issuedFrame = mRenderedFrames;
+        freeSlot->targetDX    = mTargetDX;
+        freeSlot->heavyLayers = mHeavyLayers;
+    }
 
-    renderOffscreenScene(ctx.get(), slot);
-    renderTimestampWorkload(ctx.get(), slot);
+    renderOffscreenScene(ctx.get(), freeSlot);
+    if (freeSlot != nullptr)
+    {
+        renderTimestampWorkload(ctx.get(), *freeSlot);
+    }
     renderDashboard(ctx.get());
 
     ++mRenderedFrames;
@@ -1718,8 +1800,8 @@ void GPUQueryApp::updateWindowTitle()
     RHIRendererPtr renderer = T3D_AGENT.getActiveRHIRenderer();
     const char *rName = (renderer != nullptr) ? renderer->getName().c_str() : "RHI";
 
-    char titleBuf[512];
-    std::snprintf(titleBuf, sizeof(titleBuf),
+    char titleBuf[512] = { 0 };
+    snprintf(titleBuf, sizeof(titleBuf) - 1,
         "GPUQueryApp [%s] | %s | F#%u | Occ(A=%llu B=%llu C=%llu D=%llu) BinD=%llu | TS Light=%.3fms Heavy(%ux)=%.3fms | [Space/Arrows/A/UpDown/ESC]",
         rName,
         mStatus.allOk() ? "ALL PASS" : "FAIL",
@@ -1732,7 +1814,25 @@ void GPUQueryApp::updateWindowTitle()
         mLatestLightMs,
         mHeavyLayers,
         mLatestHeavyMs);
-    rw->setTitle(titleBuf);
+    mBaseWindowTitle = titleBuf;
+    mTitleInitialized = true;
+    const FPSStats &stats = T3D_AGENT.getFPSStats();
+    if (stats.sampleCount > 0)
+    {
+        char fullTitle[576] = { 0 };
+        snprintf(fullTitle, sizeof(fullTitle) - 1,
+            "%s | FPS: %.1f (Avg: %.1f, Max: %.1f, Min: %.1f)",
+            titleBuf,
+            T3D_AGENT.getCurrentFPS(),
+            T3D_AGENT.getAverageFPS(),
+            T3D_AGENT.getMaxFPS(),
+            T3D_AGENT.getMinFPS());
+        rw->setTitle(fullTitle);
+    }
+    else
+    {
+        rw->setTitle(titleBuf);
+    }
 }
 
 //------------------------------------------------------------------------------
@@ -1810,11 +1910,20 @@ void GPUQueryApp::applicationWillTerminate()
 {
     if (mReady)
     {
-        // 退出前等待环形池里所有在途查询收齐
+        // 退出前先同步 RHI 线程让末帧 endRender() 中的 pollQueries() 执行完毕，再非阻塞收齐结果；
+        // 仅在尚未收到任何样本时（如极短 --frames 运行在异步回调后端）才做短暂有界等待。
+        T3D_AGENT.syncRHIThread();
         RHIContextPtr ctx = T3D_AGENT.getActiveRHIContext();
         if (ctx != nullptr)
         {
-            pollQueryRing(ctx.get(), true);
+            pollQueryRing(ctx.get(), false);
+            const bool needMore = (mSupportsOcclusion && mStatus.occResolvedCount == 0u)
+                || (mSupportsBinary && mStatus.binResolvedCount == 0u)
+                || (mSupportsTimestamp && mStatus.tsResolvedCount == 0u);
+            if (needMore)
+            {
+                pollQueryRing(ctx.get(), true);
+            }
         }
 
         if (!mDumpPpmPath.empty())
