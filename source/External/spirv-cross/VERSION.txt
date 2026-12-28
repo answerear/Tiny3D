@@ -1,8 +1,8 @@
 SPIRV-Cross
 https://github.com/KhronosGroup/SPIRV-Cross
 
-commit cb686a5dba9a7086a778fe21900383beed9ea5d3
+tag vulkan-sdk-1.4.370.0
+commit 9386697ee5848b5244ebd39009568822a9d915bb
 
-与 ShaderConductor 4f36caf 锁定的子模块版本一致，保证替换前后逐字节对拍。
-只收 GLSL / HLSL / MSL 三个后端所需的源文件，构建见 CMakeLists.txt。
-升级后必须重新跑 doc/todo/ShaderConductor-Replacement-todo.md §10.1 的对拍。
+只收 GLSL / HLSL / MSL 三个后端所需的源文件（未做任何本地补丁，直接取自上游），构建见 CMakeLists.txt。
+相比旧版 cb686a5dba9a7086a778fe21900383beed9ea5d3，上游原生修复了 HLSL 后端 RWTexture OpImageQuerySize（GetDimensions）、StructuredBuffer/ByteAddressBuffer 等大量问题。
