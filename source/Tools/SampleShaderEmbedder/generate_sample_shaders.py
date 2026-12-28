@@ -262,6 +262,9 @@ def compute_tool_fingerprint(scc_path: Path) -> Tuple[str, str]:
 
     scc_dir = scc_path.parent
     companion_names = (
+        "HLSLCross.dll",
+        "libHLSLCross.dylib",
+        "libHLSLCross.so",
         "dxcompiler.dll",
         "libdxcompiler.dylib",
         "libdxcompiler.so",
