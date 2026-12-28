@@ -102,10 +102,10 @@ namespace Tiny3D
         /// 属于 prefab 实例的节点用 prefab 文本色显示，否则恢复默认色
         void updatePrefabDecoration(TransformNode *node, ImTreeNode *uiNode);
 
-        /// 查询创建空 game object 菜单状态
-        bool onMenuItemEnabledCreateEmpty(uint32_t id, ImWidget *menuItem);
-        /// 创建空 game object 菜单响应
-        bool onMenuItemCreateEmpty(uint32_t id, ImWidget *menuItem);
+        /// 查询创建空 game object 是否可执行
+        bool canCreateEmptyGameObject() const;
+        /// 执行创建空 game object
+        void executeCreateEmptyGameObject();
         
         /// 查询创建 cube 菜单状态
         bool onMenuItemEnabledCreateCube(uint32_t id, ImWidget *menuItem);
@@ -137,10 +137,10 @@ namespace Tiny3D
         /// 创建 plane 菜单响应
         bool onMenuItemCreatePlane(uint32_t id, ImWidget *menuItem);
 
-        /// 查询删除 game object 菜单状态
-        bool onMenuItemEnabledDelete(uint32_t id, ImWidget *menuItem);
-        /// 删除 game object 菜单响应
-        bool onMenuItemDelete(uint32_t id, ImWidget *menuItem);
+        /// 查询删除选中 game object 是否可执行
+        bool canDeleteSelection() const;
+        /// 执行删除选中 game object
+        void executeDeleteSelection();
 
         TResult createTreeNode(TransformNode *node, const ImTreeNode::CallbackData &callbacks, const ImTreeNodeDestroyCallback &onDestroy);
 

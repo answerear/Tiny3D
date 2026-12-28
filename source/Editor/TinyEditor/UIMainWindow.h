@@ -77,12 +77,14 @@ namespace Tiny3D
         TResult buildWindowMenu();
         TResult buildHelpMenu();
 
-        bool onMenuItemSave(uint32_t id, ImWidget *menuItem);
-        bool onMenuItemEnabledSave(uint32_t id, ImWidget *menuItem);
+        TResult registerGlobalCommands();
+        void unregisterGlobalCommands();
+
+        bool canSelectPrefabRoot() const;
+        void executeSelectPrefabRoot();
 
         bool onMenuItemCreatePrefab(uint32_t id, ImWidget *menuItem);
         bool onMenuItemCreatePrefabVariant(uint32_t id, ImWidget *menuItem);
-        bool onMenuItemSelectPrefabRoot(uint32_t id, ImWidget *menuItem);
         bool onMenuItemExtractFromPrefab(uint32_t id, ImWidget *menuItem);
         bool onMenuItemEnabledPrefabOps(uint32_t id, ImWidget *menuItem);
 

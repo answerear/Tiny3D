@@ -26,6 +26,7 @@
 #include "UIGameWindow.h"
 #include "EditorSceneImpl.h"
 #include "UIEditorWidgetID.h"
+#include "EditorCommandID.h"
 #include "ImErrors.h"
 #include "PlayModeController.h"
 
@@ -201,26 +202,42 @@ namespace Tiny3D
             auto queryDisableDefault = [](const ImWidget *widget) { return false; };
             auto clickedDefault = [](ImWidget *widget) {};
 
-            // Play 是个开关：按下去进 Play 态，再按一次停下来回到编辑态
-            auto queryCanPlay = [](const ImWidget *widget)
+            // Play 开关按当前模式选择 ID_CMD_GAME_PLAY 或 ID_CMD_GAME_STOP，不新增第三个开关命令
+            const auto playCmdID = toCommandID(EditorCommandID::ID_CMD_GAME_PLAY);
+            const auto stopCmdID = toCommandID(EditorCommandID::ID_CMD_GAME_STOP);
+
+            auto queryCanPlay = [playCmdID, stopCmdID](const ImWidget *widget)
                 {
-                    return PLAY_MODE_CTRL.canPlay();
+                    (void)widget;
+                    if (ImShortcutManager::getInstancePtr() == nullptr)
+                    {
+                        return false;
+                    }
+                    return PLAY_MODE_CTRL.isPlaying()
+                        ? IM_SHORTCUT_MGR.canExecute(stopCmdID)
+                        : IM_SHORTCUT_MGR.canExecute(playCmdID);
                 };
 
             auto queryPlaying = [](const ImWidget *widget)
                 {
+                    (void)widget;
                     return PLAY_MODE_CTRL.isPlaying();
                 };
 
-            auto togglePlay = [](ImWidget *widget)
+            auto togglePlay = [playCmdID, stopCmdID](ImWidget *widget)
                 {
+                    (void)widget;
+                    if (ImShortcutManager::getInstancePtr() == nullptr)
+                    {
+                        return;
+                    }
                     if (PLAY_MODE_CTRL.isPlaying())
                     {
-                        PLAY_MODE_CTRL.stop();
+                        IM_SHORTCUT_MGR.execute(stopCmdID);
                     }
                     else
                     {
-                        PLAY_MODE_CTRL.play();
+                        IM_SHORTCUT_MGR.execute(playCmdID);
                     }
                 };
 

@@ -28,6 +28,7 @@
 #include "EditorSceneImpl.h"
 #include "GUIExtension/ImGuiExtension.h"
 #include "UIEditorWidgetID.h"
+#include "EditorCommandID.h"
 #include "ProjectManager.h"
 
 
@@ -214,23 +215,47 @@ namespace Tiny3D
             ON_MEMBER(kEvtModifyScene, UIHierarchyView::onModifedScene);
             ON_MEMBER(kEvtPrefabInstanceChanged, UIHierarchyView::onPrefabInstanceChanged);
             
-            ON_MENU_ITEM_MEMBER(ID_MENU_ITEM_CREATE_EMPTY, UIHierarchyView::onMenuItemCreateEmpty);
             ON_MENU_ITEM_MEMBER(ID_MENU_ITEM_CREATE_CUBE, UIHierarchyView::onMenuItemCreateCube);
             ON_MENU_ITEM_MEMBER(ID_MENU_ITEM_CREATE_SPHERE, UIHierarchyView::onMenuItemCreateSphere);
             ON_MENU_ITEM_MEMBER(ID_MENU_ITEM_CREATE_CAPSULE, UIHierarchyView::onMenuItemCreateCapsule);
             ON_MENU_ITEM_MEMBER(ID_MENU_ITEM_CREATE_CYLINDER, UIHierarchyView::onMenuItemCreateCylinder);
             ON_MENU_ITEM_MEMBER(ID_MENU_ITEM_CREATE_QUAD, UIHierarchyView::onMenuItemCreateQuad);
             ON_MENU_ITEM_MEMBER(ID_MENU_ITEM_CREATE_PLANE, UIHierarchyView::onMenuItemCreatePlane);
-            ON_MENU_ITEM_MEMBER(ID_MENU_ITEM_DELETE, UIHierarchyView::onMenuItemDelete);
 
-            ON_MENU_ITEM_QUERY_MEMBER(ID_MENU_ITEM_CREATE_EMPTY, UIHierarchyView::onMenuItemEnabledCreateEmpty);
             ON_MENU_ITEM_QUERY_MEMBER(ID_MENU_ITEM_CREATE_CUBE, UIHierarchyView::onMenuItemEnabledCreateCube);
             ON_MENU_ITEM_QUERY_MEMBER(ID_MENU_ITEM_CREATE_SPHERE, UIHierarchyView::onMenuItemEnabledCreateSphere);
             ON_MENU_ITEM_QUERY_MEMBER(ID_MENU_ITEM_CREATE_CAPSULE, UIHierarchyView::onMenuItemEnabledCreateCapsule);
             ON_MENU_ITEM_QUERY_MEMBER(ID_MENU_ITEM_CREATE_CYLINDER, UIHierarchyView::onMenuItemEnabledCreateCylinder);
             ON_MENU_ITEM_QUERY_MEMBER(ID_MENU_ITEM_CREATE_QUAD, UIHierarchyView::onMenuItemEnabledCreateQuad);
             ON_MENU_ITEM_QUERY_MEMBER(ID_MENU_ITEM_CREATE_PLANE, UIHierarchyView::onMenuItemEnabledCreatePlane);
-            ON_MENU_ITEM_QUERY_MEMBER(ID_MENU_ITEM_DELETE, UIHierarchyView::onMenuItemEnabledDelete);
+
+            if (ImShortcutManager::getInstancePtr() != nullptr)
+            {
+                // GameObject -> Create Empty (Ctrl+Shift+N)
+                ImShortcutCommand createEmptyCmd;
+                createEmptyCmd.commandID = toCommandID(EditorCommandID::ID_CMD_GAMEOBJECT_CREATE_EMPTY);
+                createEmptyCmd.commandKey = "GameObject.CreateEmpty";
+                createEmptyCmd.category = "GameObject";
+                createEmptyCmd.displayName = "Create Empty";
+                createEmptyCmd.scope = ImShortcutScope::kGlobal;
+                createEmptyCmd.contextWindowID = 0;
+                createEmptyCmd.defaultChord = ImGuiMod_Shortcut | ImGuiMod_Shift | ImGuiKey_N;
+                createEmptyCmd.canExecute = [this]() { return canCreateEmptyGameObject(); };
+                createEmptyCmd.execute = [this]() { executeCreateEmptyGameObject(); };
+                IM_SHORTCUT_MGR.registerCommand(createEmptyCmd);
+
+                // Hierarchy 局部删除 (Delete，仅在 Hierarchy 窗口聚焦时经键盘触发)
+                IM_SHORTCUT_MGR.registerWindowShortcut(
+                    toCommandID(EditorCommandID::ID_CMD_SCENE_DELETE),
+                    "Scene.Delete",
+                    "Edit",
+                    "Delete",
+                    ImShortcutScope::kWindowFocused,
+                    ID_HIERARCHY_WINDOW,
+                    ImGuiKey_Delete,
+                    [this]() { return canDeleteSelection(); },
+                    [this]() { executeDeleteSelection(); });
+            }
             
             T3D_ASSERT(mTreeWidget == nullptr);
             mTreeWidget = new ImTreeWidget();
@@ -249,6 +274,12 @@ namespace Tiny3D
 
     void UIHierarchyView::onDestroy()
     {
+        if (ImShortcutManager::getInstancePtr() != nullptr)
+        {
+            IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_GAMEOBJECT_CREATE_EMPTY), 0);
+            IM_SHORTCUT_MGR.unregisterWindowShortcuts(ID_HIERARCHY_WINDOW);
+        }
+
         unregisterAllMenuEvents();
         unregisterAllEvent();
         mTreeWidget = nullptr;
@@ -542,7 +573,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    bool UIHierarchyView::onMenuItemEnabledCreateEmpty(uint32_t id, ImWidget *menuItem)
+    bool UIHierarchyView::canCreateEmptyGameObject() const
     {
         if (mTreeWidget != nullptr && mTreeWidget->getSelection() != nullptr)
         {
@@ -554,7 +585,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    bool UIHierarchyView::onMenuItemCreateEmpty(uint32_t id, ImWidget *menuItem)
+    void UIHierarchyView::executeCreateEmptyGameObject()
     {
         do
         {
@@ -618,8 +649,6 @@ namespace Tiny3D
             EventParamModifyScene param(true);
             sendEvent(kEvtModifyScene, &param);
         } while (false);
-
-        return true;
     }
 
     //--------------------------------------------------------------------------
@@ -1566,7 +1595,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    bool UIHierarchyView::onMenuItemEnabledDelete(uint32_t id, ImWidget *menuItem)
+    bool UIHierarchyView::canDeleteSelection() const
     {
         if (mTreeWidget == nullptr)
         {
@@ -1590,7 +1619,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    bool UIHierarchyView::onMenuItemDelete(uint32_t id, ImWidget *menuItem)
+    void UIHierarchyView::executeDeleteSelection()
     {
         do
         {
@@ -1647,8 +1676,6 @@ namespace Tiny3D
             EventParamModifyScene param(true);
             sendEvent(kEvtModifyScene, &param);
         } while (false);
-
-        return true;
     }
 
     //--------------------------------------------------------------------------

@@ -36,6 +36,7 @@
 #include "EditorEventDefine.h"
 #include "EditorSceneImpl.h"
 #include "UIEditorWidgetID.h"
+#include "EditorCommandID.h"
 #include "ProjectManager.h"
 #include "PlayModeController.h"
 #include "CppBuildSystem.h"
@@ -58,18 +59,19 @@ namespace Tiny3D
 
         do
         {
-            ON_MENU_ITEM_QUERY_MEMBER(ID_MENU_ITEM_SAVE, UIMainWindow::onMenuItemEnabledSave);
-            
-            ON_MENU_ITEM_MEMBER(ID_MENU_ITEM_SAVE, UIMainWindow::onMenuItemSave);
+            ret = registerGlobalCommands();
+            if (T3D_FAILED(ret))
+            {
+                EDITOR_LOG_ERROR("Failed to register global commands ! ERROR [%d]", ret);
+                break;
+            }
 
             ON_MENU_ITEM_QUERY_MEMBER(ID_MENU_ITEM_PREFAB, UIMainWindow::onMenuItemEnabledPrefabOps);
             ON_MENU_ITEM_QUERY_MEMBER(ID_MENU_ITEM_PREFAB_VARIANT, UIMainWindow::onMenuItemEnabledPrefabOps);
-            ON_MENU_ITEM_QUERY_MEMBER(ID_MENU_ITEM_SELECT_PREFAB_ROOT, UIMainWindow::onMenuItemEnabledPrefabOps);
             ON_MENU_ITEM_QUERY_MEMBER(ID_MENU_ITEM_EXTRACT_FROM_PREFAB, UIMainWindow::onMenuItemEnabledPrefabOps);
 
             ON_MENU_ITEM_MEMBER(ID_MENU_ITEM_PREFAB, UIMainWindow::onMenuItemCreatePrefab);
             ON_MENU_ITEM_MEMBER(ID_MENU_ITEM_PREFAB_VARIANT, UIMainWindow::onMenuItemCreatePrefabVariant);
-            ON_MENU_ITEM_MEMBER(ID_MENU_ITEM_SELECT_PREFAB_ROOT, UIMainWindow::onMenuItemSelectPrefabRoot);
             ON_MENU_ITEM_MEMBER(ID_MENU_ITEM_EXTRACT_FROM_PREFAB, UIMainWindow::onMenuItemExtractFromPrefab);
 
             ON_MENU_ITEM_MEMBER(ID_MENU_ITEM_PREFERENCES, UIMainWindow::onMenuItemPreferences);
@@ -154,6 +156,7 @@ namespace Tiny3D
         mCppBuildProgressDlg = nullptr;
         mCppBuildProgressShown = false;
 
+        unregisterGlobalCommands();
         unregisterAllMenuEvents();
         unregisterAllEvent();
         ImWindow::onDestroy();
@@ -320,7 +323,8 @@ namespace Tiny3D
         IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_OPEN_RECENT_SCENE, STR(TXT_OPEN_RECENT_SCENE), "", "", queryDisableDefault, nullptr, nullptr)
 
         // Save
-        IM_MENU_ITEM_DATA_DEFAULT(ImMenuItemType::kNormal, ID_MENU_ITEM_SAVE, STR(TXT_SAVE), "Ctrl+S", "")
+        IM_MENU_COMMAND_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_SAVE,
+            toCommandID(EditorCommandID::ID_CMD_FILE_SAVE), STR(TXT_SAVE), "", nullptr)
         // Save As
         IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_SAVE_AS, STR(TXT_SAVE_AS), "Ctrl+Shift+S", "", queryDisableDefault, nullptr, nullptr)
         // Save As Scene Template
@@ -373,7 +377,8 @@ namespace Tiny3D
         // Select Children
         IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_SELECT_CHILDREN, STR(TXT_SELECT_CHILDREN), "Shift+C", "", queryDisableDefault, nullptr, nullptr)
         // Select Prefab Root
-        IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_SELECT_PREFAB_ROOT, STR(TXT_SELECT_PREFAB_ROOT), "Ctrl+Shift+R", "", IM_MENU_ITEM_DEFAULT_QUERY_ENABLED(), nullptr, nullptr)
+        IM_MENU_COMMAND_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_SELECT_PREFAB_ROOT,
+            toCommandID(EditorCommandID::ID_CMD_EDIT_SELECT_PREFAB_ROOT), STR(TXT_SELECT_PREFAB_ROOT), "", nullptr)
         // Insert Selection
         IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_INSERT_SELECTION, STR(TXT_INSERT_SELECTION), "Ctrl+I", "", queryDisableDefault, nullptr, nullptr)
 
@@ -388,8 +393,9 @@ namespace Tiny3D
         IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_DUPLICATE, STR(TXT_DUPLICATE), "Ctrl+D", "", queryDisableDefault, nullptr, nullptr)
         // Rename
         IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_RENAME, STR(TXT_RENAME), "", "", queryDisableDefault, nullptr, nullptr)
-        // Delete
-        IM_MENU_ITEM_DATA_DEFAULT(ImMenuItemType::kNormal, ID_MENU_ITEM_DELETE, STR(TXT_DELETE), "", "")
+        // Delete（关联 Hierarchy 局部场景删除命令，不注册全局 Delete）
+        IM_MENU_COMMAND_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_DELETE,
+            toCommandID(EditorCommandID::ID_CMD_SCENE_DELETE), STR(TXT_DELETE), "", nullptr)
 
         // Frame Selected
         IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MEHU_ITEM_FRAME_SELECTED, STR(TXT_FRAME_SELECTED), "F", "", queryDisableDefault, nullptr, nullptr)
@@ -402,17 +408,13 @@ namespace Tiny3D
         IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_SEARCH_ALL, STR(TXT_SEARCH_ALL), "", "", queryDisableDefault, nullptr, nullptr)
 
         // Play
-        IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_PLAY, STR(TXT_PLAY), "Ctrl+P", "",
-            [](ImWidget *widget) { return PLAY_MODE_CTRL.canPlay() && !PLAY_MODE_CTRL.isPlaying(); },
-            nullptr,
-            [](ImWidget *widget) { PLAY_MODE_CTRL.play(); })
-        // Pause
+        IM_MENU_COMMAND_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_PLAY,
+            toCommandID(EditorCommandID::ID_CMD_GAME_PLAY), STR(TXT_PLAY), "", nullptr)
+        // Pause（待 ED-07 落地后再关联 ID_CMD_GAME_PAUSE）
         IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_PAUSE, STR(TXT_PAUSE), "Ctrl+Shift+P", "", queryDisableDefault, nullptr, nullptr)
         // Stop
-        IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_STOP, STR(TXT_STOP), "Ctrl+Alt+P", "",
-            [](ImWidget *widget) { return PLAY_MODE_CTRL.isPlaying(); },
-            nullptr,
-            [](ImWidget *widget) { PLAY_MODE_CTRL.stop(); })
+        IM_MENU_COMMAND_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_STOP,
+            toCommandID(EditorCommandID::ID_CMD_GAME_STOP), STR(TXT_STOP), "", nullptr)
 
         // Selection
         {
@@ -640,7 +642,8 @@ namespace Tiny3D
         IM_MENU_ITEM_DATA(ImMenuItemType::kPopup, ID_MENU_GAME_OBJECT, STR(TXT_GAMEOBJECT), "", "", nullptr, nullptr, nullptr)
             
         // Create Empty
-        IM_MENU_ITEM_DATA_DEFAULT(ImMenuItemType::kNormal, ID_MENU_ITEM_CREATE_EMPTY, STR(TXT_CREATE_EMPTY), "Ctrl+Shift+N", "")
+        IM_MENU_COMMAND_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_CREATE_EMPTY,
+            toCommandID(EditorCommandID::ID_CMD_GAMEOBJECT_CREATE_EMPTY), STR(TXT_CREATE_EMPTY), "", nullptr)
         // Create Empty Child
         IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_CREATE_EMPTY_CHILD, STR(TXT_CREATE_EMPTY_CHILD), "Alt+Shift+N", "", queryDisableDefault, nullptr, nullptr)
         // Create Empty Parent
@@ -995,7 +998,7 @@ namespace Tiny3D
 
                 IM_MENU_ITEM(ID_MENU_ITEM_DUPLICATE) // Duplicate
                 IM_MENU_ITEM(ID_MENU_ITEM_RENAME) // Rename
-                IM_MENU_ITEM(ID_MENU_ITEM_DELETE) // Delete
+                IM_MENU_ITEM_WITH_CONTEXT(ID_MENU_ITEM_DELETE, ID_HIERARCHY_WINDOW) // Delete
 
                 IM_MENU_SEPARATOR() // Separator
             
@@ -1390,17 +1393,148 @@ namespace Tiny3D
     
     //--------------------------------------------------------------------------
 
-    bool UIMainWindow::onMenuItemSave(uint32_t id, ImWidget *menuItem)
+    TResult UIMainWindow::registerGlobalCommands()
     {
-        PROJECT_MGR.saveProject();
-        return true;
+        if (ImShortcutManager::getInstancePtr() == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        // File -> Save (Ctrl+S，允许在文本框内穿透触发)
+        {
+            ImShortcutCommand cmd;
+            cmd.commandID = toCommandID(EditorCommandID::ID_CMD_FILE_SAVE);
+            cmd.commandKey = "File.Save";
+            cmd.category = "File";
+            cmd.displayName = "Save";
+            cmd.scope = ImShortcutScope::kGlobal;
+            cmd.contextWindowID = 0;
+            cmd.flags = kShortcutFlagAllowInTextInput;
+            cmd.defaultChord = ImGuiMod_Shortcut | ImGuiKey_S;
+            cmd.canExecute = []() { return PROJECT_MGR.isProjectModified(); };
+            cmd.execute = []() { PROJECT_MGR.saveProject(); };
+
+            const TResult ret = IM_SHORTCUT_MGR.registerCommand(cmd);
+            if (T3D_FAILED(ret))
+            {
+                return ret;
+            }
+        }
+
+        // Edit -> Play (Ctrl+P，Play 态 Game 窗口聚焦时放行)
+        {
+            ImShortcutCommand cmd;
+            cmd.commandID = toCommandID(EditorCommandID::ID_CMD_GAME_PLAY);
+            cmd.commandKey = "Game.Play";
+            cmd.category = "Edit";
+            cmd.displayName = "Play";
+            cmd.scope = ImShortcutScope::kGlobalPlaySafe;
+            cmd.contextWindowID = 0;
+            cmd.flags = kShortcutFlagNone;
+            cmd.defaultChord = ImGuiMod_Shortcut | ImGuiKey_P;
+            cmd.canExecute = []() { return PLAY_MODE_CTRL.canPlay() && !PLAY_MODE_CTRL.isPlaying(); };
+            cmd.execute = []() { PLAY_MODE_CTRL.play(); };
+
+            const TResult ret = IM_SHORTCUT_MGR.registerCommand(cmd);
+            if (T3D_FAILED(ret))
+            {
+                return ret;
+            }
+        }
+
+        // Edit -> Stop (Ctrl+Alt+P，Play 态 Game 窗口聚焦时放行)
+        {
+            ImShortcutCommand cmd;
+            cmd.commandID = toCommandID(EditorCommandID::ID_CMD_GAME_STOP);
+            cmd.commandKey = "Game.Stop";
+            cmd.category = "Edit";
+            cmd.displayName = "Stop";
+            cmd.scope = ImShortcutScope::kGlobalPlaySafe;
+            cmd.contextWindowID = 0;
+            cmd.flags = kShortcutFlagNone;
+            cmd.defaultChord = ImGuiMod_Shortcut | ImGuiMod_Alt | ImGuiKey_P;
+            cmd.canExecute = []() { return PLAY_MODE_CTRL.isPlaying(); };
+            cmd.execute = []() { PLAY_MODE_CTRL.stop(); };
+
+            const TResult ret = IM_SHORTCUT_MGR.registerCommand(cmd);
+            if (T3D_FAILED(ret))
+            {
+                return ret;
+            }
+        }
+
+        // Edit -> Select Prefab Root (Ctrl+Shift+R)
+        {
+            ImShortcutCommand cmd;
+            cmd.commandID = toCommandID(EditorCommandID::ID_CMD_EDIT_SELECT_PREFAB_ROOT);
+            cmd.commandKey = "Edit.SelectPrefabRoot";
+            cmd.category = "Edit";
+            cmd.displayName = "Select Prefab Root";
+            cmd.scope = ImShortcutScope::kGlobal;
+            cmd.contextWindowID = 0;
+            cmd.flags = kShortcutFlagNone;
+            cmd.defaultChord = ImGuiMod_Shortcut | ImGuiMod_Shift | ImGuiKey_R;
+            cmd.canExecute = [this]() { return canSelectPrefabRoot(); };
+            cmd.execute = [this]() { executeSelectPrefabRoot(); };
+
+            const TResult ret = IM_SHORTCUT_MGR.registerCommand(cmd);
+            if (T3D_FAILED(ret))
+            {
+                return ret;
+            }
+        }
+
+        return T3D_OK;
     }
 
     //--------------------------------------------------------------------------
 
-    bool UIMainWindow::onMenuItemEnabledSave(uint32_t id, ImWidget *menuItem)
+    void UIMainWindow::unregisterGlobalCommands()
     {
-        return PROJECT_MGR.isProjectModified();
+        if (ImShortcutManager::getInstancePtr() == nullptr)
+        {
+            return;
+        }
+
+        IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_FILE_SAVE), 0);
+        IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_GAME_PLAY), 0);
+        IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_GAME_STOP), 0);
+        IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_EDIT_SELECT_PREFAB_ROOT), 0);
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool UIMainWindow::canSelectPrefabRoot() const
+    {
+        if (mInspectorWnd == nullptr)
+        {
+            return false;
+        }
+
+        GameObject *go = mInspectorWnd->getSelectedGameObject();
+        return (go != nullptr) && (PrefabUtility::getPrefabRoot(go) != nullptr);
+    }
+
+    //--------------------------------------------------------------------------
+
+    void UIMainWindow::executeSelectPrefabRoot()
+    {
+        if (mInspectorWnd == nullptr)
+        {
+            return;
+        }
+
+        GameObject *go = mInspectorWnd->getSelectedGameObject();
+        GameObject *root = PrefabUtility::getPrefabRoot(go);
+        if (root != nullptr)
+        {
+            EventParamGameObjectSelected param(root);
+            sendEvent(kEvtGameObjectSelected, &param);
+        }
+        else
+        {
+            EDITOR_LOG_WARNING("Select Prefab Root: selection is not inside a Prefab Instance.");
+        }
     }
 
     //--------------------------------------------------------------------------
@@ -1590,31 +1724,6 @@ namespace Tiny3D
         {
             EDITOR_LOG_INFO("Created Prefab Variant: %s", path.c_str());
             refreshProjectView();
-        }
-        return true;
-    }
-
-    //--------------------------------------------------------------------------
-
-    bool UIMainWindow::onMenuItemSelectPrefabRoot(uint32_t id, ImWidget *menuItem)
-    {
-        (void)id;
-        (void)menuItem;
-        if (mInspectorWnd == nullptr)
-        {
-            return true;
-        }
-
-        GameObject *go = mInspectorWnd->getSelectedGameObject();
-        GameObject *root = PrefabUtility::getPrefabRoot(go);
-        if (root != nullptr)
-        {
-            EventParamGameObjectSelected param(root);
-            sendEvent(kEvtGameObjectSelected, &param);
-        }
-        else
-        {
-            EDITOR_LOG_WARNING("Select Prefab Root: selection is not inside a Prefab Instance.");
         }
         return true;
     }
