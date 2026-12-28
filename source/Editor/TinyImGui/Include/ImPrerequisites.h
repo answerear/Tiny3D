@@ -86,6 +86,8 @@ namespace Tiny3D
     class ImTreeBar;
     class ImTreeBarNode;
     class ImInputText;
+    class ImKeyChordUtil;
+    class ImShortcutManager;
     
     /// 按钮点击回调，参数为 ImWidget*
     using ImButtonClickedCallback = TFunction<void(ImWidget*)>;

@@ -49,3 +49,6 @@
 #include <ImInputText.h>
 #include <ImMenuEventHandler.h>
 #include <ImWidgetID.h>
+#include <ImCommandID.h>
+#include <ImKeyChord.h>
+#include <ImShortcutManager.h>
