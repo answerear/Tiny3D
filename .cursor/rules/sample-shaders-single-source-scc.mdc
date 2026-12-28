@@ -1,0 +1,49 @@
+---
+description: Samples 的 Shader 必须维护单一权威 HLSL 源文件并经 scc 离线跨编译生成各后端产物，禁止在 C++ 中手写多后端 Shader 或直接修改生成文件
+globs: source/Samples/**/*.{h,hpp,inl,cpp,mm}, assets/samples/shaders/**/*.{vshader,pshader,cshader,gshader,cginc}, source/Tools/SampleShaderEmbedder/**/*
+alwaysApply: false
+---
+
+# Samples 统一使用同源 Shader 经 `scc` 跨编译
+
+所有 `source/Samples/` 中由 Sample 自行提供的 Shader，必须坚持**单一权威 HLSL 源文件 → `scc` 离线跨编译 → 自动嵌入 C++ 头文件**的唯一链路。后续新增 Sample 或修改已有 Shader 时，一律只修改源文件并重新生成，禁止绕开 `scc`。
+
+> 参考迁移与工具链规划：[Samples Shader 统一迁移方案](../../doc/todo/samples/Samples-Shader-SCC-Migration-todo.md)。
+
+## 规则要点
+
+1. **只改源 Shader，所有后端均由 `scc` 生成**：
+   - 在 `assets/samples/shaders/` 下维护 HLSL 源文件（`.vshader` / `.pshader` / `.cshader` / `.gshader` 及公共 `.cginc`）。
+   - 所有目标后端（D3D11 `-t hlsl`、OpenGL 4 `-t glsl`、OpenGL ES 3 `-t essl`、Vulkan `-t spirv`、macOS Metal `-t msl_macos`、iOS Metal `-t msl_ios`）均须由 `scc` 生成；**D3D11 使用的 HLSL 也必须经 `scc` 输出**，以保证语义与反射命名一致。
+   - 生成头文件按平台后缀区分：`_hlsl.h`、`_gl4.h`、`_gles3.h`、`_vk.h`、`_msl_osx.h`、`_msl_ios.h`。
+2. **禁止在 C++ 中手写多后端 Shader 或手工改生成文件**：
+   - 禁止在 `source/Samples/` 的 `.h` / `.cpp` 中直接编写 HLSL / GLSL / ESSL / MSL 源码字符串来维护多后端实现。
+   - 禁止直接手工编辑已生成的 `SampleShaders_*.h` 或各 Sample `Generated/*_*.h`，也禁止手工复制粘贴 `scc` 输出；统一通过 `source/Tools/SampleShaderEmbedder/` 工具同步生成与校验。
+   - 禁止在 C++ 运行时做 Shader 字符串拼接（如 `Header + Body`）或模板占位符替换（如 `%FORMAT%`）；复用与变体统一通过源文件中的 `.cginc` `#include` 和编译期 `-D` 宏实现。
+3. **二进制与缺失后端处理规范**：
+   - SPIR-V 必须以 `alignas(4)` 字节数组和显式字节长度传递给 `ShaderVariant`，禁止使用 `strlen`。
+   - 禁止放入假 SPIR-V 占位（如 4 字节魔数）或将未知后端静默回退为 HLSL；不支持的后端应显式报错或走业务层已验证的降级路径。
+4. **底层问题与测试特例边界**：
+   - 发现 `scc` 翻译、反射或后端绑定缺陷时，应定位并修复工具链 / Renderer，禁止通过在 Sample 中手写后端 Shader 绕过。
+   - 仅当测试明确以“特定后端原生源码 / 边界输入”作为测试对象（如显式登记的 RHI 契约测试）或 `NullRenderer` 极简空桩时，才允许作为登记特例保留，不得混作常规 Sample Shader。
+
+## 标准修改流程
+
+1. 新增或修改 `assets/samples/shaders/` 下的源 Shader（及 `.cginc`）。
+2. 在嵌入工具清单中登记（或复用已有映射），调用 `scc` 编译所需目标后端。
+3. 运行 `source/Tools/SampleShaderEmbedder/` 工具生成并校验对应 C++ 头文件。
+4. 在 Sample 代码中按当前平台与 Renderer 读取生成的常量/字节数组及长度，创建 `ShaderVariant`。
+
+## 示例
+
+```cpp
+// ❌ BAD：绕开 scc，在 C++ 中手写多后端 Shader 或运行时拼接字符串
+const char *kVSHLSL = R"(cbuffer type_DemoCB : register(b0) { ... }; ...)";
+const char *kVSGL   = R"(#version 430 ... )";
+const char *kVSMSL  = R"(#include <metal_stdlib> ... )";
+String psCode = String(kCommonPSHeaderHLSL) + kOpaquePSBodyHLSL;
+
+// ✅ GOOD：只维护 assets/samples/shaders/<Sample>/<Name>.vshader / .pshader，
+// 经 scc 跨编译与嵌入工具自动生成 *_hlsl.h / *_gl4.h / *_gles3.h / *_vk.h / *_msl_osx.h / *_msl_ios.h，
+// 运行时按当前 Renderer 获取生成的数据指针与显式字节长度并创建 ShaderVariant。
+```
