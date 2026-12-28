@@ -34,6 +34,8 @@
 
 ## 2. 分步实现方案（建议实现）
 
+> **接线以 [ED-01 方式 A](editor/ED-01-Editor-Shortcut-System-Design-todo.md) 为准**：§1 的 ID 只标识菜单。Undo / Redo 关联 `ID_CMD_EDIT_UNDO` / `ID_CMD_EDIT_REDO`；对象编辑、剪贴板和视口操作复用 ED-03、ED-03B、ED-02 的 `ID_CMD_SCENE_*`。下文撤销栈中的 Command 是历史记录，不是快捷键命令，不用菜单 ID 或历史对象注册第二套派发。
+
 ### 2.1 第一步：快速接通不依赖 Undo 的 4 个高频菜单项（1.0 d）
 
 1. **`Duplicate (Ctrl+D)`**：

@@ -322,8 +322,8 @@ Temp/ShadowAssemblies/Game_{stamp}.dll ← 编辑器实际加载这一份
 
 ### 7.4 UI 接线
 
-- `UIGameWindow::createToolBar`：Play / Pause / Step 回调
-- `UIMainWindow`：菜单 `ID_MENU_ITEM_PLAY` 等取消 disable，接到同一 Controller
+- `UIGameWindow::createToolBar`：按 [ED-01 方式 A](editor/ED-01-Editor-Shortcut-System-Design-todo.md) 和 [ED-07 §3.2](editor/ED-07-Editor-Play-Pause-Step-And-Game-Viewport-Design-todo.md) 接入，Play 开关按状态调用 `ID_CMD_GAME_PLAY` 或 `ID_CMD_GAME_STOP`。
+- `UIMainWindow`：`ID_MENU_ITEM_PLAY` 和 `ID_MENU_ITEM_STOP` 显式关联上述命令，由命令回调调用 Controller，不再从控件重复派发。
 - Pause / Step：首期可只做 Pause（`mIsPlaying` 或独立 `mIsPaused`）；Step 可二期
 
 ---
@@ -622,10 +622,8 @@ struct GameSettings
    - 新增 `bool isPaused() const`、`void togglePause()`、`bool canStep() const`、`void step()`；
    - 在 `doStop()` 退出 Play 时重置 `T3D_AGENT.setPaused(false)`（或按需保留 Edit 态预暂停）。
 3. **Step 3：接线 `UIGameWindow` 与 `UIMainWindow`**
-   - `UIGameWindow.cpp:234-243`：
-     - Pause 按钮：`queryEnable` 为 `return true;`，`queryActive` 为 `return PLAY_MODE_CTRL.isPaused();`，点击调 `PLAY_MODE_CTRL.togglePause()`；
-     - Step 按钮：`queryEnable` 为 `return PLAY_MODE_CTRL.isPlaying() && PLAY_MODE_CTRL.isPaused();`，点击调 `PLAY_MODE_CTRL.step()`。
-   - `UIMainWindow.cpp:410`：`ID_MENU_ITEM_PAUSE` 同步绑定 `PLAY_MODE_CTRL.togglePause()`。
+   - `UIGameWindow.cpp:234-243`：Pause、Step 按钮分别使用 `ID_CMD_GAME_PAUSE` 和 `ID_CMD_GAME_STEP` 查询启用状态及执行，Pause 按下态读取 `PLAY_MODE_CTRL.isPaused()`。具体守卫与单步行为以 ED-07 为准。
+   - `UIMainWindow.cpp:410`：`ID_MENU_ITEM_PAUSE` 关联同一 `ID_CMD_GAME_PAUSE`，仅命令回调调用 `PLAY_MODE_CTRL.togglePause()`。
 
 ### 14.4 验收标准
 

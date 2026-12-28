@@ -74,15 +74,15 @@ void stepFrame();
 - 运行中点击 Step 原子地请求暂停并排入一步；已暂停则再排一步。非 Play 或切换中禁用 Step。进入失败、`doStop()`、项目关闭都清除预暂停和残留请求，场景重载失败也不遗留暂停状态。
 
 ### 3.2 主菜单与工具栏接线
-Play / Pause / Step 通过 ED-01 唯一的 `ImShortcutManager` 共用命令、启用条件与回调；以下条件均要求无模式切换或互斥构建任务。
+按 ED-01 方式 A，`ID_MENU_ITEM_PLAY`、`ID_MENU_ITEM_PAUSE`、`ID_MENU_ITEM_STOP` 分别关联 `ID_CMD_GAME_PLAY`、`ID_CMD_GAME_PAUSE`、`ID_CMD_GAME_STOP`。三条命令使用 `kGlobalPlaySafe`，与工具栏共用启用条件和执行回调，均要求无模式切换或互斥构建任务。
 - **`Edit -> Pause`**（`ID_MENU_ITEM_PAUSE`, `Ctrl+Shift+P`）：
   - 设为 **Checkable** 菜单项；
   - 启用条件：`PLAY_MODE_CTRL.canPlay()`（支持编辑态预暂停 + Play 态暂停）；
   - 勾选状态：`PLAY_MODE_CTRL.isPaused()`；
-  - 回调：`PLAY_MODE_CTRL.togglePause()`。
+  - 仅 `ID_CMD_GAME_PAUSE` 的执行回调调用 `PLAY_MODE_CTRL.togglePause()`。
 - **`UIGameWindow` 工具栏**：按钮 ID 只标识控件。按钮以对应命令 ID 调用 ED-01 `canExecute/execute`，不再直接调用控制器或重复注册菜单回调。
-  - Play 开关：编辑时选 `ID_MENU_ITEM_PLAY`，运行时选 `ID_MENU_ITEM_STOP`；查询与点击时重新判断模式。
-  - `ID_GAME_WINDOW_TOOL_BTN_PAUSE`：复用 `ID_MENU_ITEM_PAUSE`，按下态读取 `isPaused()`。
+  - Play 开关：编辑时选 `ID_CMD_GAME_PLAY`，运行时选 `ID_CMD_GAME_STOP`；查询与点击时重新判断模式。
+  - `ID_GAME_WINDOW_TOOL_BTN_PAUSE`：复用 `ID_CMD_GAME_PAUSE`，按下态读取 `isPaused()`。
   - `ID_GAME_WINDOW_TOOL_BTN_NEXT`：拟新增 `ID_CMD_GAME_STEP`（`Game.Step`，默认无键位），仅 `isPlaying()` 且运行场景有效时可用，由命令回调调用 `stepFrame()`。首期不允许穿透 Game 键盘捕获。
 
 ### 3.3 全局 Play 态编辑守卫（防破坏工程数据）

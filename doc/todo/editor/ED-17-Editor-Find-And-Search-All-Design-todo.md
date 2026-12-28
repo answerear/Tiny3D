@@ -4,7 +4,7 @@
 
 ## 1. 两个入口的语义
 
-`source/Editor/TinyEditor/UIMainWindow.cpp:400-402,1007-1008` 已定义并绘制 `ID_MENU_ITEM_FIND` 与 `ID_MENU_ITEM_SEARCH_ALL`，当前均禁用。将两个叶子项接入 ED-01，保留现有 ID。ED-13 删除的是空的 `Window → Search` 子菜单，不删除这两个命令。
+`source/Editor/TinyEditor/UIMainWindow.cpp:400-402,1007-1008` 已定义并绘制 `ID_MENU_ITEM_FIND` 与 `ID_MENU_ITEM_SEARCH_ALL`，当前均禁用。按 ED-01 方式 A 保留控件 ID，分别关联 `ID_CMD_EDIT_FIND`、`ID_CMD_EDIT_SEARCH_ALL`。ED-13 删除的是空的 `Window → Search` 子菜单，不删除这两个命令。
 
 - **Edit → Find（Ctrl+F）**：聚焦 Hierarchy、Project 或 Console 时，显示对应面板已有过滤框，保留原查询并全选文本；Scene 视口转到当前文档 Hierarchy。无对应过滤框时打开 Search All。主菜单点击用展开菜单之前的面板，不能按绘制顺序猜。局部搜索仍由 ED-06、ED-05 实现，新增 `focusSearch()` 适配，不复制过滤模型。文本编辑、游戏输入等按 ED-01 键盘规则处理。
 - **Edit → Search All…（默认不绑键）**：打开单个可搜索弹窗，重复调用只聚焦，不叠窗。没有工程也允许搜索应用级命令。使用 `>` 限定命令、`o:` 场景对象、`c:` 组件、`a:` 资产；无前缀合并各类。空查询显示分类说明和可用命令，不发起全工程文件读取。
@@ -14,7 +14,7 @@
 
 新增 `source/Editor/TinyEditor/Search/UISearchAllWindow.{h,cpp}`、`EditorSearchModel.{h,cpp}`。由 `UIMainWindow` 持有面板和模型。窗口显示期间保存 `originWindowID`、工程代次、文档实例代次、选择快照版本及本次请求序号；关闭即失效。结果是按种类区分的值记录：
 
-1. **命令**：在主线程同步读 `IM_SHORTCUT_MGR.getAllCommands()`，只复制 ID、上下文窗口 ID、稳定 `commandKey`、分类、显示名与 `getDisplayShortcut` 的值。不缓存命令指针、委托或 `canExecute` 结果。仅列全局或来源面板适用项；同一行为按 `commandKey` 去重，优先精确面板项。不列 Search All 自身；无键位不影响可搜索性。改键、语言切换、动态菜单重建后重新取值。
+1. **命令**：只读 `IM_SHORTCUT_MGR.getAllCommands()`，不扫描菜单池。主线程复制强类型 `ImCommandID`、上下文窗口 ID、稳定 `commandKey`、分类、显示名与 `getDisplayShortcut` 的值，动态项另保留来源代次。不缓存命令指针、委托或 `canExecute` 结果。仅列全局或来源面板适用项；同一行为按 `commandKey` 去重，优先精确面板项。排除 `ID_CMD_EDIT_SEARCH_ALL` 自身；无菜单或无键位的已注册命令仍可搜索。改键、语言切换、动态菜单重建后重新取值。
 2. **场景和组件**：主线程按 ED-19 当前编辑场景或隔离 Prefab 建立只读快照，包含文档 ID、对象 UUID、层级路径，组件另含组件 UUID 和类型名；不索引编辑器辅助节点和挂起的主场景。重名对象显示路径，同类组件按实例区分。切换、Undo、重命名、插件替换后使受影响快照失效。
 3. **工程资产**：从 ED-06 最近一次成功发布的资产树复制资产 UUID、类型、文件名和 Assets 相对路径；不索引 `.meta`、恢复目录、暂存产物或未完成的导入。重命名、重导、刷新后按资产树版本更新。无工程返回空结果。
 
@@ -24,7 +24,7 @@
 
 - 以 UTF-8 保留原文，首版对 ASCII 忽略大小写，中文按原文子串匹配；空白分词，所有词均需命中。排序为名称全等、名称前缀、名称子串、路径或类型命中；同分按分类、完整路径和稳定键排序。首屏限制 100 条并显示总数，支持继续加载。
 - 输入不改选择。上下键移动，Enter 激活当前结果，Esc 取消并恢复来源焦点；弹窗打开时屏蔽底层快捷键，确认键不能在同帧触发第二条命令。禁用项置灰，显示可获得的原因。
-- **命令结果**：先按稳定键复核注册仍存在、身份和来源选集未变，再调用 `canExecute(commandID, contextWindowID)`；确认后关闭本搜索弹窗，在主线程复核并调用一次 `execute`，全局项传 0。禁止直接执行 `cmd.execute`、模拟按键、调用菜单控件或绕过业务确认。执行被拒绝时告知状态已变；任务受理和任务成功分开显示。
+- **命令结果**：复核 `(commandID, contextWindowID)` 对应的 `commandKey`、来源代次和选集未变，再调用 `canExecute(commandID, contextWindowID)`；确认后关闭本搜索弹窗，在主线程复核并调用一次 `execute`，全局项传 0。禁止直接执行 `cmd.execute`、模拟按键、调用菜单控件或绕过业务确认。执行被拒绝时告知状态已变；任务受理和任务成功分开显示。
 - **对象结果**：以 UUID 重新解析并用 ED-15 `selectSingle` 选中，ED-06 展开祖先并滚动到可见位置；遇到旧过滤条件先提示临时解除。组件结果还要聚焦 Inspector 的对应实例；锁定时提示解锁，不能静默覆盖锁。视角聚焦另走 ED-02，不自动移动相机。
 - **资产结果**：按 UUID 找到最新路径，Project 展开所在目录并选中；默认只定位，不直接打开场景或导入。显式 Open 复用 ED-06 命令和 ED-19 守卫。结果失效提示刷新，不按旧名称选择同名项。
 

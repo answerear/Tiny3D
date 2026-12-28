@@ -69,7 +69,7 @@ struct ConsoleLogItem
 
 核心功能：
 1. **顶部工具栏（Toolbar）**：
-   - `Clear` 按钮：清空当前缓存的日志列表；
+   - 按 [ED-01 方式 A](editor/ED-01-Editor-Shortcut-System-Design-todo.md) 和 [ED-05](editor/ED-05-Editor-Console-Window-Design-todo.md) 接线：面板显隐菜单关联全局 `ID_CMD_WINDOW_CONSOLE`；`Clear` 按钮通过局部 `ID_CMD_CONSOLE_CLEAR` 清空当前缓存的日志列表；
    - `Collapse` 开关按钮：合并相同 `(level, tag, message, file, line)` 的日志，在行尾显示计数徽标；
    - `Clear on Play` 开关按钮：监听或响应进入 Play 模式时自动清空旧日志；
    - 搜索过滤框（`ImGuiTextFilter`）：按关键字实时过滤 `message` 或 `tag`；

@@ -20,7 +20,7 @@
    - 日志级别枚举为 `E_LEVEL_OFF`、`E_LEVEL_FATAL`、`E_LEVEL_CRITICAL`、`E_LEVEL_ERROR`、`E_LEVEL_WARNING`、`E_LEVEL_INFO`、`E_LEVEL_DEBUG`；
    - `T3DLogger.cpp:324-369` 中 `trace` 先按 `mIsForced` / `mStrategy.eLevel` 过滤，再 `vsnprintf` 到 2048 字节栈缓冲，取短文件名、构造 `LogItem`，可选打印控制台，再持 `mCSItemCache` 入异步刷盘链表。新面板接收通过过滤的日志，不绕过阈值，不承诺无截断、与文件逐行一致或回放注册前日志。
    - `CppBuildSystem`、主线程及 RHI 等可并发产生日志。构建失败可能是一次 `EDITOR_LOG_ERROR` 输出多行汇总，不是逐行编译器流；`filename` 是日志调用点，不保证是诊断涉及的源码或绝对路径。
-3. **窗口与命令**：`UIDockingWindow::onGUIBegin()` 在 `Begin` 返回 false 时跳过内容；面板隐藏或标签未激活时不能依赖 `onGUI()` 排空日志。菜单沿用 `ID_MENU_ITEM_CONSOLE_WINDOW` 的显隐与勾选状态，接入 ED-01 `ImShortcutManager::canExecute(commandID, contextWindowID=0)` / `execute(commandID, contextWindowID=0)`，不二次注册、不重复切换。
+3. **窗口与命令**：`UIDockingWindow::onGUIBegin()` 在 `Begin` 返回 false 时跳过内容；面板隐藏或标签未激活时不能依赖 `onGUI()` 排空日志。`ID_MENU_ITEM_CONSOLE_WINDOW` 显式关联 `ID_CMD_WINDOW_CONSOLE`，复用 ED-14 的全局面板显隐命令，按 ED-01 调用 `canExecute/execute`；勾选读取实际可见状态，不二次注册、不重复切换。
 
 ---
 
@@ -95,7 +95,7 @@ struct CollapsedGroup
 - **交互**：
   - 单击：选中该行，底部详情区实时展示完整多行正文；
   - 双击打开可解析且存在的源文件。`ExternalIDELauncher` 目前只公开 `openSolution` 等接口，需与 ED-06 共用新增的文件/行号打开入口；不支持行号时经 ED-00 按文件打开，路径缺失时禁用并说明；
-  - 右键日志行弹出菜单：`Copy Message`、`Copy Full Entry`、`Open Source File`、`Filter by Tag "<tag>"`。
+  - 右键日志行弹出菜单：`Copy Message`、`Copy Full Entry`、`Open Source File`、`Filter by Tag "<tag>"` 分别关联 `ID_CMD_CONSOLE_COPY_MESSAGE`、`ID_CMD_CONSOLE_COPY_ENTRY`、`ID_CMD_CONSOLE_OPEN_SOURCE`、`ID_CMD_CONSOLE_FILTER_TAG`。与工具栏 `ID_CMD_CONSOLE_CLEAR` 一样注册在 `ID_CONSOLE_WINDOW`。打开菜单时捕获日志序号，记录被清除或淘汰后拒绝旧请求。
 
 #### 3) 可拖拽分栏 + 底部详情区（Detail Pane）
 - 在列表区与详情区之间放置 4px 高的 `InvisibleButton("##Splitter")` 支持上下拖拽调整详情区高度；

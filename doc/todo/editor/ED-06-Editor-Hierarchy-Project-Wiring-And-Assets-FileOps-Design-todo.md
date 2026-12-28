@@ -45,8 +45,9 @@
 
 ### 1.1 统一命令与选择契约
 
-- 主菜单、右键、工具栏、双击和快捷键共用 ED-01 `ImShortcutManager::canExecute(commandID, contextWindowID=0)` / `execute(commandID, contextWindowID=0)`；已有菜单按原 ID 配置一次，复用已有处理器，不再注册平行命令、手轮询键盘或双发菜单事件。执行和确认回调均重新检查目标、文档和任务状态。
-- **Delete / F2 只按键盘焦点**：`ID_HIERARCHY_WINDOW`（含子视图）分别路由 `ID_MENU_ITEM_DELETE` / `ID_MENU_ITEM_RENAME`；`ID_PROJECT_WINDOW` 分别路由 `ID_MENU_ITEM_DELETE_ASSET` / `ID_MENU_ITEM_RENAME_ASSET`。不看悬停、绘制顺序或上次选中对象；无对应焦点、文本编辑、模态框、游戏捕获、目标无效或命令禁用即停止，不向全局或另一面板回退。显式菜单以所属面板及打开时的有效目标为上下文，不能因弹出菜单短暂抢焦而跨域操作。
+- 主菜单、右键、工具栏、双击和快捷键按 ED-01 方式 A 共用 `ImShortcutManager::canExecute/execute`，传强类型命令 ID 和目标窗口 ID。旧处理器只作为命令回调适配，不轮询键盘或双发菜单事件。执行和确认回调均重新检查目标、文档和任务状态。
+- **Delete / F2 只按键盘焦点**：`ID_HIERARCHY_WINDOW`（含子视图）中，`ID_MENU_ITEM_DELETE` / `ID_MENU_ITEM_RENAME` 分别关联 `ID_CMD_SCENE_DELETE` / `ID_CMD_SCENE_RENAME`；`ID_PROJECT_WINDOW` 中，`ID_MENU_ITEM_DELETE_ASSET` / `ID_MENU_ITEM_RENAME_ASSET` 分别关联 `ID_CMD_ASSET_DELETE` / `ID_CMD_ASSET_RENAME`。四条命令均为 `kWindowFocused`。无对应焦点、文本编辑、模态框、游戏捕获、目标无效或命令禁用即停止，不向全局或另一面板回退。显式菜单以所属面板及打开时的有效目标为上下文，不能因弹出菜单短暂抢焦而跨域操作。
+- §5 其余四项分别关联 `ID_CMD_ASSET_SHOW_IN_EXPLORER`、`ID_CMD_ASSET_OPEN`、`ID_CMD_ASSET_COPY_PATH`、`ID_CMD_ASSET_REFRESH`。资产打开遇到场景时复用 ED-04 的打开流程。兄弟排序和清除父级使用 `ID_CMD_SCENE_SET_AS_FIRST_SIBLING`、`ID_CMD_SCENE_SET_AS_LAST_SIBLING`、`ID_CMD_SCENE_CLEAR_PARENT`。
 - `Ctrl+D` 和场景剪贴板仅用于支持的场景上下文。本期 **Project 不实现资产剪切、复制、粘贴或 Duplicate**；Project 聚焦时 `Ctrl+X/C/V/D` 和对应 Edit 操作均不得落入场景，即使仍有场景选中项。文本框原生编辑不受影响。`Alt+Ctrl+C` 独立执行 Copy Path，只复制路径文本。
 - 通过 ED-15 `SelectionManager` 保存带类型的稳定选择（工程代次、文档 ID、对象或资产 UUID，根目录用规范路径）；树控件高亮只作投影。引用旧事件的视图由适配层通知，禁止多处持有独立业务选择。延迟回调只携带值，执行时按当前代次重新解析。
 
@@ -70,12 +71,12 @@
 ## 3. `UIHierarchyWindow` 全面接线设计
 
 ### 3.1 上下文菜单与 `+` 按钮
-- 在 `UIHierarchyView::onCreate()` 构造 `ImContextMenu`（控件 ID `ID_HIERARCHY_CONTEXT_MENU` 待新增，菜单命令沿用原 ID）：
+- 在 `UIHierarchyView::onCreate()` 构造 `ImContextMenu`（控件 ID `ID_HIERARCHY_CONTEXT_MENU` 待新增，叶子项与主菜单引用同一 `ID_CMD_*`）：
   - `Create Empty` / `Create Empty Child`
   - `3D Object -> Cube / Sphere / Capsule / Cylinder / Quad / Plane`
   - （待 `ED-08` 补入 `Light -> ...`、`Camera`、`Skybox`、`UI -> Canvas`；画布与主菜单共用相机宿主和重复组件检查）
   - 分隔线
-  - `Cut` / `Copy` / `Paste` / `Duplicate` / `Rename (F2)` / `Delete (Del)`（复用 `ED-03` 命令）
+  - `Cut` / `Copy` / `Paste` / `Duplicate` 复用 ED-03B；`Rename (F2)` / `Delete (Del)` 复用 §1.1 场景命令，事务交给 ED-03。
   - 分隔线
   - `Toggle Active State`
   - `Prefab -> Select Prefab Root / Create Prefab / Extract From Prefab`（仅命中 Prefab 条件时启用）

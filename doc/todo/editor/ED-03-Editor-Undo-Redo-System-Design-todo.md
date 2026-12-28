@@ -118,11 +118,11 @@ Create、Delete、Cut、Paste、Duplicate 及可支持的 Prefab 实例化均以
 
 ## 8. Edit 菜单和快捷键
 
-使用 ED-01 `ImShortcutManager` 的稳定命令键、`UIEditorWidgetID`、作用域与统一 `canExecute/execute`。菜单、右键、工具栏与快捷键复用同一判断；展示文案从 ED-01 当前绑定获取，不自行轮询按键或重注册另一份快捷键。文本框、模态、录键、游戏输入和任务互斥按 ED-01 守卫处理。
+按 ED-01 方式 A，`UIEditorWidgetID` 只标识控件，`ImShortcutManager` 按 `ImCommandID` 和上下文统一 `canExecute/execute`。菜单、右键、工具栏与快捷键复用同一判断；展示文案从当前绑定获取，不自行轮询或重复注册。文本框、模态、录键、游戏输入和任务互斥按 ED-01 守卫处理。
 
-- `ID_MENU_ITEM_UNDO`、`ID_MENU_ITEM_REDO`：默认 Ctrl+Z、Ctrl+Y，其他绑定以 ED-01 为准。显示本地化 `Undo <操作名>` / `Redo <操作名>`，不可用时置灰；InputText 内保留文本撤销。
+- `ID_MENU_ITEM_UNDO`、`ID_MENU_ITEM_REDO` 分别关联 `ID_CMD_EDIT_UNDO`、`ID_CMD_EDIT_REDO`，默认 Ctrl+Z、Ctrl+Y。显示本地化 `Undo <操作名>` / `Redo <操作名>`，不可用时置灰；InputText 内保留文本撤销。
 - Cut / Copy / Paste / Duplicate 委托 ED-03B。Project 聚焦时不提供磁盘剪贴板或 Ctrl+D，禁止因场景仍有旧选集而回退到场景命令。Project 的 Delete / Rename 由 ED-06 独立处理，不进场景历史。
-- `ID_MENU_ITEM_DELETE` 删除剪枝后的非根选集；`ID_MENU_ITEM_RENAME` 确认后记录 Name，Esc 取消；`ID_MENU_ITEM_TOGGLE_ACTIVE_STATE` 记录 Active。只在 ED-01 允许的编辑上下文处理。Frame Selected 使用现有 `ID_MEHU_ITEM_FRAME_SELECTED` 对接 ED-02，不入历史。
+- `ID_MENU_ITEM_DELETE`、`ID_MENU_ITEM_RENAME` 复用 ED-06 的 `ID_CMD_SCENE_DELETE`、`ID_CMD_SCENE_RENAME`：删除剪枝后的非根选集；改名确认后记录 Name，Esc 取消。`ID_MENU_ITEM_TOGGLE_ACTIVE_STATE` 关联 `ID_CMD_SCENE_TOGGLE_ACTIVE_STATE`，记录 Active。只在 ED-01 允许的编辑上下文处理。Frame Selected 复用 ED-02 的 `ID_CMD_SCENE_FRAME_SELECTED`，不入历史。
 
 ## 9. 实施顺序与验收
 

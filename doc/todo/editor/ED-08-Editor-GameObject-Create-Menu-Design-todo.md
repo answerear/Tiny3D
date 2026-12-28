@@ -37,6 +37,8 @@
 
 顶栏、Hierarchy 右键、`+` 与快捷键通过 ED-01 唯一的 `ImShortcutManager` 执行同一命令。通用条件：工程与可写场景已打开、`EDITOR_SCENE.getRootGameObject()` 有效、非 Play（含暂停）且不在模式切换中。执行前重新解析目标 UUID 并检查文档是否仍匹配。
 
+按 ED-01 方式 A，菜单 ID 只标识显示项。三种空对象操作分别关联 `ID_CMD_SCENE_CREATE_EMPTY`、`ID_CMD_SCENE_CREATE_EMPTY_CHILD`、`ID_CMD_SCENE_CREATE_EMPTY_PARENT`。Camera、Skybox、UI Canvas 分别关联 `ID_CMD_SCENE_CREATE_CAMERA`、`ID_CMD_SCENE_CREATE_SKYBOX`、`ID_CMD_SCENE_CREATE_UI_CANVAS`。Center On Children、Make Parent 使用 `ID_CMD_SCENE_CENTER_ON_CHILDREN`、`ID_CMD_SCENE_MAKE_PARENT`，后者与 ED-15 共用。
+
 ### 2.1 `Create Empty` / `Create Empty Child` / `Create Empty Parent`
 
 | 菜单项 | 父节点选择规则 | 实现细节 |
@@ -47,7 +49,7 @@
 
 ### 2.2 `GameObject -> Light -> 4 类光源`
 
-在 `UIEditorWidgetID.h` 新增 4 个 ID，并把 `ID_MENU_ITEM_LIGHT` 从 `queryDisableDefault` 改为可用 Popup 父菜单（同时挂入 Hierarchy 右键菜单与 `+` 按钮菜单）：
+在 `UIEditorWidgetID.h` 新增下表 4 个控件 ID，依次关联 `ID_CMD_SCENE_CREATE_DIRECTIONAL_LIGHT`、`ID_CMD_SCENE_CREATE_POINT_LIGHT`、`ID_CMD_SCENE_CREATE_SPOT_LIGHT`、`ID_CMD_SCENE_CREATE_AMBIENT_LIGHT`。`ID_MENU_ITEM_LIGHT` 改为可用 Popup 父菜单，自身无命令；Hierarchy 右键和 `+` 按钮菜单复用叶子命令。
 
 | 子菜单项 | 新增 ID | 组件与合理默认参数 |
 |----------|---------|-------------------|
@@ -89,7 +91,7 @@
 
 | 文件路径 | 改动性质 | 说明 |
 |----------|----------|------|
-| `source/Editor/TinyEditor/UIEditorWidgetID.h` | 修改 | 新增 4 种 Light、`Skybox`、`UI Canvas` 的菜单 ID |
+| `source/Editor/TinyEditor/UIEditorWidgetID.h`、`EditorCommandID.h` | 修改 | 分别维护菜单控件 ID 与本节行为的命令 ID |
 | `source/Editor/TinyEditor/UIMainWindow.cpp` | 修改 | 注册并装配 `GameObject` 菜单下的新项与子菜单 |
 | `source/Editor/TinyEditor/ComponentCatalog.*` 与共享添加命令 | 配合 ED-09 | 校验 Skybox / Canvas 宿主，统一初始化和撤销 |
 | `source/Editor/TinyEditor/UIHierarchyWindow.h` / `.cpp` | 修改 | 抽出统一 `createGameObjectUnder` 工厂；实现全部创建与 `Center On Children` / `Create Empty Parent`；同步挂入 Hierarchy 右键与 `+` 菜单 |

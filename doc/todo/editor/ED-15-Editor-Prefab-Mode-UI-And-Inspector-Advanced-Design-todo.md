@@ -85,7 +85,9 @@ private:
 
 菜单和按键共用 ED-01 `ImShortcutManager` 的启用条件与执行逻辑，不另建命令系统。以下场景命令限 Hierarchy/Scene 上下文，避开文本输入、模态和资产焦点；遍历活动 runtime 的业务子树，排除宿主、场景根和内部节点。`Make Parent` 由 ED-08/ED-06 复用同一实现，ED-03 结构事务未就绪时禁用，不阻塞阶段 A。
 
-| 菜单项 & ID | 启用条件 | 实现细节 |
+四个选择菜单项依次关联 `ID_CMD_SCENE_SELECT_ALL`、`ID_CMD_SCENE_DESELECT_ALL`、`ID_CMD_SCENE_SELECT_CHILDREN`、`ID_CMD_SCENE_INVERT_SELECTION`。ED-13 将 `INSERT_SELECTION` 更正为 `INVERT_SELECTION` 时只改控件引用。`Make Parent` 引用 ED-08 的 `ID_CMD_SCENE_MAKE_PARENT`，不再注册。
+
+| 菜单项与默认键位 | 启用条件 | 实现细节 |
 |-------------|----------|----------|
 | **`Edit -> Select All`** (`Ctrl+A`) | 工程已打开且场景非空（非文本输入态） | 递归收集当前场景根下的全部非根 `GameObject` 传入 `SELECTION_MGR.setSelection(...)` |
 | **`Edit -> Deselect All`** (`Shift+D`) | `SELECTION_MGR.getSelectionCount() > 0` | 调用 `SELECTION_MGR.clear()` |

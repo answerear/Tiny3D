@@ -38,7 +38,9 @@ void onSaveCompleted(const SaveReceipt &receipt);
 3. **Save Project**（`ID_MENU_ITEM_SAVE_PROJECT`）：仅 ED-12 工程设置及派生配置，不等于保存场景或 Save All。ED-10 材质、纹理导入参数分别按资产适配器处理，需要 Reimport 的变更须明确确认，不得暗中触发覆盖。
 4. **Save All**（拟增 `ID_MENU_ITEM_SAVE_ALL`，默认无键位）：列出将写出的文档与只读、冲突、未命名项。先收集路径和确认，再按依赖排序保存；例如先资产、再引用它的场景、最后工程设置。挂起主场景不能直接写临时 runtime，需要同步 Prefab 后退出隔离才能保存的项应明确阻塞或征得同意后退出。每项独立提交，失败停止并列出已成功和剩余项，不承诺跨文档原子回滚。
 
-在 `UIEditorWidgetID.h`、`UIMainWindow`、`Language.h` 及语言资源中增加 Save All，用 ED-01 的 `File.SaveAll` 注册一次。仅在存在待保存文档且没有全局阻塞时启用。Play、模式切换和恢复失败时禁止从任一入口写回运行时内容；编辑器自身的恢复副本不替代正常保存。
+按 ED-01 方式 A，上述四个菜单 ID 分别关联 `ID_CMD_FILE_SAVE`、`ID_CMD_FILE_SAVE_AS`、`ID_CMD_FILE_SAVE_PROJECT`、`ID_CMD_FILE_SAVE_ALL`。前两项与 ED-04 共用，第三项与 ED-12 共用；切换编辑目标只改变 Save 的业务路由，不更换 `File.Save` 或重复注册。
+
+在 `UIEditorWidgetID.h` 增加 Save All 控件 ID，在 `EditorCommandID.h` 声明命令 ID，以 `File.SaveAll` 注册一次，并更新 `UIMainWindow`、`Language.h` 和语言资源。仅在存在待保存文档且没有全局阻塞时启用。Play、模式切换和恢复失败时禁止从任一入口写回运行时内容；编辑器自身的恢复副本不替代正常保存。
 
 ### 3.1 单文档保存事务
 

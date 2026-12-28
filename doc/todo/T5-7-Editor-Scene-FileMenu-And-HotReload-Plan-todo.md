@@ -50,12 +50,12 @@
 
 1. **脏场景守卫弹窗**：
    - 当 `PROJECT_MGR.isProjectModified()` 为 `true` 时，执行 `New Scene` 或 `Open Scene` 前弹出 `ImMessageBox` 询问用户是否先保存当前场景修改。
-2. **菜单项接线（`UIMainWindow.cpp`）**：
-   - 启用条件：`PROJECT_MGR.isProjectOpened() && !PLAY_MODE_CTRL.isPlaying() && !PLAY_MODE_CTRL.isBuildInFlight()`；
-   - `ID_MENU_ITEM_NEW_SCENE (Ctrl+N)`：调用 `PROJECT_MGR.newScene()`；
-   - `ID_MENU_ITEM_OPEN_SCENE (Ctrl+O)`：弹出 `ImOpenFileDialog`（限定在工程 `Assets/` 目录下过滤 `.tscene`），选中后调用 `PROJECT_MGR.openScene(...)`；
-   - `ID_MENU_ITEM_SAVE_AS (Ctrl+Shift+S)`：弹出保存路径对话框，输入文件名后调用 `PROJECT_MGR.saveSceneAs(...)`；
-   - `ID_MENU_ITEM_SCENE`（`Assets -> Create -> Scene`）：在当前选中文件夹下创建默认 `.tscene` 资产文件并刷新 Project 面板。
+2. **菜单项接线（`UIMainWindow.cpp`）**：按 [ED-01 方式 A](editor/ED-01-Editor-Shortcut-System-Design-todo.md) 显式关联，业务守卫与执行回调按 ED-04、ED-19 注册，快捷键不走菜单点击事件。
+   - `ID_MENU_ITEM_NEW_SCENE` → `ID_CMD_FILE_NEW_SCENE`（Ctrl+N）：新建场景；
+   - `ID_MENU_ITEM_OPEN_SCENE` → `ID_CMD_FILE_OPEN_SCENE`（Ctrl+O）：选择并打开工程内的场景；
+   - `ID_MENU_ITEM_SAVE` → `ID_CMD_FILE_SAVE`（Ctrl+S）：保存当前编辑目标；
+   - `ID_MENU_ITEM_SAVE_AS` → `ID_CMD_FILE_SAVE_AS`（Ctrl+Shift+S）：选择路径，另存场景；
+   - `ID_MENU_ITEM_SCENE` → `ID_CMD_ASSET_CREATE_SCENE`：在当前选中文件夹下创建默认 `.tscene` 资产文件并刷新 Project 面板。
 
 ### 2.3 第三步：基于 파일事件驱动已加载 `Resource` 热重载（0.7 d）
 

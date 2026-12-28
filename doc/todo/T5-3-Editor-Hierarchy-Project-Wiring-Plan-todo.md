@@ -54,12 +54,14 @@
 
 ### 2.1 `UIHierarchyWindow` 接线
 
+按 [ED-01 方式 A](editor/ED-01-Editor-Shortcut-System-Design-todo.md) 和 ED-06 接线：菜单 ID 只标识控件，主菜单、右键和 `+` 菜单共享命令。Hierarchy 删除使用 `ID_CMD_SCENE_DELETE`，Project 删除使用 `ID_CMD_ASSET_DELETE`，分别传所属窗口 ID。
+
 1. **创建 Hierarchy 上下文菜单 `mContextMenu`**：
    - 在 `UIHierarchyView::onCreate()` 中创建 `ImContextMenu`（ID 如 `ID_HIERARCHY_CONTEXT_MENU`），挂载已有菜单项：
-     - `Create Empty` (`ID_MENU_ITEM_CREATE_EMPTY`)
+     - `Create Empty`（`ID_MENU_ITEM_CREATE_EMPTY` 关联 ED-08 的 `ID_CMD_SCENE_CREATE_EMPTY`）
      - `3D Object` 子菜单：`Cube` / `Sphere` / `Capsule` / `Cylinder` / `Quad` / `Plane`
      - 分隔线
-     - `Delete` (`ID_MENU_ITEM_DELETE`)
+     - `Delete`（`ID_MENU_ITEM_DELETE` 关联 `ID_CMD_SCENE_DELETE`）
    - 在 `UIHierarchyView::treeNodeRClicked(ImTreeNode *node)` 中：先将 `node` 设为当前选中项（`mTreeWidget->setSelection(node); postSelectionChanged(node);`），再调用 `mContextMenu->show(this);`。
    - 在 `UIHierarchyToolBar` 的 `+` 按钮回调中，同样弹出该上下文菜单（若当前无选中节点，默认以场景根节点 `mRoot` 作为父节点）。
 2. **Hierarchy 搜索框实时过滤**：

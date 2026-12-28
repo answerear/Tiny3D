@@ -4,7 +4,7 @@
 >
 > **阅读说明**：§1–3 为源码静态审查快照，§4–7 为待实现设计和验收要求。新增命令和拟议 API 不计入现有接线率。可从 §6 按依赖顺序进入各专项文档。
 >
-> **命令归属**：[ED-01](ED-01-Editor-Shortcut-System-Design-todo.md) 覆盖命令注册、启用、派发和键位；原拟 ED-18 已并入该文，不再独立立项。保留后续编号，避免引用漂移。
+> **命令归属**：[ED-01](ED-01-Editor-Shortcut-System-Design-todo.md) 覆盖命令注册、启用、派发和键位；原拟 ED-18 已并入该文。各任务按方式 A 增量接入：`ID_MENU_ITEM_*` 只标识控件；内置行为在 `EditorCommandID.h` 的强类型枚举 `EditorCommandID` 中按分组加入 `ID_CMD_*`，自动递增。菜单通过 `toCommandID` 显式关联，改键配置只认稳定的 `commandKey`。未实现占位项不预分配命令。
 >
 > **关联文档**：`doc/todo/Tiny3D-Capability-Status-todo.md`（§6.7 T5 批次）、`doc/todo/T5-2` ~ `T5-7` 实现计划  
 > **目标**：全面盘点 `TinyEditor` 当前主菜单、工具栏、上下文菜单与快捷键的真实接线状态，指出菜单体系本身的设计缺陷，系统梳理编辑器缺失的核心能力（区分「T5 已规划」与「T5 未覆盖的新增缺口」），并给出菜单瘦身与分阶段补齐路线图。
@@ -169,7 +169,7 @@
 在补齐功能前，本次 Review 发现以下底层/细节问题，建议优先或在对应任务中顺手修复：
 
 1. **快捷键框架缺失（`source/Editor/TinyImGui/Source/ImMenu.cpp:676`）**
-   - `ImMenuItemData::shortcut` 仅做展示。ED-01 由 `ImShortcutManager` 统一注册包括未绑键在内的命令，复用 `ImMenuEventManager` 的已有处理器。仅键盘入口筛选焦点、输入框和按键；菜单、右键、工具栏与搜索统一走 `canExecute/execute`，业务守卫对全部入口有效。
+   - 现有 `ImMenuItemData::shortcut` 仅做展示。接入 ED-01 后，宿主向 `ImShortcutManager` 注册命令（可无键位），`ImMenuItemData::commandID` 只引用命令。多个入口可以共用一个行为，菜单重建不重复注册。仅键盘入口筛选焦点、输入框和按键；菜单、右键、工具栏与搜索统一按命令 ID 和上下文走 `canExecute/execute`，业务守卫对全部入口有效。
 2. **文件对话框能力不全且未跨平台（`source/Editor/TinyImGui/Include/ImOpenFileDialog.h`）**
    - 目前仅有 `openExplorerFileDialog` 与 `openExplorerFolderDialog`，**缺少 `saveExplorerFileDialog`（另存为对话框）**，直接卡住 `File -> Save As`、场景/资源导出；
    - 原包装不覆盖全部桌面端；新增能力统一落在 ED-00，Editor 使用 `T3D_FILE_DIALOG`。`CppBuildSystem.cpp:1446,1500` 的受控进程调用也需下沉，不能用脱离式启动替代。
@@ -233,7 +233,7 @@ flowchart TB
 | 编号 | 缺失能力 | 核心交付物 | T5 覆盖情况 | 预估 |
 |------|----------|------------|:-----------:|:----:|
 | **ED-00** | **Platform 桌面能力** | Shell、对话框、路径、受控进程与拖放内存契约；公共接口只维护一份，具体实现分平台 | T5 未覆盖 | 待重估 |
-| **ED-01** | **统一命令与快捷键系统** | `ImShortcutManager` 唯一注册表，公共查询/执行、菜单适配、键盘作用域、冲突检测与改键持久化 | T5 未覆盖 | **3.0 d**（三阶段原估） |
+| **ED-01** | **统一命令与快捷键系统** | `ImShortcutManager` 唯一注册表，强类型命令 ID、菜单显式关联、公共查询/执行、键盘作用域、冲突检测与改键持久化 | T5 未覆盖 | 原估 3.0 d，首批迁移待复估 |
 | **ED-02** | **Scene 视口完整交互** | Scene RT 跟随窗口尺寸；编辑器相机漫游（Fly/Pan/Orbit/Zoom/`F` 聚焦）；射线点选；`ImGuizmo`（Translate/Rotate/Scale + Local/World）；地面网格与选中包围盒高亮 | ✅ T5-5（补 Grid/高亮） | **4.0 d** |
 | **ED-03** | **文档级 Undo / Redo** | 按实例精确增删、对象图恢复、连续编辑、失败补偿与保存点 | T5-6 | 待重估 |
 | **ED-03B** | **Cut / Copy / Paste / Duplicate** | 多根统一 UUID 映射，复制分配新身份、撤销恢复原身份；不支持 Project 磁盘剪贴板 | T5-6 扩展 | 单列估算 |

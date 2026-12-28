@@ -47,7 +47,7 @@
 
 1. `createGameObjectMenuItemData`（第 658–670 行）：
    - 将 `ID_MENU_ITEM_LIGHT` 的 query 回调设为 `nullptr`（作为 Popup 父菜单）；
-   - 使用 `IM_MENU_ITEM_DATA_DEFAULT` 注册上述 4 个光源子项与 `ID_MENU_ITEM_CAMERA`。
+   - 按 [ED-01 方式 A](editor/ED-01-Editor-Shortcut-System-Design-todo.md)，使用 `IM_MENU_COMMAND_DATA` 将四个光源叶子项与 `ID_MENU_ITEM_CAMERA` 分别关联到 [ED-08 §2](editor/ED-08-Editor-GameObject-Create-Menu-Design-todo.md) 定义的 `ID_CMD_SCENE_CREATE_*`。父菜单不注册命令；下文 `IM_MENU_ITEM` 只负责建立展示层级。
 2. `buildGameObjectMenu`（第 1214–1225 行）：
    ```cpp
    IM_MENU_POPUP_BEGIN(ID_MENU_ITEM_LIGHT) // Light
@@ -72,7 +72,7 @@ GameObjectPtr createChildGameObjectUnderSelection(
     const std::function<TResult(GameObject *)> &setupComponents);
 ```
 
-然后用它极简实现 5 个新回调：
+由五条命令的执行回调复用该辅助函数，不重复派发菜单点击事件：
 1. **`onMenuItemCreateCamera`**：
    - 创建 `"Camera"`，挂载 `Transform3D` + `Camera`（默认设置 `perspective(45, aspect, 0.1f, 1000.0f)`，若当前场景有游戏窗口 RT 则自动绑定 `setRenderTarget(EDITOR_SCENE.getGameRenderTarget())`）。
 2. **`onMenuItemCreateDirectionalLight`**：

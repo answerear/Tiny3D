@@ -3,7 +3,7 @@
 > **对应任务**：`ED-09`（动态组件菜单、Inspector 与专用创建入口共用目录）
 > **前置协同**：`ED-13`（清理静态空 Popup）、`ED-03`（添加组件走 `ComponentLifecycleOp`）、`ED-08`（宿主规则）
 > **覆盖缺失菜单项**：
-> - `Component -> Add...`（`ID_MENU_ITEM_COMPONENT_ADD`，`Ctrl+Shift+A`）
+> - `Component -> Add...`（控件 `ID_MENU_ITEM_ADD`，命令 `ID_CMD_COMPONENT_ADD`，`Ctrl+Shift+A`）
 > - `Component` 下按引擎实际组件体系动态生成的分组子菜单（`Transform`、`Camera`、`Light`、`Rendering`、`Bound`、`UI`、`Scripts`、`Miscellaneous`）  
 > **涉及模块**：TinyEditor、TinyImGui、`source/Tools/ReflectionPreprocessor/`（rpp）、Core 与 UI 后端组件声明
 > **预估工作量**：目录与菜单 1.0 人日；另计 rpp 类元数据生成、反射重建与跨模块回归
@@ -62,7 +62,7 @@ enum class ComponentCategory : uint8_t
 
 ## 3. 逐个缺失菜单项实现指导
 
-### 3.1 `Component -> Add...`（`ID_MENU_ITEM_COMPONENT_ADD`, `Ctrl+Shift+A`）
+### 3.1 `Component -> Add...`（`ID_MENU_ITEM_ADD` 关联 `ID_CMD_COMPONENT_ADD`，`Ctrl+Shift+A`）
 - **启用条件**：选中当前可写场景的有效 `GameObject`，非 Play（含暂停）、非切换/卸载中。菜单、快捷键及动态命令接入 ED-01 唯一的 `ImShortcutManager`。
 - **行为**：
   1. 若 `Inspector` 面板当前被隐藏，自动打开并聚焦 `Inspector` 窗口（`ImGui::SetWindowFocus(...)`）；
@@ -80,7 +80,9 @@ enum class ComponentCategory : uint8_t
     3. 成功后经 ED-19 `EditorDocumentManager` 标记对应文档已修改，通知 Inspector 展开新组件。
 
 ### 3.3 `UIMainWindow` 动态菜单构建方式
-- 为 `ID_MENU_COMPONENT` 补充动态子项重建能力，保留固定 `Add...`。在非菜单遍历阶段同步替换子项和命令绑定，动态 ID 与静态区间隔离，代次变化后旧回调必须失效。
+- `ID_MENU_COMPONENT` 和分类 Popup 只组织层级，不注册命令。固定入口通过 `toCommandID(EditorCommandID::ID_CMD_COMPONENT_ADD)` 关联打开选择器的命令。
+- 具体类型叶子项不写入内置枚举，由 ED-01 §3.2.1 的分配器在 `ID_CMD_COUNT` 之后分配动态 `ImCommandID`，以 `Component.Add.<类型全名>` 为稳定键，回调委托 §3.2 同一添加流程。菜单 ID、序号、RTTR 指针均不能充当命令 ID。
+- 在非菜单遍历阶段更新子项和关联。仅重绘或调整分组时复用原命令；目录代次变化时按 §2 注销并重建，旧菜单和搜索结果不可执行。
 
 ---
 

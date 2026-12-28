@@ -127,7 +127,9 @@
 
 ## 4. 对应缺失菜单项逐项实现指导
 
-5 项菜单与 Q/W/E/R 工具命令统一交给 ED-01 唯一的 `ImShortcutManager`，工具栏与快捷键复用启用条件和执行回调；右键飞行时屏蔽工具切换，不另注册全局按键监听。Gizmo 与菜单写入均遵守 ED-07 编辑守卫，事务成功后经 ED-19 `EditorDocumentManager` 标记对应文档已修改，纯视图操作不标脏。
+按 ED-01 方式 A，下表的 ID 仅用于菜单展示，五项依次关联 `ID_CMD_SCENE_FRAME_SELECTED`、`ID_CMD_SCENE_LOCK_VIEW_TO_SELECTED`、`ID_CMD_SCENE_MOVE_TO_VIEW`、`ID_CMD_SCENE_ALIGN_WITH_VIEW`、`ID_CMD_SCENE_ALIGN_VIEW_TO_SELECTED`。ED-13 修正菜单枚举拼写不改变命令身份。
+
+Q/W/E/R 使用 ED-01 §6 的 `ID_CMD_SCENE_TOOL_*`，工具栏与快捷键共用启用条件和执行回调；右键飞行时屏蔽工具切换，不另注册全局按键监听。Gizmo 与菜单写入均遵守 ED-07 编辑守卫，事务成功后经 ED-19 `EditorDocumentManager` 标记对应文档已修改，纯视图操作不标脏。
 
 | 菜单项 & ID | 启用条件 | 实现细节 | Undo 行为 |
 |-------------|----------|----------|-----------|

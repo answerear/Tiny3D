@@ -114,6 +114,8 @@ Stop 丢弃运行期修改，即使脚本换场景也按进入 Play 前的 UUID 
 
 菜单、快捷键、Project 双击共享 ED-01 `ImShortcutManager` 的同一命令、启用判断和执行入口。执行及帧末再次检查工程已打开、非 Play（含暂停）、无构建/模式切换/互斥任务、无模态冲突及文档版本有效；写操作另验目标写权限。Prefab 模式禁用场景切换与场景 Save As，Save 仅保存 Prefab。`ProjectManager::saveProject()` 作为兼容入口也要先判模式与文档类型，再检查对应 dirty；不能隐式退出 Prefab 或把失败上报为成功。
 
+按 ED-01 方式 A，以下 `ID_MENU_ITEM_*` 只作菜单 ID。New Scene、Open Scene、Save、Save As 分别关联 `ID_CMD_FILE_NEW_SCENE`、`ID_CMD_FILE_OPEN_SCENE`、`ID_CMD_FILE_SAVE`、`ID_CMD_FILE_SAVE_AS`。保存复用 ED-19 的文档路由，不再注册场景专用的第二个 Save。`Assets → Create → Scene` 关联 `ID_CMD_ASSET_CREATE_SCENE`，只创建资产，不切换当前文档。
+
 ### 4.1 `File -> New Scene`（`ID_MENU_ITEM_NEW_SCENE`, `Ctrl+N`）
 - 通过 §3 守卫后帧末执行 `PROJECT_MGR.newScene()`，按实际返回值处理成功或恢复。
 - 新建完成后默认状态为未命名场景（标题显示 `Untitled*`），首次按 `Ctrl+S` 自动弹出 `Save As` 对话框定位到 `<Project>/Assets/Scenes/`。
@@ -126,7 +128,7 @@ Stop 丢弃运行期修改，即使脚本换场景也按进入 Play 前的 UUID 
 - **存储位置**：按用户与工程隔离的编辑器偏好（协同 ED-14），条目为 `{场景 UUID, 最近相对路径}`，不写运行时 `ProjectSettings.StartupSceneUUID`。
 - **菜单形态**：将 `ID_MENU_ITEM_OPEN_RECENT_SCENE` 设为 `ImMenuItemType::kPopup` 子菜单：
   - `openScene` / `saveSceneAs` 成功才按 UUID 置顶、去重并截断至 10 条；ED-06 移动/重命名同步更新路径；
-  - 动态填充子菜单项（最多 10 项）+ 分隔线 + `Clear Recent Scenes`；
+  - Popup 和分隔线无命令。最多 10 个动态叶子项共用 `ID_CMD_FILE_OPEN_RECENT_SCENE`，由宿主捕获工程会话和场景 UUID，不把菜单 ID 或排序下标当作命令或目标；`Clear Recent Scenes` 关联 `ID_CMD_FILE_CLEAR_RECENT_SCENES`；
   - 打开时按 UUID 重新定位并走 §4.2；确认删除才提示并剔除，不能打开同路径下另一 UUID 的文件；
   - 当列表为空时，`Open Recent Scene` 菜单项自动置灰（不出现空 Popup）。
 

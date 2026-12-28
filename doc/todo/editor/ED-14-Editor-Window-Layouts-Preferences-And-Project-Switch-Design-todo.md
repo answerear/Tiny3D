@@ -33,7 +33,10 @@
    - `UIMainWindow.cpp` 的 New / Open Project、Reset、Next / Previous 仍禁用；Preferences 已有处理器。`EditorApp::parseCommandLine()` 接收 `-p <父目录> -n <工程名> -o`（打开）或 `-c`（新建），`ProjectManager::openProject` 自己拼接父目录和名称。`TinyLauncher/LocalProjectsView.cpp:616-638` 仍硬编码 `TinyEditor.exe` 并拼命令串。
    - `LauncherApp::startup()` 检测到已有实例时唤醒它，**目前不支持 `--new-project`**。编辑器的 `NetworkManager` 连接 Launcher 的 `127.0.0.1:5327`；`EditorApp::startup()` 在创建主窗口之前就上报 `createProject` / `openProject`。现有应答只更新发送方状态，不是旧编辑器可用的目标就绪握手。
 
-**统一命令**：主菜单、快捷键及其他入口统一查询 ED-01 `ImShortcutManager::canExecute(commandID, contextWindowID=0)` 并经 `execute(commandID, contextWindowID=0)` 执行。沿用原菜单 ID 和已有 Preferences / 面板显隐处理器，不二次注册；只有新增的保存、删除及布局选择动作需要新增身份，动态项以稳定布局键定位，不能把数组下标当作持久 ID。
+**统一命令**：按 ED-01 方式 A，原菜单 ID 只标识控件。菜单、快捷键及其他入口按 `ImCommandID` 和上下文调用 `canExecute/execute`。Preferences 和面板显隐保留已有业务处理器，分别由 `ID_CMD_EDIT_PREFERENCES` 和各面板的 `ID_CMD_WINDOW_*` 调用，Console 与 ED-05 共用 `ID_CMD_WINDOW_CONSOLE`。
+
+- Reset、Save、Delete、切换布局分别关联 `ID_CMD_LAYOUT_RESET`、`ID_CMD_LAYOUT_SAVE`、`ID_CMD_LAYOUT_DELETE`、`ID_CMD_LAYOUT_APPLY`。动态布局叶子项共用切换命令，捕获并复核稳定布局键，不以菜单 ID 或下标定位。
+- Next / Previous Window 关联 `ID_CMD_WINDOW_NEXT` / `ID_CMD_WINDOW_PREV`；New / Open Project 关联 `ID_CMD_FILE_NEW_PROJECT` / `ID_CMD_FILE_OPEN_PROJECT`。
 
 ---
 
@@ -49,7 +52,7 @@
 
 #### 2) 首次加载与运行时应用
 1. **启动**：在 `EditorApp::createImGuiEnv()` 创建上下文、启用 Docking、设置 `io.IniFilename` 后检查 `mIniPath`。有效配置按 ImGui 首帧读取机制加载一次；缺失、空或损坏则备份异常文件并 `LoadIniSettingsFromMemory(kTinyEditorInitData)`。本仓库 ImGui 加载函数已设置 `SettingsLoaded`，不手改上下文标志。此时主窗口尚未创建，面板可见性留到主窗口创建后的首帧前恢复。应用目录不可写时明确切至可写缓存路径并保持 `mIniPath` 字符串生命周期。
-2. **运行时**：菜单只提交带参数副本的 `mPendingLayoutAction`，在下一次 `EditorApp::engineUpdate()` 的 `mImGuiImpl->update()` 后、`ImGui::NewFrame()` **之前**统一执行。不得在当前 Dock 树遍历、`EndFrame()` 到 `Render()` 之间或渲染回调里重载。只在上下文和主窗口均有效时处理，切换工程或销毁时取消未执行请求。
+2. **运行时**：命令回调只提交带参数副本的 `mPendingLayoutAction`，在下一次 `EditorApp::engineUpdate()` 的 `mImGuiImpl->update()` 后、`ImGui::NewFrame()` **之前**统一执行。不得在当前 Dock 树遍历、`EndFrame()` 到 `Render()` 之间或渲染回调里重载。只在上下文和主窗口均有效时处理，切换工程或销毁时取消未执行请求。
 3. **重置与切换**：先校验文件大小、格式版本、面板和 Docking 数据，保存旧布局、显示状态及焦点快照，再清理旧设置并从内存加载。`ImGui::ClearIniSettings()` 属 `imgui_internal.h`，只在版本适配层封装；加载 API 没有成功返回值，应用后复核，失败恢复快照并提示。Reset 使 Scene / Game / Hierarchy / Inspector / Project / Console 全部 `setVisible(true)`，不删除用户预设；切换恢复该布局的显示状态。离屏窗口移回现有显示器，下一帧布局稳定后再持久化有效结果。
 4. **保存与删除**：`Save Layout...` 输入如 `Shader Debug`，禁止空名、路径穿越、非法字符及覆盖 `Default` / `Wide`，同名先确认。复制 `SaveIniSettingsToMemory` 的结果，另存面板可见性、版本等信息（ImGui ini 不负责 `mVisible`）；临时文件写完校验后替换，失败保留旧版。刷新 `Window -> Layouts` 列表；`Delete Layout...` 只允许确认删除自定义项，删除当前预设先成功切回默认。活动 ini 与预设分开，自动保存不得改写预设。
 

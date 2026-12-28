@@ -15,6 +15,8 @@
 
 所有菜单、窗口按钮、工具栏及快捷键经 ED-01 `ImShortcutManager` 共享命令与启用条件。没有打开工程、正在播放、工程切换或存在冲突写任务时禁止相应写操作；即使从快捷键触发也必须重新校验。
 
+按 ED-01 方式 A，Project Settings、Save Project、Build Settings、Build And Run 的菜单 ID 分别关联 `ID_CMD_EDIT_PROJECT_SETTINGS`、`ID_CMD_FILE_SAVE_PROJECT`、`ID_CMD_FILE_BUILD_SETTINGS`、`ID_CMD_FILE_BUILD_AND_RUN`。窗口内的 Build 使用独立 `ID_CMD_FILE_BUILD`，不能与打开设置窗口或构建后启动混用。
+
 ### 2.1 Edit → Project Settings（`ID_MENU_ITEM_PROJECT_SETTINGS`）
 
 `UIProjectSettingsWindow` 采用分类表单，编辑工程级草稿，不直接将编辑器当前 `Agent` 的全部设置当作游戏配置。

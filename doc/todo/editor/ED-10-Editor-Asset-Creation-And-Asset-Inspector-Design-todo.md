@@ -11,7 +11,7 @@
 
 ## 2. 入口、选择和文档
 
-在 `UIMainWindow`、`UIProjectWindow` 和 Inspector 复用 ED-01 `ImShortcutManager` 的命令与启用条件，不为右键菜单、工具栏 `+` 或快捷键另写业务回调：
+按 ED-01 方式 A，Material、Shader、UI Document 三个菜单项分别关联 `ID_CMD_ASSET_CREATE_MATERIAL`、`ID_CMD_ASSET_CREATE_SHADER`、`ID_CMD_ASSET_CREATE_UI_DOCUMENT`，Properties 关联 `ID_CMD_ASSET_PROPERTIES`。下文 `ID_MENU_ITEM_*` 只标识控件。`UIMainWindow`、`UIProjectWindow` 和 Inspector 复用同一命令与启用条件，不为右键菜单、工具栏 `+` 或快捷键另写业务回调：
 
 - `Assets → Create → Material`（`ID_MENU_ITEM_MATERIAL`）、`Shader`（`ID_MENU_ITEM_SHADER`，按 ED-13 将空子菜单改为普通命令）、`UI Document`（新增 `ID_MENU_ITEM_UI_DOCUMENT`）：工程打开、处于编辑态、目标是可写 `Assets/` 文件夹且没有冲突任务时启用。按 ED-06 规则为整组资源及 `.meta` 去重，禁止覆盖已有文件。模板不可用时禁用相应命令。
 - `Assets → Properties`（`ID_MENU_ITEM_PROPERTIES`，`Alt+P`）聚焦当前资产。Project 单击和创建成功后的自动选择使用同一选择事件。只读内置资源允许查看，禁止原地修改。

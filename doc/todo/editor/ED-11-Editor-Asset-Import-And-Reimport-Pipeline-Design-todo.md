@@ -12,6 +12,8 @@
 
 ## 2. 入口与调度
 
+按 ED-01 方式 A，Import New Asset、Reimport、Reimport All 三个菜单项分别关联 `ID_CMD_ASSET_IMPORT_NEW`、`ID_CMD_ASSET_REIMPORT`、`ID_CMD_ASSET_REIMPORT_ALL`。系统拖入为导入命令提供已复制的路径参数，不模拟菜单点击，不重复弹出选文件对话框。
+
 `source/Editor/TinyEditor/Import/AssetImportManager` 拟负责分类、导入计划、清单和提交，不自建第二套全局线程池或进度队列。`UIMainWindow`、`UIProjectWindow` 与 Inspector 经 ED-01 `ImShortcutManager` 共享命令，工程关闭、播放中、目标只读或 ED-20 报告有冲突任务时禁用。所有入口都复核工程会话和目标目录。
 
 1. **Import New Asset**（`ID_MENU_ITEM_IMPORT_NEW_ASSET`）：通过 ED-00 文件对话框多选，按实际可用的图片编解码器、FBX/OGRE 转换器、Shader、文本/UI/字体等生成过滤器。记录当前可写 Project 文件夹，未选时取 `Assets/`；解析真实路径，拒绝越界、源目标相同、内置目录和单独导入 `.meta`。未知格式须确认是否仅复制。

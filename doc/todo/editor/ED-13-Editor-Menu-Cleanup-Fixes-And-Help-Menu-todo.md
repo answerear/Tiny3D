@@ -36,9 +36,9 @@
 
 ### 2.0 清理菜单时的命令迁移规则
 
-- 三个 Help 叶子项都向 `ImShortcutManager` 登记，稳定键分别为 `Help.About`、`Help.UserManual`、`Help.ApiDocument`，默认 `ImGuiKey_None`。菜单与 ED-17 命令搜索调用同一 `canExecute/execute`；下文业务回调是适配目标，不能在命令执行后再次派发菜单事件。
-- 删除菜单时同步移除不再使用的命令和快捷键注册，保留仍由右键或工具栏使用的行为。隐藏功能不得从搜索或旧键位绕过。移除的是 `Window → Search` 空 Popup，保留 `Edit → Find` 和 `Edit → Search All...` 给 ED-17。
-- 修正枚举拼写不改变持久化 `commandKey`，统一更新宏、路由、菜单和面板引用；不为旧拼写再登记第二条命令。`ID_MENU_ITEM_PREV_WINDOW`、`ID_MENU_ITEM_DELETE_ASSET`、`ID_MENU_ITEM_RENAME_ASSET` 已是实际枚举，直接沿用。所有执行回调先复核业务状态，不能假定总有 `ImWidget*`。
+- 宿主向 `ImShortcutManager` 注册 `ID_CMD_HELP_ABOUT`、`ID_CMD_HELP_USER_MANUAL`、`ID_CMD_HELP_API_DOCUMENT`，稳定键分别为 `Help.About`、`Help.UserManual`、`Help.ApiDocument`，默认 `ImGuiKey_None`。三个 Help 叶子项通过 `ImMenuItemData::commandID` 显式关联，菜单与 ED-17 搜索共用 `canExecute/execute`，不再派发旧点击事件。
+- 删除或重建菜单只改变展示关联。仅当行为本身下线时由注册者注销命令，保留仍由右键、工具栏、快捷键或搜索使用的行为。未实现占位项保持禁用且 `commandID` 为 `kNone`，隐藏功能不得从搜索或旧键位绕过。移除 `Window → Search` 空 Popup，保留 `Edit → Find` 和 `Edit → Search All...` 给 ED-17。
+- 修正控件枚举拼写不改变 `ID_CMD_*` 或持久化 `commandKey`，不为旧拼写登记第二条命令。`ID_MENU_ITEM_PREV_WINDOW`、`ID_MENU_ITEM_DELETE_ASSET`、`ID_MENU_ITEM_RENAME_ASSET` 仍是控件 ID。所有执行回调先复核业务状态，不能假定总有 `ImWidget*`。
 
 ### 2.1 缺失菜单项：`Help -> About`（`ID_MENU_ITEM_ABOUT`）
 
@@ -52,8 +52,8 @@
 
 #### 实现路径
 1. **事件与启用绑定**（`source/Editor/TinyEditor/UIMainWindow.cpp`）：
-   - `ID_MENU_ITEM_ABOUT` 启用函数改为 `queryEnableDefault`（任意时刻包括未打开工程、Play 态均可查看）；
-   - 回调绑定至 `UIMainWindow::onMenuItemAbout`：置 `mShowAboutModal = true;`。
+   - `ID_MENU_ITEM_ABOUT` 关联 `ID_CMD_HELP_ABOUT`，命令允许未打开工程或 Play 态查看；
+   - 命令回调调用 `UIMainWindow::onMenuItemAbout`：置 `mShowAboutModal = true;`。
 2. **模态绘制**（在 `UIMainWindow::onGUI()` 末尾调用 `drawAboutModal()`）：
    ```cpp
    void UIMainWindow::drawAboutModal()
@@ -106,8 +106,8 @@
    - 打开本地手册或 `Tiny3D-API.chm` / `index.html`：直接调用 `T3D_SYSTEM_SERVICES.openFile(localDocPath)`；
    - 若返回错误（如文件缺失或当前平台不支持），弹出 `ImMessageBox` 友好提示。
 2. **菜单绑定**（`UIMainWindow.cpp:844-846`）：
-   - 启用条件均改为 `queryEnableDefault`；
-   - 回调分别绑定 `UIMainWindow::onMenuItemUserManual` 与 `UIMainWindow::onMenuItemApiDocument`。
+   - 两个菜单项按 §2.0 关联命令，命令无需打开工程即可启用；
+   - 命令回调分别调用 `UIMainWindow::onMenuItemUserManual` 与 `UIMainWindow::onMenuItemApiDocument`。
 
 ---
 
@@ -134,7 +134,7 @@
 
 #### Bug 1：Prefab 菜单项启用条件过宽（`UIMainWindow.cpp:65-68, 1481`）
 - **现状**：`ID_MENU_ITEM_PREFAB`、`ID_MENU_ITEM_PREFAB_VARIANT`、`ID_MENU_ITEM_SELECT_PREFAB_ROOT`、`ID_MENU_ITEM_EXTRACT_FROM_PREFAB` 全部绑定到同一个 `onMenuItemEnabledPrefabOps`。
-- **修复**：拆分为精确的启用判断函数（并加入 `!PLAY_MODE_CTRL.isPlaying()` 保护）：
+- **修复**：四项依次关联 `ID_CMD_PREFAB_CREATE`、`ID_CMD_PREFAB_CREATE_VARIANT`、`ID_CMD_PREFAB_SELECT_ROOT`、`ID_CMD_PREFAB_EXTRACT`，以对应函数提供命令的 `canExecute`：
   - `onMenuItemEnabledCreatePrefab`：`selected != nullptr && !isSceneRoot(selected) && !isPlaying`
   - `onMenuItemEnabledCreatePrefabVariant`：`selected != nullptr && PrefabUtility::getPrefabRoot(selected) != nullptr && !isPlaying`
   - `onMenuItemEnabledSelectPrefabRoot`：`selected != nullptr && PrefabUtility::getPrefabRoot(selected) != nullptr`
@@ -143,7 +143,7 @@
 #### Bug 2：`Assets -> Create -> Folder` 在 Favorites 节点误启用且硬编码重名（`UIProjectWindow.cpp:610-675`）
 - **现状**：`onMenuItemEnabledCreateFolder` 只判断 `selection != nullptr`，选中 `Favorites` 虚拟分组时点击会静默失败；且新文件夹固定叫 `u8"新建文件夹"`，第二次创建直接失败。
 - **修复**：
-  1. `onMenuItemEnabledCreateFolder` 额外检查：
+  1. 主菜单与 Project 右键共用 `ID_CMD_ASSET_CREATE_FOLDER`，其启用判断 `onMenuItemEnabledCreateFolder` 额外检查：
      ```cpp
      UIAssetNode *uiNode = static_cast<UIAssetNode *>(selection->getUserData());
      enabled = (uiNode != nullptr && uiNode->getAssetNode() != nullptr
@@ -155,7 +155,7 @@
 #### Bug 3：`GameObject -> Create Empty` 与 3D 几何体在无选中节点时无法创建（`UIHierarchyWindow.cpp:545-621`）
 - **现状**：未在 Hierarchy 选中任何节点时 `Create Empty` 与 `3D Object -> Cube...` 全部置灰；选中某物体时直接挂为子节点，与 `Create Empty Child` 语义冲突。
 - **修复**：
-  1. 启用条件改为 `PROJECT_MGR.isProjectOpened() && !PLAY_MODE_CTRL.isPlaying() && EDITOR_SCENE.getRootGameObject() != nullptr`（无须先选节点）；
+  1. 复用 ED-08 的 `ID_CMD_SCENE_CREATE_EMPTY`，几何体各自关联独立命令（如 `ID_CMD_SCENE_CREATE_CUBE`）。启用条件改为 `PROJECT_MGR.isProjectOpened() && !PLAY_MODE_CTRL.isPlaying() && EDITOR_SCENE.getRootGameObject() != nullptr`（无须先选节点）；
   2. `Create Empty` 与 `3D Object -> *`：若未选中或选中场景根，挂在场景根节点下；若选中了普通物体，默认挂到选中物体的**同级父节点**下（与 Unity 顶级 `Create Empty` 对齐，或保留右键菜单内为子节点，将“挂为子节点”明确归属 `Create Empty Child`）；
   3. 将 6 个几乎重复的 `onMenuItemCreateCube/Sphere/Capsule/Cylinder/Quad/Plane` 抽离为统一的私有辅助函数 `createPrimitiveObject(const String &name, const char *meshName, const char *subMeshName)`，减少约 200 行重复代码。
 
@@ -180,6 +180,7 @@
 | 文件路径 | 改动性质 | 说明 |
 |----------|----------|------|
 | `source/Editor/TinyEditor/UIEditorWidgetID.h` | 修改 | 清理移除项 ID、修正 6 处拼写错误 |
+| `source/Editor/TinyEditor/EditorCommandID.h` | 修改 | 声明本任务接入的行为 ID；控件改名不生成新命令 |
 | `source/Editor/TinyEditor/UIMainWindow.h` / `.cpp` | 修改 | 瘦身清理 27 个空 Popup、拆分 Prefab 启用判断、实现 `Help -> About / User Manual / API Document` |
 | `source/Editor/TinyEditor/UIProjectWindow.cpp` | 修改 | 修复 `Folder` 在 Favorites 启用 Bug 及重名递增 |
 | `source/Editor/TinyEditor/UIHierarchyWindow.h` / `.cpp` | 修改 | 修复 `Create Empty` 无选中置灰问题、抽离 3D 几何体公共创建函数 |

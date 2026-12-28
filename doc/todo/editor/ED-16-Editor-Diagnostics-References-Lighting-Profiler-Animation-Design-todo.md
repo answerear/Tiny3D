@@ -15,6 +15,8 @@
 
 ---
 
+按 ED-01 方式 A，上述 ID 只标识菜单控件。三个资产入口依次关联 `ID_CMD_ASSET_FIND_REFERENCES_IN_SCENE`、`ID_CMD_ASSET_FIND_REFERENCES_IN_PROJECT`、`ID_CMD_ASSET_SELECT_DEPENDENCIES`。三个窗口叶子项在相应面板实现时新增，分别关联 `ID_CMD_WINDOW_LIGHTING`、`ID_CMD_WINDOW_PROFILER`、`ID_CMD_WINDOW_ANIMATION`；父级 Popup 不分配命令。
+
 ## 1. 子模块一：资产引用与依赖分析（1.5 d）
 
 对应菜单：`Assets -> Find References In Scene`、`Find References In Project`、`Select Dependencies`。  

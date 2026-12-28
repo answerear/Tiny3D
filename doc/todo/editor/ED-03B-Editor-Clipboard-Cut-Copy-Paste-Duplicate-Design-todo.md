@@ -12,7 +12,8 @@
 
 ## 2. 命令入口与职责
 
-- **ED-01** 是唯一命令、作用域、菜单回调和键位来源。沿用 `ID_MENU_ITEM_CUT`、`ID_MENU_ITEM_COPY`、`ID_MENU_ITEM_PASTE`、`ID_MENU_ITEM_DUPLICATE`（默认 Ctrl+X/C/V/D）。`Paste As Child` 和三个组件菜单项按 ED-01 补上下文命令；同一行为在主菜单、右键和快捷键中共用 `canExecute/execute`。`ClipboardActionRouter` 仅编排业务，不注册第二份命令表、不轮询按键。
+- **ED-01**：`ID_MENU_ITEM_CUT`、`ID_MENU_ITEM_COPY`、`ID_MENU_ITEM_PASTE`、`ID_MENU_ITEM_DUPLICATE` 分别关联 `ID_CMD_SCENE_CUT`、`ID_CMD_SCENE_COPY`、`ID_CMD_SCENE_PASTE`、`ID_CMD_SCENE_DUPLICATE`（默认 Ctrl+X/C/V/D）。同一行为跨面板共用命令 ID 和稳定键，按窗口分别注册。
+- `Paste As Child` 关联 `ID_CMD_SCENE_PASTE_AS_CHILD`；组件头菜单使用 `ID_CMD_COMPONENT_COPY`、`ID_CMD_COMPONENT_PASTE_VALUES`、`ID_CMD_COMPONENT_PASTE_AS_NEW`，不复用对象粘贴命令。主菜单、右键和快捷键统一调用 `canExecute/execute`。`ClipboardActionRouter` 仅编排业务，不注册第二份命令表、不轮询按键。
 - **文本、录键、模态与游戏输入**由 ED-01 优先仲裁。文本框中的 Ctrl+X/C/V 交给 ImGui，Ctrl+D 不操作场景。**Project 聚焦时不做磁盘剪贴板、资产 Duplicate 或 Ctrl+D，也不回退到悬停 Scene、全局场景命令或上一次场景选集**，即便剪贴板已有内容。菜单打开前保留真实面板上下文；无合法上下文则置灰。
 - Hierarchy / Scene 使用对象命令；非文本 Inspector 仅在 ED-01 显式提供场景对象上下文时允许对象操作。组件头右键必须显式提供 `(ownerUUID, componentUUID)`，不能因剪贴板类型自动猜测目标。按键与菜单执行时再次核验焦点、载荷种类、目标、权限和模式。
 - **ED-15 阶段 A `SelectionManager`** 提前提供有序选集和主选；**ED-19 `EditorDocumentManager`** 提供当前工程、文档身份、版本、编辑许可和恢复；**ED-20 `EditorTaskManager`** 负责互斥、取消、帧末任务和完成通知。写入只通过 ED-03 的一个外层事务调度，不在每个根上另投帧末任务。
