@@ -713,7 +713,7 @@ namespace Tiny3D
 
                 char acMAC[128] = { 0 };
 
-                sprintf(acMAC, "%02X-%02X-%02X-%02X-%02X-%02X",
+                snprintf(acMAC, sizeof(acMAC) - 1, "%02X-%02X-%02X-%02X-%02X-%02X",
                     (int)(pAdapter->Address[0]),
                     (int)(pAdapter->Address[1]),
                     (int)(pAdapter->Address[2]),
@@ -760,8 +760,8 @@ namespace Tiny3D
         }
 #endif
 
-        char buf[100];
-        sprintf(buf, "%08X%08X%08X%08X", s1, s2, s3, s4);
+        char buf[100] = { 0 };
+        snprintf(buf, sizeof(buf) - 1, "%08X%08X%08X%08X", s1, s2, s3, s4);
         return buf;
     }
 

@@ -478,8 +478,11 @@ namespace Tiny3D
     
     void Win32OutputDebugString(const char *str, ...)
     {
-        char *args = (char *)&str + sizeof(str);
-        vsprintf_s(gsBuffer, BUFFER_SIZE, str, args);
+        va_list args;
+        va_start(args, str);
+        vsnprintf(gsBuffer, BUFFER_SIZE - 1, str, args);
+        va_end(args);
+        gsBuffer[BUFFER_SIZE - 1] = '\0';
         OutputDebugString(gsBuffer);
     }
     
