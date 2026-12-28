@@ -2,7 +2,7 @@
 
 > **登记日期**：2026-12-28
 >
-> **状态**：P0 已完成（2026-12-28），待实施 P1～P6。下文保留整体迁移方案与 P0 实测证据，不代表 P1～P6 生成工具或未支持后端能力已落地。
+> **状态**：P0、P1 已完成（2026-12-28），待实施 P2～P6。下文保留整体迁移方案与 P0/P1 实测证据，P2～P6 尚待实施。
 >
 > **实施顺序**：P0 验证工具链 → P1 建立生成与嵌入流程 → P2 以 `ReadbackApp` 试点 → P3～P5 分批迁移 → P6 收尾公共 Shader。
 >
@@ -106,11 +106,11 @@ source/Samples/
 
 ### 3.3 生成工具与清单
 
-在 `source/Tools/SampleShaderEmbedder/` 下拟新增跨平台 Python 生成器 `generate_sample_shaders.py`、清单 `shaders.json` 和 `README.md`。保留 PowerShell 兼容入口，迁移完成后不再独立维护两份映射。
+在 `source/Tools/SampleShaderEmbedder/` 下已落地跨平台 Python 生成器 [`generate_sample_shaders.py`](../../../source/Tools/SampleShaderEmbedder/generate_sample_shaders.py)、清单 [`shaders.json`](../../../source/Tools/SampleShaderEmbedder/shaders.json) 和 [`README.md`](../../../source/Tools/SampleShaderEmbedder/README.md)，并将 [`embed-sample-shaders.ps1`](../../../source/Tools/SampleShaderEmbedder/embed-sample-shaders.ps1) 收敛为转发至 Python 生成器的薄封装层，不再独立维护两份映射。
 
 清单至少记录：所属 Sample、逻辑 ID、源文件、阶段、入口、C++ 符号、目标后端、编译参数、宏、变体、输出位置与例外原因。入口和阶段与源文件 `#pragma` 交叉校验。相同文件名或不同宏产生的变体必须隔离输出，不能相互覆盖。
 
-以下为**拟定接口，尚未实现**，工作目录为 `source/Tools/SampleShaderEmbedder/`：
+以下为已落地命令行接口，工作目录为 `source/Tools/SampleShaderEmbedder/`：
 
 ```powershell
 python generate_sample_shaders.py --all
@@ -182,11 +182,44 @@ python generate_sample_shaders.py --verify
 
 ### P1：落地生成器和公共接口
 
-- [ ] 用已有公共 Shader 建立首批清单，比较新旧产物，解释版本、宏或语义差异后再替换。
-- [ ] 实现 §3 的生成与选择能力，验证文本、SPIR-V、两类 MSL 的处理和缺失目标报错。
-- [ ] 验证重复生成无差异、修改公共 include 能触发更新、失败不会污染已有文件、`--verify` 能识别过期结果。
+- [x] 用已有公共 Shader 建立首批清单，比较新旧产物，解释版本、宏或语义差异后再替换。
+- [x] 实现 §3 的生成与选择能力，验证文本、SPIR-V、两类 MSL 的处理和缺失目标报错。
+- [x] 验证重复生成无差异、修改公共 include 能触发更新、失败不会污染已有文件、`--verify` 能识别过期结果。
 
 **通过条件**：干净工作区能够再生成首批产物；不安装生成工具也能正常构建使用已提交产物的 Sample。
+
+#### P1 验收记录（2026-12-28）
+
+**1. 落地产物与公共接口**
+
+- **Samples 层公共接口**：新增 [`source/Samples/Common/SampleShaderSource.h`](../../../source/Samples/Common/SampleShaderSource.h) / [`.cpp`](../../../source/Samples/Common/SampleShaderSource.cpp)（仅包含 `<Tiny3D.h>`），提供 `SampleShaderTarget`（`kUnknown`/`kHLSL`/`kGLSL`/`kESSL`/`kSPIRV`/`kMslMacOS`/`kMslIOS`，严格区分 macOS/iOS Metal）、`SampleShaderBlob` / `SampleShaderSourceSet` / `SampleShaderSource`、`makeTextShaderBlob`（不含末尾 `\0`）与 `makeBinaryShaderBlob`（绝不使用 `strlen`）、`resolveSampleShaderTargetForPlatform` / `resolveSampleShaderTarget` / `getActiveSampleShaderTarget`（未知后端明确返回 `kUnknown`，绝不回退 HLSL）、`selectSampleShaderSource`（SPIR-V 额外校验 >=20 字节头、4 字节长度与指针对齐、魔数 `0x07230203`，缺失或非法时以 `T3D_LOG_ERROR` 输出 Sample/Shader/Stage/Target）及 `createSampleShaderVariant`。
+- **离线跨编译与嵌入生成器**：新增 [`generate_sample_shaders.py`](../../../source/Tools/SampleShaderEmbedder/generate_sample_shaders.py)（纯 Python 3 标准库）、[`shaders.json`](../../../source/Tools/SampleShaderEmbedder/shaders.json) 与 [`README.md`](../../../source/Tools/SampleShaderEmbedder/README.md)；[`embed-sample-shaders.ps1`](../../../source/Tools/SampleShaderEmbedder/embed-sample-shaders.ps1) 收敛为转发至 Python 生成器的薄封装。
+  - 单次 `scc -N` 调用仅传单个 `-t`，运行在独立临时子目录与独立 `-n` 基础名，隔离同源文件多宏变体。
+  - 交叉校验源文件 `#pragma <stage> <entry>`；校验文本编码/无 `\0`/方言头及 SPIR-V 完整 5-word 头部、指令流、`ExecutionModel` 与 `OpEntryPoint`。
+  - 增量缓存落盘至被忽略目录 `assets/samples/shaders/output/.embedder_cache/`，缓存键覆盖生成器版本、`scc` 与核心库指纹、编译参数/宏、源文件及递归 `#include`（`.cginc`）内容哈希；不可解析 include 自动强制重编。
+  - 全部任务成功后才按字节比对原子替换变化文件；失败不改写工作区；局部生成不删除其他目标。
+  - `--verify` 禁用缓存从权威源重编到临时目录比对，报告 `MATCH`/`MISSING`/`STALE`/`EXTRA` 并明确区分 `[UNSUPPORTED]`、`[UNVERIFIED]`、`[LEGACY-REGISTERED]`。
+- **可选 CMake 目标**：在 [`source/CMakeLists.txt`](../../../source/CMakeLists.txt) 的 `TINY3D_BUILD_TOOLS` 分支中新增可选手工目标 `GenerateSampleShaders`、`VerifySampleShaders`（未找到 Python3 时跳过注册；普通 Sample 构建不依赖 Python 或 `scc`）。
+
+**2. 首批公共清单覆盖与新旧产物差异说明**
+
+- 清单纳入 `Common` 输出组共 24 个公共 Shader、134 个编译任务（`hlsl` 24、`glsl` 24、`essl` 16、`spirv` 24、`msl_macos` 23、`msl_ios` 23），生成 6 个头文件：`SampleShaders_{hlsl,gl4,gles3,vk,msl_osx,msl_ios}.h`。
+- 差异核对结论：
+  1. `PostProcessFullscreen.vshader` 的 `#if defined(TINY3D_OPENGL) || defined(TINY3D_OPENGLES)` 通过清单 `targetDefaults` 统一传入各平台宏（`TINY3D_OPENGL=1`、`TINY3D_OPENGLES=1`、`TINY3D_DIRECT3D11=1`、`TINY3D_VULKAN=1`、`TINY3D_METAL=1` + 平台子宏）后，GLSL/ESSL 与旧产物一致。
+  2. `InvertEffect` / `TintEffect` / `GrayscaleEffect` 的旧 HLSL/SPIR-V 过期（旧脚本漏登记，仍使用旧采样代码）；新生成已与源文件 `_MainTex.Load(...)` 同步，四后端统一。
+  3. SPIRV-Cross 升级至 `vulkan-sdk-1.4.370.0` 带来等价语义改进（如 `gl_FragCoord.w = 1.0 / gl_FragCoord.w`、`SPIRV_CROSS_UNROLL`、去掉循环尾冗余 `continue`）。
+  4. `COMPUTE_LINEAR_WRITE` 在旧 `hlsl`/`vk` 中为占位符（`"// placeholder\n"` / `{ 0x00 }`）、旧 `gles3` 缺失 `T3D_Buffer_rwsbl7gOutput` 命名，现全部替换为真实编译产物。
+  5. 旧手写 `SampleShaders_msl.h`（23 项）按 P6 规划暂保留不改，在清单 `ignoredLegacyFiles` 中显式登记；同时已生成 `SampleShaders_msl_osx.h`（`*_MSL_OSX`）和 `SampleShaders_msl_ios.h`（`*_MSL_IOS`）以验证双 Metal 目标链路。
+- 清单显式登记 10 项 `[UNSUPPORTED]`（桌面专用 HDR/SRGB 的 `essl` 8 项；Metal Compute UAV 未实现的 `ComputeLinearWrite` 的 `msl_macos`/`msl_ios` 2 项）及 63 项 `[UNVERIFIED]`（无 Android/macOS/iOS 实机设备的 62 项；Vulkan `createComputeShader` 为空桩的 `ComputeLinearWrite` 1 项）。
+
+**3. 验收测试结果**
+
+- **全量生成与幂等性**：`generate_sample_shaders.py --all` 二次运行 `compiled=0 | cached=134 | updated=0 | unchanged=6`；局部 `--sample Common --target glsl` 仅处理 1 个目标，不修改其余 5 个头文件。
+- **全量校验**：`embed-sample-shaders.ps1 -Verify` 与 CMake 目标 `VerifySampleShaders` 均返回 `exit=0`（`compiled=134 | matched=6 | missing=0 | stale=0 | extra=0`）。
+- **生成器 10 项集成测试（独立临时目录）**：验证公共 `.cginc` + 2 个隔离宏变体生成、二次生成 100% 缓存命中且 mtime 不变、修改 `.cginc` 触发重编与更新、局部生成不删其他目标、编译失败返回非零且零污染原文件、`--verify` 准确识别 `STALE`/`MISSING`/`EXTRA` 且不改动工作区、`#pragma` 入口不匹配报错，10/10 PASS。
+- **C++ `SampleShaderSource` 单元测试（MSVC `/W3 /std:c++17`，链接 `T3DCore`）**：同时包含全部 6 个新生成头文件零警告编译通过；验证文本长度不含 `\0`、SPIR-V `alignas(4)` 与完整头/对齐/魔数校验（拒绝假占位 `{0x00}`）、macOS/iOS 双 MSL 独立选择、未知后端返回 `kUnknown` 绝不回退 HLSL、缺失目标与无活动 Renderer 报错日志、以及 `createSampleShaderVariant` 正确传递阶段/语言/显式长度，6/6 PASS。
+- **Sample 构建与实机回归（Windows RTX 5060）**：增量构建 `GeometryApp`、`PostProcessingApp`、`ReadbackApp`、`HDRApp`、`SRGBApp`、`ShadowApp`、`SkeletalAnimationApp` 均 0 警告 0 错误；`GeometryApp`、`PostProcessingApp`、`HDRApp`、`SRGBApp`、`ShadowApp` 在 `Direct3D11`、`OpenGL 4`、`Vulkan` 三个后端共 15/15 启动运行 0 ERROR。
+
 
 ### P2：以 `ReadbackApp` 完成首个端到端迁移
 
