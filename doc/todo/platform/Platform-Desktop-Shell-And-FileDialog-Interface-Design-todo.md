@@ -31,7 +31,7 @@
       └── WindowApplication (已有事件链)        ──► IApplication
    ```
 3. **全链路 UTF-8 约定**：路径、URL、标题、过滤器、参数、环境及日志文本均为 **UTF-8**；原生编码转换只在适配器内进行。
-4. **编码规范**：`source/Platform/` 下所有新增和修改的 C++ 源码文件均使用 **UTF-8 BOM** 编码；Singleton Wrapper 仅使用普通成员变量，不引入额外散落的 `static` 状态变量。
+4. **编码规范**：`source/Platform/` 下所有新增和修改的 C++ 源码文件均使用 **UTF-8（无 BOM）** 编码（MSVC 已统一启用 `/utf-8`）；Singleton Wrapper 仅使用普通成员变量，不引入额外散落的 `static` 状态变量。
 
 ---
 

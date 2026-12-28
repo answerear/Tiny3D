@@ -2,7 +2,7 @@
 
 > **对应接口设计**：`doc/todo/platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md`  
 > **归属模块**：`source/Platform/{Include,Source}/Adapter/Linux/` 及与 macOS 共用的 `Adapter/Unix/`
-> **编码规范**：所有新增/修改的 `.h` / `.cpp` 均使用 **UTF-8 BOM** 编码；新接口用参数数组和 `execve`，禁止 `system()`、`popen()` 或隐式 Shell 回退。
+> **编码规范**：所有新增/修改的 `.h` / `.cpp` 均使用 **UTF-8（无 BOM）** 编码；新接口用参数数组和 `execve`，禁止 `system()`、`popen()` 或隐式 Shell 回退。
 > **预估工作量**：原 0.8 人日不含受控进程及新增测试，需另估。
 > **文档状态**：待实施
 

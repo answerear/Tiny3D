@@ -2,7 +2,7 @@
 
 > **对应接口设计**：`doc/todo/platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md`  
 > **归属模块**：`source/Platform/{Include,Source}/Adapter/OSX/` 及与 Linux 共用的 `Adapter/Unix/`
-> **编码规范**：所有新增/修改的 `.h` / `.cpp` / `.mm` 均使用 **UTF-8 BOM** 编码；Objective-C++ 使用 `.mm`，Cocoa/AppKit 头文件仅在 `.mm` 中 `#import`。
+> **编码规范**：所有新增/修改的 `.h` / `.cpp` / `.mm` 均使用 **UTF-8（无 BOM）** 编码；Objective-C++ 使用 `.mm`，Cocoa/AppKit 头文件仅在 `.mm` 中 `#import`。
 > **预估工作量**：原 0.8 人日不含受控进程及新增测试，需另估。
 > **文档状态**：待实施
 

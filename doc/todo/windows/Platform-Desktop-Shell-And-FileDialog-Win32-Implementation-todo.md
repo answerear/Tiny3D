@@ -2,7 +2,7 @@
 
 > **对应接口设计**：`doc/todo/platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md`  
 > **归属模块**：`source/Platform/Include/Adapter/Windows/` & `source/Platform/Source/Adapter/Windows/`  
-> **编码规范**：所有新增/修改的 `.h` / `.cpp` 均使用 **UTF-8 BOM** 编码；路径与字符串全部经 `T3D_LOCALE.UTF8ToUnicode` / `UnicodeToUTF8` 完成 UTF-8 ↔ UTF-16 转换，严禁使用 ANSI 版本 Win32 API。  
+> **编码规范**：所有新增/修改的 `.h` / `.cpp` 均使用 **UTF-8（无 BOM）** 编码（MSVC 已通过顶层 `source/CMakeLists.txt` 启用 `/utf-8`）；路径与字符串全部经 `T3D_LOCALE.UTF8ToUnicode` / `UnicodeToUTF8` 完成 UTF-8 ↔ UTF-16 转换，严禁使用 ANSI 版本 Win32 API。  
 > **预估工作量**：原 0.8 人日不含受控进程及新增测试，需另估。
 > **文档状态**：待实施
 
