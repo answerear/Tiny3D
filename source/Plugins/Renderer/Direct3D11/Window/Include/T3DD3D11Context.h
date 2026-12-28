@@ -1547,6 +1547,10 @@ namespace Tiny3D
         DisjointRecordPtr               mFrameDisjoint {nullptr};
         /// RHI 线程：当前生效的条件渲染谓词
         D3D11QueryPtr                   mCurrentPredicate {nullptr};
+        /// 主线程：当前帧内已 begin 尚未 end 的遮挡查询（kOcclusion / kBinaryOcclusion 共享，禁止嵌套）
+        D3D11QueryPtr                   mActiveOcclusionQuery {nullptr};
+        /// 主线程：当前帧内已 begin 尚未 end 的管线统计查询（禁止嵌套）
+        D3D11QueryPtr                   mActivePipelineStatsQuery {nullptr};
     };
 }
 

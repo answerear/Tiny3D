@@ -9308,9 +9308,46 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
+        if (!mInRender)
+        {
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "beginQuery : must be called between beginRender and endRender !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const QueryType type = query->getQueryType();
+        if (type == QueryType::kOcclusion || type == QueryType::kBinaryOcclusion)
+        {
+            if (mActiveOcclusionQuery != nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER,
+                    "beginQuery : nested occlusion query is not allowed while another %s query is active !",
+                    getQueryTypeName(mActiveOcclusionQuery->getQueryType()));
+                return T3D_ERR_INVALID_PARAM;
+            }
+        }
+        else if (type == QueryType::kPipelineStatistics)
+        {
+            if (mActivePipelineStatsQuery != nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER,
+                    "beginQuery : nested PipelineStatistics query is not allowed !");
+                return T3D_ERR_INVALID_PARAM;
+            }
+        }
+
         if (!query->markBegin(LOG_TAG_D3D11RENDERER))
         {
             return T3D_ERR_INVALID_PARAM;
+        }
+
+        D3D11QueryPtr d3dQuery(static_cast<D3D11Query *>(query));
+        if (type == QueryType::kOcclusion || type == QueryType::kBinaryOcclusion)
+        {
+            mActiveOcclusionQuery = d3dQuery;
+        }
+        else if (type == QueryType::kPipelineStatistics)
+        {
+            mActivePipelineStatsQuery = d3dQuery;
         }
 
         auto lambda = [this](const D3D11QueryPtr &query)
@@ -9319,7 +9356,7 @@ namespace Tiny3D
             return T3D_OK;
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, D3D11QueryPtr(static_cast<D3D11Query *>(query)));
+        return ENQUEUE_UNIQUE_COMMAND(lambda, d3dQuery);
     }
 
     //--------------------------------------------------------------------------
@@ -9332,10 +9369,46 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
+        if (!mInRender)
+        {
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "endQuery : must be called between beginRender and endRender !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const QueryType type = query->getQueryType();
+        if (type == QueryType::kOcclusion || type == QueryType::kBinaryOcclusion)
+        {
+            if (mActiveOcclusionQuery.get() != query)
+            {
+                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER,
+                    "endQuery : %s query does not match currently active occlusion query !",
+                    getQueryTypeName(type));
+                return T3D_ERR_INVALID_PARAM;
+            }
+        }
+        else if (type == QueryType::kPipelineStatistics)
+        {
+            if (mActivePipelineStatsQuery.get() != query)
+            {
+                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER,
+                    "endQuery : PipelineStatistics query does not match currently active query !");
+                return T3D_ERR_INVALID_PARAM;
+            }
+        }
+
         uint32_t serial = 0;
         if (!query->markEnd(LOG_TAG_D3D11RENDERER, serial))
         {
             return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (type == QueryType::kOcclusion || type == QueryType::kBinaryOcclusion)
+        {
+            mActiveOcclusionQuery = nullptr;
+        }
+        else if (type == QueryType::kPipelineStatistics)
+        {
+            mActivePipelineStatsQuery = nullptr;
         }
 
         auto lambda = [this](const D3D11QueryPtr &query, uint32_t serial)
@@ -9429,10 +9502,60 @@ namespace Tiny3D
 
     TResult D3D11Context::endRender()
     {
+        // 跨帧仍未闭合的活跃查询在此自动收尾并作废
+        D3D11QueryPtr unclosedOcc = mActiveOcclusionQuery;
+        uint32_t unclosedOccSerial = 0;
+        if (unclosedOcc != nullptr)
+        {
+            if (unclosedOcc->isActive())
+            {
+                unclosedOcc->markEnd(LOG_TAG_D3D11RENDERER, unclosedOccSerial);
+            }
+            T3D_LOG_WARNING(LOG_TAG_D3D11RENDERER,
+                "endRender : %s query was still active across frame boundary; ending and invalidating serial %u !",
+                getQueryTypeName(unclosedOcc->getQueryType()), unclosedOccSerial);
+            mActiveOcclusionQuery = nullptr;
+        }
+
+        D3D11QueryPtr unclosedStats = mActivePipelineStatsQuery;
+        uint32_t unclosedStatsSerial = 0;
+        if (unclosedStats != nullptr)
+        {
+            if (unclosedStats->isActive())
+            {
+                unclosedStats->markEnd(LOG_TAG_D3D11RENDERER, unclosedStatsSerial);
+            }
+            T3D_LOG_WARNING(LOG_TAG_D3D11RENDERER,
+                "endRender : PipelineStatistics query was still active across frame boundary; ending and invalidating serial %u !",
+                unclosedStatsSerial);
+            mActivePipelineStatsQuery = nullptr;
+        }
+
         mInRender = false;
 
-        auto lambda = [this]()
+        auto lambda = [this](const D3D11QueryPtr &occ, uint32_t occSerial,
+                             const D3D11QueryPtr &stats, uint32_t statsSerial)
         {
+            auto discardActive = [this](const D3D11QueryPtr &q, uint32_t serial)
+            {
+                if (q == nullptr)
+                {
+                    return;
+                }
+                if (q->D3DQuery != nullptr)
+                {
+                    mD3DDeviceContext->End(q->D3DQuery);
+                }
+                mPendingQueries.erase(q.get());
+                if (serial != 0)
+                {
+                    q->publish(serial, QueryStatus::kInvalid, QueryResult());
+                }
+            };
+
+            discardActive(occ, occSerial);
+            discardActive(stats, statsSerial);
+
             if (mFrameDisjoint != nullptr)
             {
                 mD3DDeviceContext->End(mFrameDisjoint->Query);
@@ -9445,7 +9568,7 @@ namespace Tiny3D
             return T3D_OK;
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, unclosedOcc, unclosedOccSerial, unclosedStats, unclosedStatsSerial);
     }
 
     //--------------------------------------------------------------------------
@@ -9615,6 +9738,8 @@ namespace Tiny3D
         mPendingQueries.clear();
         mFrameDisjoint = nullptr;
         mCurrentPredicate = nullptr;
+        mActiveOcclusionQuery = nullptr;
+        mActivePipelineStatsQuery = nullptr;
     }
 
     //--------------------------------------------------------------------------
