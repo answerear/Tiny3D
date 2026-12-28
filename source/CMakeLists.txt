@@ -491,6 +491,34 @@ if (TINY3D_BUILD_TOOLS AND NOT TINY3D_BUILD_RTTR_TOOL)
     add_dependencies(sync_builtin_to_samples ShaderCrossCompiler)
 
     set_property(TARGET sync_builtin_to_samples PROPERTY FOLDER "CMakeTargets")
+
+    # Samples Shader 离线跨编译与校验目标（手工触发，普通 Sample 构建不依赖 Python 或 scc）
+    find_program(_t3d_sample_shader_python NAMES python3 python)
+    if (_t3d_sample_shader_python)
+        set(_t3d_sample_shader_script
+            "${CMAKE_CURRENT_SOURCE_DIR}/Tools/SampleShaderEmbedder/generate_sample_shaders.py")
+
+        add_custom_target(GenerateSampleShaders
+            COMMAND "${_t3d_sample_shader_python}" "${_t3d_sample_shader_script}"
+                --all
+                --scc "$<TARGET_FILE:ShaderCrossCompiler>"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/Tools/SampleShaderEmbedder"
+            COMMENT "Generating embedded sample shaders via scc")
+        add_dependencies(GenerateSampleShaders ShaderCrossCompiler)
+        set_property(TARGET GenerateSampleShaders PROPERTY FOLDER "CMakeTargets")
+
+        add_custom_target(VerifySampleShaders
+            COMMAND "${_t3d_sample_shader_python}" "${_t3d_sample_shader_script}"
+                --verify
+                --scc "$<TARGET_FILE:ShaderCrossCompiler>"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/Tools/SampleShaderEmbedder"
+            COMMENT "Verifying embedded sample shaders against authoritative HLSL sources")
+        add_dependencies(VerifySampleShaders ShaderCrossCompiler)
+        set_property(TARGET VerifySampleShaders PROPERTY FOLDER "CMakeTargets")
+
+        unset(_t3d_sample_shader_script)
+    endif ()
+    unset(_t3d_sample_shader_python)
 endif ()
 
 #-------------------------------------------------------------------------------
