@@ -92,6 +92,42 @@
       "linkage": "internal",
       "namespace": "Tiny3D::OcclusionCullingGenerated",
       "managedPattern": "OcclusionCullingShaders_*.h"
+    },
+    {
+      "id": "PointLightShadowApp",
+      "sample": "PointLightShadowApp",
+      "outputDir": "source/Samples/PointLightShadowApp/Generated",
+      "filePrefix": "PointLightShadowShaders",
+      "linkage": "internal",
+      "namespace": "Tiny3D::PointLightShadowGenerated",
+      "managedPattern": "PointLightShadowShaders_*.h"
+    },
+    {
+      "id": "TextureUpdateApp",
+      "sample": "TextureUpdateApp",
+      "outputDir": "source/Samples/TextureUpdateApp/Generated",
+      "filePrefix": "TextureUpdateShaders",
+      "linkage": "internal",
+      "namespace": "Tiny3D::TextureUpdateGenerated",
+      "managedPattern": "TextureUpdateShaders_*.h"
+    },
+    {
+      "id": "ReflectionProbeApp",
+      "sample": "ReflectionProbeApp",
+      "outputDir": "source/Samples/ReflectionProbeApp/Generated",
+      "filePrefix": "ReflectionProbeShaders",
+      "linkage": "internal",
+      "namespace": "Tiny3D::ReflectionProbeGenerated",
+      "managedPattern": "ReflectionProbeShaders_*.h"
+    },
+    {
+      "id": "SoftParticleApp",
+      "sample": "SoftParticleApp",
+      "outputDir": "source/Samples/SoftParticleApp/Generated",
+      "filePrefix": "SoftParticleShaders",
+      "linkage": "internal",
+      "namespace": "Tiny3D::SoftParticleGenerated",
+      "managedPattern": "SoftParticleShaders_*.h"
     }
   ],
   "shaders": [
@@ -718,6 +754,342 @@
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
         "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original OcclusionCullingApp; requires separate Hi-Z/occlusion query verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "PointLightShadowApp",
+      "output": "PointLightShadowApp",
+      "id": "pointlight_shadow_common_vs",
+      "source": "assets/samples/shaders/PointLightShadowApp/PointLightShadowCommon.vshader",
+      "stage": "vertex",
+      "entry": "vert",
+      "symbol": "POINTLIGHT_SHADOW_COMMON_VS",
+      "targets": ["hlsl", "glsl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "PointLightShadowApp is desktop-only and has no GLES3 path." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original PointLightShadowApp; requires separate cubemap shadow verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "PointLightShadowApp",
+      "output": "PointLightShadowApp",
+      "id": "pointlight_shadow_distance_ps",
+      "source": "assets/samples/shaders/PointLightShadowApp/PointLightShadowDistance.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "POINTLIGHT_SHADOW_DISTANCE_PS",
+      "targets": ["hlsl", "glsl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "PointLightShadowApp is desktop-only and has no GLES3 path." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original PointLightShadowApp; requires separate cubemap shadow verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "PointLightShadowApp",
+      "output": "PointLightShadowApp",
+      "id": "pointlight_shadow_lit_room_ps",
+      "source": "assets/samples/shaders/PointLightShadowApp/PointLightShadowLitRoom.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "POINTLIGHT_SHADOW_LIT_ROOM_PS",
+      "targets": ["hlsl", "glsl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "PointLightShadowApp is desktop-only and has no GLES3 path." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original PointLightShadowApp; requires separate cubemap shadow verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "PointLightShadowApp",
+      "output": "PointLightShadowApp",
+      "id": "pointlight_shadow_marker_ps",
+      "source": "assets/samples/shaders/PointLightShadowApp/PointLightShadowMarker.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "POINTLIGHT_SHADOW_MARKER_PS",
+      "targets": ["hlsl", "glsl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "PointLightShadowApp is desktop-only and has no GLES3 path." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original PointLightShadowApp; requires separate cubemap shadow verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "PointLightShadowApp",
+      "output": "PointLightShadowApp",
+      "id": "pointlight_shadow_fallback_ps",
+      "source": "assets/samples/shaders/PointLightShadowApp/PointLightShadowFallback.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "POINTLIGHT_SHADOW_FALLBACK_PS",
+      "targets": ["hlsl", "glsl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "PointLightShadowApp is desktop-only and has no GLES3 path." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original PointLightShadowApp; requires separate cubemap shadow verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "TextureUpdateApp",
+      "output": "TextureUpdateApp",
+      "id": "texture_update_common_vs",
+      "source": "assets/samples/shaders/TextureUpdateApp/TextureUpdateCommon.vshader",
+      "stage": "vertex",
+      "entry": "vert",
+      "symbol": "TEXTURE_UPDATE_COMMON_VS",
+      "targets": ["hlsl", "glsl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "TextureUpdateApp is desktop-only and has no GLES3 path." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original TextureUpdateApp; requires separate dynamic texture update verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "TextureUpdateApp",
+      "output": "TextureUpdateApp",
+      "id": "texture_update_solid_lit_ps",
+      "source": "assets/samples/shaders/TextureUpdateApp/TextureUpdateSolidLit.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "TEXTURE_UPDATE_SOLID_LIT_PS",
+      "targets": ["hlsl", "glsl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "TextureUpdateApp is desktop-only and has no GLES3 path." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original TextureUpdateApp; requires separate dynamic texture update verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "TextureUpdateApp",
+      "output": "TextureUpdateApp",
+      "id": "texture_update_tex2d_ps",
+      "source": "assets/samples/shaders/TextureUpdateApp/TextureUpdateTex2D.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "TEXTURE_UPDATE_TEX2D_PS",
+      "targets": ["hlsl", "glsl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "TextureUpdateApp is desktop-only and has no GLES3 path." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original TextureUpdateApp; requires separate dynamic texture update verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "TextureUpdateApp",
+      "output": "TextureUpdateApp",
+      "id": "texture_update_tex2d_array_ps",
+      "source": "assets/samples/shaders/TextureUpdateApp/TextureUpdateTex2DArray.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "TEXTURE_UPDATE_TEX2D_ARRAY_PS",
+      "targets": ["hlsl", "glsl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "TextureUpdateApp is desktop-only and has no GLES3 path." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original TextureUpdateApp; requires separate dynamic texture update verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "TextureUpdateApp",
+      "output": "TextureUpdateApp",
+      "id": "texture_update_tex3d_ps",
+      "source": "assets/samples/shaders/TextureUpdateApp/TextureUpdateTex3D.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "TEXTURE_UPDATE_TEX3D_PS",
+      "targets": ["hlsl", "glsl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "TextureUpdateApp is desktop-only and has no GLES3 path." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original TextureUpdateApp; requires separate dynamic texture update verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "TextureUpdateApp",
+      "output": "TextureUpdateApp",
+      "id": "texture_update_texcube_ps",
+      "source": "assets/samples/shaders/TextureUpdateApp/TextureUpdateTexCube.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "TEXTURE_UPDATE_TEXCUBE_PS",
+      "targets": ["hlsl", "glsl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "TextureUpdateApp is desktop-only and has no GLES3 path." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original TextureUpdateApp; requires separate dynamic texture update verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "ReflectionProbeApp",
+      "output": "ReflectionProbeApp",
+      "id": "reflection_probe_common_vs",
+      "source": "assets/samples/shaders/ReflectionProbeApp/ReflectionProbeCommon.vshader",
+      "stage": "vertex",
+      "entry": "vert",
+      "symbol": "REFLECTION_PROBE_COMMON_VS",
+      "targets": ["hlsl", "glsl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "ReflectionProbeApp is desktop-only and has no GLES3 path." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original ReflectionProbeApp; requires separate cube render target and scaled blit verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "ReflectionProbeApp",
+      "output": "ReflectionProbeApp",
+      "id": "reflection_probe_showroom_ps",
+      "source": "assets/samples/shaders/ReflectionProbeApp/ReflectionProbeShowroom.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "REFLECTION_PROBE_SHOWROOM_PS",
+      "targets": ["hlsl", "glsl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "ReflectionProbeApp is desktop-only and has no GLES3 path." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original ReflectionProbeApp; requires separate cube render target and scaled blit verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "ReflectionProbeApp",
+      "output": "ReflectionProbeApp",
+      "id": "reflection_probe_exhibit_ps",
+      "source": "assets/samples/shaders/ReflectionProbeApp/ReflectionProbeExhibit.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "REFLECTION_PROBE_EXHIBIT_PS",
+      "targets": ["hlsl", "glsl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "ReflectionProbeApp is desktop-only and has no GLES3 path." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original ReflectionProbeApp; requires separate cube render target and scaled blit verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "ReflectionProbeApp",
+      "output": "ReflectionProbeApp",
+      "id": "reflection_probe_fallback_ps",
+      "source": "assets/samples/shaders/ReflectionProbeApp/ReflectionProbeFallback.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "REFLECTION_PROBE_FALLBACK_PS",
+      "targets": ["hlsl", "glsl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "ReflectionProbeApp is desktop-only and has no GLES3 path." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original ReflectionProbeApp; requires separate cube render target and scaled blit verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "SoftParticleApp",
+      "output": "SoftParticleApp",
+      "id": "soft_particle_camp_vs",
+      "source": "assets/samples/shaders/SoftParticleApp/SoftParticleCamp.vshader",
+      "stage": "vertex",
+      "entry": "vert",
+      "symbol": "SOFT_PARTICLE_CAMP_VS",
+      "targets": ["hlsl", "glsl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "SoftParticleApp is desktop-only and has no GLES3 path." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original SoftParticleApp; requires separate read-only depth attachment verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "SoftParticleApp",
+      "output": "SoftParticleApp",
+      "id": "soft_particle_camp_ps",
+      "source": "assets/samples/shaders/SoftParticleApp/SoftParticleCamp.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "SOFT_PARTICLE_CAMP_PS",
+      "targets": ["hlsl", "glsl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "SoftParticleApp is desktop-only and has no GLES3 path." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original SoftParticleApp; requires separate read-only depth attachment verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "SoftParticleApp",
+      "output": "SoftParticleApp",
+      "id": "soft_particle_particle_vs",
+      "source": "assets/samples/shaders/SoftParticleApp/SoftParticleParticle.vshader",
+      "stage": "vertex",
+      "entry": "vert",
+      "symbol": "SOFT_PARTICLE_PARTICLE_VS",
+      "targets": ["hlsl", "glsl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "SoftParticleApp is desktop-only and has no GLES3 path." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original SoftParticleApp; requires separate read-only depth attachment verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "SoftParticleApp",
+      "output": "SoftParticleApp",
+      "id": "soft_particle_particle_ps",
+      "source": "assets/samples/shaders/SoftParticleApp/SoftParticleParticle.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "SOFT_PARTICLE_PARTICLE_PS",
+      "targets": ["hlsl", "glsl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "SoftParticleApp is desktop-only and has no GLES3 path." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original SoftParticleApp; requires separate read-only depth attachment verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "SoftParticleApp",
+      "output": "SoftParticleApp",
+      "id": "soft_particle_present_vs",
+      "source": "assets/samples/shaders/SoftParticleApp/SoftParticlePresent.vshader",
+      "stage": "vertex",
+      "entry": "vert",
+      "symbol": "SOFT_PARTICLE_PRESENT_VS",
+      "targets": ["hlsl", "glsl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "SoftParticleApp is desktop-only and has no GLES3 path." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original SoftParticleApp; requires separate read-only depth attachment verification." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
+      }
+    },
+    {
+      "sample": "SoftParticleApp",
+      "output": "SoftParticleApp",
+      "id": "soft_particle_present_ps",
+      "source": "assets/samples/shaders/SoftParticleApp/SoftParticlePresent.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "SOFT_PARTICLE_PRESENT_PS",
+      "targets": ["hlsl", "glsl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "SoftParticleApp is desktop-only and has no GLES3 path." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original SoftParticleApp; requires separate read-only depth attachment verification." },
         "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment." },
         "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment." }
       }
