@@ -2,7 +2,7 @@
 
 > **登记日期**：2026-12-28
 >
-> **状态**：P0、P1、P2 已完成（2026-12-28），待实施 P3～P6。下文保留整体迁移方案与 P0～P2 实测证据，P3～P6 尚待实施。
+> **状态**：P0、P1、P2、P3 已完成（2026-12-28），待实施 P4～P6。下文保留整体迁移方案与 P0～P3 实测证据，P4～P6 尚待实施。
 >
 > **实施顺序**：P0 验证工具链 → P1 建立生成与嵌入流程 → P2 以 `ReadbackApp` 试点 → P3～P5 分批迁移 → P6 收尾公共 Shader。
 >
@@ -39,12 +39,12 @@
 - [x] [`GPUQueryApp`](../../../source/Samples/GPUQueryApp/GPUQueryShaders.cpp)：Solid VS、Solid / Sample2D / Workload PS；D3D11、GL4、GLES3、Metal。
 - [x] [`OcclusionCullingApp`](../../../source/Samples/OcclusionCullingApp/OcclusionCullingShaders.cpp)：城市场景 VS / PS；D3D11、GL4、GLES3、Metal。
 
-**P3：常规图形类（当前均有 D3D11、GL4、Metal 分支）**
+**P3：常规图形类（已完成，D3D11、GL4、Metal 分支）**
 
-- [ ] [`PointLightShadowApp`](../../../source/Samples/PointLightShadowApp/PointLightShadowShaders.cpp)：阴影距离、房间光照、光源标记与降级路径。
-- [ ] [`TextureUpdateApp`](../../../source/Samples/TextureUpdateApp/TextureUpdateShaders.cpp)：基础光照、2D、2D Array、3D 和 CubeMap 采样。
-- [ ] [`ReflectionProbeApp`](../../../source/Samples/ReflectionProbeApp/ReflectionProbeShaders.cpp)：展厅、反射材质与降级路径。
-- [ ] [`SoftParticleApp`](../../../source/Samples/SoftParticleApp/SoftParticleShaders.cpp)：场景、深度采样、软粒子与最终输出。
+- [x] [`PointLightShadowApp`](../../../source/Samples/PointLightShadowApp/PointLightShadowShaders.cpp)：阴影距离、房间光照、光源标记与降级路径。
+- [x] [`TextureUpdateApp`](../../../source/Samples/TextureUpdateApp/TextureUpdateShaders.cpp)：基础光照、2D、2D Array、3D 和 CubeMap 采样。
+- [x] [`ReflectionProbeApp`](../../../source/Samples/ReflectionProbeApp/ReflectionProbeShaders.cpp)：展厅、反射材质与降级路径。
+- [x] [`SoftParticleApp`](../../../source/Samples/SoftParticleApp/SoftParticleShaders.cpp)：场景、深度采样、软粒子与最终输出。
 
 **P4：复杂渲染管线类**
 
@@ -271,6 +271,36 @@ python generate_sample_shaders.py --verify
 ### P3：常规图形 Sample
 
 按 §2.2 顺序逐个迁移。验证阴影距离与 CubeMap 朝向、动态纹理各维度和层、反射探针更新、软粒子与深度交界、混合和最终输出。只提取已确认等价的公共代码，不为复用改变顶点格式或常量布局。
+
+#### P3 验收记录（2026-12-28）
+
+**1. 迁移产物清单（21 个权威 HLSL 源、16 个专用生成头文件）**
+
+- **`PointLightShadowApp`**（5 源 / 4 头文件）：`assets/samples/shaders/PointLightShadowApp/PointLightShadow{Common.vshader,Distance.pshader,LitRoom.pshader,Marker.pshader,Fallback.pshader}` → `source/Samples/PointLightShadowApp/Generated/PointLightShadowShaders_{hlsl,gl4,msl_osx,msl_ios}.h`（`namespace Tiny3D::PointLightShadowGenerated`）；重构 [`PointLightShadowShaders.cpp`](../../../source/Samples/PointLightShadowApp/PointLightShadowShaders.cpp)，删除全部手写多后端字符串。`LitRoom.pshader` 显式声明 `TextureCube<float4> gDistanceCube : register(t0);` 与 `SamplerState samplergDistanceCube : register(s0);`，产出 `T3D_Combined_t0s0l13gDistanceCubesamplergDistanceCube` 与 Metal `[[texture(0)]]`/`[[sampler(0)]]`。
+- **`TextureUpdateApp`**（6 源 / 4 头文件）：`assets/samples/shaders/TextureUpdateApp/TextureUpdate{Common.vshader,SolidLit.pshader,Tex2D.pshader,Tex2DArray.pshader,Tex3D.pshader,TexCube.pshader}` → `source/Samples/TextureUpdateApp/Generated/TextureUpdateShaders_{hlsl,gl4,msl_osx,msl_ios}.h`（`namespace Tiny3D::TextureUpdateGenerated`）；清理 [`TextureUpdateShaders.h`](../../../source/Samples/TextureUpdateApp/TextureUpdateShaders.h) 统一 `#include <Tiny3D.h>` 并重构 [`TextureUpdateShaders.cpp`](../../../source/Samples/TextureUpdateApp/TextureUpdateShaders.cpp)。四个采样 Shader 均使用 `gTex : register(t0)` + `samplergTex : register(s0)`，覆盖 2D / 2DArray / 3D / Cube 反射类型（GL4 反射 `type: 1/2/3/4`）；以权威 HLSL/GLSL 为准编写 `TextureUpdateSolidLit.pshader`，顺带消除了原手写 MSL 中光照方向和网格线公式的漂移。
+- **`ReflectionProbeApp`**（4 源 / 4 头文件）：`assets/samples/shaders/ReflectionProbeApp/ReflectionProbe{Common.vshader,Showroom.pshader,Exhibit.pshader,Fallback.pshader}` → `source/Samples/ReflectionProbeApp/Generated/ReflectionProbeShaders_{hlsl,gl4,msl_osx,msl_ios}.h`（`namespace Tiny3D::ReflectionProbeGenerated`）；清理 [`ReflectionProbeShaders.h`](../../../source/Samples/ReflectionProbeApp/ReflectionProbeShaders.h) 统一 `#include <Tiny3D.h>` 并重构 [`ReflectionProbeShaders.cpp`](../../../source/Samples/ReflectionProbeApp/ReflectionProbeShaders.cpp)。`Exhibit.pshader` 三组纹理/采样器 `gEnvCube(t0,s0)`、`gIrradCube(t1,s1)`、`gAlbedoTex(t2,s2)` 在 GL4（`T3D_Combined_t0s0...`/`t1s1...`/`t2s2...`）与 MSL（`[[texture(0..2)]]`/`[[sampler(0..2)]]`）均连续且零冲突。
+- **`SoftParticleApp`**（6 源 / 4 头文件）：`assets/samples/shaders/SoftParticleApp/SoftParticle{Camp.vshader,Camp.pshader,Particle.vshader,Particle.pshader,Present.vshader,Present.pshader}` → `source/Samples/SoftParticleApp/Generated/SoftParticleShaders_{hlsl,gl4,msl_osx,msl_ios}.h`（`namespace Tiny3D::SoftParticleGenerated`）；重构 [`SoftParticleShaders.cpp`](../../../source/Samples/SoftParticleApp/SoftParticleShaders.cpp)。
+  - **无采样器深度逐像素读取核对**：`SoftParticleParticle.pshader` 使用 `Texture2D<float> gSceneDepth : register(t0);` + `gSceneDepth.Load(int3(int2(input.position.xy), 0))`，`scc` 生成的 GL4 代码为 `uniform sampler2D T3D_Combined_t0sxl11gSceneDepth;` + `texelFetch(..., ivec2(_input.position.xy), 0).x`（`T3DGL4ContextBase` 反射为 `texture 'gSceneDepth' t0, sampler '' s-1, type: 1`，`setupSamplerBindings` 正常绑定 `texUnit=0`），MSL 为 `texture2d<float> gSceneDepth [[texture(0)]]` + `gSceneDepth.read(uint2(_100.xy), _100.z).x`。
+  - **离屏 RT 纹理原点分化**：`SoftParticlePresent.vshader` 通过 `#if defined(TINY3D_OPENGL) || defined(TINY3D_OPENGLES)` 在 GL 产出 `y * 0.5 + 0.5`，在 D3D11/Metal 产出 `0.5 - y * 0.5`。
+- 四个 Sample 均使用 `#pragma target 4.0`（生成 GLSL `#version 400`，未提高原最低设备要求；其中 `SoftParticleApp` 由原手写 `#version 430` 降回 `#version 400`）；均在 `shaders.json` 中显式登记 `essl`（桌面专用）与 `spirv`（原无 Vulkan 路径）为 `unsupported`，`msl_macos`/`msl_ios` 为 `unverified`。
+
+**2. Windows x64（RTX 5060）迁移前后实机对照与校验结果**
+
+| Sample（测试场景） | 后端 | 迁移前基线 | 迁移后实测 | 结论 |
+| --- | --- | --- | --- | --- |
+| `PointLightShadowApp` | Direct3D11 | 0 ERROR；`+X mip 0 (512x512) valid=262144/262144 avg(d=0.1934, d2=0.0499, var=0.000000)`；`mip 2 (128x128) valid=16384/16384 avg(d=0.1934, d2=0.0499, var=0.000080)` | 0 ERROR；`+X mip 0 valid=262144/262144 avg(d=0.1934, d2=0.0499, var=0.000000)`；`mip 2 valid=16384/16384 avg(d=0.1934, d2=0.0499, var=0.000080)` | 通过，与基线逐位一致 |
+| `PointLightShadowApp` | OpenGL 4 | 0 ERROR；`+X mip 0 avg(d=0.1937, d2=0.0500)`；`mip 2 avg(d=0.1937, d2=0.0500, var=0.000119)` | 0 ERROR；`+X mip 0 avg(d=0.1944, d2=0.0501)`；`mip 2 avg(d=0.1944, d2=0.0501)`，`gDistanceCube(t0,s0)` 反射正确 | 通过（采样时刻光源摆动微小差异） |
+| `PointLightShadowApp` | Vulkan（负例） | 无内嵌源降级 | `SampleShaderSource: missing embedded shader source ... target=[spirv]` 后安全降级 | 通过，缺失目标清晰报错 |
+| `TextureUpdateApp` | Direct3D11 | `self-check summary -> PASS=18, FAIL=0, SKIP=0`（9 条预期负向契约拒绝日志） | `self-check summary -> PASS=18, FAIL=0, SKIP=0`（9 条预期负向契约拒绝日志） | 通过 |
+| `TextureUpdateApp` | OpenGL 4 | `self-check summary -> PASS=17, FAIL=0, SKIP=0`（8 条预期负向契约拒绝日志） | `self-check summary -> PASS=17, FAIL=0, SKIP=0`（8 条预期负向契约拒绝日志）；2D/2DArray/3D/Cube 反射 `type=1/2/3/4` 正确 | 通过 |
+| `ReflectionProbeApp` | Direct3D11 | `G-14 self-check summary -> PASS=8, FAIL=0, SKIP=0`（6 条预期负向 blit 拒绝日志）；`live probe irrad avg RGB -> +X(101,119,138) -X(131,110,111) +Y(147,151,157) -Y(101,104,113) +Z(127,125,111) -Z(102,124,128)` | `G-14 self-check summary -> PASS=8, FAIL=0, SKIP=0`（6 条预期负向日志）；`live probe irrad avg RGB` 6 面与基线逐位一致 | 通过 |
+| `ReflectionProbeApp` | OpenGL 4 | `G-14 self-check summary -> PASS=8, FAIL=0, SKIP=0`；`live probe irrad avg RGB` 同上 | `G-14 self-check summary -> PASS=8, FAIL=0, SKIP=0`；`live probe irrad avg RGB` 6 面与基线逐位一致；3 组纹理 `t0/t1/t2` 绑定正确 | 通过 |
+| `SoftParticleApp`（Standard-Z / `--reversed-z` / `--simulate-no-ro-depth`） | Direct3D11 | 3 种模式均 0 ERROR，3-camera setup 正常 | 3 种模式均 0 ERROR，3-camera setup（含只读深度软粒子与硬粒子回退）正常 | 通过 |
+| `SoftParticleApp`（Standard-Z / `--reversed-z` / `--simulate-no-ro-depth`） | OpenGL 4 | 3 种模式均 0 ERROR，3-camera setup 正常 | 3 种模式均 0 ERROR；`gSceneDepth(t0,s-1)` 与 `gSceneColor(t0,s0)` 反射及绑定正确 | 通过 |
+
+- **构建与反射**：4 个 Sample 在 `source/vs2019-x64`（VS 2019 x64 Debug）均 0 警告 0 错误，`rpp.exe` 均 `ERROR [0]`，4 个 Sample 的手写源码残留扫描 0 命中。
+- **全量离线校验**：`python source/Tools/SampleShaderEmbedder/generate_sample_shaders.py --verify` 返回 `exit=0`（`compiled=288 | matched=42 | missing=0 | stale=0 | extra=0`）。
+- **未验证目标说明**：macOS（`msl_macos`）与 iOS（`msl_ios`）因当前环境无对应实机设备标为 `unverified`（均已完成 `main0` 入口、`[[buffer]]`/`[[texture]]`/`[[sampler]]` 槽位及 `read()`/UV Y 方向人工审阅）；GLES3（`essl`）与 Vulkan（`spirv`）维持原 Sample 不支持状态，登记为 `unsupported`。
 
 ### P4：复杂渲染管线 Sample
 
