@@ -689,6 +689,7 @@ namespace Tiny3D
 
         bool                    mIsRunning {false};                 ///< 主循环是否在运行
         bool                    mIsInRenderFrame {false};           ///< 是否处于 beginRender 与 endRender 之间的帧录制窗口
+        bool                    mIsWindowApp {true};                ///< 是否为窗口应用（离线控制台工具为 false，不初始化前向渲染管线）
     };
 
     #define T3D_AGENT   Agent::getInstance()
