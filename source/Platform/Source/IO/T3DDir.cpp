@@ -1,4 +1,4 @@
-﻿/*******************************************************************************
+/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -35,11 +35,47 @@
 
 #if defined (USE_CPP_17)
 #include <filesystem>
+#if defined (T3D_OS_WINDOWS)
+#include <windows.h>
+#endif
 #endif
 
 
 namespace Tiny3D
 {
+#if defined (USE_CPP_17)
+    namespace
+    {
+        std::filesystem::path toFilesystemPath(const String &utf8Path)
+        {
+#if defined (T3D_OS_WINDOWS)
+            if (utf8Path.empty())
+            {
+                return std::filesystem::path();
+            }
+
+            if (Locale::getInstancePtr() != nullptr)
+            {
+                return std::filesystem::path(T3D_LOCALE.UTF8ToUnicode(utf8Path));
+            }
+
+            int len = ::MultiByteToWideChar(CP_UTF8, 0, utf8Path.c_str(),
+                                            static_cast<int>(utf8Path.size()), nullptr, 0);
+            if (len <= 0)
+            {
+                return std::filesystem::path();
+            }
+
+            WString wPath(static_cast<size_t>(len), L'\0');
+            ::MultiByteToWideChar(CP_UTF8, 0, utf8Path.c_str(),
+                                  static_cast<int>(utf8Path.size()), &wPath[0], len);
+            return std::filesystem::path(wPath);
+#else
+            return std::filesystem::path(utf8Path);
+#endif
+        }
+    }
+#endif
     
     
     //--------------------------------------------------------------------------
@@ -286,9 +322,8 @@ namespace Tiny3D
     bool Dir::makeDir(const String &strDir)
     {
 #if defined (USE_CPP_17)
-        String name = T3D_LOCALE.UTF8ToANSI(strDir);
         std::error_code ec;
-        return std::filesystem::create_directory(name, ec);
+        return std::filesystem::create_directory(toFilesystemPath(strDir), ec);
 #else
         if (nullptr == sDir)
             sDir = T3D_PLATFORM_FACTORY.createPlatformDir();
@@ -312,9 +347,8 @@ namespace Tiny3D
         }
 
 #if defined (USE_CPP_17)
-        String name = T3D_LOCALE.UTF8ToANSI(strDir);
         std::error_code ec;
-        std::filesystem::create_directories(name, ec);
+        std::filesystem::create_directories(toFilesystemPath(strDir), ec);
         return !ec;
 #else
         if (exists(strDir))
@@ -356,9 +390,8 @@ namespace Tiny3D
     bool Dir::removeDir(const String &strDir, bool force/* = false */)
     {
 #if defined(USE_CPP_17)
-        String name = T3D_LOCALE.UTF8ToANSI(strDir);
         std::error_code ec;
-        return std::filesystem::remove_all(name, ec);
+        return std::filesystem::remove_all(toFilesystemPath(strDir), ec) > 0 && !ec;
 #else
         if (nullptr == sDir)
             sDir = T3D_PLATFORM_FACTORY.createPlatformDir();
@@ -413,9 +446,8 @@ namespace Tiny3D
     bool Dir::remove(const String &strFileName)
     {
 #if defined (USE_CPP_17)
-        String name = T3D_LOCALE.UTF8ToANSI(strFileName);
         std::error_code ec;
-        return std::filesystem::remove(name, ec);
+        return std::filesystem::remove(toFilesystemPath(strFileName), ec);
 #else
         if (nullptr == sDir)
             sDir = T3D_PLATFORM_FACTORY.createPlatformDir();
@@ -434,9 +466,8 @@ namespace Tiny3D
     bool Dir::exists(const String &strPath)
     {
 #if defined (USE_CPP_17)
-        String name = T3D_LOCALE.UTF8ToANSI(strPath);
         std::error_code ec;
-        return std::filesystem::exists(name, ec);
+        return std::filesystem::exists(toFilesystemPath(strPath), ec);
 #else
         if (nullptr == sDir)
             sDir = T3D_PLATFORM_FACTORY.createPlatformDir();
@@ -454,9 +485,8 @@ namespace Tiny3D
     bool Dir::isDirectory(const String &path)
     {
 #if defined(USE_CPP_17)
-        String name = T3D_LOCALE.UTF8ToANSI(path);
         std::error_code ec;
-        return std::filesystem::is_directory(name, ec);
+        return std::filesystem::is_directory(toFilesystemPath(path), ec);
 #else
         if (nullptr == sDir)
             sDir = T3D_PLATFORM_FACTORY.createPlatformDir();
@@ -476,10 +506,8 @@ namespace Tiny3D
         std::filesystem::copy_options opts = std::filesystem::copy_options::skip_existing;
         if (overwriteExisting)
             opts = std::filesystem::copy_options::overwrite_existing;
-        String src = T3D_LOCALE.UTF8ToANSI(srcPath);
-        String dst = T3D_LOCALE.UTF8ToANSI(dstPath);
         std::error_code ec;
-        return std::filesystem::copy_file(src, dst, opts, ec);
+        return std::filesystem::copy_file(toFilesystemPath(srcPath), toFilesystemPath(dstPath), opts, ec);
     }
 
     //--------------------------------------------------------------------------
@@ -505,10 +533,8 @@ namespace Tiny3D
         namespace fs = std::filesystem;
         if (overwriteExisting)
             opts = fs::copy_options::overwrite_existing | fs::copy_options::recursive;
-        String src = T3D_LOCALE.UTF8ToANSI(srcPath);
-        String dst = T3D_LOCALE.UTF8ToANSI(dstPath);
         std::error_code ec;
-        fs::copy(src, dst, opts, ec);
+        fs::copy(toFilesystemPath(srcPath), toFilesystemPath(dstPath), opts, ec);
         return ec.value() == 0;
     }
 

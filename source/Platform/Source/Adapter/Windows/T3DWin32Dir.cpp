@@ -1,4 +1,4 @@
-﻿/*******************************************************************************
+/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -30,7 +30,9 @@
 #include <stdio.h>
 #include <errno.h>
 #include <io.h>
+#include <objbase.h>
 #include <ShlObj.h>
+#include <shobjidl.h>
 
 #include "T3DDir.h"
 #include "T3DLocale.h"
@@ -41,9 +43,436 @@
 #pragma warning(disable:4244)
 #pragma warning(disable:4996)
 
+#ifndef FOFX_RECYCLEONDELETE
+#define FOFX_RECYCLEONDELETE 0x00080000
+#endif
+
 
 namespace Tiny3D
 {
+    namespace
+    {
+        class ScopedComInit
+        {
+        public:
+            ScopedComInit()
+            {
+                HRESULT hr = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+                mShouldUninit = (hr == S_OK || hr == S_FALSE);
+            }
+
+            ~ScopedComInit()
+            {
+                if (mShouldUninit)
+                {
+                    ::CoUninitialize();
+                }
+            }
+
+            ScopedComInit(const ScopedComInit &) = delete;
+            ScopedComInit &operator=(const ScopedComInit &) = delete;
+
+        private:
+            bool mShouldUninit {false};
+        };
+
+        template <typename T>
+        class ScopedComPtr
+        {
+        public:
+            ScopedComPtr() = default;
+            ~ScopedComPtr() { reset(); }
+
+            ScopedComPtr(const ScopedComPtr &) = delete;
+            ScopedComPtr &operator=(const ScopedComPtr &) = delete;
+
+            T *get() const { return mPtr; }
+            T *operator->() const { return mPtr; }
+            T **put()
+            {
+                reset();
+                return &mPtr;
+            }
+            explicit operator bool() const { return mPtr != nullptr; }
+
+            void reset()
+            {
+                if (mPtr != nullptr)
+                {
+                    mPtr->Release();
+                    mPtr = nullptr;
+                }
+            }
+
+        private:
+            T *mPtr {nullptr};
+        };
+
+        WString utf8ToWide(const String &utf8)
+        {
+            if (utf8.empty())
+            {
+                return WString();
+            }
+
+            if (Locale::getInstancePtr() != nullptr)
+            {
+                return T3D_LOCALE.UTF8ToUnicode(utf8);
+            }
+
+            int len = ::MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), static_cast<int>(utf8.size()), nullptr, 0);
+            if (len <= 0)
+            {
+                return WString();
+            }
+            WString dst(static_cast<size_t>(len), L'\0');
+            ::MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), static_cast<int>(utf8.size()), &dst[0], len);
+            return dst;
+        }
+
+        String wideToUtf8(const WString &wide)
+        {
+            if (wide.empty())
+            {
+                return String();
+            }
+
+            if (Locale::getInstancePtr() != nullptr)
+            {
+                return T3D_LOCALE.UnicodeToUTF8(wide);
+            }
+
+            int len = ::WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), static_cast<int>(wide.size()),
+                                            nullptr, 0, nullptr, nullptr);
+            if (len <= 0)
+            {
+                return String();
+            }
+            String dst(static_cast<size_t>(len), '\0');
+            ::WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), static_cast<int>(wide.size()),
+                                  &dst[0], len, nullptr, nullptr);
+            return dst;
+        }
+
+        WString normalizeToWinAbsolutePath(const String &utf8Path)
+        {
+            String normalized = utf8Path;
+            for (char &ch : normalized)
+            {
+                if (ch == '/')
+                {
+                    ch = '\\';
+                }
+            }
+
+            WString wPath = utf8ToWide(normalized);
+            if (wPath.empty())
+            {
+                return wPath;
+            }
+
+            DWORD required = ::GetFullPathNameW(wPath.c_str(), 0, nullptr, nullptr);
+            if (required > 0)
+            {
+                WString fullPath(static_cast<size_t>(required), L'\0');
+                DWORD written = ::GetFullPathNameW(wPath.c_str(), required, &fullPath[0], nullptr);
+                if (written > 0 && written < required)
+                {
+                    fullPath.resize(static_cast<size_t>(written));
+                    wPath.swap(fullPath);
+                }
+            }
+
+            while (wPath.size() > 3 && wPath.back() == L'\\')
+            {
+                wPath.pop_back();
+            }
+
+            return wPath;
+        }
+
+        bool winPathExists(const String &strPath)
+        {
+            if (strPath.empty())
+            {
+                return false;
+            }
+
+            WString wPath = utf8ToWide(strPath);
+            if (wPath.empty())
+            {
+                return false;
+            }
+
+            return (::GetFileAttributesW(wPath.c_str()) != INVALID_FILE_ATTRIBUTES);
+        }
+
+        bool winIsDirectory(const String &strPath)
+        {
+            if (strPath.empty())
+            {
+                return false;
+            }
+
+            WString wPath = utf8ToWide(strPath);
+            if (wPath.empty())
+            {
+                return false;
+            }
+
+            DWORD attrs = ::GetFileAttributesW(wPath.c_str());
+            return (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0);
+        }
+
+        bool winMakeDir(const String &strDir)
+        {
+            if (strDir.empty())
+            {
+                return false;
+            }
+
+            WString wPath = utf8ToWide(strDir);
+            return (!wPath.empty() && ::CreateDirectoryW(wPath.c_str(), nullptr) != FALSE);
+        }
+
+        bool winRemoveDir(const String &strDir)
+        {
+            if (strDir.empty())
+            {
+                return false;
+            }
+
+            WString wPath = utf8ToWide(strDir);
+            return (!wPath.empty() && ::RemoveDirectoryW(wPath.c_str()) != FALSE);
+        }
+
+        bool winRemoveFile(const String &strFileName)
+        {
+            if (strFileName.empty())
+            {
+                return false;
+            }
+
+            WString wPath = utf8ToWide(strFileName);
+            return (!wPath.empty() && ::DeleteFileW(wPath.c_str()) != FALSE);
+        }
+
+        String winGetAppPath()
+        {
+            DWORD size = MAX_PATH;
+            WString wFullPath;
+            for (int attempt = 0; attempt < 8; ++attempt)
+            {
+                WString buf(static_cast<size_t>(size), L'\0');
+                DWORD len = ::GetModuleFileNameW(nullptr, &buf[0], size);
+                if (len == 0)
+                {
+                    return String();
+                }
+
+                if (len < size)
+                {
+                    buf.resize(static_cast<size_t>(len));
+                    wFullPath.swap(buf);
+                    break;
+                }
+
+                size *= 2;
+            }
+
+            if (wFullPath.empty())
+            {
+                return String();
+            }
+
+            size_t pos = wFullPath.find_last_of(L"\\/");
+            if (pos != WString::npos)
+            {
+                wFullPath.resize(pos);
+            }
+
+            return wideToUtf8(wFullPath);
+        }
+
+        String winGetCurrentPath()
+        {
+            DWORD len = ::GetCurrentDirectoryW(0, nullptr);
+            if (len == 0)
+            {
+                return String();
+            }
+
+            WString buf(static_cast<size_t>(len), L'\0');
+            DWORD written = ::GetCurrentDirectoryW(len, &buf[0]);
+            if (written == 0 || written >= len)
+            {
+                return String();
+            }
+
+            buf.resize(static_cast<size_t>(written));
+            return wideToUtf8(buf);
+        }
+
+        bool endsWithExeIgnoreCase(const String &name)
+        {
+            if (name.size() < 4)
+            {
+                return false;
+            }
+
+            const size_t offset = name.size() - 4;
+            const char suffix[4] = { '.', 'e', 'x', 'e' };
+            for (size_t i = 0; i < 4; ++i)
+            {
+                char ch = name[offset + i];
+                if (ch >= 'A' && ch <= 'Z')
+                {
+                    ch = static_cast<char>(ch - 'A' + 'a');
+                }
+                if (ch != suffix[i])
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        String resolveWinExecutablePath(const String &baseDir, const String &appName)
+        {
+            if (appName.empty())
+            {
+                return String();
+            }
+
+            String exeName = endsWithExeIgnoreCase(appName) ? appName : (appName + ".exe");
+            if (baseDir.empty())
+            {
+                return exeName;
+            }
+
+            String trimmedBase = baseDir;
+            while (!trimmedBase.empty() && (trimmedBase.back() == '\\' || trimmedBase.back() == '/'))
+            {
+                trimmedBase.pop_back();
+            }
+
+            if (trimmedBase.empty())
+            {
+                return String("\\") + exeName;
+            }
+
+            return trimmedBase + "\\" + exeName;
+        }
+
+        bool isRecycleUnsupportedHResult(HRESULT hr)
+        {
+            if (hr == E_NOTIMPL || hr == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
+            {
+                return true;
+            }
+
+            // COPYENGINE_E_RECYCLE_* 错误码段 (0x80270020 .. 0x8027002F)
+            const uint32_t code = static_cast<uint32_t>(hr);
+            if (code >= 0x80270020u && code <= 0x8027002Fu)
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        TResult movePathToTrashWin32(const String &path)
+        {
+            if (path.empty())
+            {
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            WString wPath = normalizeToWinAbsolutePath(path);
+            if (wPath.empty())
+            {
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            if (::GetFileAttributesW(wPath.c_str()) == INVALID_FILE_ATTRIBUTES)
+            {
+                return T3D_ERR_FILE_NOT_EXIST;
+            }
+
+            // UNC 网络路径（排除 \\?\X:\ 本地长路径前缀）不支持 Windows 回收站
+            const bool isExtendedLocal = (wPath.size() >= 6 && wPath.compare(0, 4, L"\\\\?\\") == 0
+                                          && wPath[5] == L':');
+            if (!isExtendedLocal && wPath.size() >= 2 && wPath[0] == L'\\' && wPath[1] == L'\\')
+            {
+                return T3D_ERR_NOT_SUPPORT;
+            }
+
+            // 检查目标卷是否支持本地回收站
+            WString volumeRoot(wPath.size() + 2, L'\0');
+            if (::GetVolumePathNameW(wPath.c_str(), &volumeRoot[0], static_cast<DWORD>(volumeRoot.size())))
+            {
+                UINT driveType = ::GetDriveTypeW(volumeRoot.c_str());
+                if (driveType == DRIVE_REMOTE || driveType == DRIVE_CDROM
+                    || driveType == DRIVE_NO_ROOT_DIR || driveType == DRIVE_UNKNOWN)
+                {
+                    return T3D_ERR_NOT_SUPPORT;
+                }
+            }
+
+            ScopedComInit com;
+
+            ScopedComPtr<::IFileOperation> fileOp;
+            HRESULT hr = ::CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL,
+                                            IID_PPV_ARGS(fileOp.put()));
+            if (FAILED(hr) || !fileOp)
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            // FOFX_RECYCLEONDELETE 强制仅移入回收站，目标不支持回收时失败而非静默永久删除
+            const DWORD opFlags = FOF_ALLOWUNDO
+                                | FOF_NOCONFIRMATION
+                                | FOF_SILENT
+                                | FOF_NOERRORUI
+                                | FOFX_RECYCLEONDELETE;
+            hr = fileOp->SetOperationFlags(opFlags);
+            if (FAILED(hr))
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            ScopedComPtr<IShellItem> shellItem;
+            hr = ::SHCreateItemFromParsingName(wPath.c_str(), nullptr, IID_PPV_ARGS(shellItem.put()));
+            if (FAILED(hr) || !shellItem)
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            hr = fileOp->DeleteItem(shellItem.get(), nullptr);
+            if (FAILED(hr))
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            hr = fileOp->PerformOperations();
+            BOOL aborted = FALSE;
+            fileOp->GetAnyOperationsAborted(&aborted);
+
+            if (SUCCEEDED(hr) && !aborted)
+            {
+                return T3D_OK;
+            }
+
+            if (isRecycleUnsupportedHResult(hr))
+            {
+                return T3D_ERR_NOT_SUPPORT;
+            }
+
+            return T3D_ERR_FAIL;
+        }
+    }
+
 #if defined (STD_FILESYSTEM)
     //--------------------------------------------------------------------------
 
@@ -243,30 +672,21 @@ namespace Tiny3D
 
     bool Win32Dir::makeDir(const String &strDir)
     {
-        if (strDir.empty() || strDir == "")
-            return false;
-
-        return (mkdir(strDir.c_str()) == 0);
+        return winMakeDir(strDir);
     }
 
     //--------------------------------------------------------------------------
 
     bool Win32Dir::removeDir(const String &strDir)
     {
-        if (strDir.empty() || strDir == "")
-            return false;
-
-        return (rmdir(strDir.c_str()) == 0);
+        return winRemoveDir(strDir);
     }
 
     //--------------------------------------------------------------------------
 
     bool Win32Dir::remove(const String &strFileName)
     {
-        if (strFileName.empty() || strFileName == "")
-            return false;
-
-        return (::remove(strFileName.c_str()) == 0);
+        return winRemoveFile(strFileName);
     }
 
     //--------------------------------------------------------------------------
@@ -279,8 +699,8 @@ namespace Tiny3D
         if (!overwriteExisting && exists(dstPath))
             return false;
 
-        WString wSrc = T3D_LOCALE.UTF8ToUnicode(srcPath);
-        WString wDst = T3D_LOCALE.UTF8ToUnicode(dstPath);
+        WString wSrc = utf8ToWide(srcPath);
+        WString wDst = utf8ToWide(dstPath);
         DWORD flags = overwriteExisting ? MOVEFILE_REPLACE_EXISTING : 0;
         return (::MoveFileExW(wSrc.c_str(), wDst.c_str(), flags) != FALSE);
     }
@@ -289,7 +709,7 @@ namespace Tiny3D
 
     bool Win32Dir::exists(const String &strPath) const
     {
-        return (::access(strPath.c_str(), 0) == 0);
+        return winPathExists(strPath);
     }
 
     //--------------------------------------------------------------------------
@@ -303,33 +723,14 @@ namespace Tiny3D
 
     String Win32Dir::getAppPath() const
     {
-        char szBuf[MAX_PATH];
-#ifdef UNICODE
-        WCHAR wszBuf[MAX_PATH];
-        ::GetModuleFileName(nullptr, wszBuf, sizeof(wszBuf));
-        ::WideCharToMultiByte(CP_UTF8, 0, wszBuf, MAX_PATH, szBuf, sizeof(szBuf), nullptr, nullptr);
-#else
-        ::GetModuleFileName(nullptr, szBuf, sizeof(szBuf));
-#endif
-        char *ptr = szBuf;
-        while (strchr(ptr, '\\'))
-        {
-            ptr = strchr(ptr, '\\');
-            ptr++;
-        }
-        ptr--;
-        *ptr = 0;
-
-        return String(szBuf);
+        return winGetAppPath();
     }
 
     //--------------------------------------------------------------------------
 
     String Win32Dir::getCurrentPath() const
     {
-        char buff[FILENAME_MAX];
-        _getcwd(buff, FILENAME_MAX);
-        return buff;
+        return winGetCurrentPath();
     }
 
     //--------------------------------------------------------------------------
@@ -357,7 +758,6 @@ namespace Tiny3D
 
     bool Win32Dir::isCaseSensitiveFileSystem() const
     {
-        // TODO(Win32): Windows 默认文件系统不区分大小写
         return false;
     }
 
@@ -365,19 +765,14 @@ namespace Tiny3D
 
     String Win32Dir::resolveExecutablePath(const String &baseDir, const String &appName) const
     {
-        // TODO(Win32): 补齐 .exe 后缀（不区分大小写去重）并以 '\\' 拼接 baseDir
-        (void)baseDir;
-        (void)appName;
-        return String();
+        return resolveWinExecutablePath(baseDir, appName);
     }
 
     //--------------------------------------------------------------------------
 
     TResult Win32Dir::moveToTrash(const String &path)
     {
-        // TODO(Win32): 使用 COM ::IFileOperation（FOFX_RECYCLEONDELETE）实现回收站删除
-        (void)path;
-        return T3D_ERR_NOT_IMPLEMENT;
+        return movePathToTrashWin32(path);
     }
 
     //--------------------------------------------------------------------------
@@ -710,33 +1105,21 @@ namespace Tiny3D
 
     bool Win32Dir::makeDir(const String &strDir)
     {
-        if (strDir.empty() || strDir == "")
-            return false;
-
-        String name = T3D_LOCALE.UTF8ToANSI(strDir);
-        return (mkdir(name.c_str()) == 0);
+        return winMakeDir(strDir);
     }
 
     //--------------------------------------------------------------------------
 
     bool Win32Dir::removeDir(const String &strDir)
     {
-        if (strDir.empty() || strDir == "")
-            return false;
-
-        String name = T3D_LOCALE.UTF8ToANSI(strDir);
-        return (rmdir(name.c_str()) == 0);
+        return winRemoveDir(strDir);
     }
 
     //--------------------------------------------------------------------------
 
     bool Win32Dir::remove(const String &strFileName)
     {
-        if (strFileName.empty() || strFileName == "")
-            return false;
-
-        String name = T3D_LOCALE.UTF8ToANSI(strFileName);
-        return (::remove(name.c_str()) == 0);
+        return winRemoveFile(strFileName);
     }
 
     //--------------------------------------------------------------------------
@@ -749,8 +1132,8 @@ namespace Tiny3D
         if (!overwriteExisting && exists(dstPath))
             return false;
 
-        WString wSrc = T3D_LOCALE.UTF8ToUnicode(srcPath);
-        WString wDst = T3D_LOCALE.UTF8ToUnicode(dstPath);
+        WString wSrc = utf8ToWide(srcPath);
+        WString wDst = utf8ToWide(dstPath);
         DWORD flags = overwriteExisting ? MOVEFILE_REPLACE_EXISTING : 0;
         return (::MoveFileExW(wSrc.c_str(), wDst.c_str(), flags) != FALSE);
     }
@@ -759,35 +1142,26 @@ namespace Tiny3D
 
     bool Win32Dir::exists(const String &strPath) const
     {
-        String name = T3D_LOCALE.UTF8ToANSI(strPath);
-        return (::access(name.c_str(), 0) == 0);
+        return winPathExists(strPath);
     }
 
     //--------------------------------------------------------------------------
 
     bool Win32Dir::isDirectory(const String &path) const
     {
-        String name = T3D_LOCALE.UTF8ToANSI(path);
-        DWORD attributes = GetFileAttributes(name.c_str());
-        if (attributes == INVALID_FILE_ATTRIBUTES)
-        {
-            return false; // 路径无效
-        }
-        return (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0; // 检查是否为目录
+        return winIsDirectory(path);
     }
 
     //--------------------------------------------------------------------------
 
     String Win32Dir::getCachePath() const
     {
-        // return getAppPath() + "\\Caches";
-
         if (m_strCachePath.empty())
         {
-            char localAppData[MAX_PATH];
-            if (SUCCEEDED(SHGetFolderPath(NULL, CSIDL_LOCAL_APPDATA, NULL, 0, localAppData)))
+            wchar_t localAppData[MAX_PATH] = { 0 };
+            if (SUCCEEDED(::SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, localAppData)))
             {
-                String path = localAppData;
+                String path = wideToUtf8(WString(localAppData));
                 
                 if (!Dir::getCompany().empty())
                 {
@@ -807,7 +1181,7 @@ namespace Tiny3D
                     }
                 }
 
-                m_strCachePath = T3D_LOCALE.ANSIToUTF8(path);
+                m_strCachePath = path;
             }
         }
 
@@ -818,34 +1192,14 @@ namespace Tiny3D
 
     String Win32Dir::getAppPath() const
     {
-        char szBuf[MAX_PATH];
-#ifdef UNICODE
-        WCHAR wszBuf[MAX_PATH];
-        ::GetModuleFileName(nullptr, wszBuf, sizeof(wszBuf));
-        ::WideCharToMultiByte(CP_UTF8, 0, wszBuf, MAX_PATH, szBuf, sizeof(szBuf), nullptr, nullptr);
-#else
-        ::GetModuleFileName(nullptr, szBuf, sizeof(szBuf));
-#endif
-        char *ptr = szBuf;
-        while (strchr(ptr, '\\'))
-        {
-            ptr = strchr(ptr, '\\');
-            ptr++;
-        }
-        ptr--;
-        *ptr = 0;
-
-        return T3D_LOCALE.ANSIToUTF8(szBuf);
-        // return String(szBuf);
+        return winGetAppPath();
     }
 
     //--------------------------------------------------------------------------
 
     String Win32Dir::getCurrentPath() const
     {
-        char buff[FILENAME_MAX];
-        _getcwd(buff, FILENAME_MAX);
-        return T3D_LOCALE.ANSIToUTF8(buff);
+        return winGetCurrentPath();
     }
 
     //--------------------------------------------------------------------------
@@ -899,7 +1253,6 @@ namespace Tiny3D
 
     bool Win32Dir::isCaseSensitiveFileSystem() const
     {
-        // TODO(Win32): Windows 默认文件系统不区分大小写
         return false;
     }
 
@@ -907,19 +1260,14 @@ namespace Tiny3D
 
     String Win32Dir::resolveExecutablePath(const String &baseDir, const String &appName) const
     {
-        // TODO(Win32): 补齐 .exe 后缀（不区分大小写去重）并以 '\\' 拼接 baseDir
-        (void)baseDir;
-        (void)appName;
-        return String();
+        return resolveWinExecutablePath(baseDir, appName);
     }
 
     //--------------------------------------------------------------------------
 
     TResult Win32Dir::moveToTrash(const String &path)
     {
-        // TODO(Win32): 使用 COM ::IFileOperation（FOFX_RECYCLEONDELETE）实现回收站删除
-        (void)path;
-        return T3D_ERR_NOT_IMPLEMENT;
+        return movePathToTrashWin32(path);
     }
 
     //--------------------------------------------------------------------------
