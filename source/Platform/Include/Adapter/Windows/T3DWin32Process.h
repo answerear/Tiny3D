@@ -1,4 +1,4 @@
-﻿/*******************************************************************************
+/*******************************************************************************
  * MIT License
  *
  * Copyright (c) 2024 Answer Wong
@@ -89,6 +89,10 @@ namespace Tiny3D
         uint32_t getExitCode() const override;
         
     protected:
+        struct ManagedContext;
+
+        void cleanupManagedContext();
+
         /// 子进程句柄
         HANDLE mProcess {nullptr};
         /// 子进程主线程句柄
@@ -97,6 +101,8 @@ namespace Tiny3D
         ulong_t mProcessID {0};
         /// 子进程可执行文件名
         String mProcessName {};
+        /// 受控子进程上下文（仅新式 start(ProcessStartInfo) 使用，与旧重载隔离）
+        ManagedContext *mManaged {nullptr};
     };
 }
 
