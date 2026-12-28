@@ -426,6 +426,7 @@ namespace Tiny3D
         {
             VKQueryPtr  Query {nullptr};
             uint32_t    Serial {0};
+            bool        Discard {false};
         };
 
         /**
@@ -483,6 +484,10 @@ namespace Tiny3D
         bool                mSamplerFilterMinmaxEnabled {false};
         /// 每个帧槽上已发起、等待 fence 的查询
         std::vector<PendingQuery>   mFrameQueries[MAX_FRAMES_IN_FLIGHT];
+        /// 当前帧内已 begin 尚未 end 的遮挡查询（kOcclusion / kBinaryOcclusion 共享，禁止嵌套）
+        VKQueryPtr                  mActiveOcclusionQuery {nullptr};
+        /// 当前帧内已 begin 尚未 end 的管线统计查询（禁止嵌套）
+        VKQueryPtr                  mActivePipelineStatsQuery {nullptr};
     };
 }
 

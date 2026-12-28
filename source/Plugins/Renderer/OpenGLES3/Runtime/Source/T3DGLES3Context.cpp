@@ -64,6 +64,7 @@ namespace Tiny3D
     GLES3Context::~GLES3Context()
     {
         mPendingQueries.clear();
+        mActiveOcclusionQuery = nullptr;
         mCurrentRenderTarget = nullptr;
         mPendingVertexDecl = nullptr;
         mCurrentVSVariant = nullptr;
@@ -6475,9 +6476,33 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
+        if (!mInRender)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "beginQuery : must be called between beginRender and endRender !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const QueryType type = query->getQueryType();
+        if (type == QueryType::kOcclusion || type == QueryType::kBinaryOcclusion)
+        {
+            if (mActiveOcclusionQuery != nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER,
+                    "beginQuery : nested occlusion query is not allowed while another %s query is active !",
+                    getQueryTypeName(mActiveOcclusionQuery->getQueryType()));
+                return T3D_ERR_INVALID_PARAM;
+            }
+        }
+
         if (!query->markBegin(LOG_TAG_GLES3RENDERER))
         {
             return T3D_ERR_INVALID_PARAM;
+        }
+
+        GLES3QueryPtr esQuery(static_cast<GLES3Query *>(query));
+        if (type == QueryType::kOcclusion || type == QueryType::kBinaryOcclusion)
+        {
+            mActiveOcclusionQuery = esQuery;
         }
 
         auto lambda = [](const GLES3QueryPtr &query)
@@ -6487,7 +6512,7 @@ namespace Tiny3D
             return T3D_OK;
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, GLES3QueryPtr(static_cast<GLES3Query *>(query)));
+        return ENQUEUE_UNIQUE_COMMAND(lambda, esQuery);
     }
 
     //--------------------------------------------------------------------------
@@ -6500,10 +6525,33 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
+        if (!mInRender)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "endQuery : must be called between beginRender and endRender !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const QueryType type = query->getQueryType();
+        if (type == QueryType::kOcclusion || type == QueryType::kBinaryOcclusion)
+        {
+            if (mActiveOcclusionQuery.get() != query)
+            {
+                T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER,
+                    "endQuery : %s query does not match currently active occlusion query !",
+                    getQueryTypeName(type));
+                return T3D_ERR_INVALID_PARAM;
+            }
+        }
+
         uint32_t serial = 0;
         if (!query->markEnd(LOG_TAG_GLES3RENDERER, serial))
         {
             return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (type == QueryType::kOcclusion || type == QueryType::kBinaryOcclusion)
+        {
+            mActiveOcclusionQuery = nullptr;
         }
 
         auto lambda = [this](const GLES3QueryPtr &query, uint32_t serial)
@@ -6530,15 +6578,49 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    TResult GLES3Context::beginRender()
+    {
+        mInRender = true;
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
     TResult GLES3Context::endRender()
     {
-        auto lambda = [this]()
+        GLES3QueryPtr unclosedOcc = mActiveOcclusionQuery;
+        uint32_t unclosedOccSerial = 0;
+        if (unclosedOcc != nullptr)
         {
+            if (unclosedOcc->isActive())
+            {
+                unclosedOcc->markEnd(LOG_TAG_GLES3RENDERER, unclosedOccSerial);
+            }
+            T3D_LOG_WARNING(LOG_TAG_GLES3RENDERER,
+                "endRender : %s query was still active across frame boundary; ending and invalidating serial %u !",
+                getQueryTypeName(unclosedOcc->getQueryType()), unclosedOccSerial);
+            mActiveOcclusionQuery = nullptr;
+        }
+
+        mInRender = false;
+
+        auto lambda = [this](const GLES3QueryPtr &occ, uint32_t occSerial)
+        {
+            if (occ != nullptr)
+            {
+                glEndQuery(occ->GLTarget);
+                GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::endRender(discardQuery)");
+                mPendingQueries.erase(occ.get());
+                if (occSerial != 0)
+                {
+                    occ->publish(occSerial, QueryStatus::kInvalid, QueryResult());
+                }
+            }
             pollQueries();
             return T3D_OK;
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, unclosedOcc, unclosedOccSerial);
     }
 
     //--------------------------------------------------------------------------

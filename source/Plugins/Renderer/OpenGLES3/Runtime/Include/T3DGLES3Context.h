@@ -176,7 +176,7 @@ namespace Tiny3D
         void* getNativeContext() const override;
         void restoreNativeContext() override;
 
-        TResult beginRender() override { return T3D_OK; }
+        TResult beginRender() override;
         /// 非阻塞轮询已 end 的查询
         TResult endRender() override;
 
@@ -411,6 +411,10 @@ namespace Tiny3D
 
         /// RHI 线程：每个查询只保留最近一次发起
         TMap<GLES3Query*, PendingQuery> mPendingQueries;
+        /// 主线程：当前是否处于 beginRender() / endRender() 渲染帧内
+        bool    mInRender {false};
+        /// 主线程：当前帧内已 begin 尚未 end 的遮挡查询（禁止嵌套）
+        GLES3QueryPtr mActiveOcclusionQuery {nullptr};
         /// 主线程缓存：最近一次经 setBlendState 成功绑定的混合状态是否使用双源因子
         bool    mCurrentBlendUsesDualSource {false};
     };

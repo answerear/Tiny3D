@@ -1123,16 +1123,16 @@ namespace Tiny3D
         /**
          * \brief 开始一次非时间戳类型的 GPU 查询区间
          * \param [in] query : 查询对象（须非空且不能为时间戳查询或处于已激活状态）
-         * \return 调用成功返回 T3D_OK；query 为 nullptr 或在派生类中状态检查失败返回 T3D_ERR_INVALID_PARAM；基类默认实现在 query 非空时返回 T3D_ERR_NOT_IMPLEMENT
-         * \remarks Vulkan 后端额外要求在 beginRender 与 endRender 之间调用，且同一查询对象每帧最多发起一次
+         * \return 调用成功返回 T3D_OK；query 为 nullptr、在帧外调用或状态/嵌套检查失败返回 T3D_ERR_INVALID_PARAM；基类默认实现在 query 非空时返回 T3D_ERR_NOT_IMPLEMENT
+         * \remarks 所有后端均要求在 beginRender 与 endRender 之间调用，且不允许嵌套开启遮挡查询或管线统计查询；Vulkan 额外要求同一查询对象每帧最多发起一次
          */
         virtual TResult beginQuery(RHIQuery *query);
 
         /**
          * \brief 结束一次查询区间，或针对时间戳查询在当前命令位置写入时间戳
-         * \param [in] query : 查询对象（须非空；非时间戳查询须已处于激活状态）
-         * \return 调用成功返回 T3D_OK；query 为 nullptr 或在派生类中状态检查失败返回 T3D_ERR_INVALID_PARAM；基类默认实现在 query 非空时返回 T3D_ERR_NOT_IMPLEMENT
-         * \remarks D3D11 对时间戳查询会自动开启帧级 Disjoint 查询并在 endRender() 中结束；Vulkan 要求在帧录制内调用且非时间戳查询须与 beginQuery 处于同一帧
+         * \param [in] query : 查询对象（须非空；非时间戳查询须与当前活跃查询匹配）
+         * \return 调用成功返回 T3D_OK；query 为 nullptr、在帧外调用或状态/配对检查失败返回 T3D_ERR_INVALID_PARAM；基类默认实现在 query 非空时返回 T3D_ERR_NOT_IMPLEMENT
+         * \remarks 所有后端均要求在 beginRender 与 endRender 之间调用，跨帧未闭合的活跃查询会在 endRender() 中自动收尾并发布 kInvalid；D3D11 对时间戳查询会自动开启帧级 Disjoint 查询并在 endRender() 中结束
          */
         virtual TResult endQuery(RHIQuery *query);
 

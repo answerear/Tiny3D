@@ -187,6 +187,19 @@ namespace Tiny3D
                 mFrameQueries[i].clear();
             }
 
+            if (mActiveOcclusionQuery != nullptr && mActiveOcclusionQuery->VkPool != VK_NULL_HANDLE)
+            {
+                vkDestroyQueryPool(mVkDevice, mActiveOcclusionQuery->VkPool, nullptr);
+                mActiveOcclusionQuery->VkPool = VK_NULL_HANDLE;
+            }
+            mActiveOcclusionQuery = nullptr;
+            if (mActivePipelineStatsQuery != nullptr && mActivePipelineStatsQuery->VkPool != VK_NULL_HANDLE)
+            {
+                vkDestroyQueryPool(mVkDevice, mActivePipelineStatsQuery->VkPool, nullptr);
+                mActivePipelineStatsQuery->VkPool = VK_NULL_HANDLE;
+            }
+            mActivePipelineStatsQuery = nullptr;
+
             for (size_t i = 0; i < mVkInFlightFences.size(); ++i)
             {
                 vkDestroyFence(mVkDevice, mVkInFlightFences[i], nullptr);
@@ -816,18 +829,62 @@ namespace Tiny3D
 
     TResult VKContext::endRender()
     {
+        auto discardActive = [this](VKQueryPtr &slot, VkCommandBuffer cmdBuf)
+        {
+            if (slot == nullptr)
+            {
+                return;
+            }
+            VKQueryPtr active = slot;
+            slot = nullptr;
+
+            uint32_t discardedSerial = 0;
+            if (active->isActive())
+            {
+                active->markEnd(LOG_TAG_VKRENDERER, discardedSerial);
+            }
+            if (cmdBuf != VK_NULL_HANDLE && active->VkPool != VK_NULL_HANDLE)
+            {
+                vkCmdEndQuery(cmdBuf, active->VkPool, mCurrentFrame);
+                active->LastEndFrame = mFrameCounter;
+
+                PendingQuery pending;
+                pending.Query = active;
+                pending.Serial = discardedSerial;
+                pending.Discard = true;
+                mFrameQueries[mCurrentFrame].push_back(pending);
+            }
+            if (discardedSerial != 0)
+            {
+                active->publish(discardedSerial, QueryStatus::kInvalid, QueryResult());
+            }
+            T3D_LOG_WARNING(LOG_TAG_VKRENDERER,
+                "endRender : %s query was still active across frame boundary; ending and invalidating serial %u !",
+                getQueryTypeName(active->getQueryType()), discardedSerial);
+        };
+
         if (isDeviceLost())
         {
+            discardActive(mActiveOcclusionQuery, VK_NULL_HANDLE);
+            discardActive(mActivePipelineStatsQuery, VK_NULL_HANDLE);
             mFrameRecording = false;
             return T3D_ERR_RENDER_DEVICE_LOST;
         }
 
         if (mCurrentRenderWindow == nullptr)
+        {
+            discardActive(mActiveOcclusionQuery, VK_NULL_HANDLE);
+            discardActive(mActivePipelineStatsQuery, VK_NULL_HANDLE);
             return T3D_OK;
+        }
 
         TResult ret = T3D_OK;
 
         VkCommandBuffer cmdBuf = mVkCommandBuffers[mCurrentFrame];
+
+        // 未配对的活跃查询在提交前自动闭合、作废并在下一轮复用槽位前 reset
+        discardActive(mActiveOcclusionQuery, cmdBuf);
+        discardActive(mActivePipelineStatsQuery, cmdBuf);
 
         // 没配对的调试分组在提交前补齐，否则校验层报 label 不平衡
         while (mDebugGroupDepth > 0 && mVkCmdEndDebugUtilsLabel != nullptr)
@@ -5506,13 +5563,34 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
+        const QueryType type = query->getQueryType();
+        if (type == QueryType::kOcclusion || type == QueryType::kBinaryOcclusion)
+        {
+            if (mActiveOcclusionQuery != nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_VKRENDERER,
+                    "beginQuery : nested occlusion query is not allowed while another %s query is active !",
+                    getQueryTypeName(mActiveOcclusionQuery->getQueryType()));
+                return T3D_ERR_INVALID_PARAM;
+            }
+        }
+        else if (type == QueryType::kPipelineStatistics)
+        {
+            if (mActivePipelineStatsQuery != nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_VKRENDERER,
+                    "beginQuery : nested PipelineStatistics query is not allowed !");
+                return T3D_ERR_INVALID_PARAM;
+            }
+        }
+
         if (!query->markBegin(LOG_TAG_VKRENDERER))
         {
             return T3D_ERR_INVALID_PARAM;
         }
 
         VkQueryControlFlags flags = 0;
-        if (query->getQueryType() == QueryType::kOcclusion && mOcclusionPreciseEnabled)
+        if (type == QueryType::kOcclusion && mOcclusionPreciseEnabled)
         {
             flags |= VK_QUERY_CONTROL_PRECISE_BIT;
         }
@@ -5520,6 +5598,14 @@ namespace Tiny3D
         vkCmdBeginQuery(mVkCommandBuffers[mCurrentFrame], vkQuery->VkPool, mCurrentFrame, flags);
         vkQuery->LastBeginFrame = mFrameCounter;
         vkQuery->BeganInRenderPass = mRenderPassActive;
+        if (type == QueryType::kOcclusion || type == QueryType::kBinaryOcclusion)
+        {
+            mActiveOcclusionQuery = vkQuery;
+        }
+        else if (type == QueryType::kPipelineStatistics)
+        {
+            mActivePipelineStatsQuery = vkQuery;
+        }
         return T3D_OK;
     }
 
@@ -5540,7 +5626,8 @@ namespace Tiny3D
         }
 
         VKQuery *vkQuery = static_cast<VKQuery *>(query);
-        const bool isTimestamp = (query->getQueryType() == QueryType::kTimestamp);
+        const QueryType type = query->getQueryType();
+        const bool isTimestamp = (type == QueryType::kTimestamp);
 
         if (isTimestamp && vkQuery->LastEndFrame == mFrameCounter)
         {
@@ -5548,14 +5635,42 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
+        if (type == QueryType::kOcclusion || type == QueryType::kBinaryOcclusion)
+        {
+            if (mActiveOcclusionQuery.get() != query)
+            {
+                T3D_LOG_ERROR(LOG_TAG_VKRENDERER,
+                    "endQuery : %s query does not match currently active occlusion query !",
+                    getQueryTypeName(type));
+                return T3D_ERR_INVALID_PARAM;
+            }
+        }
+        else if (type == QueryType::kPipelineStatistics)
+        {
+            if (mActivePipelineStatsQuery.get() != query)
+            {
+                T3D_LOG_ERROR(LOG_TAG_VKRENDERER,
+                    "endQuery : PipelineStatistics query does not match currently active query !");
+                return T3D_ERR_INVALID_PARAM;
+            }
+        }
+
         if (!isTimestamp && query->isActive() && vkQuery->LastBeginFrame != mFrameCounter)
         {
             // begin 录在上一帧的命令缓冲里，那一帧已经提交，这里没法再 end，只能作废
             T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "%s query must begin and end in the same frame on Vulkan !",
-                getQueryTypeName(query->getQueryType()));
+                getQueryTypeName(type));
             uint32_t discarded = 0;
             query->markEnd(LOG_TAG_VKRENDERER, discarded);
             query->publish(discarded, QueryStatus::kInvalid, QueryResult());
+            if (mActiveOcclusionQuery.get() == query)
+            {
+                mActiveOcclusionQuery = nullptr;
+            }
+            if (mActivePipelineStatsQuery.get() == query)
+            {
+                mActivePipelineStatsQuery = nullptr;
+            }
             return T3D_ERR_INVALID_PARAM;
         }
 
@@ -5563,6 +5678,15 @@ namespace Tiny3D
         if (!query->markEnd(LOG_TAG_VKRENDERER, serial))
         {
             return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (type == QueryType::kOcclusion || type == QueryType::kBinaryOcclusion)
+        {
+            mActiveOcclusionQuery = nullptr;
+        }
+        else if (type == QueryType::kPipelineStatistics)
+        {
+            mActivePipelineStatsQuery = nullptr;
         }
 
         VkCommandBuffer cmdBuf = mVkCommandBuffers[mCurrentFrame];
@@ -5600,6 +5724,13 @@ namespace Tiny3D
             VKQuery *query = pending.Query.get();
             if (query == nullptr || query->VkPool == VK_NULL_HANDLE)
             {
+                continue;
+            }
+
+            if (pending.Discard)
+            {
+                // 跨帧未闭合而被作废的查询已在 endRender 发布 kInvalid，此处仅复位槽位
+                vkCmdResetQueryPool(cmdBuf, query->VkPool, frameSlot, 1);
                 continue;
             }
 
