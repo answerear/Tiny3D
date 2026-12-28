@@ -424,6 +424,7 @@ namespace Tiny3D
             }
             
             String appPath = argv[0];
+            mIsWindowApp = isWindowApp;
             
             // 初始化系统必须的
             ret = initSystem(appPath, maxEvent);
@@ -505,6 +506,7 @@ namespace Tiny3D
             }
             
             String appPath = argv[0];
+            mIsWindowApp = isWindowApp;
             
             // 初始化系统必须的
             ret = initSystem(appPath, maxEvent);
@@ -1626,7 +1628,7 @@ namespace Tiny3D
                 return ret;
             }
 
-            if (mRenderPipeline != nullptr)
+            if (mIsWindowApp && mRenderPipeline != nullptr)
             {
                 ret = mRenderPipeline->init();
                 if (T3D_FAILED(ret))

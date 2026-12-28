@@ -149,13 +149,20 @@ int main(int argc, char *argv[])
         settings.pluginSettings.plugins.push_back("VKRendererConsole");
         settings.renderSettings.renderer = RHIRenderer::VULKAN_CONSOLE;
     }
+#if defined (T3D_OS_MACOSX)
+    else if (targetLang == "msl_macos" || targetLang == "msl_ios")
+    {
+        settings.pluginSettings.plugins.push_back("MetalRendererConsole");
+        settings.renderSettings.renderer = RHIRenderer::METAL;
+    }
+#endif
     else
     {
         settings.pluginSettings.plugins.push_back("D3D11RendererConsole");
         settings.renderSettings.renderer = RHIRenderer::DIRECT3D11_CONSOLE;
     }
     settings.logSettings.tag = LOG_TAG;
-    TResult ret = theEngine->init(argc, argv, true, false, settings);
+    TResult ret = theEngine->init(argc, argv, false, false, settings);
     if (ret == T3D_OK)
         theEngine->run();
 

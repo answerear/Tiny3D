@@ -1,0 +1,326 @@
+# Tiny3D Samples Shader 统一迁移到 `scc` 的方案
+
+> **登记日期**：2026-12-28
+>
+> **状态**：P0、P1、P2 已完成（2026-12-28），待实施 P3～P6。下文保留整体迁移方案与 P0～P2 实测证据，P3～P6 尚待实施。
+>
+> **实施顺序**：P0 验证工具链 → P1 建立生成与嵌入流程 → P2 以 `ReadbackApp` 试点 → P3～P5 分批迁移 → P6 收尾公共 Shader。
+>
+> **范围**：12 个在各自 `*Shaders.cpp` 中维护多后端源码的图形 Sample、`ComputeApp`、`HDRApp` 的 Compute Bloom，以及老 Sample 共用的 `Common/SampleShaders_*.h`。
+
+## 1. 目标与边界
+
+每个逻辑 Shader 只维护一份 HLSL 源文件。由 `scc` 离线生成各后端代码，再由工具生成 C++ 嵌入文件。Sample 运行时仍使用内嵌数据创建 `ShaderVariant`，不需要安装 `scc`，也不需要从磁盘读取源文件。
+
+迁移解决的是**同一份渲染逻辑需要在多个后端重复维护**的问题。C++ 中保留生成的字符串和字节数组是预期行为；禁止的是手写多套实现、手工复制编译结果和直接修改生成文件。
+
+- D3D11 使用的 HLSL 也走 `scc`，统一处理语义和反射命名。
+- 本次保留现有 Pass、Technique、RenderState、材质和调度逻辑。不将 Sample 全部改成运行时加载 `.tshader`，也不改变已有 Bundle / UI 资源路径。
+- 优先保持已支持后端的行为和最低设备要求。补齐 Vulkan、GLES3、Metal 等缺失能力单独验收，不以生成了文件作为支持证明。
+- 工具链、Core、RHI 或 Renderer 的缺陷单独登记、修复和验证。不得在 Sample 中长期手改生成结果来规避底层问题。
+- 专门测试后端源码、命名或绑定行为的用例允许保留明确登记的测试输入，详见 P5。`IntersectionApp` 的 NullRenderer 空桩不在迁移范围内。
+
+## 2. 现状与迁移清单
+
+### 2.1 现有公共链路
+
+源文件位于 [`assets/samples/shaders/`](../../../assets/samples/shaders/)。老 Sample 通过 [`Common/SampleShaders.cpp`](../../../source/Samples/Common/SampleShaders.cpp) 按平台包含 `SampleShaders_{hlsl,gl4,gles3,vk,msl}.h`，再从中选择对应常量。
+
+现有 [`embed-sample-shaders.ps1`](../../../source/Tools/SampleShaderEmbedder/embed-sample-shaders.ps1) 从 `output/` 读取已编译产物，通过 `$jobs` 替换公共头文件里的指定常量。它只覆盖部分常量，不负责完整编译，也未覆盖 Metal。`SampleShaders_msl.h` 有 23 个常量，需要逐项建立源文件映射并核对实际行为；不能只凭代码风格判定某个常量的生成来源。
+
+### 2.2 需要迁移的 14 个 Sample
+
+下列后端指当前专用 Shader 文件中的实现或选择分支，不表示已通过实机验证。前 12 个图形 Sample 在现有源目录下未找到相应的独立源文件，其专用 Shader 也没有 Vulkan 数据分支。
+
+**P2：基础验证类（已完成）**
+
+- [x] [`ReadbackApp`](../../../source/Samples/ReadbackApp/ReadbackShaders.cpp)：Solid / Spin VS、Solid / Sample2D PS；D3D11、GL4、GLES3、Metal。首个试点。
+- [x] [`ResizeWindowApp`](../../../source/Samples/ResizeWindowApp/ResizeWindowShaders.cpp)：Solid / Spin VS、Solid / Sample2D PS；D3D11、GL4、GLES3、Metal。已核对常量缓冲名（`ResizeDemoCB` vs `ReadbackDemoCB`）与 GL/GLES 下 Sample2D UV 翻转差异，确认不与 Readback 共用源文件。
+- [x] [`GPUQueryApp`](../../../source/Samples/GPUQueryApp/GPUQueryShaders.cpp)：Solid VS、Solid / Sample2D / Workload PS；D3D11、GL4、GLES3、Metal。
+- [x] [`OcclusionCullingApp`](../../../source/Samples/OcclusionCullingApp/OcclusionCullingShaders.cpp)：城市场景 VS / PS；D3D11、GL4、GLES3、Metal。
+
+**P3：常规图形类（当前均有 D3D11、GL4、Metal 分支）**
+
+- [ ] [`PointLightShadowApp`](../../../source/Samples/PointLightShadowApp/PointLightShadowShaders.cpp)：阴影距离、房间光照、光源标记与降级路径。
+- [ ] [`TextureUpdateApp`](../../../source/Samples/TextureUpdateApp/TextureUpdateShaders.cpp)：基础光照、2D、2D Array、3D 和 CubeMap 采样。
+- [ ] [`ReflectionProbeApp`](../../../source/Samples/ReflectionProbeApp/ReflectionProbeShaders.cpp)：展厅、反射材质与降级路径。
+- [ ] [`SoftParticleApp`](../../../source/Samples/SoftParticleApp/SoftParticleShaders.cpp)：场景、深度采样、软粒子与最终输出。
+
+**P4：复杂渲染管线类**
+
+- [ ] [`ReversedZApp`](../../../source/Samples/ReversedZApp/ReversedZShaders.cpp)：场景、阴影、天空盒与深度验证；D3D11、GL4、Metal。
+- [ ] [`HiZOcclusionApp`](../../../source/Samples/HiZOcclusionApp/HiZOcclusionShaders.cpp)：线性深度、软硬件归约、场景与监视画面；D3D11、GL4、Metal。
+- [ ] [`ClearColorMRTApp`](../../../source/Samples/ClearColorMRTApp/ClearColorMRTShaders.cpp)：MRT、透明累积与合成、窗口与玻璃材质；D3D11、GL4、Metal。
+- [ ] [`OITApp`](../../../source/Samples/OITApp/OITShaders.cpp)：透明构建、普通前向和降级路径；D3D11、GL4。
+
+**P5：混合来源及计算类**
+
+- [ ] [`ComputeApp`](../../../source/Samples/ComputeApp/ComputeShaderSources.cpp)：44 个源码获取函数，覆盖 CS、VS、PS、GS。已有 13 个候选源文件；部分 GL 测试明确使用了手工粘贴的 `scc` 输出。必须按函数和用例核对，不能将所有字符串视为手写实现。
+- [ ] [`HDRApp`](../../../source/Samples/HDRApp/HDRBloomComputeSources.cpp)：仅迁移 Downsample / Upsample 两个 Compute Bloom 内核。已有两个 `.cshader`，但运行时另行维护 HLSL 和 GLSL。图形路径随 P6 验证。
+
+## 3. 目标设计
+
+### 3.1 源文件与生成文件
+
+沿用 `.vshader`、`.pshader`、`.cshader` 和 `#pragma` 入口约定。Geometry Shader 拟用 `.gshader`，先在 P0 验证。公共函数放入 `.cginc`，平台差异优先通过统一的编译宏表达。
+
+建议目录如下。首批保留现有文件的位置，由清单显式映射，避免目录调整和渲染行为变化混在一次提交中。
+
+```text
+assets/samples/shaders/
+├── Common/                      # 多个 Sample 复用的阶段源码
+├── Include/                     # 公共 .cginc
+├── ReadbackApp/                 # 各 Sample 独有的源码，按需建立同名目录
+├── ComputeApp/
+├── HDRApp/
+└── output/                      # 编译中间产物，不提交
+
+source/Samples/
+├── Common/
+│   ├── SampleShaders.cpp        # 现有公共常量的编译入口
+│   ├── SampleShaders_*.h        # 公共生成结果
+│   └── SampleShaderSource.h/.cpp  # 拟新增的公共数据与选择接口
+└── ReadbackApp/
+    ├── ReadbackShaders.h/.cpp   # 对外接口、创建及业务逻辑
+    └── Generated/
+        └── ReadbackShaders_*.h  # 仅本 Sample 使用的生成结果
+```
+
+公共 Shader 集中生成，专用 Shader 只由所属 Sample 的一个编译单元按平台包含，避免所有 Sample 都编入无关的 SPIR-V 数组。生成头文件提交 Git，标明生成来源和再生成命令；中间输出、缓存和临时文件不提交。
+
+目标及建议生成文件后缀：
+
+- Direct3D 11：`-t hlsl` → `_hlsl.h`。
+- OpenGL 4：`-t glsl` → `_gl4.h`。
+- OpenGL ES 3：`-t essl` → `_gles3.h`。
+- Vulkan：`-t spirv` → `_vk.h`。
+- Metal：`-t msl_macos` → `_msl_osx.h`，`-t msl_ios` → `_msl_ios.h`。不同平台分开生成和选择，不按同一个 MSL 语言枚举混用。
+
+### 3.2 Samples 层公共接口
+
+`SampleShaderSource` 负责按当前平台、Renderer 和目标变体选择数据，返回数据指针、有效字节长度、阶段和语言。可提供 `ShaderVariant` 创建助手，但不统一接管各 Sample 的反射、编译时机或 Pass 组装。
+
+- 文本长度不包含末尾 `\0`；SPIR-V 使用 `alignas(4)` 字节数组和明确长度，不可使用 `strlen`。例如 `ReadbackShaders.cpp` 的 `compileStage()` 需要先改为接收显式长度。
+- 缺失目标时返回明确失败，日志给出 Sample、Shader、阶段和后端。可选功能由业务代码按能力走已验证的降级路径，不得将未知后端默认映射为 HLSL。
+- 保留原有 `ShaderKeyword`、阶段、语言及资源绑定契约。首批保留现有 `*Shaders.h` 对外接口，缩小调用方改动。
+
+### 3.3 生成工具与清单
+
+在 `source/Tools/SampleShaderEmbedder/` 下已落地跨平台 Python 生成器 [`generate_sample_shaders.py`](../../../source/Tools/SampleShaderEmbedder/generate_sample_shaders.py)、清单 [`shaders.json`](../../../source/Tools/SampleShaderEmbedder/shaders.json) 和 [`README.md`](../../../source/Tools/SampleShaderEmbedder/README.md)，并将 [`embed-sample-shaders.ps1`](../../../source/Tools/SampleShaderEmbedder/embed-sample-shaders.ps1) 收敛为转发至 Python 生成器的薄封装层，不再独立维护两份映射。
+
+清单至少记录：所属 Sample、逻辑 ID、源文件、阶段、入口、C++ 符号、目标后端、编译参数、宏、变体、输出位置与例外原因。入口和阶段与源文件 `#pragma` 交叉校验。相同文件名或不同宏产生的变体必须隔离输出，不能相互覆盖。
+
+以下为已落地命令行接口，工作目录为 `source/Tools/SampleShaderEmbedder/`：
+
+```powershell
+python generate_sample_shaders.py --all
+python generate_sample_shaders.py --sample ReadbackApp
+python generate_sample_shaders.py --target msl_macos
+python generate_sample_shaders.py --sample HDRApp --target glsl
+python generate_sample_shaders.py --verify
+```
+
+生成器要求：
+
+1. 按清单调用 `scc -N`，首版每次只传一个 `-t`。虽然命令行接受多目标，[`T3DShaderCrossApp.cpp`](../../../source/Tools/ShaderCrossCompiler/Source/T3DShaderCrossApp.cpp) 启动时仍按单个目标字符串选择 Console Renderer，需实测 Metal 目标和插件环境。
+2. 为每次生成创建干净的临时输出目录。检查返回码、诊断信息、预期产物、长度和格式，不能误用上次的文件。SPIR-V 至少校验完整头、字节对齐和入口，不能只检查魔数。
+3. 支持公共 include、预处理宏和格式变体。增量生成须跟踪 `.cginc`、参数和工具版本变化；无法确定依赖时重新编译。
+4. 固定输出顺序、编码和换行，避免绝对路径和时间戳。只替换有变化的文件；本次请求全部成功后再更新正式结果，失败保留原文件。局部生成不删除其他目标。
+5. `--verify` 从权威源重新生成到临时目录并比较，报告缺失、过期和多余文件，不改工作区。差异或编译错误返回非零值；明确区分不支持与未验证。
+6. 后续可提供 `GenerateSampleShaders`、`VerifySampleShaders` 两个可选 CMake 目标。普通 Sample 构建直接使用已提交的生成文件，不强制依赖 Python 或宿主机 `scc`。
+
+## 4. 实施阶段与验收
+
+### P0：验证 `scc` 和迁移前基准
+
+- [x] 记录工具版本、编译参数、目标设备、当前通过的用例、画面或回读基准，以及已知失败和跳过项。
+- [x] 用 `GeometryApp`、`ForwardPass`、`GPUSkinForwardPass` 验证顶点属性、矩阵、光照、阴影、蒙皮和纹理采样。
+- [x] 用 `ComputeLinearWrite`、`ComputeSaxpy`、`HDRBloomDownsample` 验证 CS、CB、SRV、UAV 与写入格式；用 `pointExpandFullscreenGSSource()` 验证几何阶段及目标限制。
+- [x] 核对 GLSL / ESSL 版本。[`T3DShaderCompiler.cpp`](../../../source/Tools/ShaderCrossCompiler/Source/T3DShaderCompiler.cpp) 将 Shader Model 5.0 映射到 GLSL 450 / ESSL 320；现有部分手写实现只需 GLSL 430、ESSL 310 或 300。不能默认提高最低设备要求（已在 `scc` 新增 `-m <version>` 显式指定目标方言版本）。
+- [x] 核对 Metal 生成入口与 [`T3DMetalContext.mm`](../../../source/Plugins/Renderer/Metal/Source/T3DMetalContext.mm) 的函数查找规则，以及 Buffer / Texture / Sampler 索引；核对 Vulkan 入口、Descriptor Set 和 Binding。
+
+**通过条件**：每个目标分别记录“已生成、原生编译与反射通过、实机运行通过”三层证据。设备不可用标为未验证，能力不支持给出原因。阻断现有后端的缺陷先独立解决。
+
+#### P0 验收记录（2026-12-28）
+
+**1. 环境、工具版本与编译参数**
+
+- 仓库提交：`Refactor` 分支（基准提交 `c211e24f`）
+- 目标测试设备：Windows x64（Intel Core Ultra 7 265KF, 130GB RAM, NVIDIA GeForce RTX 5060）；Android / macOS / iOS 设备当前不可用
+- 工具版本：`scc.exe` `0.0.1`（`source/bin/Windows/Debug/scc.exe`）、`dxcompiler.dll` `1.9.0.5403 (release-1.9.2607, f77bcaa4c)`、`spirv-cross` 上游 `vulkan-sdk-1.4.370.0`（commit `9386697ee5848b5244ebd39009568822a9d915bb`，`source/External/spirv-cross/`，零本地补丁）
+- 原生校验工具：`d3dcompiler_47.dll`（`D3DCompile`）、Vulkan SDK `1.4.341.1`（`glslangValidator.exe`、`spirv-val.exe`）
+- 标准验证参数：`scc <input> -o <outDir> -t <target> -N -O0`（版本降级验证附加 `-m <version>`）
+
+**2. P0 阶段发现并独立修复的阻断缺陷**
+
+1. **Console 模式初始化 ShadowMap 导致 `scc` 崩溃/退出 `rc=16900`**：`Agent::init` 未保存 `isWindowApp`，`setActiveRHIRenderer()` 无条件调用 `mRenderPipeline->init()`，而 `D3D11/VK/MetalConsoleContext::createRenderTexture()` 返回 `nullptr`。已修复 `T3DAgent.h/.cpp` 与 `T3DShaderCrossApp.cpp`（同步修复 `autoCreateWindow=false` 与 macOS `MetalRendererConsole` 插件加载）。
+2. **`scc` 命令行与版本传递缺陷**：修复 `-h`/`-v` 未短路返回；新增 `-m <version>` 支持按目标覆盖 GLSL/ESSL/HLSL/MSL 版本（如 `essl -m 300`、`glsl -m 430`）；修复 MSL 误将 HLSL `#pragma target`（`"40"`/`"50"`）写入 `msl_version` 的问题（默认 `20100` 即 MSL 2.1，支持点分格式如 `2.1`）。
+3. **D3D11 Compute `RWTexture.GetDimensions()` 生成非法 HLSL（阻断 `HDRBloomDownsample`）**：旧版 2019 年 `spirv-cross`（`cb686a5d`）的 `OpImageQuerySize` 未区分 storage image（`RWTexture*`），导致 FXC 报 `error X3017`。**不改第三方源码**，已将 `source/External/spirv-cross/` 整体升级为上游原生 `vulkan-sdk-1.4.370.0`（`9386697e`，零本地补丁）；上游原生通过 `spvImageSize(RWTexture2D<float4>, out uint)` 修复此问题，并同时顺带解决了旧版对 `ComputeParticleCull` / `ComputeParticleUpdate` / `ParticleDraw.vshader` 报 `Reading structs from ByteAddressBuffer not yet supported.` 的既有缺陷。
+   - **升级对拍捕获并修复的适配缺陷**：新版 SPIRV-Cross 的 `compiler.get_name()` 保留 SPIR-V 原始 `OpName` 点号（如 `"type.RWStructuredBuffer.uint"` / `"counter.var.gVisible"`），导致 `T3DSpirvCrossDriver.cpp` 的 `renameStorageBuffers()` 原下划线匹配失效。已在 `T3DSpirvCrossDriver.cpp` 中增加 `normalizeOpName()`（将 `.` 归一化为 `_` 后匹配），恢复所有 `T3D_Buffer_<kind>l<len><name>`（`sb`/`rwsb`/`rwbab`/`cnt`）命名；对 `embed-sample-shaders.ps1` 托管的全部 44 个公共常量对拍确认：26/44 逐字节完全一致，全部 41 个有效常量的反射契约 100% 一致（其余 3 项为旧头文件中的 `COMPUTE_LINEAR_WRITE` 占位符及旧版未重命名 ESSL）。
+   - **全仓 38 个 `assets/samples/shaders/` 回归**：GLSL `glslangValidator` 38/38 PASS，HLSL `D3DCompile` 37/38 PASS（仅 `ComputeReflectProbe.cshader` 因无条件写共享内存触发 FXC 静态竞争检查 `error X3694`，P5.1 专项核对）。
+4. **Metal MSL 入口命名与资源槽位冲突**：`T3DSpirvCrossDriver.cpp` 原先保留 HLSL 入口名（`vert`/`frag`/`CSMain`）且仅对 `separate_images`/`separate_samplers` 重排 binding，导致 `T3DMetalContext.mm` / `T3DMetalMSLReflect.cpp` 查找不到入口，且 `ComputeSaxpy`（3 个 buffer 均落 `[[buffer(0)]]`）与 `HDRBloomDownsample`（SRV/UAV 均落 `[[texture(0)]]`）发生槽位冲突。已统一将 MSL 入口重命名为 `main0`，并对 `uniform_buffers + storage_buffers` 连续编号 `[[buffer(0..N)]]`、对 `separate_images + storage_images` 连续编号 `[[texture(0..N)]]`。
+5. **GLSL Geometry Shader `gl_PerVertex` 冲突**：`T3DSpirvCrossDriver.cpp` 无条件设置 `opts.separate_shader_objects = true` 导致 GLSL GS 产出非法无实例名 `in/out gl_PerVertex` 重声明。已限制仅 VS/PS 启用 `separate_shader_objects`。
+
+**3. 9 个代表性 Shader × 6 个目标的三层证据**
+
+测试样本：图形（`GeometryApp.vshader/.pshader`、`ForwardPass.vshader/.pshader`、`GPUSkinForwardPass.vshader`）、计算（`ComputeLinearWrite.cshader`、`ComputeSaxpy.cshader`、`HDRBloomDownsample.cshader`）、几何（提取自 `pointExpandFullscreenGSSource()` 的 `PointExpandFullscreen.gshader`）。
+
+| 目标（后缀） | 层 1：已生成 | 层 2：原生编译与反射核对 | 层 3：实机运行（Windows RTX 5060） | 已知限制与备注 |
+| --- | --- | --- | --- | --- |
+| `hlsl`（D3D11） | 8/9 生成；GS 按预期拒绝（`GS, HS, and DS has not been supported yet.`） | 8/8 通过 `D3DCompile`（`vs_5_0`/`ps_5_0`/`cs_5_0`，入口 `main`，与 `T3DD3D11ContextBase.cpp:141` 一致）；反射正常 | **通过**：`ReadbackApp` `ALL PASS`（61 帧 `pass=308 fail=0`）、`ComputeApp` `42/42 PASS`、`GeometryApp`/`ShadowApp`/`SkeletalAnimationApp`/`HDRApp`（Compute Bloom）均正常 | `ComputeSaxpy` 中 `StructuredBuffer` 被 SPIRV-Cross 降级为 `ByteAddressBuffer`；GS 暂不支持跨编译到 HLSL |
+| `glsl`（OpenGL 4） | 9/9 生成（默认图形 `#version 400`、计算 `#version 450`、GS `#version 400`；`-m 430` 生成 `#version 430`） | 9/9 通过 `glslangValidator`（含 GS 及 `-m 430`）；`T3DGL4Context` 通过解析 `T3D_Buffer_<kind>l<len><name>` + `glShaderStorageBlockBinding` 动态重分配 SSBO binding，无运行期冲突 | **通过**：`ReadbackApp` `ALL PASS`（61 帧 `pass=308 fail=0`）、`ComputeApp` `42/42 PASS`、`GeometryApp`/`ShadowApp`/`SkeletalAnimationApp`/`HDRApp`（Compute Bloom）均正常 | `[[vk::image_format("rgba16f"/"rgba8")]]` 可正确输出 GLSL image format；`r11f_g11f_b10f` 产出无限定符 `writeonly image2D`，P5.2 需确认 |
+| `essl`（GLES 3） | 9/9 生成（默认图形 `#version 310 es`、计算 `#version 320 es`、GS `#version 310 es` + `GL_EXT_geometry_shader`；`-m 300`/`-m 310` 可按需降级） | 9/9 通过 `glslangValidator`（含 GS 及 `-m 300`）；**注意**：GLES 3.1/3.2 无 `glShaderStorageBlockBinding`，`ComputeSaxpy` 双 SSBO 同为 `binding = 0` 在 GLES3 存在静态绑定冲突风险，迁移多 SSBO 计算着色器时须显式避免 | **未验证**（当前无 Android/GLES3 设备） | 图形 Shader 须通过 `-m 300` 保持 ESSL 300 最低要求；计算 Shader 通过 `-m 310` 保持 ESSL 310 |
+| `spirv`（Vulkan） | 9/9 生成（含 GS） | 9/9 通过 `spirv-val`；`T3DVKContext.cpp:3105,3261` 使用 `spirv-reflect` 动态读取入口名；`PS_BINDING_OFFSET = 16`（要求 VS bindings 在 `0..15`）。**重要**：未写 `: register(...)` 的图形 Shader 由 DXC 自动递增分配无冲突（`s0b0..s0b7`）；但显式写 `: register(b0/t0/u0)` 的 `ComputeSaxpy`、`HDRBloomDownsample` 在无 `-fvk-*-shift` 时全落 `set=0, binding=0` 造成 Descriptor 冲突 | **部分通过 / 能力受限**：`GeometryApp`/`ShadowApp`/`HDRApp` 可启动渲染无错；`ReadbackApp` 无 Vulkan 内嵌源（跳过）；`ComputeApp` 因 Vulkan `compute=0` 全部 `42 skipped`；`SkeletalAnimationApp` 存在迁移前既有 Vulkan Validation 错误（`RenderTarget::getColorSubresource` 越界 + `vkCreateGraphicsPipelines`） | `T3DVKContext.cpp:3490,3504` 的 `createGeometryShader` / `createComputeShader` 当前为空桩，Vulkan 不支持 GS/CS；后续迁移带显式 register 的 Shader 至 Vulkan 需统一规划 DXC `-fvk-*-shift` 或去除冲突寄存器绑定 |
+| `msl_macos`（Metal macOS） | 8/9 生成（默认 MSL 2.1）；GS 按预期拒绝（`MSL doesn't have GS.`） | 静态校验 8/8 入口均为 `main0`（匹配 `T3DMetalContext.mm:3028` 与 `T3DMetalMSLReflect.cpp:1587` 首选入口），`[[buffer]]`/`[[texture]]`/`[[sampler]]` 零重复且 buffer 槽均 `< 23`（避开 VB 槽 23..30）；未跑 `xcrun metal` 原生编译（无 macOS 环境） | **未验证**（当前无 macOS 设备） | `T3DMetalMSLReflect.cpp` 当前仅完整支持图形 VS/PS 反射，尚不支持 `kernel` / `device` / `access::write` Compute UAV（参见 Metal 文档 12） |
+| `msl_ios`（Metal iOS） | 8/9 生成（默认 MSL 2.1）；GS 按预期拒绝 | 同 `msl_macos`（入口 `main0`、零槽位冲突）；未跑 `xcrun metal` 原生编译（无 iOS/macOS 环境） | **未验证**（当前无 iOS 设备） | 同 `msl_macos` |
+
+**4. Windows（RTX 5060）迁移前实机基线汇总**
+
+- **Direct3D11**：`ReadbackApp --frames=60` `ALL PASS`（`exit=0`, `pass=308 fail=0`, `Full=1 ROI=1 Snap=1 MSAA=1 Linear=1 Neg=1`, PPM 导出正常）；`ComputeApp` `42 passed, 0 failed, 0 skipped`；`GeometryApp` / `ShadowApp` / `HDRApp`（`6 bloom mips, downsample / upsample run as compute`）均 0 ERROR；`SkeletalAnimationApp` 仅含预期负例日志 `Animation clip [NonExistentClip] not found`。
+- **OpenGL 4**：`ReadbackApp --frames=60` `ALL PASS`（`exit=0`, `pass=308 fail=0`）；`ComputeApp` `42 passed, 0 failed, 0 skipped`；`GeometryApp` / `ShadowApp` / `HDRApp`（Compute Bloom，有 8 条既有 NVIDIA GL shadow sampler 状态告警 `id=131222`）均 0 ERROR；`SkeletalAnimationApp` 仅含预期负例日志。
+- **Vulkan**：`GeometryApp` / `ShadowApp` / `HDRApp` 0 ERROR；`ReadbackApp` 提示 `renderer [Vulkan] has no embedded shader sources yet` 后退出；`ComputeApp` `compute=0` 全部 `0 passed, 0 failed, 42 skipped`；`SkeletalAnimationApp` 存在迁移前既有的无颜色附件 `getColorSubresource` 越界与 `vkCreateGraphicsPipelines` Validation 错误。
+
+### P1：落地生成器和公共接口
+
+- [x] 用已有公共 Shader 建立首批清单，比较新旧产物，解释版本、宏或语义差异后再替换。
+- [x] 实现 §3 的生成与选择能力，验证文本、SPIR-V、两类 MSL 的处理和缺失目标报错。
+- [x] 验证重复生成无差异、修改公共 include 能触发更新、失败不会污染已有文件、`--verify` 能识别过期结果。
+
+**通过条件**：干净工作区能够再生成首批产物；不安装生成工具也能正常构建使用已提交产物的 Sample。
+
+#### P1 验收记录（2026-12-28）
+
+**1. 落地产物与公共接口**
+
+- **Samples 层公共接口**：新增 [`source/Samples/Common/SampleShaderSource.h`](../../../source/Samples/Common/SampleShaderSource.h) / [`.cpp`](../../../source/Samples/Common/SampleShaderSource.cpp)（仅包含 `<Tiny3D.h>`），提供 `SampleShaderTarget`（`kUnknown`/`kHLSL`/`kGLSL`/`kESSL`/`kSPIRV`/`kMslMacOS`/`kMslIOS`，严格区分 macOS/iOS Metal）、`SampleShaderBlob` / `SampleShaderSourceSet` / `SampleShaderSource`、`makeTextShaderBlob`（不含末尾 `\0`）与 `makeBinaryShaderBlob`（绝不使用 `strlen`）、`resolveSampleShaderTargetForPlatform` / `resolveSampleShaderTarget` / `getActiveSampleShaderTarget`（未知后端明确返回 `kUnknown`，绝不回退 HLSL）、`selectSampleShaderSource`（SPIR-V 额外校验 >=20 字节头、4 字节长度与指针对齐、魔数 `0x07230203`，缺失或非法时以 `T3D_LOG_ERROR` 输出 Sample/Shader/Stage/Target）及 `createSampleShaderVariant`。
+- **离线跨编译与嵌入生成器**：新增 [`generate_sample_shaders.py`](../../../source/Tools/SampleShaderEmbedder/generate_sample_shaders.py)（纯 Python 3 标准库）、[`shaders.json`](../../../source/Tools/SampleShaderEmbedder/shaders.json) 与 [`README.md`](../../../source/Tools/SampleShaderEmbedder/README.md)；[`embed-sample-shaders.ps1`](../../../source/Tools/SampleShaderEmbedder/embed-sample-shaders.ps1) 收敛为转发至 Python 生成器的薄封装。
+  - 单次 `scc -N` 调用仅传单个 `-t`，运行在独立临时子目录与独立 `-n` 基础名，隔离同源文件多宏变体。
+  - 交叉校验源文件 `#pragma <stage> <entry>`；校验文本编码/无 `\0`/方言头及 SPIR-V 完整 5-word 头部、指令流、`ExecutionModel` 与 `OpEntryPoint`。
+  - 增量缓存落盘至被忽略目录 `assets/samples/shaders/output/.embedder_cache/`，缓存键覆盖生成器版本、`scc` 与核心库指纹、编译参数/宏、源文件及递归 `#include`（`.cginc`）内容哈希；不可解析 include 自动强制重编。
+  - 全部任务成功后才按字节比对原子替换变化文件；失败不改写工作区；局部生成不删除其他目标。
+  - `--verify` 禁用缓存从权威源重编到临时目录比对，报告 `MATCH`/`MISSING`/`STALE`/`EXTRA` 并明确区分 `[UNSUPPORTED]`、`[UNVERIFIED]`、`[LEGACY-REGISTERED]`。
+- **可选 CMake 目标**：在 [`source/CMakeLists.txt`](../../../source/CMakeLists.txt) 的 `TINY3D_BUILD_TOOLS` 分支中新增可选手工目标 `GenerateSampleShaders`、`VerifySampleShaders`（未找到 Python3 时跳过注册；普通 Sample 构建不依赖 Python 或 `scc`）。
+
+**2. 首批公共清单覆盖与新旧产物差异说明**
+
+- 清单纳入 `Common` 输出组共 24 个公共 Shader、134 个编译任务（`hlsl` 24、`glsl` 24、`essl` 16、`spirv` 24、`msl_macos` 23、`msl_ios` 23），生成 6 个头文件：`SampleShaders_{hlsl,gl4,gles3,vk,msl_osx,msl_ios}.h`。
+- 差异核对结论：
+  1. `PostProcessFullscreen.vshader` 的 `#if defined(TINY3D_OPENGL) || defined(TINY3D_OPENGLES)` 通过清单 `targetDefaults` 统一传入各平台宏（`TINY3D_OPENGL=1`、`TINY3D_OPENGLES=1`、`TINY3D_DIRECT3D11=1`、`TINY3D_VULKAN=1`、`TINY3D_METAL=1` + 平台子宏）后，GLSL/ESSL 与旧产物一致。
+  2. `InvertEffect` / `TintEffect` / `GrayscaleEffect` 的旧 HLSL/SPIR-V 过期（旧脚本漏登记，仍使用旧采样代码）；新生成已与源文件 `_MainTex.Load(...)` 同步，四后端统一。
+  3. SPIRV-Cross 升级至 `vulkan-sdk-1.4.370.0` 带来等价语义改进（如 `gl_FragCoord.w = 1.0 / gl_FragCoord.w`、`SPIRV_CROSS_UNROLL`、去掉循环尾冗余 `continue`）。
+  4. `COMPUTE_LINEAR_WRITE` 在旧 `hlsl`/`vk` 中为占位符（`"// placeholder\n"` / `{ 0x00 }`）、旧 `gles3` 缺失 `T3D_Buffer_rwsbl7gOutput` 命名，现全部替换为真实编译产物。
+  5. 旧手写 `SampleShaders_msl.h`（23 项）按 P6 规划暂保留不改，在清单 `ignoredLegacyFiles` 中显式登记；同时已生成 `SampleShaders_msl_osx.h`（`*_MSL_OSX`）和 `SampleShaders_msl_ios.h`（`*_MSL_IOS`）以验证双 Metal 目标链路。
+- 清单显式登记 10 项 `[UNSUPPORTED]`（桌面专用 HDR/SRGB 的 `essl` 8 项；Metal Compute UAV 未实现的 `ComputeLinearWrite` 的 `msl_macos`/`msl_ios` 2 项）及 63 项 `[UNVERIFIED]`（无 Android/macOS/iOS 实机设备的 62 项；Vulkan `createComputeShader` 为空桩的 `ComputeLinearWrite` 1 项）。
+
+**3. 验收测试结果**
+
+- **全量生成与幂等性**：`generate_sample_shaders.py --all` 二次运行 `compiled=0 | cached=134 | updated=0 | unchanged=6`；局部 `--sample Common --target glsl` 仅处理 1 个目标，不修改其余 5 个头文件。
+- **全量校验**：`embed-sample-shaders.ps1 -Verify` 与 CMake 目标 `VerifySampleShaders` 均返回 `exit=0`（`compiled=134 | matched=6 | missing=0 | stale=0 | extra=0`）。
+- **生成器 10 项集成测试（独立临时目录）**：验证公共 `.cginc` + 2 个隔离宏变体生成、二次生成 100% 缓存命中且 mtime 不变、修改 `.cginc` 触发重编与更新、局部生成不删其他目标、编译失败返回非零且零污染原文件、`--verify` 准确识别 `STALE`/`MISSING`/`EXTRA` 且不改动工作区、`#pragma` 入口不匹配报错，10/10 PASS。
+- **C++ `SampleShaderSource` 单元测试（MSVC `/W3 /std:c++17`，链接 `T3DCore`）**：同时包含全部 6 个新生成头文件零警告编译通过；验证文本长度不含 `\0`、SPIR-V `alignas(4)` 与完整头/对齐/魔数校验（拒绝假占位 `{0x00}`）、macOS/iOS 双 MSL 独立选择、未知后端返回 `kUnknown` 绝不回退 HLSL、缺失目标与无活动 Renderer 报错日志、以及 `createSampleShaderVariant` 正确传递阶段/语言/显式长度，6/6 PASS。
+- **Sample 构建与实机回归（Windows RTX 5060）**：增量构建 `GeometryApp`、`PostProcessingApp`、`ReadbackApp`、`HDRApp`、`SRGBApp`、`ShadowApp`、`SkeletalAnimationApp` 均 0 警告 0 错误；`GeometryApp`、`PostProcessingApp`、`HDRApp`、`SRGBApp`、`ShadowApp` 在 `Direct3D11`、`OpenGL 4`、`Vulkan` 三个后端共 15/15 启动运行 0 ERROR。
+
+
+### P2：以 `ReadbackApp` 完成首个端到端迁移
+
+- [x] 1. 提取 Solid VS、Spin VS、Solid PS、Sample2D PS，核对 `ReadbackDemoCB`、顶点语义、UV 方向和采样器。
+- [x] 2. 生成专用头文件，改用公共数据接口，保留 `createReadbackShaders()` 的调用方式及原有反射、编译检查。
+- [x] 3. 对比迁移前后的回读结果、负例检查、`ALL PASS` 状态和退出码。`UNSUPPORTED` 不能算通过。
+- [x] 4. 试点通过后依次迁移 `ResizeWindowApp`、`GPUQueryApp`、`OcclusionCullingApp`，验证窗口缩放、查询工作负载及遮挡结果。
+
+**通过条件**：原有可运行后端无新增失败。确认测试有效后删除对应手写字符串，再将试点流程用于其他 Sample。
+
+#### P2 验收记录（2026-12-28）
+
+**1. 发现并独立修复的工具链与生成器缺陷**
+
+1. **ESSL 300 跨阶段 varying 命名不匹配（阻断 OpenGL ES 3.0 链接）**：审阅 `ReadbackApp` 生成的 `essl -m 300` 产物发现，ESSL 300 不允许在 VS output / PS input 上使用 `layout(location = N)`，只能按变量名链接；而 DXC 默认将 VS 输出命名为 `out_var_*`、PS 输入命名为 `in_var_*`，直接链接会导致 PS 读取未定义输入。已在 [`T3DSpirvCrossDriver.cpp`](../../../source/Tools/HLSLCross/Source/T3DSpirvCrossDriver.cpp) 中修复：当目标为 `HLSLTarget::kEssl` 且 `opts.version < 310` 时，按 SPIR-V `DecorationLocation` 将跨阶段接口（非 FS 的 `stage_outputs` 与非 VS 的 `stage_inputs`）统一重命名为 `t3d_loc<N>`，同时保留 VS 顶点输入（`layout(location = N) in in_var_*`）与 FS 输出（`layout(location = 0) out out_var_SV_Target`）不变。修复后全部 4 个 Sample 共 10 对 ESSL 300 VS/PS varying 100% 一致并通过 `glslangValidator -l` 校验，且 `Common`（ESSL 310+）产物零变化。
+2. **生成器缓存键遗漏 `HLSLCross` 动态库**：修改 `HLSLCross` 并重建后，因 `scc.exe` 二进制哈希不变导致旧缓存命中。已在 [`generate_sample_shaders.py`](../../../source/Tools/SampleShaderEmbedder/generate_sample_shaders.py) 的 `compute_tool_fingerprint()` 中补入 `HLSLCross.dll` / `libHLSLCross.dylib` / `libHLSLCross.so`。
+3. **显式绑定槽位契约**：`ReadbackApp`、`ResizeWindowApp`、`GPUQueryApp` 均以手动 RHI `setPSSamplers(0, ...)` 绑定槽位 0；未写 `: register(...)` 时 DXC 会将 `SamplerState` 自动分配到 `s1` 导致槽位偏移。上述三个 Sample 的 Sample2D PS 均在权威 HLSL 源中显式声明 `Texture2D<float4> uTex : register(t0);` 与 `SamplerState sampleruTex : register(s0);`（这批 Sample 不含 Vulkan 目标，无 binding 冲突）。
+
+**2. `ResizeWindowApp` 与 `ReadbackApp` 核对结论（不共用源码）**
+
+- 常量缓冲名称不同：`ReadbackDemoCB` vs `ResizeDemoCB`（GL4/GLES3 运行时按 `ConstantBuffer::getName()` 与 uniform block 名匹配绑定）。
+- `Sample2D PS` 的 V 坐标翻转策略不同：`ReadbackApp` 在 VB 层面仅对 Q1 翻转 V（Q2/Q3/Q4 为 CPU 上传 top-down），因此 `ReadbackSample2D.pshader` 全后端均不翻转 V；`ResizeWindowApp` 与 `GPUQueryApp` 的 VB 不翻转 V，在 `ResizeSample2D.pshader` / `GPUQuerySample2D.pshader` 中通过 `#if defined(TINY3D_OPENGL) || defined(TINY3D_OPENGLES)` 翻转 `1.0f - input.uv.y`。
+
+**3. 迁移产物清单（14 个权威 HLSL 源、20 个专用生成头文件）**
+
+- **`ReadbackApp`**：`assets/samples/shaders/ReadbackApp/Readback{Solid,Spin}.vshader`、`Readback{Solid,Sample2D}.pshader` → `source/Samples/ReadbackApp/Generated/ReadbackShaders_{hlsl,gl4,gles3,msl_osx,msl_ios}.h`（`namespace Tiny3D::ReadbackGenerated`）；重构 [`ReadbackShaders.cpp`](../../../source/Samples/ReadbackApp/ReadbackShaders.cpp)，删除全部手写多后端字符串。
+- **`ResizeWindowApp`**：`assets/samples/shaders/ResizeWindowApp/Resize{Solid,Spin}.vshader`、`Resize{Solid,Sample2D}.pshader` → `source/Samples/ResizeWindowApp/Generated/ResizeWindowShaders_{hlsl,gl4,gles3,msl_osx,msl_ios}.h`（`namespace Tiny3D::ResizeWindowGenerated`）；重构 [`ResizeWindowShaders.cpp`](../../../source/Samples/ResizeWindowApp/ResizeWindowShaders.cpp)，删除全部手写多后端字符串。
+- **`GPUQueryApp`**：`assets/samples/shaders/GPUQueryApp/GPUQuerySolid.vshader`、`GPUQuery{Solid,Sample2D,Workload}.pshader`（保留 `[loop]` 防止工作负载循环被消除）→ `source/Samples/GPUQueryApp/Generated/GPUQueryShaders_{hlsl,gl4,gles3,msl_osx,msl_ios}.h`（`namespace Tiny3D::GPUQueryGenerated`）；重构 [`GPUQueryShaders.cpp`](../../../source/Samples/GPUQueryApp/GPUQueryShaders.cpp)，删除全部手写多后端字符串。
+- **`OcclusionCullingApp`**：`assets/samples/shaders/OcclusionCullingApp/City.{vshader,pshader}`（`row_major float4x4` 对接 `Tiny3DPerDraw` / `Tiny3DPerFrame` / `tiny3d_CameraParams` / `CityParams`）→ `source/Samples/OcclusionCullingApp/Generated/OcclusionCullingShaders_{hlsl,gl4,gles3,msl_osx,msl_ios}.h`（`namespace Tiny3D::OcclusionCullingGenerated`）；重构 [`OcclusionCullingShaders.cpp`](../../../source/Samples/OcclusionCullingApp/OcclusionCullingShaders.cpp)，删除全部手写多后端字符串并清理原文件顶部零散的 `Core/Include/` 子头文件 include，确认 `tiny3d_enable_reflection`（`rpp.exe`）零错误通过。
+- 四个 Sample 的 `essl` 均配置 `targetOverrides: { "essl": { "version": "300" } }` 维持 OpenGL ES 3.0 最低要求；`spirv` 在清单 `exceptions` 中显式登记为 `unsupported`（原 Sample 均无 Vulkan 路径），`essl` / `msl_macos` / `msl_ios` 显式登记为 `unverified`（无对应硬件设备）。
+
+**4. Windows x64（RTX 5060）迁移前后实机对照与校验结果**
+
+| Sample（测试命令） | 后端 | 迁移前基线 | 迁移后实测 | 结论 |
+| --- | --- | --- | --- | --- |
+| `ReadbackApp --frames=60` | Direct3D11 | `exit=0`, `ALL PASS (frames=61, pass=308, fail=0 \| Full=1 ROI=1 Snap=1 MSAA=1 Linear=1 Neg=1)` | `exit=0`, `ALL PASS (frames=61, pass=308, fail=0 \| Full=1 ROI=1 Snap=1 MSAA=1 Linear=1 Neg=1)` | 通过，反射 `ReadbackDemoCB` / `uTex(t0,s0)` 一致 |
+| `ReadbackApp --frames=60` | OpenGL 4 | `exit=0`, `ALL PASS (frames=61, pass=308, fail=0 \| Full=1 ROI=1 Snap=1 MSAA=1 Linear=1 Neg=1)` | `exit=0`, `ALL PASS (frames=61, pass=308, fail=0 \| Full=1 ROI=1 Snap=1 MSAA=1 Linear=1 Neg=1)` | 通过，UBO/Combined Sampler 绑定 `t0 s0` 一致 |
+| `ReadbackApp --frames=60` | Vulkan（负例） | 提示无内嵌源并退出 | `SampleShaderSource: missing embedded shader source ... target=[spirv]`, `exit=1` | 通过，缺失目标清晰报错、不回退 HLSL |
+| `ResizeWindowApp --frames=40` | Direct3D11 | `exit=0`, `offscreen RT resized -> 641x359 (total resizes=1)`, 0 ERROR | `exit=0`, `offscreen RT resized -> 641x359 (total resizes=1)`, 0 ERROR | 通过，反射 `ResizeDemoCB` / `uTex(t0,s0)` 一致 |
+| `ResizeWindowApp --frames=40` | OpenGL 4 | `exit=0`, `offscreen RT resized -> 641x359 (total resizes=1)`, 0 ERROR | `exit=0`, `offscreen RT resized -> 641x359 (total resizes=1)`, 0 ERROR | 通过，反射与 `t0 s0` 绑定一致 |
+| `GPUQueryApp --frames=80` | Direct3D11 | `exit=0`, `ALL PASS (frames=81, pass=310, fail=0 \| OCC=1 BIN=1 DYN=1[0..2304] RNG=1 TS=1[light=0.008ms heavy=1.718ms heavy>light:77/77] NEG=1)` | `exit=0`, `ALL PASS (frames=81, pass=310, fail=0 \| OCC=1 BIN=1 DYN=1[0..2304] RNG=1 TS=1[light=0.008ms heavy=1.717ms heavy>light:77/77] NEG=1)` | 通过，Workload 循环保留、`heavy>light` 77/77 |
+| `GPUQueryApp --frames=80` | OpenGL 4 | `exit=0`, `ALL PASS (frames=81, pass=314, fail=0 \| OCC=1 BIN=1 DYN=1[0..2304] RNG=1 TS=1[light=0.003ms heavy=2.264ms heavy>light:78/78] NEG=1)` | `exit=0`, `ALL PASS (frames=81, pass=314, fail=0 \| OCC=1 BIN=1 DYN=1[0..2304] RNG=1 TS=1[light=0.003ms heavy=1.713ms heavy>light:78/78] NEG=1)` | 通过，Workload 循环保留、`heavy>light` 78/78 |
+| `OcclusionCullingApp --check-culling` | Direct3D11 | 1521 objects, OC visible `106.6 / 685.9`, `0 / 41 frames bad`, 0 ERROR | 1521 objects, OC visible `106.9 / 687.5`, `42 frames checked, 0 / 42 frames bad`, 0 ERROR | 通过，4 个 CB 反射与遮挡剔除一致 |
+| `OcclusionCullingApp --check-culling` | OpenGL 4 | 1521 objects, OC visible `106.4 / 684.1`, `0 / 41 frames bad`, 0 ERROR | 1521 objects, OC visible `118.2 / 746.6`, `since start 0 / 65 frames bad`, 0 ERROR | 通过，4 个 UBO 反射与遮挡剔除一致 |
+
+- **全量离线校验**：`python source/Tools/SampleShaderEmbedder/generate_sample_shaders.py --verify` 返回 `exit=0`（`compiled=204 | matched=26 | missing=0 | stale=0 | extra=0`）。
+- **未验证目标说明**：Android（`essl` 300）、macOS（`msl_macos`）与 iOS（`msl_ios`）因当前环境无对应实机设备标为 `unverified`（其中 ESSL 300 已完成 `glslangValidator -l` 与 `t3d_loc*` 跨阶段接口静态验证，MSL 已完成 `main0` 入口与 `[[buffer]]`/`[[texture]]`/`[[sampler]]` 槽位人工审阅）；Vulkan（`spirv`）维持原 Sample 不支持状态，登记为 `unsupported`。
+
+### P3：常规图形 Sample
+
+按 §2.2 顺序逐个迁移。验证阴影距离与 CubeMap 朝向、动态纹理各维度和层、反射探针更新、软粒子与深度交界、混合和最终输出。只提取已确认等价的公共代码，不为复用改变顶点格式或常量布局。
+
+### P4：复杂渲染管线 Sample
+
+- `ReversedZApp`、`HiZOcclusionApp`：检查 NDC 深度范围、深度方向、纹理原点、阴影比较及深度金字塔各级结果。分别验收软硬件归约和降级路径。
+- `ClearColorMRTApp`、`OITApp`：将 `Header + Body` 拼接拆成公共 `.cginc` 与独立阶段入口，使用编译期变体。验证 MRT 各附件、混合、透明累积与合成、UAV 和原子操作，不能只检查最终画面。
+
+### P5：计算、粒子与 RHI 测试
+
+#### P5.1 `ComputeApp`
+
+- [ ] 逐项建立 44 个获取函数与调用用例、阶段、源文件、后端、绑定及预期结果的对应关系。先对比已有 13 个源文件与实际内联逻辑，再决定复用或补齐。
+- [ ] 第一批：LinearWrite、Saxpy、RawTyped、ReducePass0/1、TextureWrite、ReflectProbe、MakeArgs、FilterCount。核对公共 `COMPUTE_LINEAR_WRITE*` 的占位和未引用状态，迁移后清理重复定义。
+- [ ] 第二批：粒子更新、裁剪、GPU / CPU 绘制及粒子 PS。检查间接绘制和 CPU 回退。
+- [ ] 第三批：其余 CS / VS / PS / GS，覆盖常量槽位、组合采样器、纹理数组、计数器、MRT、MSAA、UAV 和动态常量缓冲等测试。
+- [ ] 核对 [`ComputeCases.cpp`](../../../source/Samples/ComputeApp/ComputeCases.cpp) 和 [`ParticleSystem.cpp`](../../../source/Samples/ComputeApp/ParticleSystem.cpp) 的 `uavSlot()`。旧路径在 GL 上按 SRV 数量偏移 UAV，而 K31 等用例按 HLSL 原始寄存器编号绑定。逐项核实反射与绑定，不能统一加偏移或统一去掉偏移。
+- [ ] 删除 `kDummyVK` 的假数据。没有真实 SPIR-V 或缺少运行能力时显式报告不支持。
+
+**测试特例**：K26～K28、K30～K32 等用例有意验证 `scc` 的命名、寄存器、计数器或语义。能够从源文件复现的必须改为生成；必须保留特定后端输入的，单独存放测试数据并登记用例、理由和预期结果。不得为了通过迁移而放宽断言或扩大跳过范围。
+
+**通过条件**：按后端逐项比较 PASS / FAIL / SKIP 和跳过原因，不只比较总数；粒子显示与回退路径单独验收。
+
+#### P5.2 `HDRApp` Compute Bloom
+
+- [ ] 以 `HDRBloomDownsample.cshader`、`HDRBloomUpsample.cshader` 为候选权威源，核对线程组、边界条件和逐 Mip 读写。
+- [ ] 核对现有 `%FORMAT%` 替换涉及的 `rgba16f`、`rgba32f`、`r11f_g11f_b10f`、`rgba8`。优先生成按格式区分的变体，运行时仅选择。若 `scc` 无法正确表达格式，先登记工具链缺口。
+- [ ] 保留现有 Core 调度和 Pixel Shader 降级路径。使用至少两级 Bloom，核对 `downsample / upsample run as compute` 日志、实际派发、子资源绑定和结果；另测能力不足时的像素路径。
+
+**通过条件**：原有 D3D11 和 GL4 计算路径分别通过，像素路径回退不代替计算验收。参见 [HDRApp 回归引擎接口整改方案](HDRApp-Core-Migration-todo.md)。
+
+### P6：公共 Shader 与 Metal 收尾
+
+- [ ] 将现有公共 VS / PS 及 PostProcessing、HDR 图形、SRGB 的所有常量纳入清单，核对 23 个 MSL 常量，分别验证 macOS 和 iOS 选择路径。
+- [ ] 回归 `GeometryApp`、`SceneApp`、`TextureApp`、`DirectionalLightApp`、`PointLightApp`、`SpotLightApp`、`LightApp`、`ShadowApp`、`DynamicBatchApp`、`BehaviourApp`、`InputApp`、`PostProcessingApp`、`SkeletalAnimationApp`、`SkyboxApp`、`SRGBApp` 和 `HDRApp` 图形路径。
+- [ ] 逐步移除重复的 Renderer 选择、无引用常量及旧映射。先确认所有调用方已迁移，再移除旧头文件或调整 CMake 平台过滤。
+- [ ] 更新工具使用说明与新增 Sample 的检查流程，接入全量 `--verify`。
+
+## 5. 每个 Sample 的完成标准
+
+每个 Sample 独立提交，保留迁移前基准与迁移后证据。公共工具、底层缺陷修复和 Sample 迁移分别提交，出现回归时可独立回退。未完成的后端保留原有有效路径并明确登记，不能将其标为已迁移。
+
+- [ ] 源文件、宏、阶段、变体和目标后端已登记，所有生成结果可复现，`--verify` 通过。
+- [ ] 没有未登记的多后端手写源码、运行时源码拼接、假字节码或占位数据。
+- [ ] 反射、原生编译、顶点语义、常量布局及资源槽位与预期相符。
+- [ ] 原有可运行后端的画面、回读或自测结果无回归，最低设备要求未被悄然提高。
+- [ ] 记录平台、设备、Renderer、测试场景、结果及未验证原因。Windows 验证 D3D11 / GL4 / Vulkan，Android 验证 GLES3，macOS 与 iOS 分别验证 Metal；仅对适用目标要求实机通过。
+- [ ] 新增后端支持单独验收。Vulkan 除 SPIR-V 外还需核对管线布局、RenderPass、资源状态转换和相关功能能力。
+
+## 6. 关联文档
+
+- [ComputeApp 示例设计](../ComputeApp-Sample-Design-todo.md)
+- [GL4 Renderer 后端整改记录](../GL4-Renderer-Backend-todo.md)
+- [Metal：MSL 反射与 Console 工具链](../Metal/03-MSL-Reflection-And-Console-Toolchain.md)
+- [Metal：StructuredBuffer 与 Compute UAV](../Metal/12-StructuredBuffer-And-Compute-UAV.md)

@@ -36,13 +36,60 @@ namespace Tiny3D
 {
     namespace
     {
-        bool parseVersion(const String &str, bool &hasVersion, uint32_t &version, String &outMessage)
+        bool parseVersion(const String &str, HLSLTarget language, bool &hasVersion, uint32_t &version, String &outMessage)
         {
             hasVersion = !str.empty();
             version = 0;
             if (!hasVersion)
             {
                 return true;
+            }
+
+            if (language == HLSLTarget::kMslMacOS || language == HLSLTarget::kMslIOS)
+            {
+                // 支持点分格式（如 "2.1" / "2.1.0"）以及 SPIRV-Cross 编码整数（如 "20100"）
+                if (str.find('.') != String::npos)
+                {
+                    uint32_t parts[3] = { 0, 0, 0 };
+                    size_t partIdx = 0;
+                    size_t start = 0;
+                    while (start <= str.size())
+                    {
+                        if (partIdx >= 3)
+                        {
+                            outMessage = "Invalid MSL target version '" + str + "'.";
+                            return false;
+                        }
+                        const size_t dot = str.find('.', start);
+                        const String seg = (dot == String::npos) ? str.substr(start) : str.substr(start, dot - start);
+                        if (seg.empty())
+                        {
+                            outMessage = "Invalid MSL target version '" + str + "'.";
+                            return false;
+                        }
+                        for (char c : seg)
+                        {
+                            if (c < '0' || c > '9')
+                            {
+                                outMessage = "Invalid MSL target version '" + str + "'.";
+                                return false;
+                            }
+                        }
+                        parts[partIdx++] = (uint32_t)std::stoul(seg);
+                        if (dot == String::npos)
+                        {
+                            break;
+                        }
+                        start = dot + 1;
+                    }
+                    if (partIdx < 2 || parts[0] == 0 || parts[1] >= 100 || parts[2] >= 100)
+                    {
+                        outMessage = "Invalid MSL target version '" + str + "'.";
+                        return false;
+                    }
+                    version = spirv_cross::CompilerMSL::Options::make_msl_version(parts[0], parts[1], parts[2]);
+                    return true;
+                }
             }
 
             for (char c : str)
@@ -54,6 +101,14 @@ namespace Tiny3D
                 }
             }
             version = (uint32_t)std::stoul(str);
+
+            if ((language == HLSLTarget::kMslMacOS || language == HLSLTarget::kMslIOS)
+                && version < spirv_cross::CompilerMSL::Options::make_msl_version(1, 0))
+            {
+                outMessage = "Invalid MSL target version '" + str
+                    + "': expected SPIRV-Cross make_msl_version encoding (e.g. 20100) or 'major.minor' (e.g. 2.1).";
+                return false;
+            }
             return true;
         }
 
@@ -69,6 +124,20 @@ namespace Tiny3D
             case HLSLStage::kVertex:
             default:                    return spv::ExecutionModelVertex;
             }
+        }
+
+        // 将 SPIR-V OpName 中的 '.' 归一化为 '_'（新版 SPIRV-Cross 的 get_name() 保留原始点号，如 "type.RWStructuredBuffer.uint" / "counter.var.gVisible"）
+        String normalizeOpName(const String &raw)
+        {
+            String normalized = raw;
+            for (char &c : normalized)
+            {
+                if (c == '.')
+                {
+                    c = '_';
+                }
+            }
+            return normalized;
         }
 
         // GLSL 的 SSBO 不区分 StructuredBuffer / ByteAddressBuffer / Append / Consume，DXC 只把种类写在块类型名上，
@@ -104,7 +173,7 @@ namespace Tiny3D
 
             for (const auto &res : resources.storage_buffers)
             {
-                const String typeName = compiler.get_name(res.base_type_id);
+                const String typeName = normalizeOpName(compiler.get_name(res.base_type_id));
 
                 const BufferKind *kind = nullptr;
                 for (const BufferKind &k : kKinds)
@@ -121,7 +190,7 @@ namespace Tiny3D
                     continue;
                 }
 
-                String name = compiler.get_name(res.id);
+                String name = normalizeOpName(compiler.get_name(res.id));
                 if (::strcmp(kind->tag, "cnt") == 0)
                 {
                     if (name.compare(0, kCounterPrefix.size(), kCounterPrefix) != 0)
@@ -167,7 +236,7 @@ namespace Tiny3D
 
         bool hasVersion = false;
         uint32_t intVersion = 0;
-        if (!parseVersion(target.version, hasVersion, intVersion, outMessage))
+        if (!parseVersion(target.version, target.language, hasVersion, intVersion, outMessage))
         {
             return false;
         }
@@ -231,7 +300,9 @@ namespace Tiny3D
                 return false;
             }
 
-            compiler->set_entry_point(entryPoint.empty() ? String("main") : entryPoint, executionModel(stage));
+            const String resolvedEntry = entryPoint.empty() ? String("main") : entryPoint;
+            const spv::ExecutionModel execModel = executionModel(stage);
+            compiler->set_entry_point(resolvedEntry, execModel);
 
             spirv_cross::CompilerGLSL::Options opts = compiler->get_common_options();
             if (hasVersion)
@@ -240,7 +311,8 @@ namespace Tiny3D
             }
             opts.es = (target.language == HLSLTarget::kEssl);
             opts.force_temporary = false;
-            opts.separate_shader_objects = true;
+            // GS/HS/DS 在 GLSL 下启用 separate_shader_objects 会产生无实例名的 in/out gl_PerVertex 重声明冲突，仅 VS/PS 开启
+            opts.separate_shader_objects = (stage == HLSLStage::kVertex || stage == HLSLStage::kPixel);
             opts.flatten_multidimensional_arrays = false;
             opts.enable_420pack_extension =
                 (target.language == HLSLTarget::kGlsl) && (!hasVersion || opts.version >= 420);
@@ -286,14 +358,35 @@ namespace Tiny3D
                     : spirv_cross::CompilerMSL::Options::macOS;
                 msl->set_msl_options(mslOpts);
 
-                // DXC 给 texture / sampler 的 binding 与 HLSL register 一致（t0、s0...），
-                // Metal 的 texture 与 sampler 各自从 0 编号
+                // 统一 MSL 入口函数名为 "main0"，与 T3DMetalContext.mm / T3DMetalMSLReflect.cpp 的首选入口规则一致
+                if (resolvedEntry != "main0")
+                {
+                    msl->rename_entry_point(resolvedEntry, "main0", execModel);
+                }
+
+                // DXC 给 cbuffer / texture / sampler / UAV 的 binding 分别从 0 开始，
+                // Metal 中 uniform_buffers 与 storage_buffers 共用 [[buffer(N)]]，
+                // separate_images 与 storage_images 共用 [[texture(N)]]，须分别连续编号避免槽位冲突
                 const auto resources = msl->get_shader_resources();
+
+                uint32_t bufferBinding = 0;
+                for (const auto &ubo : resources.uniform_buffers)
+                {
+                    msl->set_decoration(ubo.id, spv::DecorationBinding, bufferBinding++);
+                }
+                for (const auto &ssbo : resources.storage_buffers)
+                {
+                    msl->set_decoration(ssbo.id, spv::DecorationBinding, bufferBinding++);
+                }
 
                 uint32_t textureBinding = 0;
                 for (const auto &image : resources.separate_images)
                 {
                     msl->set_decoration(image.id, spv::DecorationBinding, textureBinding++);
+                }
+                for (const auto &simg : resources.storage_images)
+                {
+                    msl->set_decoration(simg.id, spv::DecorationBinding, textureBinding++);
                 }
 
                 uint32_t samplerBinding = 0;
@@ -350,6 +443,36 @@ namespace Tiny3D
             if (target.language == HLSLTarget::kGlsl || target.language == HLSLTarget::kEssl)
             {
                 renameStorageBuffers(*compiler);
+
+                // ESSL 300 不允许在跨阶段 varying（VS output / PS input）上使用 layout(location = N)，
+                // SPIRV-Cross 省略 location 后只能按变量名链接；而 DXC 分别命名 out.var.* 与 in.var.*，
+                // 直接链接会导致 PS 读到未匹配的未定义输入。按 SPIR-V location 统一重命名跨阶段接口。
+                if (target.language == HLSLTarget::kEssl && opts.version < 310)
+                {
+                    const auto resources = compiler->get_shader_resources();
+                    if (stage != HLSLStage::kPixel)
+                    {
+                        for (const auto &outVar : resources.stage_outputs)
+                        {
+                            if (compiler->has_decoration(outVar.id, spv::DecorationLocation))
+                            {
+                                const uint32_t loc = compiler->get_decoration(outVar.id, spv::DecorationLocation);
+                                compiler->set_name(outVar.id, "t3d_loc" + std::to_string(loc));
+                            }
+                        }
+                    }
+                    if (stage != HLSLStage::kVertex)
+                    {
+                        for (const auto &inVar : resources.stage_inputs)
+                        {
+                            if (compiler->has_decoration(inVar.id, spv::DecorationLocation))
+                            {
+                                const uint32_t loc = compiler->get_decoration(inVar.id, spv::DecorationLocation);
+                                compiler->set_name(inVar.id, "t3d_loc" + std::to_string(loc));
+                            }
+                        }
+                    }
+                }
             }
 
             if (target.language == HLSLTarget::kHlsl)

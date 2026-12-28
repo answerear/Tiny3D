@@ -73,6 +73,8 @@ namespace Tiny3D
         String      include {};
         /// 输出目标平台语言列表（如 { "hlsl", "glsl", "spirv" }），一次可编译多种语言
         TArray<String>  targets {};
+        /// 目标方言版本覆盖（如 GLSL "430"、ESSL "300"/"310"、HLSL "50"、MSL "20100"/"2.1"），空串表示按 #pragma target 推导
+        String      targetVersion {};
         /// 输出文件的基本名称
         String      baseName {};
         /// 生成 Shader 的 UUID

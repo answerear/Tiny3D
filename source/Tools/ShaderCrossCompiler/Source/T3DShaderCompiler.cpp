@@ -767,13 +767,31 @@ namespace Tiny3D
                 return "310";
             };
 
-            if (tgt.language == HLSLTarget::kEssl)
+            if (!mArgs.targetVersion.empty())
+            {
+                tgt.version = mArgs.targetVersion;
+                if (tgt.language == HLSLTarget::kHlsl)
+                {
+                    StringUtil::replaceAll(tgt.version, ".", "");
+                }
+            }
+            else if (tgt.language == HLSLTarget::kEssl)
             {
                 tgt.version = convertToESSLVersion(snippet.model);
             }
             else if (tgt.language == HLSLTarget::kGlsl)
             {
                 tgt.version = convertToGLSLVersion(snippet.model);
+            }
+            else if (tgt.language == HLSLTarget::kMslMacOS || tgt.language == HLSLTarget::kMslIOS)
+            {
+                // HLSL 的 #pragma target（如 "40"/"50"）不是 MSL 版本号；
+                // 未通过 -m 显式覆盖时统一使用 MSL 2.1（SPIRV-Cross make_msl_version(2, 1) = 20100）。
+                tgt.version = "20100";
+            }
+            else if (tgt.language == HLSLTarget::kSpirV)
+            {
+                tgt.version.clear();
             }
             else
             {

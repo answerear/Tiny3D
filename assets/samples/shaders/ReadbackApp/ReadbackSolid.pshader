@@ -1,0 +1,14 @@
+#pragma fragment frag
+#pragma target 4.0
+
+struct PixelInput
+{
+    float4 position : SV_POSITION;
+    float2 uv       : TEXCOORD0;
+    float4 color    : COLOR0;
+};
+
+float4 frag(PixelInput input) : SV_Target
+{
+    return input.color;
+}
