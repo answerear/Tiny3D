@@ -1,0 +1,34 @@
+#pragma fragment frag
+#pragma target 4.0
+
+cbuffer TexUpdateParams : register(b0)
+{
+    float4 gParams;
+    float4 gCameraPos;
+    float4 gTint;
+};
+
+Texture2D<float4> gTex : register(t0);
+SamplerState samplergTex : register(s0);
+
+struct PixelInput
+{
+    float2 uv          : TEXCOORD0;
+    float3 worldPos    : TEXCOORD1;
+    float3 worldNormal : TEXCOORD2;
+    float4 position    : SV_POSITION;
+};
+
+float4 frag(PixelInput input) : SV_Target
+{
+    float4 c;
+    if (gParams.x >= 0.0f)
+    {
+        c = gTex.SampleLevel(samplergTex, input.uv, gParams.x);
+    }
+    else
+    {
+        c = gTex.Sample(samplergTex, input.uv);
+    }
+    return float4(c.rgb * gTint.rgb, 1.0f);
+}
