@@ -75,6 +75,8 @@ namespace Tiny3D
             mFocusOnShow = false;
         }
 
+        updateFocusAndHoverState();
+
         return true;
     }
 

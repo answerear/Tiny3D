@@ -42,6 +42,8 @@ namespace Tiny3D
             return false;
         }
 
+        updateFocusAndHoverState();
+
         return true;
     }
 

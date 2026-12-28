@@ -88,6 +88,8 @@ namespace Tiny3D
         // T3D_SAFE_DELETE(mNetworkMgr);
 
         T3D_SAFE_DELETE(mMenuEventMgr)
+        T3D_SAFE_DELETE(mShortcutMgr)
+        T3D_SAFE_DELETE(mKeyChordUtil)
         T3D_SAFE_DELETE(mProjectMgr)
         T3D_SAFE_DELETE(mPlayModeCtrl)
         T3D_SAFE_DELETE(mCppBuildSys)
@@ -336,6 +338,10 @@ namespace Tiny3D
             mTestScene = new TestScene();
             mTestScene->build(scene);
 #endif
+
+            // 快捷键编解码与管理器（早于主窗口与各面板创建）
+            mKeyChordUtil = new ImKeyChordUtil();
+            mShortcutMgr = new ImShortcutManager();
 
             // 菜单事件处理管理器
             mMenuEventMgr = new ImMenuEventManager();
@@ -627,6 +633,7 @@ namespace Tiny3D
         if (mMainWindow != nullptr)
         {
             mMainWindow->destroy();
+            mMainWindow = nullptr;
         }
             
         ImWidget::GC();
@@ -642,6 +649,8 @@ namespace Tiny3D
         }
 
         T3D_SAFE_DELETE(mMenuEventMgr);
+        T3D_SAFE_DELETE(mShortcutMgr);
+        T3D_SAFE_DELETE(mKeyChordUtil);
 
         mTextureMgr->unloadAllTextures();
 
@@ -898,6 +907,11 @@ namespace Tiny3D
         ImGui::DockSpaceOverViewport(nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
 
         
+        // 记录更新前的模态弹窗/弹出菜单状态，避免关闭弹窗当帧的按键穿透到底层快捷键
+        const bool modalOrPopupBeforeUpdate = ImDialog::hasActiveDialog()
+            || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+
+        ImWindow::resetFrameFocusState();
         ImWidget::beginUpdate();
         
         if (mMainWindow != nullptr)
@@ -906,7 +920,32 @@ namespace Tiny3D
         }
 
         ImWidget::endUpdate();
-        
+
+        // 采集本帧真实焦点/悬停窗口并驱动统一快捷键分发
+        ImWindow *activeFocusedWnd = ImWindow::getActiveFocusedWindow();
+        ImWindow *hoveredWnd = ImWindow::getHoveredWindow();
+        const uint32_t focusedWindowID = (activeFocusedWnd != nullptr) ? activeFocusedWnd->getID() : 0;
+        const uint32_t hoveredWindowID = (hoveredWnd != nullptr) ? hoveredWnd->getID() : 0;
+
+        UISystem *uiSystem = T3D_AGENT.getUISystem();
+        const bool uiWantsKeyboard = (uiSystem != nullptr && uiSystem->wantsKeyboard());
+        const bool isPlayGameFocused = T3D_AGENT.isPlaying() && (focusedWindowID == ID_GAME_WINDOW);
+
+        if (mShortcutMgr != nullptr)
+        {
+            ImShortcutFrameContext shortcutCtx;
+            shortcutCtx.focusedWindowID = focusedWindowID;
+            shortcutCtx.hoveredWindowID = hoveredWindowID;
+            shortcutCtx.isPlayGameInputActive = isPlayGameFocused;
+            shortcutCtx.isModalOrPopupOpen = modalOrPopupBeforeUpdate
+                || ImDialog::hasActiveDialog()
+                || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+            shortcutCtx.isTextInputActive = io.WantTextInput || uiWantsKeyboard;
+            shortcutCtx.isRightMouseDown = ImGui::IsMouseDown(ImGuiMouseButton_Right);
+            shortcutCtx.isRecordingShortcut = false;
+
+            mShortcutMgr->processShortcuts(shortcutCtx);
+        }
         
         mProjectMgr->update();
 
@@ -921,9 +960,6 @@ namespace Tiny3D
             bool enable = T3D_AGENT.isPlaying();
             if (enable)
             {
-                const ImGuiIO &io = ImGui::GetIO();
-                UISystem *uiSystem = T3D_AGENT.getUISystem();
-                const bool uiWantsKeyboard = (uiSystem != nullptr && uiSystem->wantsKeyboard());
                 // UI 输入框占用键盘时，不再用 ImGui 的文本输入状态关掉引擎输入。
                 if (!uiWantsKeyboard && io.WantTextInput)
                 {
@@ -931,9 +967,7 @@ namespace Tiny3D
                 }
                 else
                 {
-                    ImWindow *focused = ImWindow::getFocusedWindow();
-                    enable = (focused != nullptr)
-                        && (focused->getName() == "Game" || focused->getName() == "GameView");
+                    enable = isPlayGameFocused;
                 }
             }
             T3D_INPUT.setEnabled(enable);

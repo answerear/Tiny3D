@@ -130,6 +130,8 @@ namespace Tiny3D
         
         StartOptions mOptions {};
 
+        ImKeyChordUtil      *mKeyChordUtil {nullptr};
+        ImShortcutManager   *mShortcutMgr {nullptr};
         ImMenuEventManager  *mMenuEventMgr {nullptr};
         ImTextureManager    *mTextureMgr {nullptr};
         UIMainWindow          *mMainWindow {nullptr};
