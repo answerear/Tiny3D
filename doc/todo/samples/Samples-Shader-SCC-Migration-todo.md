@@ -2,7 +2,7 @@
 
 > **登记日期**：2026-12-28
 >
-> **状态**：P0、P1 已完成（2026-12-28），待实施 P2～P6。下文保留整体迁移方案与 P0/P1 实测证据，P2～P6 尚待实施。
+> **状态**：P0、P1、P2 已完成（2026-12-28），待实施 P3～P6。下文保留整体迁移方案与 P0～P2 实测证据，P3～P6 尚待实施。
 >
 > **实施顺序**：P0 验证工具链 → P1 建立生成与嵌入流程 → P2 以 `ReadbackApp` 试点 → P3～P5 分批迁移 → P6 收尾公共 Shader。
 >
@@ -32,12 +32,12 @@
 
 下列后端指当前专用 Shader 文件中的实现或选择分支，不表示已通过实机验证。前 12 个图形 Sample 在现有源目录下未找到相应的独立源文件，其专用 Shader 也没有 Vulkan 数据分支。
 
-**P2：基础验证类**
+**P2：基础验证类（已完成）**
 
-- [ ] [`ReadbackApp`](../../../source/Samples/ReadbackApp/ReadbackShaders.cpp)：Solid / Spin VS、Solid / Sample2D PS；D3D11、GL4、GLES3、Metal。首个试点。
-- [ ] [`ResizeWindowApp`](../../../source/Samples/ResizeWindowApp/ResizeWindowShaders.cpp)：Solid / Spin VS、Solid / Sample2D PS；D3D11、GL4、GLES3、Metal。核对常量缓冲名称和布局后再决定是否与 Readback 共用。
-- [ ] [`GPUQueryApp`](../../../source/Samples/GPUQueryApp/GPUQueryShaders.cpp)：Solid VS、Solid / Sample2D / Workload PS；D3D11、GL4、GLES3、Metal。
-- [ ] [`OcclusionCullingApp`](../../../source/Samples/OcclusionCullingApp/OcclusionCullingShaders.cpp)：城市场景 VS / PS；D3D11、GL4、GLES3、Metal。
+- [x] [`ReadbackApp`](../../../source/Samples/ReadbackApp/ReadbackShaders.cpp)：Solid / Spin VS、Solid / Sample2D PS；D3D11、GL4、GLES3、Metal。首个试点。
+- [x] [`ResizeWindowApp`](../../../source/Samples/ResizeWindowApp/ResizeWindowShaders.cpp)：Solid / Spin VS、Solid / Sample2D PS；D3D11、GL4、GLES3、Metal。已核对常量缓冲名（`ResizeDemoCB` vs `ReadbackDemoCB`）与 GL/GLES 下 Sample2D UV 翻转差异，确认不与 Readback 共用源文件。
+- [x] [`GPUQueryApp`](../../../source/Samples/GPUQueryApp/GPUQueryShaders.cpp)：Solid VS、Solid / Sample2D / Workload PS；D3D11、GL4、GLES3、Metal。
+- [x] [`OcclusionCullingApp`](../../../source/Samples/OcclusionCullingApp/OcclusionCullingShaders.cpp)：城市场景 VS / PS；D3D11、GL4、GLES3、Metal。
 
 **P3：常规图形类（当前均有 D3D11、GL4、Metal 分支）**
 
@@ -223,12 +223,50 @@ python generate_sample_shaders.py --verify
 
 ### P2：以 `ReadbackApp` 完成首个端到端迁移
 
-1. 提取 Solid VS、Spin VS、Solid PS、Sample2D PS，核对 `ReadbackDemoCB`、顶点语义、UV 方向和采样器。
-2. 生成专用头文件，改用公共数据接口，保留 `createReadbackShaders()` 的调用方式及原有反射、编译检查。
-3. 对比迁移前后的回读结果、负例检查、`ALL PASS` 状态和退出码。`UNSUPPORTED` 不能算通过。
-4. 试点通过后依次迁移 `ResizeWindowApp`、`GPUQueryApp`、`OcclusionCullingApp`，验证窗口缩放、查询工作负载及遮挡结果。
+- [x] 1. 提取 Solid VS、Spin VS、Solid PS、Sample2D PS，核对 `ReadbackDemoCB`、顶点语义、UV 方向和采样器。
+- [x] 2. 生成专用头文件，改用公共数据接口，保留 `createReadbackShaders()` 的调用方式及原有反射、编译检查。
+- [x] 3. 对比迁移前后的回读结果、负例检查、`ALL PASS` 状态和退出码。`UNSUPPORTED` 不能算通过。
+- [x] 4. 试点通过后依次迁移 `ResizeWindowApp`、`GPUQueryApp`、`OcclusionCullingApp`，验证窗口缩放、查询工作负载及遮挡结果。
 
 **通过条件**：原有可运行后端无新增失败。确认测试有效后删除对应手写字符串，再将试点流程用于其他 Sample。
+
+#### P2 验收记录（2026-12-28）
+
+**1. 发现并独立修复的工具链与生成器缺陷**
+
+1. **ESSL 300 跨阶段 varying 命名不匹配（阻断 OpenGL ES 3.0 链接）**：审阅 `ReadbackApp` 生成的 `essl -m 300` 产物发现，ESSL 300 不允许在 VS output / PS input 上使用 `layout(location = N)`，只能按变量名链接；而 DXC 默认将 VS 输出命名为 `out_var_*`、PS 输入命名为 `in_var_*`，直接链接会导致 PS 读取未定义输入。已在 [`T3DSpirvCrossDriver.cpp`](../../../source/Tools/HLSLCross/Source/T3DSpirvCrossDriver.cpp) 中修复：当目标为 `HLSLTarget::kEssl` 且 `opts.version < 310` 时，按 SPIR-V `DecorationLocation` 将跨阶段接口（非 FS 的 `stage_outputs` 与非 VS 的 `stage_inputs`）统一重命名为 `t3d_loc<N>`，同时保留 VS 顶点输入（`layout(location = N) in in_var_*`）与 FS 输出（`layout(location = 0) out out_var_SV_Target`）不变。修复后全部 4 个 Sample 共 10 对 ESSL 300 VS/PS varying 100% 一致并通过 `glslangValidator -l` 校验，且 `Common`（ESSL 310+）产物零变化。
+2. **生成器缓存键遗漏 `HLSLCross` 动态库**：修改 `HLSLCross` 并重建后，因 `scc.exe` 二进制哈希不变导致旧缓存命中。已在 [`generate_sample_shaders.py`](../../../source/Tools/SampleShaderEmbedder/generate_sample_shaders.py) 的 `compute_tool_fingerprint()` 中补入 `HLSLCross.dll` / `libHLSLCross.dylib` / `libHLSLCross.so`。
+3. **显式绑定槽位契约**：`ReadbackApp`、`ResizeWindowApp`、`GPUQueryApp` 均以手动 RHI `setPSSamplers(0, ...)` 绑定槽位 0；未写 `: register(...)` 时 DXC 会将 `SamplerState` 自动分配到 `s1` 导致槽位偏移。上述三个 Sample 的 Sample2D PS 均在权威 HLSL 源中显式声明 `Texture2D<float4> uTex : register(t0);` 与 `SamplerState sampleruTex : register(s0);`（这批 Sample 不含 Vulkan 目标，无 binding 冲突）。
+
+**2. `ResizeWindowApp` 与 `ReadbackApp` 核对结论（不共用源码）**
+
+- 常量缓冲名称不同：`ReadbackDemoCB` vs `ResizeDemoCB`（GL4/GLES3 运行时按 `ConstantBuffer::getName()` 与 uniform block 名匹配绑定）。
+- `Sample2D PS` 的 V 坐标翻转策略不同：`ReadbackApp` 在 VB 层面仅对 Q1 翻转 V（Q2/Q3/Q4 为 CPU 上传 top-down），因此 `ReadbackSample2D.pshader` 全后端均不翻转 V；`ResizeWindowApp` 与 `GPUQueryApp` 的 VB 不翻转 V，在 `ResizeSample2D.pshader` / `GPUQuerySample2D.pshader` 中通过 `#if defined(TINY3D_OPENGL) || defined(TINY3D_OPENGLES)` 翻转 `1.0f - input.uv.y`。
+
+**3. 迁移产物清单（14 个权威 HLSL 源、20 个专用生成头文件）**
+
+- **`ReadbackApp`**：`assets/samples/shaders/ReadbackApp/Readback{Solid,Spin}.vshader`、`Readback{Solid,Sample2D}.pshader` → `source/Samples/ReadbackApp/Generated/ReadbackShaders_{hlsl,gl4,gles3,msl_osx,msl_ios}.h`（`namespace Tiny3D::ReadbackGenerated`）；重构 [`ReadbackShaders.cpp`](../../../source/Samples/ReadbackApp/ReadbackShaders.cpp)，删除全部手写多后端字符串。
+- **`ResizeWindowApp`**：`assets/samples/shaders/ResizeWindowApp/Resize{Solid,Spin}.vshader`、`Resize{Solid,Sample2D}.pshader` → `source/Samples/ResizeWindowApp/Generated/ResizeWindowShaders_{hlsl,gl4,gles3,msl_osx,msl_ios}.h`（`namespace Tiny3D::ResizeWindowGenerated`）；重构 [`ResizeWindowShaders.cpp`](../../../source/Samples/ResizeWindowApp/ResizeWindowShaders.cpp)，删除全部手写多后端字符串。
+- **`GPUQueryApp`**：`assets/samples/shaders/GPUQueryApp/GPUQuerySolid.vshader`、`GPUQuery{Solid,Sample2D,Workload}.pshader`（保留 `[loop]` 防止工作负载循环被消除）→ `source/Samples/GPUQueryApp/Generated/GPUQueryShaders_{hlsl,gl4,gles3,msl_osx,msl_ios}.h`（`namespace Tiny3D::GPUQueryGenerated`）；重构 [`GPUQueryShaders.cpp`](../../../source/Samples/GPUQueryApp/GPUQueryShaders.cpp)，删除全部手写多后端字符串。
+- **`OcclusionCullingApp`**：`assets/samples/shaders/OcclusionCullingApp/City.{vshader,pshader}`（`row_major float4x4` 对接 `Tiny3DPerDraw` / `Tiny3DPerFrame` / `tiny3d_CameraParams` / `CityParams`）→ `source/Samples/OcclusionCullingApp/Generated/OcclusionCullingShaders_{hlsl,gl4,gles3,msl_osx,msl_ios}.h`（`namespace Tiny3D::OcclusionCullingGenerated`）；重构 [`OcclusionCullingShaders.cpp`](../../../source/Samples/OcclusionCullingApp/OcclusionCullingShaders.cpp)，删除全部手写多后端字符串并清理原文件顶部零散的 `Core/Include/` 子头文件 include，确认 `tiny3d_enable_reflection`（`rpp.exe`）零错误通过。
+- 四个 Sample 的 `essl` 均配置 `targetOverrides: { "essl": { "version": "300" } }` 维持 OpenGL ES 3.0 最低要求；`spirv` 在清单 `exceptions` 中显式登记为 `unsupported`（原 Sample 均无 Vulkan 路径），`essl` / `msl_macos` / `msl_ios` 显式登记为 `unverified`（无对应硬件设备）。
+
+**4. Windows x64（RTX 5060）迁移前后实机对照与校验结果**
+
+| Sample（测试命令） | 后端 | 迁移前基线 | 迁移后实测 | 结论 |
+| --- | --- | --- | --- | --- |
+| `ReadbackApp --frames=60` | Direct3D11 | `exit=0`, `ALL PASS (frames=61, pass=308, fail=0 \| Full=1 ROI=1 Snap=1 MSAA=1 Linear=1 Neg=1)` | `exit=0`, `ALL PASS (frames=61, pass=308, fail=0 \| Full=1 ROI=1 Snap=1 MSAA=1 Linear=1 Neg=1)` | 通过，反射 `ReadbackDemoCB` / `uTex(t0,s0)` 一致 |
+| `ReadbackApp --frames=60` | OpenGL 4 | `exit=0`, `ALL PASS (frames=61, pass=308, fail=0 \| Full=1 ROI=1 Snap=1 MSAA=1 Linear=1 Neg=1)` | `exit=0`, `ALL PASS (frames=61, pass=308, fail=0 \| Full=1 ROI=1 Snap=1 MSAA=1 Linear=1 Neg=1)` | 通过，UBO/Combined Sampler 绑定 `t0 s0` 一致 |
+| `ReadbackApp --frames=60` | Vulkan（负例） | 提示无内嵌源并退出 | `SampleShaderSource: missing embedded shader source ... target=[spirv]`, `exit=1` | 通过，缺失目标清晰报错、不回退 HLSL |
+| `ResizeWindowApp --frames=40` | Direct3D11 | `exit=0`, `offscreen RT resized -> 641x359 (total resizes=1)`, 0 ERROR | `exit=0`, `offscreen RT resized -> 641x359 (total resizes=1)`, 0 ERROR | 通过，反射 `ResizeDemoCB` / `uTex(t0,s0)` 一致 |
+| `ResizeWindowApp --frames=40` | OpenGL 4 | `exit=0`, `offscreen RT resized -> 641x359 (total resizes=1)`, 0 ERROR | `exit=0`, `offscreen RT resized -> 641x359 (total resizes=1)`, 0 ERROR | 通过，反射与 `t0 s0` 绑定一致 |
+| `GPUQueryApp --frames=80` | Direct3D11 | `exit=0`, `ALL PASS (frames=81, pass=310, fail=0 \| OCC=1 BIN=1 DYN=1[0..2304] RNG=1 TS=1[light=0.008ms heavy=1.718ms heavy>light:77/77] NEG=1)` | `exit=0`, `ALL PASS (frames=81, pass=310, fail=0 \| OCC=1 BIN=1 DYN=1[0..2304] RNG=1 TS=1[light=0.008ms heavy=1.717ms heavy>light:77/77] NEG=1)` | 通过，Workload 循环保留、`heavy>light` 77/77 |
+| `GPUQueryApp --frames=80` | OpenGL 4 | `exit=0`, `ALL PASS (frames=81, pass=314, fail=0 \| OCC=1 BIN=1 DYN=1[0..2304] RNG=1 TS=1[light=0.003ms heavy=2.264ms heavy>light:78/78] NEG=1)` | `exit=0`, `ALL PASS (frames=81, pass=314, fail=0 \| OCC=1 BIN=1 DYN=1[0..2304] RNG=1 TS=1[light=0.003ms heavy=1.713ms heavy>light:78/78] NEG=1)` | 通过，Workload 循环保留、`heavy>light` 78/78 |
+| `OcclusionCullingApp --check-culling` | Direct3D11 | 1521 objects, OC visible `106.6 / 685.9`, `0 / 41 frames bad`, 0 ERROR | 1521 objects, OC visible `106.9 / 687.5`, `42 frames checked, 0 / 42 frames bad`, 0 ERROR | 通过，4 个 CB 反射与遮挡剔除一致 |
+| `OcclusionCullingApp --check-culling` | OpenGL 4 | 1521 objects, OC visible `106.4 / 684.1`, `0 / 41 frames bad`, 0 ERROR | 1521 objects, OC visible `118.2 / 746.6`, `since start 0 / 65 frames bad`, 0 ERROR | 通过，4 个 UBO 反射与遮挡剔除一致 |
+
+- **全量离线校验**：`python source/Tools/SampleShaderEmbedder/generate_sample_shaders.py --verify` 返回 `exit=0`（`compiled=204 | matched=26 | missing=0 | stale=0 | extra=0`）。
+- **未验证目标说明**：Android（`essl` 300）、macOS（`msl_macos`）与 iOS（`msl_ios`）因当前环境无对应实机设备标为 `unverified`（其中 ESSL 300 已完成 `glslangValidator -l` 与 `t3d_loc*` 跨阶段接口静态验证，MSL 已完成 `main0` 入口与 `[[buffer]]`/`[[texture]]`/`[[sampler]]` 槽位人工审阅）；Vulkan（`spirv`）维持原 Sample 不支持状态，登记为 `unsupported`。
 
 ### P3：常规图形 Sample
 
