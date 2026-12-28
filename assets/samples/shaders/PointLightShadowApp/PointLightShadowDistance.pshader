@@ -1,0 +1,21 @@
+#pragma fragment frag
+#pragma target 4.0
+
+cbuffer PLShadowParams : register(b0)
+{
+    float4 gLightPosRange;
+};
+
+struct PixelInput
+{
+    float3 worldPos    : TEXCOORD0;
+    float3 worldNormal : TEXCOORD1;
+    float3 color       : TEXCOORD2;
+    float4 position    : SV_POSITION;
+};
+
+float4 frag(PixelInput input) : SV_Target
+{
+    float d = length(input.worldPos - gLightPosRange.xyz) / gLightPosRange.w;
+    return float4(d, d * d, 0.0f, 1.0f);
+}
