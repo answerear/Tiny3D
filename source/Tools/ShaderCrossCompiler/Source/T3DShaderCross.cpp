@@ -64,6 +64,24 @@ namespace Tiny3D
             ret = parse(argc, argv, args);
             if (!ret)
             {
+                if (args.hasOptions(Args::OPT_PRINT_HELP))
+                {
+                    printUsage();
+                }
+                break;
+            }
+
+            if (args.hasOptions(Args::OPT_PRINT_HELP))
+            {
+                printUsage();
+                ret = true;
+                break;
+            }
+
+            if (args.hasOptions(Args::OPT_PRINT_VERSION))
+            {
+                printVersion();
+                ret = true;
                 break;
             }
 
@@ -1021,29 +1039,30 @@ namespace Tiny3D
 
     void ShaderCross::printUsage()
     {
-        printf("Usage : ");
-        printf("  scc input_file -t target[,target...] [options]");
-        printf("    input_file : The source file.");
-        printf("    -t target_language : Target shading language(s), comma-separated for multiple (glsl, hlsl, essl, spirv, msl_macos, msl_ios). e.g. -t hlsl,glsl,spirv");
-        printf("    Options : ");
-        printf("      -v : Print version.");
-        printf("      -h : Print help.");
-        printf("      -o output_dir : Set the output dir.");
-        printf("      -n base_name : Output file base name.");
-        printf("      -On : n is the optimization level from 0 to 3.");
-        printf("      -d : Translate high level shader language to target shader language with debug information.");
-        printf("      -b : Output file in binary file format. Default is json file format.");
-        printf("      -i : Including file path.");
-        printf("      -u uuid : Assigning UUID to the generated shader.");
-        printf("      -N : The input shader is native shader, such as hlsl, glsl, metal. It is not shader lab.");
-        printf("      -D macro[=value] : Define a preprocessor macro. Can be specified multiple times. Only effective with -N.");
+        printf("Usage : \n");
+        printf("  scc input_file -t target[,target...] [options]\n");
+        printf("    input_file : The source file.\n");
+        printf("    -t target_language : Target shading language(s), comma-separated for multiple (glsl, hlsl, essl, spirv, msl_macos, msl_ios). e.g. -t hlsl,glsl,spirv\n");
+        printf("    Options : \n");
+        printf("      -v : Print version.\n");
+        printf("      -h : Print help.\n");
+        printf("      -o output_dir : Set the output dir.\n");
+        printf("      -n base_name : Output file base name.\n");
+        printf("      -m version : Override target language version (e.g. glsl: 400/430/450, essl: 300/310/320, hlsl: 40/50, msl: 2.0/2.1/20100).\n");
+        printf("      -On : n is the optimization level from 0 to 3.\n");
+        printf("      -d : Translate high level shader language to target shader language with debug information.\n");
+        printf("      -b : Output file in binary file format. Default is json file format.\n");
+        printf("      -i : Including file path.\n");
+        printf("      -u uuid : Assigning UUID to the generated shader.\n");
+        printf("      -N : The input shader is native shader, such as hlsl, glsl, metal. It is not shader lab.\n");
+        printf("      -D macro[=value] : Define a preprocessor macro. Can be specified multiple times. Only effective with -N.\n");
     }
 
     //--------------------------------------------------------------------------
 
     void ShaderCross::printVersion()
     {
-        printf("Shader Cross Compiler Version : %s", CURRENT_VERSION_STR);
+        printf("Shader Cross Compiler Version : %s\n", CURRENT_VERSION_STR);
     }
 
     //--------------------------------------------------------------------------
@@ -1170,6 +1189,19 @@ namespace Tiny3D
 
                 ++i;
                 args.baseName = argv[i];
+            }
+            else if (strcmp(argv[i], "-m") == 0)
+            {
+                // 覆盖目标方言版本号（如 GLSL 430、ESSL 300/310、HLSL 50、MSL 2.1/20100）
+                if (argc - 1 == i)
+                {
+                    SCC_LOG_ERROR("Missing target version ! Use -h for help.");
+                    ret = false;
+                    break;
+                }
+
+                ++i;
+                args.targetVersion = argv[i];
             }
             else if (strcmp(argv[i], "-o") == 0)
             {
