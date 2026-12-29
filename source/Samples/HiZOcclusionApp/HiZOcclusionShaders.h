@@ -26,7 +26,7 @@
 #define __HIZ_OCCLUSION_SHADERS_H__
 
 
-#include "Tiny3D.h"
+#include <Tiny3D.h>
 
 
 namespace Tiny3D

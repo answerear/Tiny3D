@@ -1,0 +1,32 @@
+// HiZOcclusionApp authoritative HLSL fragment shader for non-Hi-Z fallback surface lighting.
+// Cross-compiled offline by source/Tools/SampleShaderEmbedder/generate_sample_shaders.py via scc.
+
+#pragma fragment frag
+#pragma target 4.0
+
+cbuffer HarborParams : register(b2)
+{
+    float4 gBaseColor;
+    float4 gCameraPos;
+    float4 gLightDir;
+    float4 gSurfaceParams;
+};
+
+struct PixelInput
+{
+    float2 uv          : TEXCOORD0;
+    float3 worldPos    : TEXCOORD1;
+    float3 worldNormal : TEXCOORD2;
+    float4 clipPos     : TEXCOORD3;
+    float  viewDepth   : TEXCOORD4;
+};
+
+float4 frag(PixelInput input) : SV_Target
+{
+    float3 N = normalize(input.worldNormal);
+    float3 L = normalize(gLightDir.xyz);
+    float ndotl = saturate(dot(N, L));
+    float3 col = gBaseColor.rgb * (0.35f + 0.65f * ndotl);
+    col = pow(max(col, 0.0f), 1.0f / 2.2f);
+    return float4(col, 1.0f);
+}
