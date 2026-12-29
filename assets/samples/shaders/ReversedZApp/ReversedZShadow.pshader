@@ -1,0 +1,9 @@
+// ReversedZApp authoritative HLSL fragment shader for depth-only shadow caster pass.
+// Cross-compiled offline by source/Tools/SampleShaderEmbedder/generate_sample_shaders.py via scc.
+
+#pragma fragment frag
+#pragma target 4.0
+
+void frag()
+{
+}

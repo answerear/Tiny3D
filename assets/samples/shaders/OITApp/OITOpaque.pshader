@@ -1,0 +1,19 @@
+// OITApp authoritative HLSL fragment shader for opaque bar architecture and props.
+// Cross-compiled offline by source/Tools/SampleShaderEmbedder/generate_sample_shaders.py via scc.
+
+#pragma fragment frag
+#pragma target 4.0
+
+#include "BarSceneCommon.cginc"
+
+float4 frag(BarPSInput input) : SV_TARGET
+{
+    if (dot(input.normal, input.normal) < 0.01f)
+    {
+        return float4(input.color.rgb, 1.0f);
+    }
+    float3 diffuse;
+    float3 specular;
+    barShade(input.world, normalize(input.normal), diffuse, specular);
+    return float4(input.color.rgb * diffuse + specular * 0.35f, 1.0f);
+}

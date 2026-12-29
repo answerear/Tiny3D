@@ -46,6 +46,8 @@ namespace Tiny3D
                               const HLSLCrossTarget &target,
                               String &outSource,
                               String &outMessage);
+
+        static bool hasStorageBuffers(const TArray<uint8_t> &spirv);
     };
 }
 

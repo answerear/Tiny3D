@@ -1,0 +1,45 @@
+// SoftParticleApp authoritative HLSL pixel shader for camp opaque geometry.
+// Cross-compiled offline by tools/SampleShaderEmbedder/generate_sample_shaders.py via scc.
+
+#pragma fragment frag
+#pragma target 4.0
+
+cbuffer SPSceneParams : register(b0)
+{
+    float4 gFirePosRange;   // xyz - fire light position, w - range
+    float4 gFireColor;      // rgb - flickering fire color times intensity
+    float4 gMoonDir;        // xyz - direction towards the moon
+    float4 gMoonColor;
+    float4 gAmbient;
+    float4 gEyeFog;         // xyz - camera position, w - fog density
+    float4 gFogColor;
+};
+
+struct PixelInput
+{
+    float4 position : SV_POSITION;
+    float3 world    : TEXCOORD0;
+    float3 normal   : TEXCOORD1;
+    float3 color    : TEXCOORD2;
+};
+
+float4 frag(PixelInput input) : SV_TARGET
+{
+    // Glowing embers have no normal and are drawn unlit
+    if (dot(input.normal, input.normal) < 0.01f)
+    {
+        return float4(input.color, 1.0f);
+    }
+
+    float3 n = normalize(input.normal);
+    float3 toFire = gFirePosRange.xyz - input.world;
+    float dist = max(length(toFire), 1e-4f);
+    float ndl = saturate(dot(n, toFire / dist) * 0.85f + 0.15f);
+    float atten = saturate(1.0f - dist / gFirePosRange.w);
+    atten *= atten;
+    float moon = saturate(dot(n, gMoonDir.xyz));
+
+    float3 color = input.color * (gAmbient.rgb + gMoonColor.rgb * moon + gFireColor.rgb * ndl * atten);
+    float fog = 1.0f - exp(-gEyeFog.w * length(input.world - gEyeFog.xyz));
+    return float4(lerp(color, gFogColor.rgb, fog), 1.0f);
+}

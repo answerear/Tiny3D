@@ -1558,30 +1558,12 @@ const char *GRAYSCALE_PIXEL_SHADER =
 
 // id=compute_linear_write | source=assets/samples/shaders/ComputeLinearWrite.cshader | stage=compute | entry=CSMain | defines=TINY3D_DIRECT3D11=1
 const char *COMPUTE_LINEAR_WRITE =
-    "RWByteAddressBuffer gOutput : register(u0);\n"
-    "\n"
-    "static uint3 gl_GlobalInvocationID;\n"
-    "struct SPIRV_Cross_Input\n"
-    "{\n"
-    "    uint3 gl_GlobalInvocationID : SV_DispatchThreadID;\n"
-    "};\n"
-    "\n"
-    "void src_CSMain(uint3 id)\n"
-    "{\n"
-    "    gOutput.Store(id.x * 4 + 0, id.x * 2u);\n"
-    "}\n"
-    "\n"
-    "void comp_main()\n"
-    "{\n"
-    "    uint3 param_var_id = gl_GlobalInvocationID;\n"
-    "    src_CSMain(param_var_id);\n"
-    "}\n"
+    "RWStructuredBuffer<uint> gOutput : register(u0);\n"
     "\n"
     "[numthreads(64, 1, 1)]\n"
-    "void main(SPIRV_Cross_Input stage_input)\n"
+    "void main(uint3 id : SV_DispatchThreadID)\n"
     "{\n"
-    "    gl_GlobalInvocationID = stage_input.gl_GlobalInvocationID;\n"
-    "    comp_main();\n"
+    "    gOutput[id.x] = id.x * 2;\n"
     "}\n";
 
 // id=hdr_emissive_vertex | source=assets/samples/shaders/HDREmissive.vshader | stage=vertex | entry=vert | defines=TINY3D_DIRECT3D11=1

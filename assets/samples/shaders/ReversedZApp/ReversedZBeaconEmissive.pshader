@@ -1,0 +1,26 @@
+// ReversedZApp authoritative HLSL fragment shader for emissive beacons and traffic lights.
+// Cross-compiled offline by source/Tools/SampleShaderEmbedder/generate_sample_shaders.py via scc.
+
+#pragma fragment frag
+#pragma target 4.0
+
+cbuffer BeaconParams : register(b2)
+{
+    float4 gEmissiveColor; // rgb = color, a = intensity
+};
+
+struct PixelInput
+{
+    float2 uv          : TEXCOORD0;
+    float3 worldPos    : TEXCOORD1;
+    float3 worldNormal : TEXCOORD2;
+    float  viewDepth   : TEXCOORD3;
+};
+
+float4 frag(PixelInput input) : SV_Target
+{
+    float3 col = gEmissiveColor.rgb * gEmissiveColor.a;
+    col = col / (col + 0.65f);
+    col = pow(max(col, 0.0f), 1.0f / 2.2f);
+    return float4(col, 1.0f);
+}

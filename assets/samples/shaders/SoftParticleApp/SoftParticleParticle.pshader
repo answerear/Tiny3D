@@ -1,0 +1,47 @@
+// SoftParticleApp authoritative HLSL pixel shader for soft particle depth fade.
+// Uses pixel-exact Texture2D<float>::Load without a sampler, cross-compiled to
+// GLSL texelFetch and MSL texture2d<float>::read by scc.
+
+#pragma fragment frag
+#pragma target 4.0
+
+cbuffer SPParticleParams : register(b0)
+{
+    // x = near, y = far, z = softMode (0 = hard, +1 = soft Standard-Z, -1 = soft Reversed-Z), w = near plane fade distance
+    float4 gSoftParams;
+};
+
+Texture2D<float> gSceneDepth : register(t0);
+
+struct PixelInput
+{
+    float4 position : SV_POSITION;
+    float4 color    : TEXCOORD0;
+    float3 params   : TEXCOORD1;  // xy - corner uv, z - soft fade distance
+    float  viewZ    : TEXCOORD2;
+};
+
+float4 frag(PixelInput input) : SV_TARGET
+{
+    float2 d = input.params.xy * 2.0f - 1.0f;
+    float r2 = dot(d, d);
+    if (r2 >= 1.0f)
+    {
+        discard;
+    }
+    float shape = 1.0f - r2;
+    float alpha = input.color.a * shape * shape;
+
+    if (abs(gSoftParams.z) > 0.5f)
+    {
+        float raw = gSceneDepth.Load(int3(int2(input.position.xy), 0));
+        float n = gSoftParams.x;
+        float f = gSoftParams.y;
+        float sceneZ = (gSoftParams.z < 0.0f)
+            ? (n * f / (n + raw * (f - n)))
+            : (n * f / (f - raw * (f - n)));
+        alpha *= saturate((sceneZ - input.viewZ) / input.params.z);
+    }
+    alpha *= saturate((input.viewZ - gSoftParams.x) / gSoftParams.w);
+    return float4(input.color.rgb, alpha);
+}

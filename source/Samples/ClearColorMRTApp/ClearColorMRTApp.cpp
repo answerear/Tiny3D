@@ -547,6 +547,7 @@ TResult ClearColorMRTApp::applicationDidFinishLaunching(int32_t argc, char *argv
     ClearColorMRTBehaviour::BottleClearMode initialMode = ClearColorMRTBehaviour::BottleClearMode::kNormalMRT;
     bool startPaused = false;
     bool hudVisible = true;
+    bool forceNoDualSource = false;
     for (int32_t i = 1; i < argc; ++i)
     {
         if (argv[i] == nullptr)
@@ -577,6 +578,10 @@ TResult ClearColorMRTApp::applicationDidFinishLaunching(int32_t argc, char *argv
         else if (arg == "--hide-hud")
         {
             hudVisible = false;
+        }
+        else if (arg == "--no-dual-source")
+        {
+            forceNoDualSource = true;
         }
     }
 
@@ -654,7 +659,7 @@ TResult ClearColorMRTApp::applicationDidFinishLaunching(int32_t argc, char *argv
 
     // 3. 创建标准引擎 Shader 与 Material（不支持的后端返回 nullptr 并安全降级）
     const RHICapabilities &caps = T3D_AGENT.getRenderCapabilities();
-    const bool dualSource = caps.supportsDualSourceBlend;
+    const bool dualSource = caps.supportsDualSourceBlend && !forceNoDualSource;
     if (!dualSource)
     {
         T3D_LOG_WARNING(LOG_TAG_APP,

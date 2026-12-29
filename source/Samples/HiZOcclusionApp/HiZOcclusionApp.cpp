@@ -146,8 +146,25 @@ HiZOcclusionApp::~HiZOcclusionApp()
 
 //------------------------------------------------------------------------------
 
-TResult HiZOcclusionApp::applicationDidFinishLaunching(int32_t /*argc*/, char * /*argv*/[])
+TResult HiZOcclusionApp::applicationDidFinishLaunching(int32_t argc, char *argv[])
 {
+    for (int32_t i = 1; i < argc; ++i)
+    {
+        if (argv[i] == nullptr)
+        {
+            continue;
+        }
+        const String arg(argv[i]);
+        if (arg == "--force-sw-reduce")
+        {
+            mForceSWReduction = true;
+        }
+        else if (arg == "--force-fallback")
+        {
+            mForceFallbackSurface = true;
+        }
+    }
+
     ScenePtr scene = T3D_SCENE_MGR.createScene("HarborHiZPier");
     scene->init();
     T3D_SCENE_MGR.setCurrentScene(scene);
@@ -160,7 +177,7 @@ TResult HiZOcclusionApp::applicationDidFinishLaunching(int32_t /*argc*/, char * 
     scene->getRootTransform()->addChild(root);
 
     // 1. 按当前能力与路径按需创建自定义着色器（避免未使用的 Shader 处于未加载态在退出时打警告）
-    mUseHardwareMinMax   = T3D_AGENT.getRenderCapabilities().supportsSamplerMinMax;
+    mUseHardwareMinMax   = !mForceSWReduction && T3D_AGENT.getRenderCapabilities().supportsSamplerMinMax;
     mLinearDepthShader   = createHiZOcclusionShader(HiZShaderKind::kLinearDepth, false, false);
     if (mUseHardwareMinMax)
     {
@@ -170,7 +187,10 @@ TResult HiZOcclusionApp::applicationDidFinishLaunching(int32_t /*argc*/, char * 
     {
         mHiZReduceSWShader = createHiZOcclusionShader(HiZShaderKind::kHiZReduceSW, true, true);
     }
-    mHarborSurfaceShader = createHiZOcclusionShader(HiZShaderKind::kHarborSurface, false, false);
+    if (!mForceFallbackSurface)
+    {
+        mHarborSurfaceShader = createHiZOcclusionShader(HiZShaderKind::kHarborSurface, false, false);
+    }
     mDroneBeaconShader   = createHiZOcclusionShader(HiZShaderKind::kDroneBeacon, false, false);
     mMonitorBoardShader  = createHiZOcclusionShader(HiZShaderKind::kMonitorBoard, true, false);
     if (mHarborSurfaceShader == nullptr)
@@ -270,11 +290,12 @@ void HiZOcclusionApp::setupHiZAndMonitorTextures()
     const bool depthOk = caps.supportsFormat(PixelFormat::E_PF_D24_UNORM_S8_UINT,
         kFormatSupportDepthStencil);
 
-    mUseHardwareMinMax = caps.supportsSamplerMinMax;
+    mUseHardwareMinMax = !mForceSWReduction && caps.supportsSamplerMinMax;
     if (!mUseHardwareMinMax)
     {
         T3D_LOG_WARNING(LOG_TAG_APP,
-            "HiZOcclusionApp : RHICapabilities::supportsSamplerMinMax == false, falling back to 4-tap software Hi-Z reduction !");
+            "HiZOcclusionApp : %s, falling back to 4-tap software Hi-Z reduction !",
+            mForceSWReduction ? "--force-sw-reduce enabled" : "RHICapabilities::supportsSamplerMinMax == false");
     }
 
     const bool reduceShaderOk = mUseHardwareMinMax

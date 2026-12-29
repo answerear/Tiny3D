@@ -1,0 +1,75 @@
+#pragma fragment frag
+#pragma target 4.0
+
+cbuffer ReflectParams : register(b0)
+{
+    float4 gMatParams;
+    float4 gBaseTint;
+    float4 gCameraPos;
+    float4 gLightDir;
+};
+
+TextureCube<float4> gEnvCube : register(t0);
+SamplerState samplergEnvCube : register(s0);
+
+TextureCube<float4> gIrradCube : register(t1);
+SamplerState samplergIrradCube : register(s1);
+
+Texture2D<float4> gAlbedoTex : register(t2);
+SamplerState samplergAlbedoTex : register(s2);
+
+struct PixelInput
+{
+    float2 uv          : TEXCOORD0;
+    float3 worldPos    : TEXCOORD1;
+    float3 worldNormal : TEXCOORD2;
+    float4 position    : SV_POSITION;
+};
+
+float3 srgbToLinear(float3 c)
+{
+    return pow(max(c, 0.0f), 2.2f);
+}
+
+float3 linearToSRGB(float3 c)
+{
+    return pow(max(c, 0.0f), 1.0f / 2.2f);
+}
+
+float4 frag(PixelInput input) : SV_Target
+{
+    float3 N = normalize(input.worldNormal);
+    float3 V = normalize(gCameraPos.xyz - input.worldPos);
+    float3 R = reflect(-V, N);
+
+    float roughness = saturate(gMatParams.x);
+    float metallic  = saturate(gMatParams.y);
+    float maxMip    = gMatParams.z;
+    float envDiffW  = gMatParams.w;
+
+    float3 albedo = gAlbedoTex.Sample(samplergAlbedoTex, input.uv).rgb * gBaseTint.rgb;
+
+    float specMip = roughness * maxMip;
+    float3 specEnv = srgbToLinear(gEnvCube.SampleLevel(samplergEnvCube, R, specMip).rgb);
+
+    float3 irrad = srgbToLinear(gIrradCube.SampleLevel(samplergIrradCube, N, 0.0f).rgb);
+
+    float ndotv = saturate(dot(N, V));
+    float3 F0 = lerp(float3(0.05f, 0.05f, 0.05f), albedo, metallic);
+    float3 fresnel = F0 + (max(float3(1.0f - roughness, 1.0f - roughness, 1.0f - roughness), F0) - F0) * pow(1.0f - ndotv, 4.0f);
+
+    float3 L = normalize(gLightDir.xyz);
+    float3 H = normalize(L + V);
+    float ndotl = saturate(dot(N, L));
+    float ndoth = saturate(dot(N, H));
+    float specPow = lerp(96.0f, 8.0f, roughness);
+    float directSpec = pow(ndoth, specPow) * lerp(0.85f, 0.15f, roughness);
+
+    float3 kD = (1.0f - fresnel) * (1.0f - metallic);
+    float3 diffuseLight = irrad * envDiffW + float3(0.55f, 0.54f, 0.52f) * ndotl;
+    float3 color = kD * albedo * diffuseLight
+                 + specEnv * fresnel * lerp(1.15f, 0.85f, roughness)
+                 + float3(1.0f, 0.98f, 0.95f) * directSpec * lerp(0.35f, 0.75f, metallic);
+
+    return float4(saturate(linearToSRGB(color)), 1.0f);
+}

@@ -26,8 +26,7 @@
 #define __TEXTURE_UPDATE_SHADERS_H__
 
 
-#include "T3DPrerequisites.h"
-#include "T3DTypedef.h"
+#include <Tiny3D.h>
 
 
 namespace Tiny3D

@@ -1,0 +1,12 @@
+// OITApp authoritative HLSL fragment shader for sorted-alpha transparent glass fallback pass.
+// Cross-compiled offline by source/Tools/SampleShaderEmbedder/generate_sample_shaders.py via scc.
+
+#pragma fragment frag
+#pragma target 4.0
+
+#include "BarSceneCommon.cginc"
+
+float4 frag(BarPSInput input) : SV_TARGET
+{
+    return barComputeGlassColor(input);
+}

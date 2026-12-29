@@ -1,0 +1,38 @@
+// ReversedZApp authoritative HLSL fragment shader for procedural atmospheric skybox.
+// Cross-compiled offline by source/Tools/SampleShaderEmbedder/generate_sample_shaders.py via scc.
+
+#pragma fragment frag
+#pragma target 4.0
+
+cbuffer SkyboxParams : register(b3)
+{
+    float4 gSunDir;
+};
+
+struct PixelInput
+{
+    float3 direction : TEXCOORD0;
+};
+
+float4 frag(PixelInput input) : SV_Target
+{
+    float3 dir = normalize(input.direction);
+    float h = saturate(dir.y);
+    float3 zenith  = float3(0.11f, 0.25f, 0.52f);
+    float3 horizon = float3(0.62f, 0.74f, 0.88f);
+    float3 nadir   = float3(0.14f, 0.20f, 0.30f);
+
+    float3 sky = (dir.y >= 0.0f)
+        ? lerp(horizon, zenith, pow(h, 0.52f))
+        : lerp(horizon, nadir, saturate(-dir.y * 4.0f));
+
+    float3 sunDir = normalize(gSunDir.xyz);
+    float sunDot = saturate(dot(dir, sunDir));
+    float sunDisc = smoothstep(0.9992f, 0.9998f, sunDot);
+    float sunHalo = pow(sunDot, 24.0f) * 0.45f;
+    sky += float3(1.0f, 0.88f, 0.68f) * (sunHalo + sunDisc * 1.4f);
+
+    sky = sky / (sky + 0.75f);
+    sky = pow(max(sky, 0.0f), 1.0f / 2.2f);
+    return float4(sky, 1.0f);
+}

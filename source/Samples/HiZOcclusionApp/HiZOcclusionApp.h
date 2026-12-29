@@ -128,6 +128,8 @@ private:
     // ---- Hi-Z 硬件 Min/Max 金字塔与双路监控纹理 ----
     bool                            mHiZEnabled {false};
     bool                            mUseHardwareMinMax {false};
+    bool                            mForceSWReduction {false};
+    bool                            mForceFallbackSurface {false};
     RenderTexturePtr                mDepthColorRT;
     RenderTexturePtr                mDepthStencilRT;
     RenderTargetPtr                 mDepthTarget;

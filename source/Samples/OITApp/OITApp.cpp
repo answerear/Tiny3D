@@ -198,6 +198,7 @@ TResult OITApp::applicationDidFinishLaunching(int32_t argc, char *argv[])
 
     TransparentMode initialMode = TransparentMode::kOITLinkedList;
     bool startPaused = false;
+    bool forceNoDualSource = false;
     for (int32_t i = 1; i < argc; ++i)
     {
         if (argv[i] == nullptr)
@@ -220,6 +221,10 @@ TResult OITApp::applicationDidFinishLaunching(int32_t argc, char *argv[])
         else if (arg == "--dynamic-batch")
         {
             T3D_AGENT.getSettings().renderSettings.enableDynamicBatch = true;
+        }
+        else if (arg == "--no-dual-source")
+        {
+            forceNoDualSource = true;
         }
     }
 
@@ -266,7 +271,7 @@ TResult OITApp::applicationDidFinishLaunching(int32_t argc, char *argv[])
 
     // 2. 创建标准 Shader 与 Material（按能力选择双源或回退材质）
     const RHICapabilities &caps = T3D_AGENT.getRenderCapabilities();
-    const bool dualSource = caps.supportsDualSourceBlend;
+    const bool dualSource = caps.supportsDualSourceBlend && !forceNoDualSource;
     if (!dualSource)
     {
         T3D_LOG_WARNING(LOG_TAG_APP,

@@ -1,0 +1,23 @@
+// ReversedZApp authoritative HLSL fragment shader for unlit depth-precision verification plates.
+// Cross-compiled offline by source/Tools/SampleShaderEmbedder/generate_sample_shaders.py via scc.
+
+#pragma fragment frag
+#pragma target 4.0
+
+cbuffer FlatParams : register(b2)
+{
+    float4 gFlatColor;
+};
+
+struct PixelInput
+{
+    float2 uv          : TEXCOORD0;
+    float3 worldPos    : TEXCOORD1;
+    float3 worldNormal : TEXCOORD2;
+    float  viewDepth   : TEXCOORD3;
+};
+
+float4 frag(PixelInput input) : SV_Target
+{
+    return gFlatColor;
+}

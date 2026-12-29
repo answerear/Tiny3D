@@ -1,0 +1,31 @@
+#pragma fragment frag
+#pragma target 4.0
+
+cbuffer PLSceneParams : register(b0)
+{
+    float4 gLightPosRange;
+    float4 gLightColor;
+    float4 gShadowParams;
+};
+
+struct PixelInput
+{
+    float3 worldPos    : TEXCOORD0;
+    float3 worldNormal : TEXCOORD1;
+    float3 color       : TEXCOORD2;
+    float4 position    : SV_POSITION;
+};
+
+float4 frag(PixelInput input) : SV_Target
+{
+    float3 n = normalize(input.worldNormal);
+    float3 toLight = gLightPosRange.xyz - input.worldPos;
+    float dist = max(length(toLight), 1e-4f);
+    float3 l = toLight / dist;
+    float ndl = saturate(dot(n, l));
+    float atten = saturate(1.0f - dist / gLightPosRange.w);
+    atten *= atten;
+
+    float3 color = input.color * (0.06f + gLightColor.rgb * ndl * atten);
+    return float4(color, 1.0f);
+}

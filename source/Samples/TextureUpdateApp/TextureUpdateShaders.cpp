@@ -23,669 +23,26 @@
  ******************************************************************************/
 
 #include "TextureUpdateShaders.h"
-#include "Kernel/T3DAgent.h"
-#include "Material/T3DPass.h"
-#include "Material/T3DShaderKeyword.h"
-#include "Material/T3DShaderVariant.h"
-#include "Material/T3DTechnique.h"
-#include "Render/T3DRenderState.h"
-#include "Resource/T3DShader.h"
-#include "Resource/T3DShaderManager.h"
-#include "RHI/T3DRHIRenderer.h"
 
-#include <cstring>
+#include "../Common/SampleShaderSource.h"
+
+#if defined(T3D_OS_WINDOWS)
+#include "Generated/TextureUpdateShaders_hlsl.h"
+#include "Generated/TextureUpdateShaders_gl4.h"
+#elif defined(T3D_OS_LINUX)
+#include "Generated/TextureUpdateShaders_gl4.h"
+#elif defined(T3D_OS_OSX)
+#include "Generated/TextureUpdateShaders_msl_osx.h"
+#elif defined(T3D_OS_IOS)
+#include "Generated/TextureUpdateShaders_msl_ios.h"
+#endif
 
 #define LOG_TAG_APP     "APP"
-
 
 namespace Tiny3D
 {
     namespace
     {
-        // =====================================================================
-        // Common Vertex Shader (HLSL / GLSL)
-        // 输入：POSITION, NORMAL, TEXCOORD0
-        // 输出：TEXCOORD0 = uv, TEXCOORD1 = worldPos, TEXCOORD2 = worldNormal
-        // =====================================================================
-
-        const char *kCommonVSHLSL = R"(
-cbuffer type_Tiny3DPerDraw : register(b0)
-{
-    row_major float4x4 Tiny3DPerDraw_tiny3d_ObjectToWorld : packoffset(c0);
-    row_major float4x4 Tiny3DPerDraw_tiny3d_WorldToObject : packoffset(c4);
-};
-
-cbuffer type_Tiny3DPerFrame : register(b1)
-{
-    row_major float4x4 Tiny3DPerFrame_tiny3d_MatrixV : packoffset(c0);
-    row_major float4x4 Tiny3DPerFrame_tiny3d_MatrixP : packoffset(c4);
-    row_major float4x4 Tiny3DPerFrame_tiny3d_MatrixVP : packoffset(c8);
-};
-
-struct VSInput
-{
-    float3 position : POSITION;
-    float3 normal   : NORMAL;
-    float2 uv       : TEXCOORD0;
-};
-
-struct VSOutput
-{
-    float2 uv          : TEXCOORD0;
-    float3 worldPos    : TEXCOORD1;
-    float3 worldNormal : TEXCOORD2;
-    float4 position    : SV_Position;
-};
-
-VSOutput main(VSInput input)
-{
-    VSOutput output;
-    float4 worldPos = mul(Tiny3DPerDraw_tiny3d_ObjectToWorld, float4(input.position, 1.0f));
-    output.position = mul(Tiny3DPerFrame_tiny3d_MatrixVP, worldPos);
-    output.worldPos = worldPos.xyz;
-    output.worldNormal = normalize(mul(Tiny3DPerDraw_tiny3d_ObjectToWorld, float4(input.normal, 0.0f)).xyz);
-    output.uv = input.uv;
-    return output;
-}
-)";
-
-        const char *kCommonVSGL = R"(#version 400
-#extension GL_ARB_separate_shader_objects : require
-
-out gl_PerVertex
-{
-    vec4 gl_Position;
-};
-
-layout(std140) uniform type_Tiny3DPerDraw
-{
-    mat4 tiny3d_ObjectToWorld;
-    mat4 tiny3d_WorldToObject;
-} Tiny3DPerDraw;
-
-layout(std140) uniform type_Tiny3DPerFrame
-{
-    mat4 tiny3d_MatrixV;
-    mat4 tiny3d_MatrixP;
-    mat4 tiny3d_MatrixVP;
-} Tiny3DPerFrame;
-
-layout(location = 0) in vec3 in_var_POSITION;
-layout(location = 1) in vec3 in_var_NORMAL;
-layout(location = 2) in vec2 in_var_TEXCOORD0;
-
-layout(location = 0) out vec2 out_var_TEXCOORD0;
-layout(location = 1) out vec3 out_var_TEXCOORD1;
-layout(location = 2) out vec3 out_var_TEXCOORD2;
-
-void main()
-{
-    vec4 worldPos = vec4(in_var_POSITION, 1.0) * Tiny3DPerDraw.tiny3d_ObjectToWorld;
-    gl_Position = worldPos * Tiny3DPerFrame.tiny3d_MatrixVP;
-    out_var_TEXCOORD0 = in_var_TEXCOORD0;
-    out_var_TEXCOORD1 = worldPos.xyz;
-    out_var_TEXCOORD2 = normalize((vec4(in_var_NORMAL, 0.0) * Tiny3DPerDraw.tiny3d_ObjectToWorld).xyz);
-}
-)";
-
-        const char *kCommonVSMSL = R"(#include <metal_stdlib>
-using namespace metal;
-
-struct Tiny3DPerDraw
-{
-    float4x4 tiny3d_ObjectToWorld;
-    float4x4 tiny3d_WorldToObject;
-};
-
-struct Tiny3DPerFrame
-{
-    float4x4 tiny3d_MatrixV;
-    float4x4 tiny3d_MatrixP;
-    float4x4 tiny3d_MatrixVP;
-};
-
-struct VSIn
-{
-    float3 position [[attribute(0)]];
-    float3 normal   [[attribute(1)]];
-    float2 uv       [[attribute(2)]];
-};
-
-struct VSOut
-{
-    float4 position [[position]];
-    float2 uv;
-    float3 worldPos;
-    float3 worldNormal;
-};
-
-vertex VSOut main0(
-    VSIn in [[stage_in]],
-    constant Tiny3DPerDraw &perDraw [[buffer(0)]],
-    constant Tiny3DPerFrame &perFrame [[buffer(1)]])
-{
-    VSOut out;
-    float4 worldPos = float4(in.position, 1.0f) * perDraw.tiny3d_ObjectToWorld;
-    out.position = worldPos * perFrame.tiny3d_MatrixVP;
-    out.uv = in.uv;
-    out.worldPos = worldPos.xyz;
-    out.worldNormal = normalize((float4(in.normal, 0.0f) * perDraw.tiny3d_ObjectToWorld).xyz);
-    return out;
-}
-)";
-
-        // =====================================================================
-        // 1. Solid Lit Shader (展厅地面网格 + 展台底座)
-        // gParams.x > 0.5 时绘制世界坐标地面网格；gTint.rgb 为主色调
-        // =====================================================================
-
-        const char *kSolidLitPSHLSL = R"(
-cbuffer type_TexUpdateParams : register(b0)
-{
-    float4 TexUpdateParams_gParams : packoffset(c0);
-    float4 TexUpdateParams_gCameraPos : packoffset(c1);
-    float4 TexUpdateParams_gTint : packoffset(c2);
-};
-
-struct PSInput
-{
-    float2 uv          : TEXCOORD0;
-    float3 worldPos    : TEXCOORD1;
-    float3 worldNormal : TEXCOORD2;
-    float4 position    : SV_Position;
-};
-
-float4 main(PSInput input) : SV_Target0
-{
-    float3 n = normalize(input.worldNormal);
-    float3 lightDir = normalize(float3(0.45f, 0.85f, -0.35f));
-    float ndl = saturate(dot(n, lightDir));
-    float3 baseCol = TexUpdateParams_gTint.rgb;
-
-    if (TexUpdateParams_gParams.x > 0.5f)
-    {
-        float2 grid = abs(frac(input.worldPos.xz) - 0.5f);
-        float lineMask = 1.0f - smoothstep(0.45f, 0.49f, max(grid.x, grid.y));
-        baseCol = lerp(baseCol * 1.6f, baseCol, lineMask);
-        float dist = length(input.worldPos.xz);
-        baseCol *= saturate(1.15f - dist * 0.035f);
-    }
-
-    float3 col = baseCol * (0.42f + 0.58f * ndl);
-    return float4(col, 1.0f);
-}
-)";
-
-        const char *kSolidLitPSGL = R"(#version 400
-#extension GL_ARB_separate_shader_objects : require
-
-layout(std140) uniform type_TexUpdateParams
-{
-    vec4 gParams;
-    vec4 gCameraPos;
-    vec4 gTint;
-} TexUpdateParams;
-
-layout(location = 0) in vec2 in_var_TEXCOORD0;
-layout(location = 1) in vec3 in_var_TEXCOORD1;
-layout(location = 2) in vec3 in_var_TEXCOORD2;
-
-layout(location = 0) out vec4 out_var_SV_Target;
-
-void main()
-{
-    vec3 n = normalize(in_var_TEXCOORD2);
-    vec3 lightDir = normalize(vec3(0.45, 0.85, -0.35));
-    float ndl = clamp(dot(n, lightDir), 0.0, 1.0);
-    vec3 baseCol = TexUpdateParams.gTint.rgb;
-
-    if (TexUpdateParams.gParams.x > 0.5)
-    {
-        vec2 grid = abs(fract(in_var_TEXCOORD1.xz) - 0.5);
-        float lineMask = 1.0 - smoothstep(0.45, 0.49, max(grid.x, grid.y));
-        baseCol = mix(baseCol * 1.6, baseCol, lineMask);
-        float dist = length(in_var_TEXCOORD1.xz);
-        baseCol *= clamp(1.15 - dist * 0.035, 0.0, 1.0);
-    }
-
-    vec3 col = baseCol * (0.42 + 0.58 * ndl);
-    out_var_SV_Target = vec4(col, 1.0);
-}
-)";
-
-        const char *kSolidLitPSMSL = R"(#include <metal_stdlib>
-using namespace metal;
-
-struct type_TexUpdateParams
-{
-    float4 gParams;
-    float4 gCameraPos;
-    float4 gTint;
-};
-
-struct PSIn
-{
-    float4 position [[position]];
-    float2 uv;
-    float3 worldPos;
-    float3 worldNormal;
-};
-
-fragment float4 main0(
-    PSIn in [[stage_in]],
-    constant type_TexUpdateParams &TexUpdateParams [[buffer(0)]])
-{
-    float3 N = normalize(in.worldNormal);
-    float3 L = normalize(float3(0.45f, 0.82f, 0.35f));
-    float ndl = saturate(dot(N, L));
-    float3 baseCol = TexUpdateParams.gTint.rgb;
-
-    if (TexUpdateParams.gParams.x > 0.5f)
-    {
-        float2 cell = abs(fract(in.worldPos.xz * 0.5f + 0.5f) - 0.5f);
-        float line = smoothstep(0.03f, 0.0f, min(cell.x, cell.y));
-        baseCol = mix(baseCol, float3(0.28f, 0.34f, 0.42f), line * 0.65f);
-    }
-
-    float3 col = baseCol * (0.42f + 0.58f * ndl);
-    return float4(col, 1.0f);
-}
-)";
-
-        // =====================================================================
-        // 2. Texture2D Sample Shader (展台 1 / 2 / 3)
-        // gParams.x : mipLevel (< 0 时常规 Sample，>= 0 时 SampleLevel)
-        // =====================================================================
-
-        const char *kTex2DPSHLSL = R"(
-cbuffer type_TexUpdateParams : register(b0)
-{
-    float4 TexUpdateParams_gParams : packoffset(c0);
-    float4 TexUpdateParams_gCameraPos : packoffset(c1);
-    float4 TexUpdateParams_gTint : packoffset(c2);
-};
-
-Texture2D<float4> gTex : register(t0);
-SamplerState samplergTex : register(s1);
-
-struct PSInput
-{
-    float2 uv          : TEXCOORD0;
-    float3 worldPos    : TEXCOORD1;
-    float3 worldNormal : TEXCOORD2;
-    float4 position    : SV_Position;
-};
-
-float4 main(PSInput input) : SV_Target0
-{
-    float4 c;
-    if (TexUpdateParams_gParams.x >= 0.0f)
-    {
-        c = gTex.SampleLevel(samplergTex, input.uv, TexUpdateParams_gParams.x);
-    }
-    else
-    {
-        c = gTex.Sample(samplergTex, input.uv);
-    }
-    return float4(c.rgb * TexUpdateParams_gTint.rgb, 1.0f);
-}
-)";
-
-        const char *kTex2DPSGL = R"(#version 400
-#extension GL_ARB_separate_shader_objects : require
-
-layout(std140) uniform type_TexUpdateParams
-{
-    vec4 gParams;
-    vec4 gCameraPos;
-    vec4 gTint;
-} TexUpdateParams;
-
-uniform sampler2D T3D_Combined_t0s1l4gTexsamplergTex;
-
-layout(location = 0) in vec2 in_var_TEXCOORD0;
-layout(location = 1) in vec3 in_var_TEXCOORD1;
-layout(location = 2) in vec3 in_var_TEXCOORD2;
-
-layout(location = 0) out vec4 out_var_SV_Target;
-
-void main()
-{
-    vec4 c;
-    if (TexUpdateParams.gParams.x >= 0.0)
-    {
-        c = textureLod(T3D_Combined_t0s1l4gTexsamplergTex, in_var_TEXCOORD0, TexUpdateParams.gParams.x);
-    }
-    else
-    {
-        c = texture(T3D_Combined_t0s1l4gTexsamplergTex, in_var_TEXCOORD0);
-    }
-    out_var_SV_Target = vec4(c.rgb * TexUpdateParams.gTint.rgb, 1.0);
-}
-)";
-
-        const char *kTex2DPSMSL = R"(#include <metal_stdlib>
-using namespace metal;
-
-struct type_TexUpdateParams
-{
-    float4 gParams;
-    float4 gCameraPos;
-    float4 gTint;
-};
-
-struct PSIn
-{
-    float4 position [[position]];
-    float2 uv;
-    float3 worldPos;
-    float3 worldNormal;
-};
-
-fragment float4 main0(
-    PSIn in [[stage_in]],
-    constant type_TexUpdateParams &TexUpdateParams [[buffer(0)]],
-    texture2d<float> gTex [[texture(0)]],
-    sampler samplergTex [[sampler(0)]])
-{
-    float4 c;
-    if (TexUpdateParams.gParams.x >= 0.0f)
-    {
-        c = gTex.sample(samplergTex, in.uv, level(TexUpdateParams.gParams.x));
-    }
-    else
-    {
-        c = gTex.sample(samplergTex, in.uv);
-    }
-    return float4(c.rgb * TexUpdateParams.gTint.rgb, 1.0f);
-}
-)";
-
-        // =====================================================================
-        // 3. Texture2DArray Shader (展台 4)
-        // gParams.x : sliceIndex, gParams.y : mipLevel
-        // =====================================================================
-
-        const char *kTex2DArrayPSHLSL = R"(
-cbuffer type_TexUpdateParams : register(b0)
-{
-    float4 TexUpdateParams_gParams : packoffset(c0);
-    float4 TexUpdateParams_gCameraPos : packoffset(c1);
-    float4 TexUpdateParams_gTint : packoffset(c2);
-};
-
-Texture2DArray<float4> gTex : register(t0);
-SamplerState samplergTex : register(s1);
-
-struct PSInput
-{
-    float2 uv          : TEXCOORD0;
-    float3 worldPos    : TEXCOORD1;
-    float3 worldNormal : TEXCOORD2;
-    float4 position    : SV_Position;
-};
-
-float4 main(PSInput input) : SV_Target0
-{
-    float3 uvw = float3(input.uv, TexUpdateParams_gParams.x);
-    float4 c = gTex.SampleLevel(samplergTex, uvw, max(0.0f, TexUpdateParams_gParams.y));
-    return float4(c.rgb * TexUpdateParams_gTint.rgb, 1.0f);
-}
-)";
-
-        const char *kTex2DArrayPSGL = R"(#version 400
-#extension GL_ARB_separate_shader_objects : require
-
-layout(std140) uniform type_TexUpdateParams
-{
-    vec4 gParams;
-    vec4 gCameraPos;
-    vec4 gTint;
-} TexUpdateParams;
-
-uniform sampler2DArray T3D_Combined_t0s1l4gTexsamplergTex;
-
-layout(location = 0) in vec2 in_var_TEXCOORD0;
-layout(location = 1) in vec3 in_var_TEXCOORD1;
-layout(location = 2) in vec3 in_var_TEXCOORD2;
-
-layout(location = 0) out vec4 out_var_SV_Target;
-
-void main()
-{
-    vec3 uvw = vec3(in_var_TEXCOORD0, TexUpdateParams.gParams.x);
-    vec4 c = textureLod(T3D_Combined_t0s1l4gTexsamplergTex, uvw, max(0.0, TexUpdateParams.gParams.y));
-    out_var_SV_Target = vec4(c.rgb * TexUpdateParams.gTint.rgb, 1.0);
-}
-)";
-
-        const char *kTex2DArrayPSMSL = R"(#include <metal_stdlib>
-using namespace metal;
-
-struct type_TexUpdateParams
-{
-    float4 gParams;
-    float4 gCameraPos;
-    float4 gTint;
-};
-
-struct PSIn
-{
-    float4 position [[position]];
-    float2 uv;
-    float3 worldPos;
-    float3 worldNormal;
-};
-
-fragment float4 main0(
-    PSIn in [[stage_in]],
-    constant type_TexUpdateParams &TexUpdateParams [[buffer(0)]],
-    texture2d_array<float> gTex [[texture(0)]],
-    sampler samplergTex [[sampler(0)]])
-{
-    uint sliceIdx = static_cast<uint>(max(0.0f, round(TexUpdateParams.gParams.x)));
-    float4 c = gTex.sample(samplergTex, in.uv, sliceIdx, level(max(0.0f, TexUpdateParams.gParams.y)));
-    return float4(c.rgb * TexUpdateParams.gTint.rgb, 1.0f);
-}
-)";
-
-        // =====================================================================
-        // 4. Texture3D Slice Shader (展台 5)
-        // gParams.x : sliceW in [0, 1]
-        // =====================================================================
-
-        const char *kTex3DPSHLSL = R"(
-cbuffer type_TexUpdateParams : register(b0)
-{
-    float4 TexUpdateParams_gParams : packoffset(c0);
-    float4 TexUpdateParams_gCameraPos : packoffset(c1);
-    float4 TexUpdateParams_gTint : packoffset(c2);
-};
-
-Texture3D<float4> gTex : register(t0);
-SamplerState samplergTex : register(s1);
-
-struct PSInput
-{
-    float2 uv          : TEXCOORD0;
-    float3 worldPos    : TEXCOORD1;
-    float3 worldNormal : TEXCOORD2;
-    float4 position    : SV_Position;
-};
-
-float4 main(PSInput input) : SV_Target0
-{
-    float3 uvw = float3(input.uv, TexUpdateParams_gParams.x);
-    float4 c = gTex.SampleLevel(samplergTex, uvw, 0.0f);
-    float edge = step(0.02f, input.uv.x) * step(input.uv.x, 0.98f)
-               * step(0.02f, input.uv.y) * step(input.uv.y, 0.98f);
-    float3 col = lerp(TexUpdateParams_gTint.rgb, c.rgb, edge);
-    return float4(col, 1.0f);
-}
-)";
-
-        const char *kTex3DPSGL = R"(#version 400
-#extension GL_ARB_separate_shader_objects : require
-
-layout(std140) uniform type_TexUpdateParams
-{
-    vec4 gParams;
-    vec4 gCameraPos;
-    vec4 gTint;
-} TexUpdateParams;
-
-uniform sampler3D T3D_Combined_t0s1l4gTexsamplergTex;
-
-layout(location = 0) in vec2 in_var_TEXCOORD0;
-layout(location = 1) in vec3 in_var_TEXCOORD1;
-layout(location = 2) in vec3 in_var_TEXCOORD2;
-
-layout(location = 0) out vec4 out_var_SV_Target;
-
-void main()
-{
-    vec3 uvw = vec3(in_var_TEXCOORD0, TexUpdateParams.gParams.x);
-    vec4 c = textureLod(T3D_Combined_t0s1l4gTexsamplergTex, uvw, 0.0);
-    float edge = step(0.02, in_var_TEXCOORD0.x) * step(in_var_TEXCOORD0.x, 0.98)
-               * step(0.02, in_var_TEXCOORD0.y) * step(in_var_TEXCOORD0.y, 0.98);
-    vec3 col = mix(TexUpdateParams.gTint.rgb, c.rgb, edge);
-    out_var_SV_Target = vec4(col, 1.0);
-}
-)";
-
-        const char *kTex3DPSMSL = R"(#include <metal_stdlib>
-using namespace metal;
-
-struct type_TexUpdateParams
-{
-    float4 gParams;
-    float4 gCameraPos;
-    float4 gTint;
-};
-
-struct PSIn
-{
-    float4 position [[position]];
-    float2 uv;
-    float3 worldPos;
-    float3 worldNormal;
-};
-
-fragment float4 main0(
-    PSIn in [[stage_in]],
-    constant type_TexUpdateParams &TexUpdateParams [[buffer(0)]],
-    texture3d<float> gTex [[texture(0)]],
-    sampler samplergTex [[sampler(0)]])
-{
-    float3 uvw = float3(in.uv, TexUpdateParams.gParams.x);
-    float4 c = gTex.sample(samplergTex, uvw, level(0.0f));
-    float edge = step(0.02f, in.uv.x) * step(in.uv.x, 0.98f)
-               * step(0.02f, in.uv.y) * step(in.uv.y, 0.98f);
-    float3 col = mix(TexUpdateParams.gTint.rgb, c.rgb, edge);
-    return float4(col, 1.0f);
-}
-)";
-
-        // =====================================================================
-        // 5. TextureCube Reflect Shader (展台 6)
-        // gParams.x : mipLevel, gCameraPos.xyz : camera world position
-        // =====================================================================
-
-        const char *kTexCubePSHLSL = R"(
-cbuffer type_TexUpdateParams : register(b0)
-{
-    float4 TexUpdateParams_gParams : packoffset(c0);
-    float4 TexUpdateParams_gCameraPos : packoffset(c1);
-    float4 TexUpdateParams_gTint : packoffset(c2);
-};
-
-TextureCube<float4> gTex : register(t0);
-SamplerState samplergTex : register(s1);
-
-struct PSInput
-{
-    float2 uv          : TEXCOORD0;
-    float3 worldPos    : TEXCOORD1;
-    float3 worldNormal : TEXCOORD2;
-    float4 position    : SV_Position;
-};
-
-float4 main(PSInput input) : SV_Target0
-{
-    float3 N = normalize(input.worldNormal);
-    float3 I = normalize(input.worldPos - TexUpdateParams_gCameraPos.xyz);
-    float3 R = reflect(I, N);
-    float4 env = gTex.SampleLevel(samplergTex, R, max(0.0f, TexUpdateParams_gParams.x));
-    float fresnel = pow(1.0f - saturate(dot(-I, N)), 3.0f);
-    float3 col = env.rgb * TexUpdateParams_gTint.rgb + fresnel * 0.2f;
-    return float4(col, 1.0f);
-}
-)";
-
-        const char *kTexCubePSGL = R"(#version 400
-#extension GL_ARB_separate_shader_objects : require
-
-layout(std140) uniform type_TexUpdateParams
-{
-    vec4 gParams;
-    vec4 gCameraPos;
-    vec4 gTint;
-} TexUpdateParams;
-
-uniform samplerCube T3D_Combined_t0s1l4gTexsamplergTex;
-
-layout(location = 0) in vec2 in_var_TEXCOORD0;
-layout(location = 1) in vec3 in_var_TEXCOORD1;
-layout(location = 2) in vec3 in_var_TEXCOORD2;
-
-layout(location = 0) out vec4 out_var_SV_Target;
-
-void main()
-{
-    vec3 N = normalize(in_var_TEXCOORD2);
-    vec3 I = normalize(in_var_TEXCOORD1 - TexUpdateParams.gCameraPos.xyz);
-    vec3 R = reflect(I, N);
-    vec4 env = textureLod(T3D_Combined_t0s1l4gTexsamplergTex, R, max(0.0, TexUpdateParams.gParams.x));
-    float fresnel = pow(1.0 - clamp(dot(-I, N), 0.0, 1.0), 3.0);
-    vec3 col = env.rgb * TexUpdateParams.gTint.rgb + vec3(fresnel * 0.2);
-    out_var_SV_Target = vec4(col, 1.0);
-}
-)";
-
-        const char *kTexCubePSMSL = R"(#include <metal_stdlib>
-using namespace metal;
-
-struct type_TexUpdateParams
-{
-    float4 gParams;
-    float4 gCameraPos;
-    float4 gTint;
-};
-
-struct PSIn
-{
-    float4 position [[position]];
-    float2 uv;
-    float3 worldPos;
-    float3 worldNormal;
-};
-
-fragment float4 main0(
-    PSIn in [[stage_in]],
-    constant type_TexUpdateParams &TexUpdateParams [[buffer(0)]],
-    texturecube<float> gTex [[texture(0)]],
-    sampler samplergTex [[sampler(0)]])
-{
-    float3 N = normalize(in.worldNormal);
-    float3 I = normalize(in.worldPos - TexUpdateParams.gCameraPos.xyz);
-    float3 R = reflect(I, N);
-    float4 env = gTex.sample(samplergTex, R, level(max(0.0f, TexUpdateParams.gParams.x)));
-    float fresnel = pow(1.0f - saturate(dot(-I, N)), 3.0f);
-    float3 col = env.rgb * TexUpdateParams.gTint.rgb + float3(fresnel * 0.2f);
-    return float4(col, 1.0f);
-}
-)";
-
         const char *getShaderName(TextureUpdateShaderKind kind, bool doubleSided)
         {
             switch (kind)
@@ -705,22 +62,105 @@ fragment float4 main0(
             }
         }
 
-        const char *getPSCode(TextureUpdateShaderKind kind, bool isGL, bool isMetal)
+        SampleShaderSourceSet makeCommonVSSourceSet()
         {
+            SampleShaderSourceSet set {};
+            set.sampleName = "TextureUpdateApp";
+            set.shaderId   = "texture_update_common_vs";
+            set.stage      = SHADER_STAGE::kVertex;
+#if defined(T3D_OS_WINDOWS)
+            set.hlsl = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_COMMON_VS);
+            set.glsl = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_COMMON_VS_GL);
+#elif defined(T3D_OS_LINUX)
+            set.glsl = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_COMMON_VS_GL);
+#elif defined(T3D_OS_OSX)
+            set.mslMacOS = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_COMMON_VS_MSL_OSX);
+#elif defined(T3D_OS_IOS)
+            set.mslIOS = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_COMMON_VS_MSL_IOS);
+#endif
+            return set;
+        }
+
+        bool makePSSourceSet(TextureUpdateShaderKind kind, SampleShaderSourceSet &outSet)
+        {
+            outSet = SampleShaderSourceSet {};
+            outSet.sampleName = "TextureUpdateApp";
+            outSet.stage      = SHADER_STAGE::kPixel;
+
             switch (kind)
             {
             case TextureUpdateShaderKind::kSolidLit:
-                return isMetal ? kSolidLitPSMSL : (isGL ? kSolidLitPSGL : kSolidLitPSHLSL);
+                outSet.shaderId = "texture_update_solid_lit_ps";
+#if defined(T3D_OS_WINDOWS)
+                outSet.hlsl = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_SOLID_LIT_PS);
+                outSet.glsl = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_SOLID_LIT_PS_GL);
+#elif defined(T3D_OS_LINUX)
+                outSet.glsl = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_SOLID_LIT_PS_GL);
+#elif defined(T3D_OS_OSX)
+                outSet.mslMacOS = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_SOLID_LIT_PS_MSL_OSX);
+#elif defined(T3D_OS_IOS)
+                outSet.mslIOS = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_SOLID_LIT_PS_MSL_IOS);
+#endif
+                return true;
+
             case TextureUpdateShaderKind::kTex2DSample:
-                return isMetal ? kTex2DPSMSL : (isGL ? kTex2DPSGL : kTex2DPSHLSL);
+                outSet.shaderId = "texture_update_tex2d_ps";
+#if defined(T3D_OS_WINDOWS)
+                outSet.hlsl = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_TEX2D_PS);
+                outSet.glsl = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_TEX2D_PS_GL);
+#elif defined(T3D_OS_LINUX)
+                outSet.glsl = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_TEX2D_PS_GL);
+#elif defined(T3D_OS_OSX)
+                outSet.mslMacOS = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_TEX2D_PS_MSL_OSX);
+#elif defined(T3D_OS_IOS)
+                outSet.mslIOS = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_TEX2D_PS_MSL_IOS);
+#endif
+                return true;
+
             case TextureUpdateShaderKind::kTex2DArray:
-                return isMetal ? kTex2DArrayPSMSL : (isGL ? kTex2DArrayPSGL : kTex2DArrayPSHLSL);
+                outSet.shaderId = "texture_update_tex2d_array_ps";
+#if defined(T3D_OS_WINDOWS)
+                outSet.hlsl = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_TEX2D_ARRAY_PS);
+                outSet.glsl = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_TEX2D_ARRAY_PS_GL);
+#elif defined(T3D_OS_LINUX)
+                outSet.glsl = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_TEX2D_ARRAY_PS_GL);
+#elif defined(T3D_OS_OSX)
+                outSet.mslMacOS = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_TEX2D_ARRAY_PS_MSL_OSX);
+#elif defined(T3D_OS_IOS)
+                outSet.mslIOS = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_TEX2D_ARRAY_PS_MSL_IOS);
+#endif
+                return true;
+
             case TextureUpdateShaderKind::kTex3DSlice:
-                return isMetal ? kTex3DPSMSL : (isGL ? kTex3DPSGL : kTex3DPSHLSL);
+                outSet.shaderId = "texture_update_tex3d_ps";
+#if defined(T3D_OS_WINDOWS)
+                outSet.hlsl = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_TEX3D_PS);
+                outSet.glsl = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_TEX3D_PS_GL);
+#elif defined(T3D_OS_LINUX)
+                outSet.glsl = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_TEX3D_PS_GL);
+#elif defined(T3D_OS_OSX)
+                outSet.mslMacOS = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_TEX3D_PS_MSL_OSX);
+#elif defined(T3D_OS_IOS)
+                outSet.mslIOS = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_TEX3D_PS_MSL_IOS);
+#endif
+                return true;
+
             case TextureUpdateShaderKind::kTexCubeReflect:
-                return isMetal ? kTexCubePSMSL : (isGL ? kTexCubePSGL : kTexCubePSHLSL);
+                outSet.shaderId = "texture_update_texcube_ps";
+#if defined(T3D_OS_WINDOWS)
+                outSet.hlsl = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_TEXCUBE_PS);
+                outSet.glsl = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_TEXCUBE_PS_GL);
+#elif defined(T3D_OS_LINUX)
+                outSet.glsl = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_TEXCUBE_PS_GL);
+#elif defined(T3D_OS_OSX)
+                outSet.mslMacOS = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_TEXCUBE_PS_MSL_OSX);
+#elif defined(T3D_OS_IOS)
+                outSet.mslIOS = makeTextShaderBlob(TextureUpdateGenerated::TEXTURE_UPDATE_TEXCUBE_PS_MSL_IOS);
+#endif
+                return true;
+
             default:
-                return nullptr;
+                return false;
             }
         }
     }
@@ -736,39 +176,21 @@ fragment float4 main0(
             return nullptr;
         }
 
-        const String &rendererName = renderer->getName();
-        const bool isD3D11 = (rendererName == RHIRenderer::DIRECT3D11);
-        const bool isGL4 = (rendererName == RHIRenderer::OPENGL4);
-        const bool isMetal = (rendererName == RHIRenderer::METAL);
-        if (!isD3D11 && !isGL4 && !isMetal)
+        SampleShaderSourceSet psSet {};
+        if (!makePSSourceSet(kind, psSet))
+        {
+            return nullptr;
+        }
+
+        ShaderVariantPtr vs = createSampleShaderVariant(makeCommonVSSourceSet());
+        ShaderVariantPtr ps = createSampleShaderVariant(psSet);
+        if (vs == nullptr || ps == nullptr)
         {
             T3D_LOG_WARNING(LOG_TAG_APP,
-                "TextureUpdateApp : renderer [%s] has no embedded shader sources yet, degrading gracefully !",
-                rendererName.c_str());
+                "TextureUpdateApp : shader [%s] unavailable on [%s], degrading gracefully !",
+                getShaderName(kind, doubleSided), renderer->getName().c_str());
             return nullptr;
         }
-
-        const char *vsCode = isMetal ? kCommonVSMSL : (isGL4 ? kCommonVSGL : kCommonVSHLSL);
-        const char *psCode = getPSCode(kind, isGL4, isMetal);
-        if (vsCode == nullptr || psCode == nullptr)
-        {
-            return nullptr;
-        }
-
-        const SHADER_LANGUAGE lang = renderer->getShadingLanguage();
-
-        ShaderKeyword vkw;
-        vkw.addKeyword("");
-        vkw.generate();
-        ShaderKeyword pkw(vkw);
-
-        ShaderVariantPtr vs = ShaderVariant::create(std::move(vkw), vsCode, strlen(vsCode));
-        vs->setShaderStage(SHADER_STAGE::kVertex);
-        vs->setLanguage(lang);
-
-        ShaderVariantPtr ps = ShaderVariant::create(std::move(pkw), psCode, strlen(psCode));
-        ps->setShaderStage(SHADER_STAGE::kPixel);
-        ps->setLanguage(lang);
 
         RenderStatePtr renderState = RenderState::create();
         renderState->setBlendDesc(BlendDesc());
@@ -778,25 +200,26 @@ fragment float4 main0(
         rasterDesc.CullMode = doubleSided ? CullingMode::kNone : CullingMode::kBack;
         renderState->setRasterizerDesc(rasterDesc);
 
+        const char *shaderName = getShaderName(kind, doubleSided);
         PassPtr pass = Pass::create("ForwardBase");
         pass->addTag(ShaderLab::kBuiltinTagLightMode, ShaderLab::kBuiltinLightModeForwardBaseStr);
         if (T3D_FAILED(pass->addShaderVariant(vs->getShaderKeyword(), vs)))
         {
-            T3D_LOG_WARNING(LOG_TAG_APP, "TextureUpdateApp : failed to add VS for [%s] !", getShaderName(kind, doubleSided));
+            T3D_LOG_WARNING(LOG_TAG_APP, "TextureUpdateApp : failed to add VS for [%s] !", shaderName);
             return nullptr;
         }
         if (T3D_FAILED(pass->addShaderVariant(ps->getShaderKeyword(), ps)))
         {
-            T3D_LOG_WARNING(LOG_TAG_APP, "TextureUpdateApp : failed to add PS for [%s] !", getShaderName(kind, doubleSided));
+            T3D_LOG_WARNING(LOG_TAG_APP, "TextureUpdateApp : failed to add PS for [%s] !", shaderName);
             return nullptr;
         }
         pass->setRenderState(renderState);
 
-        TechniquePtr tech = Technique::create(String(getShaderName(kind, doubleSided)) + "-Tech");
+        TechniquePtr tech = Technique::create(String(shaderName) + "-Tech");
         tech->addPass(pass);
         tech->addTag(ShaderLab::kBuiltinTagQueue, ShaderLab::kBuiltinQueueGeometryStr);
 
-        ShaderPtr shader = T3D_SHADER_MGR.createShader(getShaderName(kind, doubleSided));
+        ShaderPtr shader = T3D_SHADER_MGR.createShader(shaderName);
         if (shader == nullptr)
         {
             return nullptr;

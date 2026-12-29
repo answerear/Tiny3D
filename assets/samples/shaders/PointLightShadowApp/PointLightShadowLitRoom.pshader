@@ -1,0 +1,48 @@
+#pragma fragment frag
+#pragma target 4.0
+
+cbuffer PLSceneParams : register(b0)
+{
+    float4 gLightPosRange; // xyz = light pos, w = range
+    float4 gLightColor;    // rgb = light color
+    float4 gShadowParams;  // x = mip, y = minVariance, z = bleedReduction, w = enable
+};
+
+TextureCube<float4> gDistanceCube : register(t0);
+SamplerState samplergDistanceCube : register(s0);
+
+struct PixelInput
+{
+    float3 worldPos    : TEXCOORD0;
+    float3 worldNormal : TEXCOORD1;
+    float3 color       : TEXCOORD2;
+    float4 position    : SV_POSITION;
+};
+
+float4 frag(PixelInput input) : SV_Target
+{
+    float3 n = normalize(input.worldNormal);
+    float3 toLight = gLightPosRange.xyz - input.worldPos;
+    float dist = max(length(toLight), 1e-4f);
+    float3 l = toLight / dist;
+    float ndl = saturate(dot(n, l));
+    float atten = saturate(1.0f - dist / gLightPosRange.w);
+    atten *= atten;
+
+    float lit = 1.0f;
+    if (gShadowParams.w > 0.5f)
+    {
+        float2 m = gDistanceCube.SampleLevel(samplergDistanceCube, -l, gShadowParams.x).xy;
+        float d = dist / gLightPosRange.w;
+        if (d > m.x)
+        {
+            float variance = max(m.y - m.x * m.x, gShadowParams.y);
+            float diff = d - m.x;
+            float p = variance / (variance + diff * diff);
+            lit = saturate((p - gShadowParams.z) / (1.0f - gShadowParams.z));
+        }
+    }
+
+    float3 color = input.color * (0.06f + gLightColor.rgb * ndl * atten * lit);
+    return float4(color, 1.0f);
+}

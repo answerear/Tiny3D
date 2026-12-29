@@ -1,0 +1,125 @@
+// HiZOcclusionApp authoritative HLSL fragment shader for harbor surfaces with Hi-Z silhouette rim scattering.
+// Cross-compiled offline by source/Tools/SampleShaderEmbedder/generate_sample_shaders.py via scc.
+
+#pragma fragment frag
+#pragma target 4.0
+
+cbuffer HarborParams : register(b2)
+{
+    float4 gBaseColor;     // rgb=albedo, a=specScale
+    float4 gCameraPos;     // xyz=camera world pos, w=time
+    float4 gLightDir;      // xyz=sun dir, w=hizEdgeGain (main cam=1, security cam=0)
+    float4 gSurfaceParams; // x=surfType(0..3), y=tile, z=hizLod, w=nearFarScale
+};
+
+Texture2D<float4> gHiZMax : register(t0);
+SamplerState samplergHiZMax : register(s0);
+Texture2D<float4> gHiZMin : register(t1);
+SamplerState samplergHiZMin : register(s1);
+
+struct PixelInput
+{
+    float2 uv          : TEXCOORD0;
+    float3 worldPos    : TEXCOORD1;
+    float3 worldNormal : TEXCOORD2;
+    float4 clipPos     : TEXCOORD3;
+    float  viewDepth   : TEXCOORD4;
+};
+
+float4 frag(PixelInput input) : SV_Target
+{
+    float3 N = normalize(input.worldNormal);
+    float3 L = normalize(gLightDir.xyz);
+    float3 V = normalize(gCameraPos.xyz - input.worldPos);
+    float  t = gCameraPos.w;
+    float  surfType = gSurfaceParams.x;
+    float  tile = max(gSurfaceParams.y, 1.0f);
+
+    float3 albedo = gBaseColor.rgb;
+    float  specPow = 32.0f;
+    float  specScale = max(gBaseColor.a, 0.08f);
+
+    if (surfType < 0.5f)
+    {
+        // Pier concrete deck: expansion seams + damp micro-reflection
+        float2 p = input.worldPos.xz * 0.28f;
+        float2 g = abs(frac(p) - 0.5f);
+        float seam = smoothstep(0.46f, 0.495f, max(g.x, g.y));
+        float puddle = 0.5f + 0.5f * sin(p.x * 1.9f + 0.6f) * cos(p.y * 1.7f - 0.4f);
+        albedo *= lerp(0.86f, 1.08f, puddle) * (1.0f - 0.22f * seam);
+        specScale = lerp(0.18f, 0.55f, puddle);
+        specPow = 48.0f;
+    }
+    else if (surfType < 1.5f)
+    {
+        // Shipping container corrugated ribs + top safety stripe
+        float rib = 0.5f + 0.5f * sin(input.uv.x * 3.14159f * tile * 2.0f);
+        float band = smoothstep(0.82f, 0.88f, input.uv.y) * (1.0f - smoothstep(0.92f, 0.96f, input.uv.y));
+        albedo = albedo * (0.80f + 0.24f * rib) + float3(0.22f, 0.21f, 0.19f) * band;
+        specPow = 28.0f;
+    }
+    else if (surfType < 2.5f)
+    {
+        // Dusk harbor water: animated wave normal perturbation
+        float2 wp = input.worldPos.xz * 0.45f;
+        float w1 = sin(wp.x * 1.8f + t * 1.6f) * cos(wp.y * 1.4f - t * 1.2f);
+        float w2 = sin(wp.x * 3.1f - wp.y * 2.4f + t * 2.3f);
+        N = normalize(N + float3(w1 * 0.14f, 0.0f, w2 * 0.14f));
+        albedo = lerp(gBaseColor.rgb, float3(0.06f, 0.18f, 0.28f), 0.5f + 0.5f * w1);
+        specPow = 96.0f;
+        specScale = 0.95f;
+    }
+    else
+    {
+        // Steel gantry crane and truss diagonal pattern
+        float diag = 0.5f + 0.5f * sin((input.uv.x + input.uv.y) * 3.14159f * tile);
+        albedo *= (0.85f + 0.20f * diag);
+        specPow = 64.0f;
+        specScale = 0.65f;
+    }
+
+    float ndotl = saturate(dot(N, L));
+    float ndotv = saturate(dot(N, V));
+    float3 H = normalize(L + V);
+    float spec = pow(saturate(dot(N, H)), specPow) * specScale;
+    float fresnel = pow(1.0f - ndotv, 4.0f);
+
+    float3 sunColor = float3(1.18f, 0.76f, 0.46f);
+    float3 skyColor = float3(0.20f, 0.34f, 0.58f);
+    float3 groundColor = float3(0.11f, 0.10f, 0.13f);
+    float3 hemi = lerp(groundColor, skyColor, N.y * 0.5f + 0.5f);
+
+    float3 col = albedo * (hemi * 0.55f + sunColor * ndotl * 0.95f)
+               + sunColor * spec + skyColor * fresnel * 0.24f;
+
+    // Hi-Z Max-Z / Min-Z pyramid silhouette depth-discontinuity rim scattering
+    if (gLightDir.w > 0.01f)
+    {
+        float2 ndc = input.clipPos.xy / max(input.clipPos.w, 1e-4f);
+#if defined(TINY3D_OPENGL) || defined(TINY3D_OPENGLES)
+        float2 screenUV = float2(ndc.x * 0.5f + 0.5f, ndc.y * 0.5f + 0.5f);
+#else
+        float2 screenUV = float2(ndc.x * 0.5f + 0.5f, 0.5f - ndc.y * 0.5f);
+#endif
+        float lod = max(gSurfaceParams.z - 1.0f, 1.0f);
+        float maxZ = gHiZMax.SampleLevel(samplergHiZMax, screenUV, lod).r;
+        float minZ = gHiZMin.SampleLevel(samplergHiZMin, screenUV, lod).r;
+        float zSpread = max(maxZ - minZ, 0.0f);
+        float curZ = saturate((input.viewDepth - 0.5f) / 119.5f);
+        float fgMask = 1.0f - smoothstep(0.015f, 0.09f, curZ - minZ);
+        float edgeMask = smoothstep(0.06f, 0.28f, zSpread) * fgMask;
+        float rimWeight = 0.22f + 0.78f * pow(1.0f - ndotv, 2.2f);
+        float3 scatterTint = lerp(float3(1.25f, 0.70f, 0.24f), float3(0.42f, 0.88f, 1.05f), saturate(minZ * 2.0f));
+        col += scatterTint * (edgeMask * rimWeight * 0.62f * gLightDir.w);
+    }
+
+    // Dusk atmospheric distance fog
+    float fog = saturate((input.viewDepth - 22.0f) / 62.0f);
+    float3 fogColor = float3(0.14f, 0.17f, 0.26f);
+    col = lerp(col, fogColor, fog * 0.65f);
+
+    // Reinhard tone map + gamma
+    col = col / (col + float3(1.0f, 1.0f, 1.0f));
+    col = pow(max(col, 0.0f), 1.0f / 2.2f);
+    return float4(col, 1.0f);
+}

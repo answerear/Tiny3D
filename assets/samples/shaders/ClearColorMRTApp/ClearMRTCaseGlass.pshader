@@ -1,0 +1,16 @@
+// ClearColorMRTApp authoritative HLSL fragment shader for BlendConstant display-case glass.
+// Cross-compiled offline by source/Tools/SampleShaderEmbedder/generate_sample_shaders.py via scc.
+
+#pragma fragment frag
+#pragma target 4.0
+
+#include "BarSceneCommon.cginc"
+
+float4 frag(BarPSInput input) : SV_TARGET
+{
+    float3 n = barFacing(input);
+    float3 diffuse;
+    float3 specular;
+    barShade(input.world, n, diffuse, specular);
+    return float4(input.color.rgb * diffuse + specular * 0.9f + barReflection(input, n), 1.0f);
+}

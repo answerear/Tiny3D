@@ -1,0 +1,20 @@
+// ClearColorMRTApp authoritative HLSL fragment shader for fullscreen offscreen present pass.
+// Cross-compiled offline by source/Tools/SampleShaderEmbedder/generate_sample_shaders.py via scc.
+
+#pragma fragment frag
+#pragma target 4.0
+
+Texture2D<float4> gSceneColor : register(t0);
+SamplerState samplergSceneColor : register(s0);
+
+struct FullscreenPSIn
+{
+    float4 position : SV_POSITION;
+    float2 uv       : TEXCOORD0;
+};
+
+float4 frag(FullscreenPSIn input) : SV_TARGET
+{
+    float4 col = gSceneColor.SampleLevel(samplergSceneColor, input.uv, 0.0f);
+    return float4(col.rgb, 1.0f);
+}
