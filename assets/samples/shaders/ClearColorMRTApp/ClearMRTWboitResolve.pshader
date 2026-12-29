@@ -1,0 +1,27 @@
+// ClearColorMRTApp authoritative HLSL fragment shader for fullscreen WBOIT resolve pass.
+// Cross-compiled offline by source/Tools/SampleShaderEmbedder/generate_sample_shaders.py via scc.
+
+#pragma fragment frag
+#pragma target 4.0
+
+Texture2D<float4> gWboitAccum  : register(t0);
+Texture2D<float4> gWboitReveal : register(t1);
+
+struct FullscreenPSIn
+{
+    float4 position : SV_POSITION;
+    float2 uv       : TEXCOORD0;
+};
+
+float4 frag(FullscreenPSIn input) : SV_TARGET
+{
+    int3 coord = int3(int2(input.position.xy), 0);
+    float4 accum = gWboitAccum.Load(coord);
+    float reveal = gWboitReveal.Load(coord).r;
+    if (reveal >= 0.9999f && accum.a <= 1e-5f)
+    {
+        discard;
+    }
+    float3 avgColor = accum.rgb / max(accum.a, 1e-5f);
+    return float4(avgColor, saturate(1.0f - reveal));
+}

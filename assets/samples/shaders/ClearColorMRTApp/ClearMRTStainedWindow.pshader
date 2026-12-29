@@ -1,0 +1,35 @@
+// ClearColorMRTApp authoritative HLSL fragment shader for stained glass window.
+// Compile-time variants:
+//   - default (no BAR_DUAL_SOURCE): single-output multiply transmittance fallback
+//   - BAR_DUAL_SOURCE=1           : dual-source blend output (scatter + transmit)
+// Cross-compiled offline by source/Tools/SampleShaderEmbedder/generate_sample_shaders.py via scc.
+
+#pragma fragment frag
+#pragma target 4.0
+
+#include "BarSceneCommon.cginc"
+
+#if defined(BAR_DUAL_SOURCE)
+struct WindowDualPSOut
+{
+    [[vk::location(0), vk::index(0)]] float4 scatter  : SV_Target0;
+    [[vk::location(0), vk::index(1)]] float4 transmit : SV_Target1;
+};
+
+WindowDualPSOut frag(BarPSInput input)
+{
+    float3 diffuse;
+    float3 specular;
+    barShade(input.world, barFacing(input), diffuse, specular);
+    float3 t = barTransmittance(input);
+    WindowDualPSOut o;
+    o.scatter = float4(t * diffuse * 0.18f + specular * 0.9f, 1.0f);
+    o.transmit = float4(t, 1.0f);
+    return o;
+}
+#else
+float4 frag(BarPSInput input) : SV_TARGET
+{
+    return float4(barTransmittance(input), 1.0f);
+}
+#endif
