@@ -1556,16 +1556,6 @@ const char *GRAYSCALE_PIXEL_SHADER =
     "    return stage_output;\n"
     "}\n";
 
-// id=compute_linear_write | source=assets/samples/shaders/ComputeLinearWrite.cshader | stage=compute | entry=CSMain | defines=TINY3D_DIRECT3D11=1
-const char *COMPUTE_LINEAR_WRITE =
-    "RWStructuredBuffer<uint> gOutput : register(u0);\n"
-    "\n"
-    "[numthreads(64, 1, 1)]\n"
-    "void main(uint3 id : SV_DispatchThreadID)\n"
-    "{\n"
-    "    gOutput[id.x] = id.x * 2;\n"
-    "}\n";
-
 // id=hdr_emissive_vertex | source=assets/samples/shaders/HDREmissive.vshader | stage=vertex | entry=vert | defines=TINY3D_DIRECT3D11=1
 const char *HDR_EMISSIVE_VERTEX_SHADER =
     "struct VertexInput\n"

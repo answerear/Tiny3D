@@ -1274,28 +1274,6 @@ const char *GRAYSCALE_PIXEL_SHADER_GL =
     "}\n"
     "\n";
 
-// id=compute_linear_write | source=assets/samples/shaders/ComputeLinearWrite.cshader | stage=compute | entry=CSMain | defines=TINY3D_OPENGL=1
-const char *COMPUTE_LINEAR_WRITE_GL =
-    "#version 450\n"
-    "layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;\n"
-    "\n"
-    "layout(binding = 0, std430) buffer T3D_Buffer_rwsbl7gOutput\n"
-    "{\n"
-    "    uint _m0[];\n"
-    "} T3D_Buffer_rwsbl7gOutput_1;\n"
-    "\n"
-    "void src_CSMain(uvec3 id)\n"
-    "{\n"
-    "    T3D_Buffer_rwsbl7gOutput_1._m0[id.x] = id.x * 2u;\n"
-    "}\n"
-    "\n"
-    "void main()\n"
-    "{\n"
-    "    uvec3 param_var_id = gl_GlobalInvocationID;\n"
-    "    src_CSMain(param_var_id);\n"
-    "}\n"
-    "\n";
-
 // id=hdr_emissive_vertex | source=assets/samples/shaders/HDREmissive.vshader | stage=vertex | entry=vert | defines=TINY3D_OPENGL=1
 const char *HDR_EMISSIVE_VERTEX_SHADER_GL =
     "#version 400\n"
