@@ -1,9 +1,10 @@
 # ED-01 设计与实现计划：TinyEditor 统一命令与快捷键系统
 
 > **任务编号**：`ED-01`（见 `doc/todo/editor/TinyEditor-Menu-Review-And-Capability-Gaps-todo.md` §4.1）  
-> **更新日期**：2026-12-28
+> **更新日期**：2026-12-29  
+> **当前状态**：Phase 1～3 核心架构、首批全局/面板命令、改键窗口与持久化**已全部落地**；依赖 ED-02 / ED-03B / ED-06 / ED-07 / ED-17 的业务命令按规划预留枚举与占位，随对应任务接入。
 >
-> **范围**：本文是命令注册、启用、执行和键位的唯一设计。复用 `ImShortcutManager`，不新增第二套命令管理器。下文为拟实现接口，不代表当前代码已有快捷键路由。
+> **范围**：本文是命令注册、启用、执行和键位的唯一设计。复用 `ImShortcutManager`，不新增第二套命令管理器。
 > **选型方案**：统一命令与作用域表（方案 C），复用 Dear ImGui 键位和焦点（方案 B）；ID 采用**方式 A：独立强类型命令 ID，菜单显式关联、增量迁移**。
 > **影响范围**：仅限编辑器层（`source/Editor/TinyImGui/**` 与 `source/Editor/TinyEditor/**`），**不改动引擎内核**  
 > **原估工作量**：核心闭环 1.5 人日 + 面板上下文 0.5 人日 + 持久化与改键窗口 1.0 人日。方式 A 的基础接口和首批迁移需复估；后续业务命令随对应 ED 任务接入。
@@ -157,7 +158,7 @@ namespace Tiny3D
 }
 ```
 
-> **按键名映射覆盖清单**：`A`–`Z`、`0`–`9`、`F1`–`F12`、`Space`、`Enter`/`Return`、`Tab`、`Escape`/`Esc`、`Backspace`、`Delete`/`Del`、`Insert`/`Ins`、`Home`、`End`、`PageUp`、`PageDown`、`Left`/`Right`/`Up`/`Down`、`=`/`+`/`-`/`[`/`]`/`/`/`,`/`.`/`\``。大小写不敏感，自动去首尾空格。(`.cpp` 中配对使用 `T3D_INIT_SINGLETON(ImKeyChordUtil)`。)
+> **按键名映射覆盖清单**：`A`–`Z`、`0`–`9`、`F1`–`F12`、`Space`、`Enter`/`Return`、`Tab`、`Escape`/`Esc`、`Backspace`/`Back`、`Delete`/`Del`、`Insert`/`Ins`、`Home`、`End`、`PageUp`/`PgUp`、`PageDown`/`PgDown`/`PgDn`、`Left`/`Right`/`Up`/`Down`、`=`/`+`/`-`/`[`/`]`/`/`/`\`/`,`/`.`/`;`/`'`/`\``，以及小键盘 `Keypad0`–`Keypad9`、`KeypadDecimal`/`Divide`/`Multiply`/`Subtract`/`Add`/`Enter`/`Equal`（含 `Num*` 别名）。大小写不敏感，自动去首尾空格。(`.cpp` 中配对使用 `T3D_INSTANTIATE_SINGLETON(ImKeyChordUtil)`。)
 
 ---
 
@@ -359,8 +360,9 @@ namespace Tiny3D
         /// 用户改键（传入 ImGuiKey_None 表示解绑）
         TResult setCustomBinding(const String &commandKey, ImGuiKeyChord newChord);
 
-        /// 还原单条或全部命令为默认键位
-        void resetBinding(const String &commandKey);
+        /// 还原单条命令为默认键位；若任一上下文的默认键位与同作用域其他命令冲突，则拒绝修改并返回失败
+        TResult resetBinding(const String &commandKey);
+        /// 还原全部命令为默认键位
         void resetAllBindings();
 
         /// 批量加载 / 导出用户覆写表（仅保存 activeChord != defaultChord 的差异项）
@@ -390,7 +392,7 @@ namespace Tiny3D
         bool canTriggerInContext(const ImShortcutCommand &cmd,
             const ImShortcutFrameContext &ctx) const;
         bool queryCommandEnabled(const ImShortcutCommand &cmd) const;
-        bool executeCommand(const ImShortcutCommand &cmd) const;
+        bool executeCommand(const ImShortcutCommand &cmd);
         void rebuildSortedIndices();
 
     private:
@@ -421,7 +423,7 @@ namespace Tiny3D
 5. **菜单只走一条路径**。`ImMenuItem::onGUI` 和 `ImMenuItemCheck::onGUI` 按 `data.commandID` 分支：
    - 非 `kNone`：用同一上下文调用 `canExecute`、`getDisplayShortcut` 和 `execute`，勾选仍由有效的 `queryCheck` 读取业务状态。解绑时显示空串；未注册、已注销或上下文无效时置灰。即使执行失败也不回退旧文案、`clicked` 或 `kEvtMenuItemClicked`。
    - `kNone`：未迁移的旧项保留原启用、点击和快捷键展示路径；占位项保持禁用。两者都不会因菜单入池进入键盘分发、改键列表或搜索。
-6. **旧处理器适配**。每个行为优先抽取一套与控件无关的回调。暂时保留 `ON_MENU_ITEM_*` 时，仅由宿主的命令回调捕获原处理器的 `menuID`，通过拟新增的 `ImMenuEventManager::isMenuItemEnabled(menuID)` / `triggerMenuItem(menuID)` 调用；不能反查任意展示菜单，也不模拟点击。旧处理器不存在时拒绝派发，依赖 `widget->getID()` 的先改为显式传 ID，未经适配禁止传空指针。
+6. **旧处理器适配**。每个行为优先抽取一套与控件无关的回调。暂时保留 `ON_MENU_ITEM_*` 时，仅由宿主的命令回调捕获原处理器的 `menuID`，通过 `ImMenuEventManager::hasMenuItemHandler(menuID)` / `isMenuItemEnabled(menuID)` / `triggerMenuItem(menuID)` 调用；不能反查任意展示菜单，也不模拟点击。旧处理器不存在时拒绝派发，依赖 `widget->getID()` 的先改为显式传 ID，未经适配禁止传空指针。
 7. **动态项与注销**。最近场景、布局等仅目标不同的入口可共用一个 `ID_CMD_*`。宿主只在本次查询或执行期间提供目标快照，结束后清除；缺少必要参数时禁用，快捷键和搜索不得沿用上次点击目标。ED-09 组件类型等需独立改键或搜索的动态行为由宿主统一分配 `ImCommandID` 和稳定 key，禁止复用菜单序号。窗口销毁、工程关闭或插件卸载前注销所属记录并使旧请求失效；重建时复核代次，旧搜索结果不得命中新实例。
 
 **旧接口迁移检查**：`ImMenuEventHandler.cpp:90-132,182-220` 的查询表按 ID 保存，注销处理器时只清理点击表，而点击派发可遍历多个处理器。为迁移项同时记录查询、勾选和执行回调所属者，按注册令牌一起解除；同一上下文只允许一个写操作处理器，其他观察者监听业务完成事件。窗口销毁再打开后不能因旧 `emplace` 残留而调用先前实例。`getAllCommands()` 与 `findConflicts()` 返回的引用/指针只在本次同步读取且注册表未变化时有效。
@@ -592,11 +594,11 @@ struct EditorSettings
 | **V3** | 在 Inspector 改名框或 Hierarchy 搜索框中输入文字并按 `F`/`W`/`Del`/`Ctrl+A`/`Ctrl+C` | 全部由文本框正常处理，绝不误删物体或触发编辑器命令；按 `Ctrl+S` 仍可正常保存 |
 | **V4** | 按 `Ctrl+P` 进入 Play 态，点击 `Game` 窗口内部后按游戏键与 `Delete`、`Ctrl+Alt+P` | `Delete` 等编辑命令被隔离不触发，键盘正常送达游戏逻辑；按 `Ctrl+Alt+P` 可穿透退出 Play 态 |
 | **V5** | 打开 `ImMessageBox` 或后台 C++ 编译弹出 `ImProgressDialog` 时按 `Ctrl+S` / `Delete` / `Ctrl+P` | 所有底层快捷键均被拦截，不触发任何操作 |
-| **V6** | 按 `Ctrl+Shift+S`（Save As） | 精确匹配 `Save As`，不会同时误触发 `Ctrl+S`（Save） |
-| **V7** | Phase 2：`Hierarchy` 聚焦按 `Delete` vs `Project` 聚焦按 `Delete`；`Scene` 右键按住按 `W/E/R` | 前者按焦点面板正确分流；后者右键漫游期间不误切 Gizmo 工具 |
+| **V6** | 按带多修饰键的组合键（如 `Ctrl+Alt+P` Stop vs `Ctrl+P` Play；或在改键窗口绑定 `Ctrl+Shift+S` 对照 `Ctrl+S` Save） | 精确匹配修饰键更多的组合键，不会同时误触发少修饰键命令 |
+| **V7** | Phase 2：`Hierarchy` 聚焦按 `Delete` vs `Project` 聚焦按 `Delete`；`Scene` 右键按住按 `W/E/R`（视口工具随 ED-02/03B 落地） | 前者按焦点面板正确分流；后者右键漫游期间不误切 Gizmo 工具 |
 | **V8** | Phase 3：在 `Edit -> Shortcuts...` 中修改 `Save` 键位并重启编辑器 | 菜单栏显示的快捷键文案立即同步更新；重启后自定义键位仍生效；点 Reset 恢复默认 |
 | **V9** | 解绑 Save 后重启，逐个尝试原按键、菜单、工具栏、ED-17 搜索 | 原按键失效且不再显示，显式入口仍可派发，脏文档只保存一次 |
-| **V10** | 未绑键的 About；搜索后卸载命令所属窗口；菜单打开后切换文档 | About 可搜索调用；失效结果和过期目标不可执行，无悬空回调 |
+| **V10** | 未绑键命令（如 `Edit -> Shortcuts...` / `GameObject -> 3D Object -> Cube`，及后续 `About`）；卸载命令所属窗口；右键菜单打开后刷新/修改树节点 | 未绑键命令可在改键列表及后续 ED-17 搜索中访问并调用；失效结果和过期目标不可执行，无悬空回调 |
 | **V11** | Hierarchy 仍有选集，焦点在 Project，鼠标悬停 Scene，按 `Ctrl+D` / `Delete` / `F2` | 不复制场景物体；后两者仅作用于有效资产，禁用时不回退 |
 | **V12** | 令菜单与无关命令底层数值相同；尝试直接传菜单 ID 给 `execute` | 只按显式关联派发；误传控件枚举或裸整数编译失败 |
 | **V13** | 不同标题的两个菜单项及工具栏引用同一命令，改键并重建菜单 | 共用启用条件和键位，注册数不变，单次点击仅派发一次 |
