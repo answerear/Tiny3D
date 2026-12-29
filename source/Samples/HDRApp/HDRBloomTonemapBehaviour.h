@@ -71,6 +71,9 @@ namespace Tiny3D
         TPROPERTY(RTTRFuncName="BloomIntensity", RTTRFuncType="setter")
         void setBloomIntensity(Real intensity) { mBloomIntensity = intensity; }
 
+        void setAllowCompute(bool allow) { mAllowCompute = allow; }
+        void setBloomFormatOverride(PixelFormat format) { mBloomFormatOverride = format; }
+
         void onRenderImage(RenderTexture *src,
                            RenderTexture *dst,
                            RenderTexture *depth) override;
@@ -130,6 +133,12 @@ namespace Tiny3D
         Real mExposure {1.0f};
         Real mThreshold {1.0f};
         Real mBloomIntensity {0.6f};
+
+        bool mAllowCompute {true};
+        PixelFormat mBloomFormatOverride {PixelFormat::E_PF_UNKNOWN};
+        uint64_t mComputeFrameCount {0};
+        uint64_t mComputeDispatchCount {0};
+        uint64_t mPixelBloomFrameCount {0};
     };
 }
 

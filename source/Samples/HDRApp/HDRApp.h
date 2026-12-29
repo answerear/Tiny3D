@@ -47,6 +47,10 @@ protected:  /// from Tiny3D::Application
 
     void applicationWillTerminate() override;
 
+    bool pollEvents() override;
+
+    void onPostRender() override;
+
 protected:
     Tiny3D::ShaderPtr buildLitShader();
     Tiny3D::ShaderPtr buildEmissiveShader();
@@ -74,6 +78,11 @@ protected:
     TArray<Tiny3D::MeshPtr> mMeshes;
     TArray<Tiny3D::MaterialPtr> mMaterials;
     TArray<Tiny3D::Texture2DPtr> mTextures;
+
+    bool mAllowComputeBloom {true};
+    Tiny3D::PixelFormat mBloomFormatOverride {Tiny3D::PixelFormat::E_PF_UNKNOWN};
+    uint32_t mMaxFrames {0};
+    uint32_t mRenderedFrames {0};
 };
 
 
