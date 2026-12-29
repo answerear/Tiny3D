@@ -39,6 +39,8 @@ namespace Tiny3D
         ~UIDockingWindow() override = default;
 
     protected:
+        void onDestroy() override;
+
         bool onGUIBegin() override;
 
         virtual ImGuiWindowFlags flags() const { return ImGuiWindowFlags_NoCollapse; }

@@ -32,6 +32,18 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    void UIDockingWindow::onDestroy()
+    {
+        if (ImShortcutManager::getInstancePtr() != nullptr)
+        {
+            IM_SHORTCUT_MGR.unregisterWindowShortcuts(getID());
+        }
+
+        ImWindow::onDestroy();
+    }
+
+    //--------------------------------------------------------------------------
+
     bool UIDockingWindow::onGUIBegin()
     {
         PushWidgetID();

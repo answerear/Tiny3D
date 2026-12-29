@@ -47,11 +47,14 @@ namespace Tiny3D
         ID_CMD_FILE_OPEN_SCENE,
         ID_CMD_FILE_SAVE,
         ID_CMD_FILE_SAVE_AS,
+        ID_CMD_FILE_VALIDATE_RUNTIME_BUILD,
+        ID_CMD_FILE_EXIT,
 
         // Edit
         ID_CMD_EDIT_UNDO,
         ID_CMD_EDIT_REDO,
         ID_CMD_EDIT_SELECT_PREFAB_ROOT,
+        ID_CMD_EDIT_PREFERENCES,
         ID_CMD_EDIT_SHORTCUTS,
 
         // Game
@@ -61,6 +64,12 @@ namespace Tiny3D
 
         // GameObject
         ID_CMD_GAMEOBJECT_CREATE_EMPTY,
+        ID_CMD_SCENE_CREATE_CUBE,
+        ID_CMD_SCENE_CREATE_SPHERE,
+        ID_CMD_SCENE_CREATE_CAPSULE,
+        ID_CMD_SCENE_CREATE_CYLINDER,
+        ID_CMD_SCENE_CREATE_QUAD,
+        ID_CMD_SCENE_CREATE_PLANE,
 
         // Scene
         ID_CMD_SCENE_TOOL_VIEW,
@@ -68,12 +77,31 @@ namespace Tiny3D
         ID_CMD_SCENE_TOOL_ROTATE,
         ID_CMD_SCENE_TOOL_SCALE,
         ID_CMD_SCENE_TOGGLE_SPACE,
+        ID_CMD_SCENE_CUT,
+        ID_CMD_SCENE_COPY,
+        ID_CMD_SCENE_PASTE,
+        ID_CMD_SCENE_DUPLICATE,
         ID_CMD_SCENE_DELETE,
         ID_CMD_SCENE_RENAME,
 
-        // Asset
+        // Asset & Prefab
+        ID_CMD_ASSET_CREATE_FOLDER,
+        ID_CMD_ASSET_CREATE_CPP_CLASS,
         ID_CMD_ASSET_DELETE,
         ID_CMD_ASSET_RENAME,
+        ID_CMD_PREFAB_CREATE,
+        ID_CMD_PREFAB_CREATE_VARIANT,
+        ID_CMD_PREFAB_EXTRACT,
+        ID_CMD_ASSET_OPEN_CPP_PROJECT,
+        ID_CMD_ASSET_COMPILE_CPP,
+
+        // Window
+        ID_CMD_WINDOW_CONSOLE,
+        ID_CMD_WINDOW_GAME,
+        ID_CMD_WINDOW_HIERARCHY,
+        ID_CMD_WINDOW_INSPECTOR,
+        ID_CMD_WINDOW_PROJECT,
+        ID_CMD_WINDOW_SCENE,
 
         ID_CMD_COUNT
     };
