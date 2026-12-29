@@ -2,7 +2,7 @@
 
 > **登记日期**：2026-12-28
 >
-> **状态**：P0、P1、P2、P3 已完成（2026-12-28），待实施 P4～P6。下文保留整体迁移方案与 P0～P3 实测证据，P4～P6 尚待实施。
+> **状态**：P0、P1、P2、P3、P4 已完成（2026-12-28），待实施 P5～P6。下文保留整体迁移方案与 P0～P4 实测证据，P5～P6 尚待实施。
 >
 > **实施顺序**：P0 验证工具链 → P1 建立生成与嵌入流程 → P2 以 `ReadbackApp` 试点 → P3～P5 分批迁移 → P6 收尾公共 Shader。
 >
@@ -46,12 +46,12 @@
 - [x] [`ReflectionProbeApp`](../../../source/Samples/ReflectionProbeApp/ReflectionProbeShaders.cpp)：展厅、反射材质与降级路径。
 - [x] [`SoftParticleApp`](../../../source/Samples/SoftParticleApp/SoftParticleShaders.cpp)：场景、深度采样、软粒子与最终输出。
 
-**P4：复杂渲染管线类**
+**P4：复杂渲染管线类（已完成）**
 
-- [ ] [`ReversedZApp`](../../../source/Samples/ReversedZApp/ReversedZShaders.cpp)：场景、阴影、天空盒与深度验证；D3D11、GL4、Metal。
-- [ ] [`HiZOcclusionApp`](../../../source/Samples/HiZOcclusionApp/HiZOcclusionShaders.cpp)：线性深度、软硬件归约、场景与监视画面；D3D11、GL4、Metal。
-- [ ] [`ClearColorMRTApp`](../../../source/Samples/ClearColorMRTApp/ClearColorMRTShaders.cpp)：MRT、透明累积与合成、窗口与玻璃材质；D3D11、GL4、Metal。
-- [ ] [`OITApp`](../../../source/Samples/OITApp/OITShaders.cpp)：透明构建、普通前向和降级路径；D3D11、GL4。
+- [x] [`ReversedZApp`](../../../source/Samples/ReversedZApp/ReversedZShaders.cpp)：场景、阴影、天空盒与深度验证；D3D11、GL4、Metal。
+- [x] [`HiZOcclusionApp`](../../../source/Samples/HiZOcclusionApp/HiZOcclusionShaders.cpp)：线性深度、软硬件归约、场景与监视画面；D3D11、GL4、Metal。
+- [x] [`ClearColorMRTApp`](../../../source/Samples/ClearColorMRTApp/ClearColorMRTShaders.cpp)：MRT、透明累积与合成、窗口与玻璃材质；D3D11、GL4、Metal。
+- [x] [`OITApp`](../../../source/Samples/OITApp/OITShaders.cpp)：透明构建、普通前向和降级路径；D3D11、GL4。
 
 **P5：混合来源及计算类**
 
@@ -306,6 +306,47 @@ python generate_sample_shaders.py --verify
 
 - `ReversedZApp`、`HiZOcclusionApp`：检查 NDC 深度范围、深度方向、纹理原点、阴影比较及深度金字塔各级结果。分别验收软硬件归约和降级路径。
 - `ClearColorMRTApp`、`OITApp`：将 `Header + Body` 拼接拆成公共 `.cginc` 与独立阶段入口，使用编译期变体。验证 MRT 各附件、混合、透明累积与合成、UAV 和原子操作，不能只检查最终画面。
+
+#### P4 验收记录（2026-12-28）
+
+**1. 发现并独立修复的底层工具链缺陷（`HLSLCross` StorageBuffer / UAV Counter HLSL 回译）**
+
+- **问题现象**：将 `OITGlassBuild.pshader`（使用 `RWStructuredBuffer<OITNode> gNodes : register(u2);` + `gNodes.IncrementCounter()` + `globallycoherent RWTexture2D<uint> gHeads : register(u1);` + `[earlydepthstencil]`）经 `scc -t hlsl` 走 `DXC (-spirv) → SPIR-V → SPIRV-Cross (CompilerHLSL) → HLSL` 回译时，因 SPIR-V 无 D3D11 隐藏 UAV 计数器抽象，SPIRV-Cross 会把 `RWStructuredBuffer<OITNode>` 退化为 `RWByteAddressBuffer gNodes : register(u2)`，并拆出一个未绑定的 `RWByteAddressBuffer counter_var_gNodes : register(u3)`；同一问题也已波及公共 `SampleShaders_hlsl.h` 中的 `COMPUTE_LINEAR_WRITE`（此前被静默降级为 `RWByteAddressBuffer`）。在 D3D11 中 `u3` 未绑定且 `RWStructuredBuffer` 与 `RWByteAddressBuffer` 视图不匹配，会直接破坏 PPLL 链表构建与后续 P5 ComputeApp 的全部结构化缓冲 / 计数器反射测试。
+- **底层修复**：在 [`T3DSpirvCrossDriver.h`](../../../source/Tools/HLSLCross/Source/T3DSpirvCrossDriver.h) / [`.cpp`](../../../source/Tools/HLSLCross/Source/T3DSpirvCrossDriver.cpp) 新增 `hasStorageBuffers()` 探测，在 [`T3DDxcDriver.h`](../../../source/Tools/HLSLCross/Source/T3DDxcDriver.h) / [`.cpp`](../../../source/Tools/HLSLCross/Source/T3DDxcDriver.cpp) 新增 `preprocessToHlsl()`（调用 `IDxcCompiler::Preprocess` 展开所有 `#include`/宏分支、剥离含本机路径的 `#line`、剥离 Tiny3D 自定义 `#pragma` 与 FXC 不识别的 `[[vk::...]]` 属性、保留 `[earlydepthstencil]`/`[numthreads(...)]` 并将顶层入口函数重命名为 `main`），并在 [`T3DHLSLCrossCompiler.cpp`](../../../source/Tools/HLSLCross/Source/T3DHLSLCrossCompiler.cpp) 中于通过 `DXC` 完整语义校验后，仅当 `target == kHlsl` 且 SPIR-V 含 `storage_buffers` 时改走预处理直出。
+  - 影响核对：全部 23 个非 StorageBuffer 图形着色器（含 `Common`、P2、P3 及 P4 其余 Shader）产物逐字节零变更；`Common/SampleShaders_hlsl.h` 仅 `COMPUTE_LINEAR_WRITE` 修复回真实 `RWStructuredBuffer<uint>`；`OITGlassBuild.pshader` 在 D3D11 上由 `D3DReflect` 精确反射为 `gHeads (kind=6, u1)`、`gNodes (kind=3 kStructuredUAV, u2, stride=16, counter=1)`、`Tiny3DOITParams (b2)`。
+  - 跨阶段寄存器对齐：D3D11 Debug Layer 捕获到 `OIT_COMMON_VS`（SPIRV-Cross 输出顺序 `TEXCOORD0..2` 在前、`SV_Position` 在后）与直出 `OIT_GLASS_BUILD_PS` 的硬件寄存器序差异；在公共 [`BarSceneCommon.cginc`](../../../assets/samples/shaders/Include/BarSceneCommon.cginc) 的 `BarPSInput` 中将 `float4 position : SV_POSITION` 置于 `TEXCOORD0..2` 之后，VS/PS 寄存器严格对齐后 D3D11 Debug Layer 降为 0 ERROR 0 WARNING。
+
+**2. 迁移产物清单（1 个公共 `.cginc` + 32 个权威 HLSL 源、14 个专用生成头文件）**
+
+- **公共包含文件**：新增 [`assets/samples/shaders/Include/BarSceneCommon.cginc`](../../../assets/samples/shaders/Include/BarSceneCommon.cginc)，承载 `ClearColorMRTApp` 与 `OITApp` 共用的 `Tiny3DCameraParams (b0)`、`Tiny3DLighting (b1)`、`BarPSInput`、`barShade`、`barFacing`、`barTransmittance`、`barReflection`、`barComputeGlassColor`，彻底消除原 `Header + Body` 运行时字符串拼接。
+- **`ReversedZApp`**（9 源 / 4 头文件）：`assets/samples/shaders/ReversedZApp/ReversedZ{Scene.vshader,Shadow.vshader,Shadow.pshader,StraitSurface.pshader,BeaconEmissive.pshader,Monitor.pshader,Skybox.vshader,Skybox.pshader,FlatVerify.pshader}` → `source/Samples/ReversedZApp/Generated/ReversedZShaders_{hlsl,gl4,msl_osx,msl_ios}.h`（`namespace Tiny3D::ReversedZGenerated`）；重构 [`ReversedZShaders.cpp`](../../../source/Samples/ReversedZApp/ReversedZShaders.cpp)。全部 `#pragma target 4.0`（GLSL `#version 400`），保留 Reversed-Z / Standard-Z 远平面对齐（`Skybox.vshader` 经 `tiny3d_ProjectionParams.w` 自适应 NDC 深度与 Y 方向）。
+- **`HiZOcclusionApp`**（9 源 / 4 头文件）：`assets/samples/shaders/HiZOcclusionApp/HiZ{Scene.vshader,Fullscreen.vshader,LinearDepth.pshader,ReduceHW.pshader,ReduceSW.pshader,HarborSurface.pshader,DroneBeacon.pshader,MonitorBoard.pshader,SurfaceFallback.pshader}` → `source/Samples/HiZOcclusionApp/Generated/HiZOcclusionShaders_{hlsl,gl4,msl_osx,msl_ios}.h`（`namespace Tiny3D::HiZOcclusionGenerated`）；规范 [`HiZOcclusionShaders.h`](../../../source/Samples/HiZOcclusionApp/HiZOcclusionShaders.h) 统一 `#include <Tiny3D.h>` 并重构 [`HiZOcclusionShaders.cpp`](../../../source/Samples/HiZOcclusionApp/HiZOcclusionShaders.cpp)。离屏纹理 Y 方向通过 `#if defined(TINY3D_OPENGL) || defined(TINY3D_OPENGLES)` 统一表达；GL4 反射 `gSrcDepth(t0,s0)`、`gHiZMax(t0,s0)/(t1,s1)`、`gHiZMin(t1,s1)/(t2,s2)`、`gBoardTex(t0,s0)` 与 MSL 槽位全部核对通过。在 [`HiZOcclusionApp.h`](../../../source/Samples/HiZOcclusionApp/HiZOcclusionApp.h) / [`.cpp`](../../../source/Samples/HiZOcclusionApp/HiZOcclusionApp.cpp) 增加不影响默认行为的 `--force-sw-reduce` 与 `--force-fallback` CLI 开关以覆盖软归约与降级路径实机验收。
+- **`ClearColorMRTApp`**（8 源含 1 编译期双变体 / 4 头文件）：`assets/samples/shaders/ClearColorMRTApp/ClearMRT{Common.vshader,Fullscreen.vshader,Opaque.pshader,WboitAccum.pshader,WboitResolve.pshader,StainedWindow.pshader,CaseGlass.pshader,Present.pshader}` → `source/Samples/ClearColorMRTApp/Generated/ClearColorMRTShaders_{hlsl,gl4,msl_osx,msl_ios}.h`（`namespace Tiny3D::ClearColorMRTGenerated`）；重构 [`ClearColorMRTShaders.cpp`](../../../source/Samples/ClearColorMRTApp/ClearColorMRTShaders.cpp)。
+  - `ClearMRTStainedWindow.pshader` 采用清单 `variants` 编译期变体（`dual` 定义 `BAR_DUAL_SOURCE=1`，使用 `[[vk::location(0), vk::index(0/1)]]` 生成 HLSL `SV_Target0/1`、GLSL `layout(location = 0, index = 0/1)`、MSL `[[color(0), index(0/1)]]`；`fallback` 输出单目标乘法透射）。
+  - `ClearMRTWboitResolve.pshader` 无采样器 `.Load(...)` 在 GL4 生成 `T3D_Combined_t0sxl11gWboitAccum` / `T3D_Combined_t1sxl12gWboitReveal` + `texelFetch`，在 MSL 生成 `.read(...)` + `discard_fragment()`。全部采用 `#pragma target 4.0`（GLSL `#version 400`，低于原手写 `#version 430`）。增加 `--no-dual-source` CLI 开关覆盖 Fallback 变体实机验收。
+- **`OITApp`**（6 源含 1 编译期双变体 / 2 头文件）：`assets/samples/shaders/OITApp/OIT{Common.vshader,Opaque.pshader,StainedWindow.pshader,CaseGlass.pshader,GlassForward.pshader,GlassBuild.pshader}` → `source/Samples/OITApp/Generated/OITShaders_{hlsl,gl4}.h`（`namespace Tiny3D::OITGenerated`）；重构 [`OITShaders.cpp`](../../../source/Samples/OITApp/OITShaders.cpp) 并移除顶部零散 `Core/Include/` 子头文件。
+  - `OITGlassBuild.pshader` 使用 `#pragma target 5.0` 并配置 `targetOverrides: { "glsl": { "version": "430" } }` 维持原 OpenGL 4.3 最低要求；GL4 生成 `layout(early_fragment_tests) in;`、`layout(binding = 1, r32ui) uniform coherent uimage2D gHeads;`、`T3D_Buffer_rwsbl6gNodes`（`binding=2, stride=16`）与 `T3D_Buffer_cntl6gNodes`（SSBO 计数器，由 `GL4Context::setupStorageBlockBindings` 自动关联到 `gNodes` 的 `GLCounterBuffer`），无需手写 `atomic_uint`；增加 `--no-dual-source` CLI 开关覆盖 Fallback 变体。
+
+**3. Windows x64（RTX 5060）迁移前后实机对照与校验结果**
+
+| Sample（测试场景） | 后端 | 迁移前基线 | 迁移后实测 | 结论 |
+| --- | --- | --- | --- | --- |
+| `ReversedZApp` | Direct3D11 | 0 ERROR；`SUMMARY PASS=9, FAIL=0, SKIP=0`（C07 `ReversedZ(green=576, redBleed=0) vs StandardZ-D24(green=0, redBleed=576)`；C08 Skybox `576/576, 4/4`；C09 Shadow 共存） | 0 ERROR；`SUMMARY PASS=9, FAIL=0, SKIP=0`（C01~C09 与基线逐位一致） | 通过 |
+| `ReversedZApp` | OpenGL 4 | 0 ERROR；`SUMMARY PASS=9, FAIL=0, SKIP=0`（C01~C09 同上） | 0 ERROR；`SUMMARY PASS=9, FAIL=0, SKIP=0`（C01~C09 与基线逐位一致） | 通过 |
+| `ReversedZApp` | Vulkan（负例） | 无内嵌源降级 | `SampleShaderSource: missing embedded shader source ... target=[spirv]` 安全降级 | 通过 |
+| `HiZOcclusionApp`（默认 HW / `--force-sw-reduce` / `--force-fallback`） | Direct3D11 | `reduction=HW_MINMAX`，`G-19 self-check summary => PASS=11, FAIL=0, SKIP=11`（含既有帧外 `map()` 读回限制与负向契约日志） | 三种模式（`HW_MINMAX`、`SW_4TAP`、`SurfaceFallback`）均 0 非预期 ERROR，`PASS=11, FAIL=0, SKIP=11` 与基线一致 | 通过 |
+| `HiZOcclusionApp`（默认 HW / `--force-sw-reduce` / `--force-fallback`） | OpenGL 4 | `reduction=HW_MINMAX`，`G-19 self-check summary => PASS=11, FAIL=0, SKIP=11` | 三种模式均 0 非预期 ERROR，`PASS=11, FAIL=0, SKIP=11`；GL4 反射 `gSrcDepth`/`gHiZMax`/`gHiZMin`/`gBoardTex` 槽位全部正确 | 通过 |
+| `HiZOcclusionApp` | Vulkan（负例） | 无内嵌源降级 | `SampleShaderSource: missing embedded shader source ... target=[spirv]` 安全降级 | 通过 |
+| `ClearColorMRTApp`（`--clear-mode=1` Dual / `--no-dual-source --clear-mode=4` Fallback） | Direct3D11 | `G-16 ClearColor Core self-check summary -> PASS=23, FAIL=0, SKIP=0`（5 条预期负向越界拒绝日志） | Dual 与 Fallback 两种变体均 0 非预期 ERROR，`PASS=23, FAIL=0, SKIP=0` | 通过 |
+| `ClearColorMRTApp`（`--clear-mode=1` Dual / `--no-dual-source --clear-mode=4` Fallback） | OpenGL 4 | `G-16 ClearColor Core self-check summary -> PASS=23, FAIL=0, SKIP=0`（5 条预期负向日志） | Dual 与 Fallback 两种变体均 0 非预期 ERROR，`PASS=23, FAIL=0, SKIP=0`；`gWboitAccum(t0,s-1)`/`gWboitReveal(t1,s-1)`/`gSceneColor(t0,s0)` 反射正确 | 通过 |
+| `ClearColorMRTApp` | Vulkan（负例） | 无内嵌源降级 | `SampleShaderSource: missing embedded shader source ... target=[spirv]` 安全降级（Core G-16 自检仍运行） | 通过 |
+| `OITApp`（`--mode=oit` / `--mode=sorted --no-dual-source` / `--mode=oit --dynamic-batch`） | Direct3D11 | 默认与 `--mode=sorted` 均 0 ERROR，`dualSource=yes, psUAV=yes` | 三种模式全部 0 ERROR（PPLL 与 DynamicBatch 0 WARNING）；D3D11 Debug Layer 零报错；反射 `gHeads(kind=6,u1)`、`gNodes(kind=3,u2,stride=16,counter=1)`、`Tiny3DOITParams(b2)` 完整一致 | 通过 |
+| `OITApp`（`--mode=oit` / `--mode=sorted --no-dual-source` / `--mode=oit --dynamic-batch`） | OpenGL 4 | 默认与 `--mode=sorted` 均 0 ERROR，`dualSource=yes, psUAV=yes` | 三种模式全部 0 ERROR（PPLL 与 DynamicBatch 0 WARNING）；反射 `gHeads(kind=6,binding=1)`、`T3D_Buffer_rwsbl6gNodes -> gNodes(kind=3,binding=2,stride=16,counter=1)` 与 `Tiny3DOITParams` 完整一致 | 通过 |
+| `OITApp` | Vulkan（负例） | 不支持并退出 | `SampleShaderSource: missing embedded shader source ... target=[spirv]` 后报错退出 | 通过 |
+
+- **构建与反射**：`HLSLCross` 及 4 个 Sample 在 `source/vs2019-x64`（VS 2019 x64 Debug）均 0 警告 0 错误，`rpp.exe` 均 `ERROR [0]`；4 个 Sample 手写源码、运行时字符串拼接与零散 `Core/Include/` 头文件扫描 0 命中。
+- **全量离线校验**：`python source/Tools/SampleShaderEmbedder/generate_sample_shaders.py --verify` 返回 `exit=0`（`compiled=410 | matched=56 | missing=0 | stale=0 | extra=0`）。
+- **未验证目标说明**：`ReversedZApp`、`HiZOcclusionApp`、`ClearColorMRTApp` 的 macOS（`msl_macos`）与 iOS（`msl_ios`）因当前环境无对应实机设备登记为 `unverified`（均已完成 `main0` 入口、`[[buffer]]`/`[[texture]]`/`[[sampler]]`、Dual-Source `[[color(0), index(0/1)]]` 与 RT Y 方向人工审阅）；GLES3（`essl`）、Vulkan（`spirv`）以及 `OITApp` 的 Metal 目标维持原 Sample 不支持状态，登记为 `unsupported`。
 
 ### P5：计算、粒子与 RHI 测试
 
