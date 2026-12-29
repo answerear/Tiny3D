@@ -1,0 +1,16 @@
+#pragma fragment PSMain
+#pragma target 4.0
+
+// K25：同一张纹理 t0 分别用 s0、s1 在 u = 0.375 处采样，R 取 s0 的结果，G 取 s1 的结果。
+// 注：GL 侧测试特例在 ComputeLegacyTestShaders.h 中显式保留旧版 SPIRV_Cross_Combined 命名路径。
+
+Texture2D srcTex : register(t0);
+SamplerState samplersrcTex : register(s0);
+SamplerState samplerSecond : register(s1);
+
+float4 PSMain(float4 position : SV_POSITION) : SV_TARGET
+{
+    float a = srcTex.SampleLevel(samplersrcTex, float2(0.375f, 0.5f), 0.0f).r;
+    float b = srcTex.SampleLevel(samplerSecond, float2(0.375f, 0.5f), 0.0f).r;
+    return float4(a, b, 0.0f, 1.0f);
+}

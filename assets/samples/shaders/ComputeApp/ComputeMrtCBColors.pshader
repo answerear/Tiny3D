@@ -1,0 +1,27 @@
+#pragma fragment PSMain
+#pragma target 4.0
+
+// K42：从 b0 读取 3 个颜色分别写入 3 个 MRT 颜色附件，验证多 RTV 与 PS b0 偏移范围恢复
+
+cbuffer BlitMRTColors : register(b0)
+{
+    float4 gColor0;
+    float4 gColor1;
+    float4 gColor2;
+};
+
+struct PSOut
+{
+    float4 c0 : SV_TARGET0;
+    float4 c1 : SV_TARGET1;
+    float4 c2 : SV_TARGET2;
+};
+
+PSOut PSMain(float4 position : SV_POSITION)
+{
+    PSOut o;
+    o.c0 = gColor0;
+    o.c1 = gColor1;
+    o.c2 = gColor2;
+    return o;
+}

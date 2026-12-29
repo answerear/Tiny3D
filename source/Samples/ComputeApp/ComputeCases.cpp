@@ -27,9 +27,6 @@
 #include "ComputeShaderSources.h"
 #include "../Common/SampleApp.h"
 
-#include <Material/T3DShaderVariantInstance.h>
-#include <RHI/T3DRHIThread.h>
-
 #include <algorithm>
 #include <cstring>
 #include <cmath>
@@ -48,10 +45,12 @@ namespace
         return (bit & (kBackendGL4 | kBackendGLES3)) != 0;
     }
 
-    /// HLSL 的 u# 与 t# 是两套编号；GL SSBO 是统一空间，UAV 排在 SRV 后面。
+    /// D3D11 与 GL4（scc 生成带 T3D_Buffer_* 块名，GL4Context::setupStorageBlockBindings 动态重排
+    /// SSBO binding 并按 HLSL 原始 t#/u# 槽位查找）均直接传 HLSL u# 寄存器号；
+    /// 仅 GLES3 因缺乏 glShaderStorageBlockBinding，在 ESSL 生成期已将 UAV SSBO 排在 SRV 之后。
     uint32_t uavSlot(uint32_t srvCount, uint32_t uRegister)
     {
-        return isGLFamily() ? (srvCount + uRegister) : uRegister;
+        return (currentBackendBit() == kBackendGLES3) ? (srvCount + uRegister) : uRegister;
     }
 
     Buffer allocBytes(size_t bytes)
@@ -626,73 +625,37 @@ namespace
 
             const ShaderResourceParams &params = mKernel->getVariant()->getShaderResourceParams();
 
-            if (isGLFamily())
+            // D3D11 与 GL4（经 scc 生成 T3D_Buffer_* 命名）均应精确反射全部 5 种资源名称、种类及原始 HLSL 绑定号
+            auto findName = [&](const char *name) -> const ShaderResourceParam *
             {
-                // GLSL 没有区分 ByteAddressBuffer 与 StructuredBuffer 的语法，两者均映射为 SSBO，
-                // 且 SSBO 在同一 binding 空间内依次编号（0, 1, 2, 3），image 独立编号（2）。
-                auto findName = [&](const char *name) -> const ShaderResourceParam *
-                {
-                    auto it = params.find(name);
-                    return (it != params.end()) ? it->second.get() : nullptr;
-                };
-
-                const ShaderResourceParam *srvS = findName("gStructuredSRV");
-                const ShaderResourceParam *srvB = findName("gByteSRV");
-                const ShaderResourceParam *uavS = findName("gStructuredUAV");
-                const ShaderResourceParam *uavB = findName("gByteUAV");
-                const ShaderResourceParam *uavT = findName("gTextureUAV");
-
-                if (srvS == nullptr || srvB == nullptr || uavS == nullptr || uavB == nullptr || uavT == nullptr)
-                {
-                    APP_LOG_DEBUG("[%s] FAILED : missing GL reflected resources (count=%zu)",
-                        getName(), params.size());
-                    return T3D_ERR_FAIL;
-                }
-
-                if (srvS->getKind() != ShaderResourceParam::Kind::kStructuredSRV
-                    || srvB->getKind() != ShaderResourceParam::Kind::kStructuredSRV
-                    || uavS->getKind() != ShaderResourceParam::Kind::kStructuredUAV
-                    || uavB->getKind() != ShaderResourceParam::Kind::kStructuredUAV
-                    || uavT->getKind() != ShaderResourceParam::Kind::kTextureUAV)
-                {
-                    APP_LOG_DEBUG("[%s] FAILED : unexpected GL resource kinds", getName());
-                    return T3D_ERR_FAIL;
-                }
-
-                if (srvS->getBinding() != 0 || srvB->getBinding() != 1
-                    || uavS->getBinding() != 2 || uavB->getBinding() != 3 || uavT->getBinding() != 2)
-                {
-                    APP_LOG_DEBUG("[%s] FAILED : unexpected GL bindings srv(%u,%u) uav(%u,%u,%u)",
-                        getName(), srvS->getBinding(), srvB->getBinding(),
-                        uavS->getBinding(), uavB->getBinding(), uavT->getBinding());
-                    return T3D_ERR_FAIL;
-                }
-
-                return T3D_OK;
-            }
-
-            auto findKind = [&](ShaderResourceParam::Kind kind) -> const ShaderResourceParam *
-            {
-                for (const auto &kv : params)
-                {
-                    if (kv.second != nullptr && kv.second->getKind() == kind)
-                    {
-                        return kv.second.get();
-                    }
-                }
-                return nullptr;
+                auto it = params.find(name);
+                return (it != params.end()) ? it->second.get() : nullptr;
             };
 
-            const ShaderResourceParam *srvS = findKind(ShaderResourceParam::Kind::kStructuredSRV);
-            const ShaderResourceParam *srvB = findKind(ShaderResourceParam::Kind::kByteAddressSRV);
-            const ShaderResourceParam *uavS = findKind(ShaderResourceParam::Kind::kStructuredUAV);
-            const ShaderResourceParam *uavB = findKind(ShaderResourceParam::Kind::kByteAddressUAV);
-            const ShaderResourceParam *uavT = findKind(ShaderResourceParam::Kind::kTextureUAV);
+            const ShaderResourceParam *srvS = findName("gStructuredSRV");
+            const ShaderResourceParam *srvB = findName("gByteSRV");
+            const ShaderResourceParam *uavS = findName("gStructuredUAV");
+            const ShaderResourceParam *uavB = findName("gByteUAV");
+            const ShaderResourceParam *uavT = findName("gTextureUAV");
 
             if (srvS == nullptr || srvB == nullptr || uavS == nullptr || uavB == nullptr || uavT == nullptr)
             {
-                APP_LOG_DEBUG("[%s] FAILED : missing reflected resource kinds (count=%zu)",
+                APP_LOG_DEBUG("[%s] FAILED : missing reflected resources (count=%zu)",
                     getName(), params.size());
+                return T3D_ERR_FAIL;
+            }
+
+            if (srvS->getKind() != ShaderResourceParam::Kind::kStructuredSRV
+                || srvB->getKind() != ShaderResourceParam::Kind::kByteAddressSRV
+                || uavS->getKind() != ShaderResourceParam::Kind::kStructuredUAV
+                || uavB->getKind() != ShaderResourceParam::Kind::kByteAddressUAV
+                || uavT->getKind() != ShaderResourceParam::Kind::kTextureUAV)
+            {
+                APP_LOG_DEBUG("[%s] FAILED : unexpected resource kinds srv(%u,%u) uav(%u,%u,%u)",
+                    getName(),
+                    static_cast<uint32_t>(srvS->getKind()), static_cast<uint32_t>(srvB->getKind()),
+                    static_cast<uint32_t>(uavS->getKind()), static_cast<uint32_t>(uavB->getKind()),
+                    static_cast<uint32_t>(uavT->getKind()));
                 return T3D_ERR_FAIL;
             }
 

@@ -20,10 +20,11 @@ cbuffer DrawParams : register(b0)
 StructuredBuffer<Particle> gParticles : register(t0);
 StructuredBuffer<uint> gVisible : register(t1);
 
+// 字段顺序与 SPIRV-Cross 生成的 ParticleDraw.pshader 输入（COLOR0 在 SV_POSITION 之前）对齐
 struct VertexOutput
 {
-    float4 position : SV_POSITION;
     float4 color : COLOR0;
+    float4 position : SV_POSITION;
 };
 
 VertexOutput main(uint vid : SV_VertexID, uint iid : SV_InstanceID)

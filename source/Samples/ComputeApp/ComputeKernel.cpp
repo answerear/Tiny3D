@@ -25,7 +25,6 @@
 #include "ComputeKernel.h"
 #include "../Common/SampleApp.h"
 
-#include <cstring>
 #include <string>
 
 
@@ -46,52 +45,6 @@ namespace
     {
         static uint32_t counter = 0;
         return ++counter;
-    }
-
-    bool pickSource(const ComputeShaderSource &source, const char *&code, size_t &size)
-    {
-        RHIRendererPtr renderer = T3D_AGENT.getActiveRHIRenderer();
-        if (renderer == nullptr)
-        {
-            return false;
-        }
-
-        const String &rendererName = renderer->getName();
-
-#if defined(T3D_OS_WINDOWS)
-        if (rendererName == RHIRenderer::VULKAN)
-        {
-            code = reinterpret_cast<const char *>(source.vk);
-            size = source.vkSize;
-        }
-        else if (rendererName == RHIRenderer::OPENGL4)
-        {
-            code = source.gl;
-            size = (source.gl != nullptr) ? strlen(source.gl) : 0;
-        }
-        else
-        {
-            code = source.hlsl;
-            size = (source.hlsl != nullptr) ? strlen(source.hlsl) : 0;
-        }
-#elif defined(T3D_OS_ANDROID)
-        if (rendererName == RHIRenderer::VULKAN)
-        {
-            code = reinterpret_cast<const char *>(source.vk);
-            size = source.vkSize;
-        }
-        else
-        {
-            code = source.gles;
-            size = (source.gles != nullptr) ? strlen(source.gles) : 0;
-        }
-#else
-        (void)rendererName;
-        code = nullptr;
-        size = 0;
-#endif
-
-        return (code != nullptr && size > 0);
     }
 }
 
@@ -131,29 +84,27 @@ ShaderVariantPtr ComputeKernel::compileGraphics(const char *name, SHADER_STAGE s
 {
     dummyShader = nullptr;
 
-    const char *code = nullptr;
-    size_t codeSize = 0;
-    if (!pickSource(source, code, codeSize))
+    SampleShaderSourceSet effectiveSet = source;
+    if (effectiveSet.stage == SHADER_STAGE::kUnknown)
+    {
+        effectiveSet.stage = stage;
+    }
+
+    SampleShaderSource selected {};
+    if (!selectSampleShaderSource(effectiveSet, selected, true))
     {
         APP_LOG_DEBUG("[kernel] no embedded source for shader [%s] on this backend !", name);
         return nullptr;
     }
 
-    RHIRendererPtr renderer = T3D_AGENT.getActiveRHIRenderer();
+    selected.stage = stage;
 
-    ShaderKeyword keyword;
-    keyword.addKeyword("");
-    keyword.generate();
-
-    ShaderVariantPtr variant = ShaderVariant::create(std::move(keyword), code, codeSize);
+    ShaderVariantPtr variant = createSampleShaderVariant(selected);
     if (variant == nullptr)
     {
         APP_LOG_DEBUG("[kernel] failed to create shader variant for [%s] !", name);
         return nullptr;
     }
-
-    variant->setShaderStage(stage);
-    variant->setLanguage(renderer->getShadingLanguage());
 
     dummyShader = attachDummyPass(variant.get(), name);
     if (dummyShader == nullptr)
@@ -171,7 +122,7 @@ ShaderVariantPtr ComputeKernel::compileGraphics(const char *name, SHADER_STAGE s
     }
 
     // GL 后端按反射出的纹理名与阶段内 slot 给 sampler uniform 分配纹理单元，
-    // 不反射就只能按 uniform 顺序回退分配，VS 的采样器会落到 PS 的单元上
+    // 且按反射出的 storage buffer 归属阶段绑定 VS/PS SRV，不反射会误判阶段或回退顺序分配
     ret = variant->reflect();
     if (T3D_FAILED(ret))
     {
@@ -186,30 +137,27 @@ ShaderVariantPtr ComputeKernel::compileGraphics(const char *name, SHADER_STAGE s
 ComputeKernelPtr ComputeKernel::create(const char *name, const ComputeShaderSource &source,
     uint32_t fallbackGroupX, uint32_t fallbackGroupY, uint32_t fallbackGroupZ)
 {
-    const char *code = nullptr;
-    size_t codeSize = 0;
+    SampleShaderSourceSet effectiveSet = source;
+    if (effectiveSet.stage == SHADER_STAGE::kUnknown)
+    {
+        effectiveSet.stage = SHADER_STAGE::kCompute;
+    }
 
-    if (!pickSource(source, code, codeSize))
+    SampleShaderSource selected {};
+    if (!selectSampleShaderSource(effectiveSet, selected, true))
     {
         APP_LOG_DEBUG("[kernel] no embedded source for kernel [%s] on this backend !", name);
         return nullptr;
     }
 
-    RHIRendererPtr renderer = T3D_AGENT.getActiveRHIRenderer();
+    selected.stage = SHADER_STAGE::kCompute;
 
-    ShaderKeyword keyword;
-    keyword.addKeyword("");
-    keyword.generate();
-
-    ShaderVariantPtr variant = ShaderVariant::create(std::move(keyword), code, codeSize);
+    ShaderVariantPtr variant = createSampleShaderVariant(selected);
     if (variant == nullptr)
     {
         APP_LOG_DEBUG("[kernel] failed to create shader variant for kernel [%s] !", name);
         return nullptr;
     }
-
-    variant->setShaderStage(SHADER_STAGE::kCompute);
-    variant->setLanguage(renderer->getShadingLanguage());
 
     // Pass 不接受 kCompute，但 D3D11 compileShader 又要沿 Pass 取 Shader 名，
     // 所以挂一个不进 Material 的 dummy Pass。挂不上就别往下编，否则后端空指针解引用。

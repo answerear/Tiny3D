@@ -1,0 +1,12 @@
+#pragma fragment PSMain
+#pragma target 4.0
+
+// K14 / K17：采样 t0 / s0 纹理中心
+
+Texture2D srcTex : register(t0);
+SamplerState samplersrcTex : register(s0);
+
+float4 PSMain(float4 position : SV_POSITION) : SV_TARGET
+{
+    return srcTex.SampleLevel(samplersrcTex, float2(0.5f, 0.5f), 0.0f);
+}

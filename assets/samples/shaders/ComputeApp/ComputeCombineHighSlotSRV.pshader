@@ -1,0 +1,16 @@
+#pragma fragment PSMain
+#pragma target 4.0
+
+// K42：R 来自 PS t0，G 来自 PS t9（超出旧版 0..7 槽位），B 来自 VS t0 经 GS 透传的 vsColor
+
+Texture2D texLow  : register(t0);
+Texture2D texHigh : register(t9);
+SamplerState samplertexLow  : register(s0);
+SamplerState samplertexHigh : register(s9);
+
+float4 PSMain(float4 position : SV_POSITION, float4 vsColor : TEXCOORD0) : SV_TARGET
+{
+    float r = texLow.SampleLevel(samplertexLow, float2(0.5f, 0.5f), 0.0f).r;
+    float g = texHigh.SampleLevel(samplertexHigh, float2(0.5f, 0.5f), 0.0f).g;
+    return float4(r, g, vsColor.b, 1.0f);
+}

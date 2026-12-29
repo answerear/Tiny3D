@@ -27,23 +27,17 @@
 
 
 #include <Tiny3D.h>
+#include "../Common/SampleShaderSource.h"
 
 #include <memory>
 
 
 /**
- * \brief 一个 compute shader 的四语言嵌入源码
- * \remarks 与 PostProcessingApp 的 pickEmbeddedShader 同构，按 active 后端选一份。
- *          Vulkan 是 SPIR-V 二进制，所以单独带长度；其余三份是以 0 结尾的文本。
+ * \brief 单个逻辑 Shader 在各目标后端上的内嵌源集合
+ * \remarks 复用公共 SampleShaderSourceSet，按当前平台与 Renderer 精确选择并校验负载，
+ *          缺失目标时显式报错，绝不静默回退 HLSL 或使用假 SPIR-V 占位。
  */
-struct ComputeShaderSource
-{
-    const char          *hlsl {nullptr};
-    const char          *gl {nullptr};
-    const char          *gles {nullptr};
-    const unsigned char *vk {nullptr};
-    size_t               vkSize {0};
-};
+using ComputeShaderSource = Tiny3D::SampleShaderSourceSet;
 
 
 class ComputeKernel;

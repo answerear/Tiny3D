@@ -1,0 +1,13 @@
+#pragma fragment PSMain
+#pragma target 4.0
+
+// K18：R 取 PS 自己 t0 的红通道，G 取 VS 传来的绿通道
+
+Texture2D psTex : register(t0);
+SamplerState samplerpsTex : register(s0);
+
+float4 PSMain(float4 position : SV_POSITION, float4 vsColor : TEXCOORD0) : SV_TARGET
+{
+    float4 c = psTex.SampleLevel(samplerpsTex, float2(0.5f, 0.5f), 0.0f);
+    return float4(c.r, vsColor.g, 0.0f, 1.0f);
+}

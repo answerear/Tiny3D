@@ -1,0 +1,12 @@
+#pragma fragment PSMain
+#pragma target 5.0
+
+// K42：输出颜色到 RTV0 同时向 PS UAV u1 写入校验魔数
+
+RWStructuredBuffer<uint> gPsOut : register(u1);
+
+float4 PSMain(float4 position : SV_POSITION) : SV_TARGET
+{
+    gPsOut[0] = 0x13572468u;
+    return float4(0.25f, 0.75f, 0.5f, 1.0f);
+}

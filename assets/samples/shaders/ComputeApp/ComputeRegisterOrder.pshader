@@ -1,0 +1,17 @@
+#pragma fragment PSMain
+#pragma target 4.0
+
+// K26：寄存器的声明顺序、使用顺序都与编号相反：先用 t1 / s1，再用 t0 / s0，最后对 t0 做 Load。
+
+Texture2D texA : register(t1);
+Texture2D texB : register(t0);
+SamplerState samplerLinear : register(s1);
+SamplerState samplerPoint : register(s0);
+
+float4 PSMain(float4 position : SV_POSITION) : SV_TARGET
+{
+    float a = texA.SampleLevel(samplerLinear, float2(0.375f, 0.5f), 0.0f).r;
+    float b = texB.SampleLevel(samplerPoint, float2(0.375f, 0.5f), 0.0f).r;
+    float c = texB.Load(int3(1, 0, 0)).r;
+    return float4(a, b, c, 1.0f);
+}

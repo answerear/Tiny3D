@@ -1,0 +1,14 @@
+#pragma compute CSMain
+#pragma target 5.0
+
+// K9：将带 kGPUShaderResource 的 VertexBuffer 作为 ByteAddressBuffer SRV 读入计算着色器
+
+ByteAddressBuffer gInputVB : register(t0);
+RWStructuredBuffer<uint> gOutput : register(u0);
+
+[numthreads(64, 1, 1)]
+void CSMain(uint3 id : SV_DispatchThreadID)
+{
+    uint v = gInputVB.Load(id.x * 4);
+    gOutput[id.x] = v ^ 0x5A5A5A5Au;
+}

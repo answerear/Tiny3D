@@ -1,0 +1,33 @@
+#pragma compute CSMain
+#pragma target 5.0
+
+// K30：只反射不派发。覆盖全部缓冲种类，两个 ByteAddressBuffer 同类型，gCounted 用了 IncrementCounter。
+
+struct Item
+{
+    float4 value;
+};
+
+StructuredBuffer<float4> gStructuredSRV : register(t0);
+ByteAddressBuffer gByteSRV : register(t1);
+ByteAddressBuffer gByteSRV2 : register(t2);
+RWStructuredBuffer<uint> gStructuredUAV : register(u0);
+RWByteAddressBuffer gByteUAV : register(u1);
+RWStructuredBuffer<uint> gCounted : register(u2);
+AppendStructuredBuffer<Item> gAppend : register(u3);
+ConsumeStructuredBuffer<Item> gConsume : register(u4);
+
+[numthreads(1, 1, 1)]
+void CSMain(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x == 0)
+    {
+        uint v = gStructuredUAV[0] + gByteSRV.Load(0) + gByteSRV2.Load(0) + (uint)gStructuredSRV[0].x;
+        gStructuredUAV[0] = v;
+        gByteUAV.Store(0, v);
+        uint idx = gCounted.IncrementCounter();
+        gCounted[idx] = v;
+        Item item = gConsume.Consume();
+        gAppend.Append(item);
+    }
+}

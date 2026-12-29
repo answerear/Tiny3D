@@ -1,0 +1,19 @@
+#pragma fragment PSMain
+#pragma target 4.0
+
+// ComputeApp 通用纯色输出 PS（通过编译期宏变体输出绿 / 白 / 红 / 蓝）
+
+float4 PSMain(float4 position : SV_POSITION) : SV_TARGET
+{
+#if defined(SOLID_COLOR_GREEN)
+    return float4(0.0f, 1.0f, 0.0f, 1.0f);
+#elif defined(SOLID_COLOR_WHITE)
+    return float4(1.0f, 1.0f, 1.0f, 1.0f);
+#elif defined(SOLID_COLOR_RED)
+    return float4(1.0f, 0.0f, 0.0f, 1.0f);
+#elif defined(SOLID_COLOR_BLUE)
+    return float4(0.0f, 0.0f, 1.0f, 1.0f);
+#else
+    return float4(1.0f, 0.0f, 1.0f, 1.0f);
+#endif
+}
