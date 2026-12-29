@@ -46,6 +46,10 @@ namespace Tiny3D
                                    TArray<uint8_t> &outSpirv,
                                    String &outMessage);
 
+        static bool preprocessToHlsl(const HLSLCrossSource &source,
+                                     String &outHlsl,
+                                     String &outMessage);
+
         static bool isAvailable(String &outMessage);
     };
 }

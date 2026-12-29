@@ -495,4 +495,28 @@ namespace Tiny3D
             return false;
         }
     }
+
+    //--------------------------------------------------------------------------
+
+    bool SpirvCrossDriver::hasStorageBuffers(const TArray<uint8_t> &spirv)
+    {
+        if (spirv.empty() || spirv.size() % sizeof(uint32_t) != 0)
+        {
+            return false;
+        }
+
+        TArray<uint32_t> words(spirv.size() / sizeof(uint32_t));
+        ::memcpy(words.data(), spirv.data(), spirv.size());
+
+        try
+        {
+            spirv_cross::Compiler compiler(std::move(words));
+            const auto resources = compiler.get_shader_resources();
+            return !resources.storage_buffers.empty();
+        }
+        catch (...)
+        {
+            return false;
+        }
+    }
 }

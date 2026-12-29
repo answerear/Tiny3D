@@ -68,6 +68,25 @@ namespace Tiny3D
                 return result;
             }
 
+            // SPIR-V 无法无损表达 D3D11 结构化缓冲及其隐藏 UAV 计数器（如 RWStructuredBuffer::IncrementCounter /
+            // Append/Consume），回译 HLSL 会退化为 RWByteAddressBuffer 并拆出未绑定的 counter_var_* 槽位。
+            // 已通过 DXC 语法与类型校验的含 storage buffer 着色器在 HLSL 目标上改走 DXC 预处理直出。
+            if (target.language == HLSLTarget::kHlsl && SpirvCrossDriver::hasStorageBuffers(spirv))
+            {
+                String preprocessed;
+                String ppMessage;
+                if (!DxcDriver::preprocessToHlsl(source, preprocessed, ppMessage))
+                {
+                    result.hasError = true;
+                    appendMessage(result.message, ppMessage);
+                    return result;
+                }
+                appendMessage(result.message, ppMessage);
+                result.isText = true;
+                result.target.assign(preprocessed.begin(), preprocessed.end());
+                return result;
+            }
+
             String translated;
             String xcMessage;
             if (!SpirvCrossDriver::translate(spirv, source.stage, source.entryPoint, target, translated, xcMessage))

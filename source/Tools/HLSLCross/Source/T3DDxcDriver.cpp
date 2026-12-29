@@ -590,4 +590,441 @@ namespace Tiny3D
         outSpirv.assign(p, p + object->GetBufferSize());
         return true;
     }
+
+    //--------------------------------------------------------------------------
+
+    namespace
+    {
+        bool isIdentStart(char c)
+        {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+        }
+
+        bool isIdentChar(char c)
+        {
+            return isIdentStart(c) || (c >= '0' && c <= '9');
+        }
+
+        // 归一化换行并移除 DXC Preprocess 生成的 #line 指令，避免产物含本机路径
+        String stripLineDirectives(const String &raw)
+        {
+            String out;
+            out.reserve(raw.size());
+
+            size_t i = 0;
+            const size_t n = raw.size();
+            int blankRun = 0;
+            while (i < n)
+            {
+                size_t lineEnd = i;
+                while (lineEnd < n && raw[lineEnd] != '\n' && raw[lineEnd] != '\r')
+                {
+                    ++lineEnd;
+                }
+
+                size_t firstNonWs = i;
+                while (firstNonWs < lineEnd && (raw[firstNonWs] == ' ' || raw[firstNonWs] == '\t'))
+                {
+                    ++firstNonWs;
+                }
+
+                const bool isLineDirective = (firstNonWs + 5 <= lineEnd
+                    && raw.compare(firstNonWs, 5, "#line") == 0
+                    && (firstNonWs + 5 == lineEnd || raw[firstNonWs + 5] == ' ' || raw[firstNonWs + 5] == '\t'));
+
+                bool isTiny3DPragma = false;
+                if (firstNonWs + 7 <= lineEnd && raw.compare(firstNonWs, 7, "#pragma") == 0
+                    && (firstNonWs + 7 == lineEnd || raw[firstNonWs + 7] == ' ' || raw[firstNonWs + 7] == '\t'))
+                {
+                    size_t p = firstNonWs + 7;
+                    while (p < lineEnd && (raw[p] == ' ' || raw[p] == '\t'))
+                    {
+                        ++p;
+                    }
+                    static const char *kT3DPragmas[] = {
+                        "vertex", "fragment", "hull", "domain", "geometry", "compute", "target"
+                    };
+                    for (const char *kw : kT3DPragmas)
+                    {
+                        const size_t kwLen = ::strlen(kw);
+                        if (p + kwLen <= lineEnd && raw.compare(p, kwLen, kw) == 0
+                            && (p + kwLen == lineEnd || raw[p + kwLen] == ' ' || raw[p + kwLen] == '\t'))
+                        {
+                            isTiny3DPragma = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (!isLineDirective && !isTiny3DPragma)
+                {
+                    const bool isBlank = (firstNonWs == lineEnd);
+                    if (isBlank)
+                    {
+                        if (!out.empty() && blankRun < 1)
+                        {
+                            out.push_back('\n');
+                            ++blankRun;
+                        }
+                    }
+                    else
+                    {
+                        blankRun = 0;
+                        out.append(raw, i, lineEnd - i);
+                        out.push_back('\n');
+                    }
+                }
+
+                i = lineEnd;
+                if (i < n && raw[i] == '\r')
+                {
+                    ++i;
+                }
+                if (i < n && raw[i] == '\n')
+                {
+                    ++i;
+                }
+            }
+            return out;
+        }
+
+        // 移除 DXC/Vulkan 专用 [[vk::...]] 属性（D3D11 FXC 不识别），保留单括号 HLSL 属性如 [earlydepthstencil]
+        String stripVkAttributes(const String &src)
+        {
+            String out;
+            out.reserve(src.size());
+
+            const size_t n = src.size();
+            size_t i = 0;
+            while (i < n)
+            {
+                if (src[i] == '"' || src[i] == '\'')
+                {
+                    const char quote = src[i];
+                    out.push_back(src[i++]);
+                    while (i < n)
+                    {
+                        const char c = src[i++];
+                        out.push_back(c);
+                        if (c == '\\' && i < n)
+                        {
+                            out.push_back(src[i++]);
+                        }
+                        else if (c == quote)
+                        {
+                            break;
+                        }
+                    }
+                    continue;
+                }
+
+                if (i + 1 < n && src[i] == '[' && src[i + 1] == '[')
+                {
+                    size_t probe = i + 2;
+                    while (probe < n && (src[probe] == ' ' || src[probe] == '\t' || src[probe] == '\n'))
+                    {
+                        ++probe;
+                    }
+                    if (probe + 4 <= n && src.compare(probe, 4, "vk::") == 0)
+                    {
+                        size_t j = probe + 4;
+                        while (j + 1 < n)
+                        {
+                            if (src[j] == '"' || src[j] == '\'')
+                            {
+                                const char q = src[j++];
+                                while (j < n)
+                                {
+                                    const char c = src[j++];
+                                    if (c == '\\' && j < n)
+                                    {
+                                        ++j;
+                                    }
+                                    else if (c == q)
+                                    {
+                                        break;
+                                    }
+                                }
+                                continue;
+                            }
+                            if (src[j] == ']' && src[j + 1] == ']')
+                            {
+                                j += 2;
+                                break;
+                            }
+                            ++j;
+                        }
+                        // 吃掉属性后紧跟的单个空白或整行换行，避免留下孤立空行
+                        while (j < n && (src[j] == ' ' || src[j] == '\t'))
+                        {
+                            ++j;
+                        }
+                        if (j < n && src[j] == '\n' && (out.empty() || out.back() == '\n'))
+                        {
+                            ++j;
+                        }
+                        i = j;
+                        continue;
+                    }
+                }
+
+                out.push_back(src[i++]);
+            }
+            return out;
+        }
+
+        // 将顶层入口函数名重命名为 main（D3D11ContextBase 固定以 "main" 调 D3DCompile）
+        String renameTopLevelEntryPoint(const String &src, const String &entryPoint)
+        {
+            if (entryPoint.empty() || entryPoint == "main")
+            {
+                return src;
+            }
+
+            String out;
+            out.reserve(src.size() + 16);
+
+            const size_t n = src.size();
+            size_t i = 0;
+            int braceDepth = 0;
+            char prevNonWs = '\0';
+
+            while (i < n)
+            {
+                const char c = src[i];
+
+                // 字符串/字符字面量
+                if (c == '"' || c == '\'')
+                {
+                    out.push_back(src[i++]);
+                    while (i < n)
+                    {
+                        const char sc = src[i++];
+                        out.push_back(sc);
+                        if (sc == '\\' && i < n)
+                        {
+                            out.push_back(src[i++]);
+                        }
+                        else if (sc == c)
+                        {
+                            break;
+                        }
+                    }
+                    prevNonWs = c;
+                    continue;
+                }
+
+                // 单行注释
+                if (c == '/' && i + 1 < n && src[i + 1] == '/')
+                {
+                    while (i < n && src[i] != '\n')
+                    {
+                        out.push_back(src[i++]);
+                    }
+                    continue;
+                }
+
+                // 块注释
+                if (c == '/' && i + 1 < n && src[i + 1] == '*')
+                {
+                    out.push_back(src[i++]);
+                    out.push_back(src[i++]);
+                    while (i + 1 < n && !(src[i] == '*' && src[i + 1] == '/'))
+                    {
+                        out.push_back(src[i++]);
+                    }
+                    if (i + 1 < n)
+                    {
+                        out.push_back(src[i++]);
+                        out.push_back(src[i++]);
+                    }
+                    continue;
+                }
+
+                if (c == '{')
+                {
+                    ++braceDepth;
+                    out.push_back(src[i++]);
+                    prevNonWs = '{';
+                    continue;
+                }
+
+                if (c == '}')
+                {
+                    if (braceDepth > 0)
+                    {
+                        --braceDepth;
+                    }
+                    out.push_back(src[i++]);
+                    prevNonWs = '}';
+                    continue;
+                }
+
+                if (isIdentStart(c))
+                {
+                    const size_t start = i;
+                    ++i;
+                    while (i < n && isIdentChar(src[i]))
+                    {
+                        ++i;
+                    }
+                    const size_t len = i - start;
+
+                    bool replace = false;
+                    if (braceDepth == 0 && prevNonWs != '.' && len == entryPoint.size()
+                        && src.compare(start, len, entryPoint) == 0)
+                    {
+                        size_t probe = i;
+                        while (probe < n && (src[probe] == ' ' || src[probe] == '\t' || src[probe] == '\n'))
+                        {
+                            ++probe;
+                        }
+                        if (probe < n && src[probe] == '(')
+                        {
+                            replace = true;
+                        }
+                    }
+
+                    if (replace)
+                    {
+                        out.append("main");
+                    }
+                    else
+                    {
+                        out.append(src, start, len);
+                    }
+                    prevNonWs = src[i - 1];
+                    continue;
+                }
+
+                if (c != ' ' && c != '\t' && c != '\n' && c != '\r')
+                {
+                    prevNonWs = c;
+                }
+                out.push_back(src[i++]);
+            }
+
+            return out;
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool DxcDriver::preprocessToHlsl(const HLSLCrossSource &source,
+        String &outHlsl, String &outMessage)
+    {
+        DxcLibrary &lib = DxcLibrary::instance();
+        if (!lib.isValid())
+        {
+            outMessage = lib.error();
+            return false;
+        }
+
+        DxcArgs args;
+        for (const String &dir : source.includeDirs)
+        {
+            String d = dir;
+            std::replace(d.begin(), d.end(), '\\', '/');
+            args.push("-I");
+            args.push(d);
+        }
+        args.rebuild();
+
+        TArray<WString> defineStorage;
+        defineStorage.reserve(source.defines.size() * 2);
+        TArray<DxcDefine> defines;
+        defines.reserve(source.defines.size());
+        for (const HLSLMacroDefine &d : source.defines)
+        {
+            defineStorage.push_back(toWide(d.name));
+            defineStorage.push_back(toWide(d.value));
+        }
+        for (size_t i = 0; i < source.defines.size(); ++i)
+        {
+            defines.push_back({ defineStorage[i * 2].c_str(), defineStorage[i * 2 + 1].c_str() });
+        }
+
+        const WString fileName = toWide(source.fileName);
+
+        DxcPtr<IDxcLibrary> library;
+        DxcPtr<IDxcCompiler> compiler;
+        DxcPtr<IDxcIncludeHandler> includeHandler;
+        DxcPtr<IDxcBlobEncoding> sourceBlob;
+
+        if (FAILED(lib.createInstance()(CLSID_DxcLibrary, __uuidof(IDxcLibrary), library.putVoid()))
+            || FAILED(lib.createInstance()(CLSID_DxcCompiler, __uuidof(IDxcCompiler), compiler.putVoid())))
+        {
+            outMessage = "Failed to create DXC instances for HLSL preprocessing.";
+            return false;
+        }
+        *includeHandler.put() = new IncludeHandler(library.get(), source);
+
+        if (FAILED(library->CreateBlobWithEncodingFromPinned(source.source.data(),
+            (UINT32)source.source.size(), DXC_CP_UTF8, sourceBlob.put())))
+        {
+            outMessage = "Failed to create DXC source blob for HLSL preprocessing.";
+            return false;
+        }
+
+        DxcPtr<IDxcOperationResult> result;
+        HRESULT hr = compiler->Preprocess(sourceBlob.get(),
+            fileName.c_str(),
+            args.argv.data(), (UINT32)args.argv.size(),
+            defines.data(), (UINT32)defines.size(),
+            includeHandler.get(), result.put());
+        if (FAILED(hr) || result.get() == nullptr)
+        {
+            outMessage = "IDxcCompiler::Preprocess failed to run.";
+            return false;
+        }
+
+        DxcPtr<IDxcBlobEncoding> errors;
+        if (SUCCEEDED(result->GetErrorBuffer(errors.put())) && errors.get() != nullptr
+            && errors->GetBufferSize() > 0)
+        {
+            const char *ep = (const char *)errors->GetBufferPointer();
+            size_t esize = errors->GetBufferSize();
+            while (esize > 0 && ep[esize - 1] == '\0')
+            {
+                --esize;
+            }
+            outMessage.assign(ep, esize);
+        }
+
+        HRESULT status = S_OK;
+        if (FAILED(result->GetStatus(&status)) || FAILED(status))
+        {
+            if (outMessage.empty())
+            {
+                outMessage = "DXC HLSL preprocessing failed without diagnostics.";
+            }
+            return false;
+        }
+
+        DxcPtr<IDxcBlob> object;
+        if (FAILED(result->GetResult(object.put())) || object.get() == nullptr
+            || object->GetBufferSize() == 0)
+        {
+            if (outMessage.empty())
+            {
+                outMessage = "DXC HLSL preprocessing produced no output.";
+            }
+            return false;
+        }
+
+        const char *rp = (const char *)object->GetBufferPointer();
+        size_t rsize = object->GetBufferSize();
+        while (rsize > 0 && rp[rsize - 1] == '\0')
+        {
+            --rsize;
+        }
+
+        String text(rp, rsize);
+        text = stripLineDirectives(text);
+        text = stripVkAttributes(text);
+        text = renameTopLevelEntryPoint(text, source.entryPoint);
+
+        outHlsl = std::move(text);
+        return true;
+    }
 }
