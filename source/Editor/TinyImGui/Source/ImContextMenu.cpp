@@ -64,18 +64,22 @@ namespace Tiny3D
     {
         TResult ret = IM_OK;
 
-        if (getParent() != nullptr)
+        ImWidget *targetParent = (parent != nullptr) ? parent : ImWindow::getFocusedWindow();
+        if (targetParent == nullptr)
         {
-            getParent()->removeChild(this, false);
+            return IM_ERR_INVALID_PARENT;
         }
-            
-        if (parent == nullptr)
+
+        if (getParent() != targetParent)
         {
-            ImWindow::getFocusedWindow()->addChild(this);
-        }
-        else
-        {
-            parent->addChild(this);
+            if (getParent() != nullptr)
+            {
+                getParent()->reparentChild(this, targetParent);
+            }
+            else
+            {
+                targetParent->addChild(this);
+            }
         }
 
         if (mUniqueName.empty())

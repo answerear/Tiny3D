@@ -46,7 +46,20 @@ namespace Tiny3D
         // 移除子节点
         for (auto item : msWaitingRemoveWidgets)
         {
-            item.first->removeChild(item.second.itr, item.second.destroy);
+            ImWidget *widget = *(item.second.itr);
+            ImWidget *newParent = item.second.newParent;
+            const bool widgetDestroying = (widget != nullptr)
+                && (std::find(msWaitingDestroyWidgets.begin(), msWaitingDestroyWidgets.end(), widget)
+                    != msWaitingDestroyWidgets.end());
+            const bool newParentDestroying = (newParent != nullptr)
+                && (std::find(msWaitingDestroyWidgets.begin(), msWaitingDestroyWidgets.end(), newParent)
+                    != msWaitingDestroyWidgets.end());
+            const bool shouldDestroy = !widgetDestroying && (item.second.destroy || newParentDestroying);
+            item.first->removeChild(item.second.itr, shouldDestroy);
+            if (!widgetDestroying && !item.second.destroy && !newParentDestroying && newParent != nullptr && widget != nullptr)
+            {
+                newParent->addChild(widget);
+            }
         }
 
         msWaitingRemoveWidgets.clear();
@@ -713,6 +726,51 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    bool ImWidget::reparentChild(ImWidget *widget, ImWidget *newParent)
+    {
+        if (widget == nullptr || newParent == nullptr)
+        {
+            return false;
+        }
+
+        if (newParent == this)
+        {
+            return std::find(mChildren.begin(), mChildren.end(), widget) != mChildren.end();
+        }
+
+        auto itr = std::find(mChildren.begin(), mChildren.end(), widget);
+        if (itr == mChildren.end())
+        {
+            return false;
+        }
+
+        if (msInUpdate)
+        {
+            auto range = msWaitingRemoveWidgets.equal_range(this);
+            for (auto pending = range.first; pending != range.second; ++pending)
+            {
+                if (pending->second.itr == itr)
+                {
+                    pending->second.destroy = false;
+                    pending->second.newParent = newParent;
+                    return true;
+                }
+            }
+
+            RemoveWidgetInfo info;
+            info.itr = itr;
+            info.destroy = false;
+            info.newParent = newParent;
+            msWaitingRemoveWidgets.emplace(this, info);
+            return true;
+        }
+
+        removeChild(itr, false);
+        return T3D_SUCCEEDED(newParent->addChild(widget));
+    }
+
+    //--------------------------------------------------------------------------
+
     ImWidget *ImWidget::removeChild(const String &name, bool destroy)
     {
         ImWidget *widget = nullptr;
@@ -1265,7 +1323,27 @@ namespace Tiny3D
         // 移除子节点
         for (auto item : msWaitingRemoveWidgets)
         {
-            item.first->_removeChild(item.second.widget, item.second.destroy);
+            ImWidget *widget = item.second.widget;
+            ImWidget *newParent = item.second.newParent;
+            const bool widgetDestroying = (widget != nullptr)
+                && (std::find(msWaitingDestroyWidgets.begin(), msWaitingDestroyWidgets.end(), widget)
+                    != msWaitingDestroyWidgets.end());
+            const bool newParentDestroying = (newParent != nullptr)
+                && (std::find(msWaitingDestroyWidgets.begin(), msWaitingDestroyWidgets.end(), newParent)
+                    != msWaitingDestroyWidgets.end());
+            if (widgetDestroying)
+            {
+                // 已在待销毁队列中，只摘除不重复入销毁队列也不重挂
+                item.first->_removeChild(widget, false, nullptr);
+            }
+            else if (newParentDestroying)
+            {
+                item.first->_removeChild(widget, true, nullptr);
+            }
+            else
+            {
+                item.first->_removeChild(widget, item.second.destroy, newParent);
+            }
         }
 
         msWaitingRemoveWidgets.clear();
@@ -1741,16 +1819,28 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    bool ImWidget::_removeChild(ImWidget *widget, bool destroy)
+    bool ImWidget::_removeChild(ImWidget *widget, bool destroy, ImWidget *newParent)
     {
         bool ret = false;
         
         if (msInUpdate)
         {
-            // 在遍历调用中，不能直接移除
+            // 在遍历调用中，不能直接移除；若同帧已有该子节点的待处理记录则覆盖更新
+            auto range = msWaitingRemoveWidgets.equal_range(this);
+            for (auto itr = range.first; itr != range.second; ++itr)
+            {
+                if (itr->second.widget == widget)
+                {
+                    itr->second.destroy = destroy;
+                    itr->second.newParent = destroy ? nullptr : newParent;
+                    return true;
+                }
+            }
+
             RemoveWidgetInfo info;
             info.widget = widget;
             info.destroy = destroy;
+            info.newParent = destroy ? nullptr : newParent;
             msWaitingRemoveWidgets.emplace(this, info);
             ret = true;
         }
@@ -1758,9 +1848,16 @@ namespace Tiny3D
         {
             // 没在遍历调用中，直接移除
             ret = TreeNode::removeChild(widget, nullptr);
-            if (ret && destroy)
+            if (ret)
             {
-                widget->destroy();
+                if (destroy)
+                {
+                    widget->destroy();
+                }
+                else if (newParent != nullptr)
+                {
+                    ret = newParent->addChild(widget);
+                }
             }
         }
         return ret;
@@ -1777,10 +1874,33 @@ namespace Tiny3D
         if (itr != child_end())
         {
             ImWidget *child = *itr;
-            _removeChild(child, destroy);
+            ret = _removeChild(child, destroy);
         }
         
         return ret;
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool ImWidget::reparentChild(ImWidget *widget, ImWidget *newParent)
+    {
+        if (widget == nullptr || newParent == nullptr)
+        {
+            return false;
+        }
+
+        if (newParent == this)
+        {
+            return std::find(child_begin(), child_end(), widget) != child_end();
+        }
+
+        auto itr = std::find(child_begin(), child_end(), widget);
+        if (itr == child_end())
+        {
+            return false;
+        }
+
+        return _removeChild(*itr, false, newParent);
     }
 
     //--------------------------------------------------------------------------

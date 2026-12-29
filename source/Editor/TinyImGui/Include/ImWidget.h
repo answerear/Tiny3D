@@ -299,6 +299,11 @@ namespace Tiny3D
         TResult removeChild(ImWidget *widget, bool destroy = true);
 
         /**
+         * \brief 将直接子节点 widget 改挂到 newParent 下（安全处理帧更新期间的延迟摘除）
+         */
+        bool reparentChild(ImWidget *widget, ImWidget *newParent);
+
+        /**
          * \brief 按名称移除一个直接子节点，不递归
          * \param [in] name : 与 getName() 比较
          * \param [in] destroy : 为 true 时摘除后 destroy
@@ -523,12 +528,13 @@ namespace Tiny3D
         void destroyWidget(ImWidget *child);
 
         /**
-         * \brief 延迟移除记录：子列表迭代器以及是否销毁
+         * \brief 延迟移除记录：子列表迭代器、是否销毁及可选的新父节点
          */
         struct RemoveWidgetInfo
         {
             Children::iterator itr;
             bool destroy {false};
+            ImWidget *newParent {nullptr};
         };
 
         /**
@@ -801,9 +807,17 @@ namespace Tiny3D
          * \brief 若 widget 是直接子节点，则调用 _removeChild
          * \param [in] widget : 要移除的控件
          * \param [in] destroy : 传给 _removeChild
-         * \return 恒为 false。找到时仍会执行 _removeChild
+         * \return 找到并移除（或入队）返回 true；未找到返回 false
          */
         bool removeChild(ImWidget *widget, bool destroy);
+
+        /**
+         * \brief 将直接子节点 widget 改挂到 newParent 下（帧更新期间延迟到 GC 原子完成摘除与挂载，避免孤儿泄漏）
+         * \param [in] widget : 要改挂的直接子节点
+         * \param [in] newParent : 目标父控件，不可为空
+         * \return 已在同一父节点、立即改挂成功或成功入队返回 true；否则返回 false
+         */
+        bool reparentChild(ImWidget *widget, ImWidget *newParent);
 
         /**
          * \brief 按名称移除一个直接子节点，不递归
@@ -1027,16 +1041,18 @@ namespace Tiny3D
         {
             ImWidget *widget {nullptr};
             bool destroy {false};
+            ImWidget *newParent {nullptr};
         };
 
         /**
-         * \brief 立刻或延迟地从本节点移除 widget
+         * \brief 立刻或延迟地从本节点移除 widget；若指定了 newParent 且不销毁，则在摘除后改挂到 newParent
          * \param [in] widget : 要移除的直接子节点
          * \param [in] destroy : 为 true 且当前不在更新中时，摘除成功后调用 destroy
+         * \param [in] newParent : 可选新父节点（仅当 destroy == false 时生效）
          * \return 更新过程中入队则返回 true；否则返回 TreeNode::removeChild 的结果
          * \note msInUpdate 为 true 时不摘除，只写入 msWaitingRemoveWidgets
          */
-        bool _removeChild(ImWidget *widget, bool destroy);
+        bool _removeChild(ImWidget *widget, bool destroy, ImWidget *newParent = nullptr);
 
         using WaitingRemoveWidgets = TMultimap<ImWidget*, RemoveWidgetInfo>;
 

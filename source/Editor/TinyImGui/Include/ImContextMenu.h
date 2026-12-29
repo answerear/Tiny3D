@@ -54,9 +54,9 @@ namespace Tiny3D
         
         /**
          * \brief 挂到目标控件下并标记下一帧弹出
-         * \param [in] parent : 新的父控件；为 nullptr 时改挂到 ImWindow::getFocusedWindow()，该指针未判空
-         * \return 固定返回 T3D_OK
-         * \note 已有父节点时先 removeChild(this, false)，不销毁自身。mUniqueName 为空时写成自身 UUID 字符串，之后不再改。随后 setVisible(true) 且 mWillAppear 置 true
+         * \param [in] parent : 目标父控件；为 nullptr 时挂到 ImWindow::getFocusedWindow()，目标为空则返回 IM_ERR_INVALID_PARENT
+         * \return 成功返回 IM_OK；目标父控件为空返回 IM_ERR_INVALID_PARENT
+         * \note 若目标父控件与当前父控件相同则原地复用，不触发移除/重挂；若不同则通过 reparentChild 安全改挂，避免帧更新期间延迟移除造成孤儿节点泄漏
          */
         TResult show(ImWidget *parent = nullptr);
         
