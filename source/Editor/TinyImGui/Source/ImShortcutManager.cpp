@@ -613,7 +613,10 @@ namespace Tiny3D
                 }
                 else
                 {
-                    mPendingOverrides.erase(key);
+                    bool allMatchDefault = true;
+                    ImGuiKeyChord preservedChord = ImGuiKey_None;
+                    bool hasPreservedChord = false;
+
                     for (const AffectedEntry &entry : entries)
                     {
                         ImShortcutCommand &target = mCommands[entry.index];
@@ -626,6 +629,27 @@ namespace Tiny3D
                                 target.activeChord = entry.previousChord;
                             }
                         }
+
+                        if (normalizeChord(target.activeChord) != normalizeChord(target.defaultChord))
+                        {
+                            allMatchDefault = false;
+                            if (!hasPreservedChord)
+                            {
+                                preservedChord = target.activeChord;
+                                hasPreservedChord = true;
+                            }
+                        }
+                    }
+
+                    if (allMatchDefault)
+                    {
+                        mPendingOverrides.erase(key);
+                    }
+                    else
+                    {
+                        mPendingOverrides[key] = (preservedChord == ImGuiKey_None || ImKeyChordUtil::getInstancePtr() == nullptr)
+                            ? String()
+                            : IM_KEY_CHORD_UTIL.toCanonicalString(preservedChord);
                     }
                 }
             }

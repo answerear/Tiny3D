@@ -49,7 +49,7 @@ namespace Tiny3D
     
     /**
      * \brief 向 ImMenuEventManager 登记菜单点击与可用、勾选查询的入口
-     * \remarks 析构时移除本对象登记的点击处理，不移除查询回调
+     * \remarks 析构时按所属者成组移除本对象登记的点击、可用查询与勾选查询回调
      */
     class TINYIMGUI_API ImMenuEventHandler
     {
@@ -68,30 +68,30 @@ namespace Tiny3D
         TResult registerMenuEvent(uint32_t menuID, const ImMenuEventHandle &handle);
 
         /**
-         * \brief 移除本对象在指定菜单 ID 下的全部点击处理
+         * \brief 移除本对象在指定菜单 ID 下的全部点击与查询回调
          * \param [in] menuID : 菜单项 ID
-         * \return 该 ID 已有登记表时返回 T3D_OK，即使本对象并未登记；ID 不存在时返回 T3D_ERR_NOT_FOUND
+         * \return 移除了任意回调或该 ID 存在登记表时返回 T3D_OK；均不存在时返回 T3D_ERR_NOT_FOUND
          */
         TResult unregisterMenuEvent(uint32_t menuID);
 
-        /// 从所有菜单 ID 的点击表中移除本对象，不移除查询回调
+        /// 从所有菜单 ID 的点击表、可用查询表与勾选查询表中成组移除本对象
         void unregisterAllMenuEvents();
 
         /**
-         * \brief 登记菜单项可用状态查询
+         * \brief 登记菜单项可用状态查询（并记录所属者以便成组注销）
          * \param [in] menuID : 菜单项 ID
          * \param [in] handle : 查询回调，参数为菜单 ID 与菜单控件
          * \return 调用成功返回 T3D_OK
-         * \remarks 该 ID 已有查询时 emplace 不会覆盖，仍返回 T3D_OK
+         * \remarks 该 ID 已有查询时会覆盖原回调，避免窗口重建后残留旧实例回调
          */
         TResult setMenuItemQueryEnabledHandle(uint32_t menuID, const ImMenuQueryHandle &handle);
 
         /**
-         * \brief 登记菜单项勾选状态查询
+         * \brief 登记菜单项勾选状态查询（并记录所属者以便成组注销）
          * \param [in] menuID : 菜单项 ID
          * \param [in] handle : 查询回调，参数为菜单 ID 与菜单控件
          * \return 调用成功返回 T3D_OK
-         * \remarks 该 ID 已有查询时 emplace 不会覆盖，仍返回 T3D_OK
+         * \remarks 该 ID 已有查询时会覆盖原回调，避免窗口重建后残留旧实例回调
          */
         TResult setMenuItemQueryCheckedHandle(uint32_t menuID, const ImMenuQueryHandle &handle);
     };
@@ -113,20 +113,20 @@ namespace Tiny3D
         ~ImMenuEventManager() override;
 
         /**
-         * \brief 登记菜单项可用状态查询
+         * \brief 登记菜单项可用状态查询（无所属者版本）
          * \param [in] menuID : 菜单项 ID
          * \param [in] handle : 查询回调
          * \return 调用成功返回 T3D_OK
-         * \remarks 该 ID 已存在时 emplace 不会覆盖原回调，仍返回 T3D_OK
+         * \remarks 该 ID 已存在时会覆盖原回调
          */
         TResult setMenuItemQueryEnabledHandle(uint32_t menuID, const ImMenuQueryHandle &handle);
 
         /**
-         * \brief 登记菜单项勾选状态查询
+         * \brief 登记菜单项勾选状态查询（无所属者版本）
          * \param [in] menuID : 菜单项 ID
          * \param [in] handle : 查询回调
          * \return 调用成功返回 T3D_OK
-         * \remarks 该 ID 已存在时 emplace 不会覆盖原回调，仍返回 T3D_OK
+         * \remarks 该 ID 已存在时会覆盖原回调
          */
         TResult setMenuItemQueryCheckedHandle(uint32_t menuID, const ImMenuQueryHandle &handle);
 

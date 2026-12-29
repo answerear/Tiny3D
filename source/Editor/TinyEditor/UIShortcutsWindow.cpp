@@ -227,6 +227,7 @@ namespace Tiny3D
             mSearchBuffer, sizeof(mSearchBuffer)))
         {
             cancelRecording();
+            clearConflict();
         }
         ImGui::PopItemWidth();
 
@@ -237,6 +238,7 @@ namespace Tiny3D
             {
                 mSearchBuffer[0] = '\0';
                 cancelRecording();
+                clearConflict();
             }
         }
 
@@ -251,6 +253,7 @@ namespace Tiny3D
                 {
                     mSelectedCategory = cat;
                     cancelRecording();
+                    clearConflict();
                 }
                 if (selected)
                 {

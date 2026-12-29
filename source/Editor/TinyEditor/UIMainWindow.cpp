@@ -1465,7 +1465,7 @@ namespace Tiny3D
             }
         }
 
-        // Edit -> Stop (Ctrl+Alt+P，Play 态 Game 窗口聚焦时放行)
+        // Edit -> Stop (Ctrl+Alt+P，Play 态 Game 窗口聚焦及游戏内 UI 输入框活跃时均可穿透退出 Play)
         {
             ImShortcutCommand cmd;
             cmd.commandID = toCommandID(EditorCommandID::ID_CMD_GAME_STOP);
@@ -1474,7 +1474,7 @@ namespace Tiny3D
             cmd.displayName = "Stop";
             cmd.scope = ImShortcutScope::kGlobalPlaySafe;
             cmd.contextWindowID = 0;
-            cmd.flags = kShortcutFlagNone;
+            cmd.flags = kShortcutFlagAllowInTextInput;
             cmd.defaultChord = ImGuiMod_Shortcut | ImGuiMod_Alt | ImGuiKey_P;
             cmd.canExecute = []() { return PLAY_MODE_CTRL.isPlaying(); };
             cmd.execute = []() { PLAY_MODE_CTRL.stop(); };
