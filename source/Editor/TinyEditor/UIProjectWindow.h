@@ -71,7 +71,6 @@ namespace Tiny3D
     class UIAssetHierarchyView
         : public ImChildView
         , public EventHandler
-        , public ImMenuEventHandler
     {
     public:
         const ImTreeBar::TreeBarNodes &getTreeBarRoots() const { return mRoots; }
@@ -103,13 +102,27 @@ namespace Tiny3D
         // 递归解除 UI 子树对 AssetNode 的引用，并清掉落在子树内的选中项
         void detachAssetsSubTree(ImTreeNode *node);
 
-        bool onMenuItemCreateFolder(uint32_t id, ImWidget *menuItem);
+        /// 解析当前操作目标树节点（右键菜单开启时严格使用捕获快照并复核代次）
+        ImTreeNode *resolveTargetTreeNode() const;
 
-        bool onMenuItemEnabledCreateFolder(uint32_t id, ImWidget *menuIem);
+        /// 解析当前操作目标资产文件夹节点
+        AssetNode *resolveTargetAssetNode() const;
 
-        bool onMenuItemCreateCppClass(uint32_t id, ImWidget *menuItem);
+        bool canCreateFolder() const;
+        void executeCreateFolder();
 
-        bool onMenuItemEnabledCreateCppClass(uint32_t id, ImWidget *menuItem);
+        bool canCreateCppClass() const;
+        void executeCreateCppClass();
+
+        /// 查询删除选中资产是否可执行（ED-06 落地前保持禁用）
+        bool canDeleteAsset() const;
+        /// 执行删除选中资产（ED-06 落地前为空操作）
+        void executeDeleteAsset();
+
+        /// 查询重命名选中资产是否可执行（ED-06 落地前保持禁用）
+        bool canRenameAsset() const;
+        /// 执行重命名选中资产（ED-06 落地前为空操作）
+        void executeRenameAsset();
         
     protected:
         ImTreeBar::TreeBarNodes mRoots {};
@@ -117,6 +130,12 @@ namespace Tiny3D
         ImContextMenu *mContextMenu {nullptr};
         ImTreeWidget *mTreeWidget {nullptr};
         ImTreeNode *mAssetsRoot {nullptr};
+
+        /// 资产树代次；重建或节点销毁时递增，使过期的右键菜单目标快照自动失效
+        uint64_t mTreeGeneration {0};
+        ImTreeNode *mContextTargetNode {nullptr};
+        uint64_t mContextTargetGeneration {0};
+        bool mHasContextTarget {false};
     };
 
     class UIAssetPathBar

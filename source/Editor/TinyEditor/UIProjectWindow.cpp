@@ -25,9 +25,11 @@
 
 #include "UIProjectWindow.h"
 #include "UIEditorWidgetID.h"
+#include "EditorCommandID.h"
 #include "ImErrors.h"
 #include "EditorEventDefine.h"
 #include "ProjectManager.h"
+#include "PlayModeController.h"
 #include "EditorApp.h"
 #include "GUIExtension/ImGuiExtension.h"
 
@@ -243,10 +245,52 @@ namespace Tiny3D
 
         do
         {
-            ON_MENU_ITEM_MEMBER(ID_MENU_ITEM_FOLDER, UIAssetHierarchyView::onMenuItemCreateFolder);
-            ON_MENU_ITEM_QUERY_MEMBER(ID_MENU_ITEM_FOLDER, UIAssetHierarchyView::onMenuItemEnabledCreateFolder);
-            ON_MENU_ITEM_MEMBER(ID_MENU_ITEM_CPP_CLASS, UIAssetHierarchyView::onMenuItemCreateCppClass);
-            ON_MENU_ITEM_QUERY_MEMBER(ID_MENU_ITEM_CPP_CLASS, UIAssetHierarchyView::onMenuItemEnabledCreateCppClass);
+            if (ImShortcutManager::getInstancePtr() != nullptr)
+            {
+                IM_SHORTCUT_MGR.registerWindowShortcut(
+                    toCommandID(EditorCommandID::ID_CMD_ASSET_CREATE_FOLDER),
+                    "Asset.CreateFolder",
+                    "Assets",
+                    "Create Folder",
+                    ImShortcutScope::kWindowFocused,
+                    ID_PROJECT_WINDOW,
+                    ImGuiKey_None,
+                    [this]() { return canCreateFolder(); },
+                    [this]() { executeCreateFolder(); });
+
+                IM_SHORTCUT_MGR.registerWindowShortcut(
+                    toCommandID(EditorCommandID::ID_CMD_ASSET_CREATE_CPP_CLASS),
+                    "Asset.CreateCppClass",
+                    "Assets",
+                    "Create C++ Class",
+                    ImShortcutScope::kWindowFocused,
+                    ID_PROJECT_WINDOW,
+                    ImGuiKey_None,
+                    [this]() { return canCreateCppClass(); },
+                    [this]() { executeCreateCppClass(); });
+
+                IM_SHORTCUT_MGR.registerWindowShortcut(
+                    toCommandID(EditorCommandID::ID_CMD_ASSET_DELETE),
+                    "Asset.Delete",
+                    "Assets",
+                    "Delete",
+                    ImShortcutScope::kWindowFocused,
+                    ID_PROJECT_WINDOW,
+                    ImGuiKey_Delete,
+                    [this]() { return canDeleteAsset(); },
+                    [this]() { executeDeleteAsset(); });
+
+                IM_SHORTCUT_MGR.registerWindowShortcut(
+                    toCommandID(EditorCommandID::ID_CMD_ASSET_RENAME),
+                    "Asset.Rename",
+                    "Assets",
+                    "Rename",
+                    ImShortcutScope::kWindowFocused,
+                    ID_PROJECT_WINDOW,
+                    ImGuiKey_F2,
+                    [this]() { return canRenameAsset(); },
+                    [this]() { executeRenameAsset(); });
+            }
             
             mContextMenu = new ImContextMenu();
             ret = mContextMenu->create(ID_PROJECT_ASSET_CONTEXT_MENU, "AssetTreeContextMenu", this);
@@ -258,8 +302,8 @@ namespace Tiny3D
             mContextMenu->setVisible(false);
 
             IM_CONTEXT_MENU_BEGIN(mContextMenu)
-                IM_MENU_ITEM(ID_MENU_ITEM_FOLDER)
-                IM_MENU_ITEM(ID_MENU_ITEM_CPP_CLASS)
+                IM_MENU_ITEM_WITH_CONTEXT(ID_MENU_ITEM_FOLDER, ID_PROJECT_WINDOW)
+                IM_MENU_ITEM_WITH_CONTEXT(ID_MENU_ITEM_CPP_CLASS, ID_PROJECT_WINDOW)
             IM_CONTEXT_MENU_END()
 
             // auto queryEnableDefault = [](ImWidget*) { return true; };
@@ -480,10 +524,20 @@ namespace Tiny3D
 
     void UIAssetHierarchyView::onDestroy()
     {
-        // if (mContextMenu != nullptr)
-        // {
-        //     mContextMenu->destroy();
-        // }
+        if (ImShortcutManager::getInstancePtr() != nullptr)
+        {
+            IM_SHORTCUT_MGR.unregisterWindowShortcuts(ID_PROJECT_WINDOW);
+        }
+
+        unregisterAllEvent();
+
+        mContextTargetNode = nullptr;
+        mHasContextTarget = false;
+        ++mTreeGeneration;
+
+        mContextMenu = nullptr;
+        mTreeWidget = nullptr;
+        mAssetsRoot = nullptr;
 
         ImChildView::onDestroy();
     }
@@ -492,7 +546,11 @@ namespace Tiny3D
 
     void UIAssetHierarchyView::onGUI()
     {
-        
+        if (mHasContextTarget && (mContextMenu == nullptr || !mContextMenu->isVisible()))
+        {
+            mHasContextTarget = false;
+            mContextTargetNode = nullptr;
+        }
     }
 
     //--------------------------------------------------------------------------
@@ -515,6 +573,9 @@ namespace Tiny3D
                 ret = T3D_ERR_INVALID_POINTER;
                 break;
             }
+
+            ++mTreeGeneration;
+            mContextTargetNode = nullptr;
 
             if (mAssetsRoot != nullptr)
             {
@@ -565,13 +626,25 @@ namespace Tiny3D
     void UIAssetHierarchyView::treeNodeRClicked(ImTreeNode *node)
     {
         EDITOR_LOG_INFO("Tree node [%s] R-Clicked ", node->getName().c_str())
-        mContextMenu->show(this);
+        mContextTargetNode = node;
+        mContextTargetGeneration = mTreeGeneration;
+        mHasContextTarget = true;
+        if (mContextMenu != nullptr)
+        {
+            mContextMenu->show(this);
+        }
     }
 
     //--------------------------------------------------------------------------
 
     void UIAssetHierarchyView::onTreeNodeDestroy(ImTreeNode *node)
     {
+        if (node == mContextTargetNode)
+        {
+            mContextTargetNode = nullptr;
+            ++mTreeGeneration;
+        }
+
         UIAssetNode *assetNode = static_cast<UIAssetNode*>(node->getUserData());
         if (assetNode == nullptr)
         {
@@ -595,6 +668,12 @@ namespace Tiny3D
             return;
         }
 
+        if (node == mContextTargetNode)
+        {
+            mContextTargetNode = nullptr;
+            ++mTreeGeneration;
+        }
+
         if (mTreeWidget != nullptr && mTreeWidget->getSelection() == node)
         {
             mTreeWidget->clearSelection();
@@ -614,135 +693,154 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    bool UIAssetHierarchyView::onMenuItemCreateFolder(uint32_t id, ImWidget *menuItem)
+    ImTreeNode *UIAssetHierarchyView::resolveTargetTreeNode() const
     {
-        T3D_ASSERT(id == ID_MENU_ITEM_FOLDER);
-        
-        bool ret = true;
-        if (mTreeWidget != nullptr)
+        if (mContextMenu != nullptr && mContextMenu->isVisible() && mHasContextTarget)
         {
-            ImTreeNode *selection = mTreeWidget->getSelection();
-            if (selection != nullptr)
+            if (mContextTargetGeneration == mTreeGeneration && mContextTargetNode != nullptr)
             {
-                // EDITOR_LOG_DEBUG("Selection : %s", selection->getName().c_str());
-                UIAssetNode *uiParent = static_cast<UIAssetNode*>(selection->getUserData());
-                if (uiParent != nullptr && uiParent->getAssetNode() != nullptr)
-                {
-                    AssetNode *parent = uiParent->getAssetNode();
-                    String path = parent->getFullPath() + Dir::getNativeSeparator() + u8"新建文件夹";
-                    AssetNode *node = nullptr;
-                    PROJECT_MGR.makeFolder(parent, path, node);
-
-                    const auto treeNodeClicked = std::bind(&UIAssetHierarchyView::treeNodeClicked, this, std::placeholders::_1);
-
-                    const auto treeNodeRClicked = std::bind(&UIAssetHierarchyView::treeNodeRClicked, this, std::placeholders::_1);
-
-                    const auto treeNodeDestroy = std::bind(&UIAssetHierarchyView::onTreeNodeDestroy, this, std::placeholders::_1);
-            
-                    ImTreeNode::CallbackData callbacks(treeNodeClicked, treeNodeRClicked);
-
-                    ImTreeNode *uiNode = nullptr;
-                    TResult result = populateAssetsTree(mTreeWidget, selection, node, callbacks, treeNodeDestroy, uiNode);
-                    if (T3D_FAILED(result))
-                    {
-                        EDITOR_LOG_ERROR("Failed to populate asset tree ! ERROR [%d]", result);
-                        PROJECT_MGR.removeFolder(node);
-                        ret = false;
-                    }
-                }
+                return mContextTargetNode;
             }
+            return nullptr;
         }
-        
-        return ret;
+
+        return (mTreeWidget != nullptr) ? mTreeWidget->getSelection() : nullptr;
     }
 
     //--------------------------------------------------------------------------
 
-    bool UIAssetHierarchyView::onMenuItemEnabledCreateFolder(uint32_t id, ImWidget *menuIem)
+    AssetNode *UIAssetHierarchyView::resolveTargetAssetNode() const
     {
-        bool enabled = false;
-
-        if (mTreeWidget != nullptr)
+        ImTreeNode *targetNode = resolveTargetTreeNode();
+        if (targetNode == nullptr)
         {
-            ImTreeNode *selection = mTreeWidget->getSelection();
-            if (selection != nullptr)
-            {
-                enabled = true;
-            }
+            return nullptr;
         }
-        
-        return enabled;
+
+        UIAssetNode *uiNode = static_cast<UIAssetNode *>(targetNode->getUserData());
+        return (uiNode != nullptr) ? uiNode->getAssetNode() : nullptr;
     }
 
     //--------------------------------------------------------------------------
 
-    bool UIAssetHierarchyView::onMenuItemCreateCppClass(uint32_t id, ImWidget *menuItem)
+    bool UIAssetHierarchyView::canCreateFolder() const
     {
-        T3D_ASSERT(id == ID_MENU_ITEM_CPP_CLASS);
-        (void)id;
-        (void)menuItem;
+        if (!PROJECT_MGR.isProjectOpened() || PLAY_MODE_CTRL.isPlaying())
+        {
+            return false;
+        }
 
-        bool ret = true;
+        return resolveTargetAssetNode() != nullptr;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void UIAssetHierarchyView::executeCreateFolder()
+    {
         if (mTreeWidget == nullptr)
         {
-            return false;
+            return;
         }
 
-        ImTreeNode *selection = mTreeWidget->getSelection();
-        if (selection == nullptr)
+        ImTreeNode *targetTreeNode = resolveTargetTreeNode();
+        AssetNode *parent = resolveTargetAssetNode();
+        if (targetTreeNode == nullptr || parent == nullptr)
+        {
+            return;
+        }
+
+        String path = parent->getFullPath() + Dir::getNativeSeparator() + u8"新建文件夹";
+        AssetNode *node = nullptr;
+        TResult makeRet = PROJECT_MGR.makeFolder(parent, path, node);
+        if (T3D_FAILED(makeRet) || node == nullptr)
+        {
+            EDITOR_LOG_ERROR("Failed to create folder [%s] ! ERROR [%d]", path.c_str(), makeRet);
+            return;
+        }
+
+        const auto treeNodeClicked = std::bind(&UIAssetHierarchyView::treeNodeClicked, this, std::placeholders::_1);
+        const auto treeNodeRClicked = std::bind(&UIAssetHierarchyView::treeNodeRClicked, this, std::placeholders::_1);
+        const auto treeNodeDestroy = std::bind(&UIAssetHierarchyView::onTreeNodeDestroy, this, std::placeholders::_1);
+
+        ImTreeNode::CallbackData callbacks(treeNodeClicked, treeNodeRClicked);
+
+        ImTreeNode *uiNode = nullptr;
+        TResult result = populateAssetsTree(mTreeWidget, targetTreeNode, node, callbacks, treeNodeDestroy, uiNode);
+        if (T3D_FAILED(result))
+        {
+            EDITOR_LOG_ERROR("Failed to populate asset tree ! ERROR [%d]", result);
+            PROJECT_MGR.removeFolder(node);
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool UIAssetHierarchyView::canCreateCppClass() const
+    {
+        if (!PROJECT_MGR.isProjectOpened() || PLAY_MODE_CTRL.isPlaying())
         {
             return false;
         }
 
-        UIAssetNode *uiParent = static_cast<UIAssetNode *>(selection->getUserData());
-        if (uiParent == nullptr || uiParent->getAssetNode() == nullptr)
+        AssetNode *target = resolveTargetAssetNode();
+        return (target != nullptr) && PROJECT_MGR.isCppSourceRoot(target);
+    }
+
+    //--------------------------------------------------------------------------
+
+    void UIAssetHierarchyView::executeCreateCppClass()
+    {
+        if (mTreeWidget == nullptr)
         {
-            return false;
+            return;
         }
 
-        AssetNode *parent = uiParent->getAssetNode();
+        ImTreeNode *targetTreeNode = resolveTargetTreeNode();
+        AssetNode *parent = resolveTargetAssetNode();
+        if (targetTreeNode == nullptr || parent == nullptr || !PROJECT_MGR.isCppSourceRoot(parent))
+        {
+            return;
+        }
+
         AssetNode *headerNode = nullptr;
         AssetNode *sourceNode = nullptr;
         TResult result = PROJECT_MGR.createCppClass(parent, headerNode, sourceNode);
         if (T3D_FAILED(result))
         {
             EDITOR_LOG_ERROR("Failed to create C++ class ! ERROR [%d]", result);
-            ret = false;
         }
         else
         {
-            treeNodeClicked(selection);
+            treeNodeClicked(targetTreeNode);
         }
-
-        return ret;
     }
 
     //--------------------------------------------------------------------------
 
-    bool UIAssetHierarchyView::onMenuItemEnabledCreateCppClass(uint32_t id, ImWidget *menuItem)
+    bool UIAssetHierarchyView::canDeleteAsset() const
     {
-        T3D_ASSERT(id == ID_MENU_ITEM_CPP_CLASS);
-        (void)id;
-        (void)menuItem;
+        // ED-06 资产删除尚未落地；仍注册 Delete 占用 Project 焦点，避免回退到 Hierarchy
+        return false;
+    }
 
-        if (mTreeWidget == nullptr)
-        {
-            return false;
-        }
+    //--------------------------------------------------------------------------
 
-        ImTreeNode *selection = mTreeWidget->getSelection();
-        if (selection == nullptr)
-        {
-            return false;
-        }
+    void UIAssetHierarchyView::executeDeleteAsset()
+    {
+    }
 
-        UIAssetNode *uiNode = static_cast<UIAssetNode *>(selection->getUserData());
-        if (uiNode == nullptr)
-        {
-            return false;
-        }
+    //--------------------------------------------------------------------------
 
-        return PROJECT_MGR.isCppSourceRoot(uiNode->getAssetNode());
+    bool UIAssetHierarchyView::canRenameAsset() const
+    {
+        // ED-06 资产重命名尚未落地；仍注册 F2 占用 Project 焦点，避免回退到其他面板
+        return false;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void UIAssetHierarchyView::executeRenameAsset()
+    {
     }
 
     //--------------------------------------------------------------------------
