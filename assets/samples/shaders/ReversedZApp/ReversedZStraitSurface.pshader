@@ -1,0 +1,80 @@
+// ReversedZApp authoritative HLSL fragment shader for strait, bridge, airport, and mountain surfaces.
+// Cross-compiled offline by source/Tools/SampleShaderEmbedder/generate_sample_shaders.py via scc.
+
+#pragma fragment frag
+#pragma target 4.0
+
+// gSurfaceParams: x = roughness, y = metallic, z = style(0=standard,1=water,2=windowGrid,3=runway), w = time
+cbuffer StraitParams : register(b2)
+{
+    float4 gBaseColor;
+    float4 gCameraPos;
+    float4 gLightDir;
+    float4 gSurfaceParams;
+};
+
+struct PixelInput
+{
+    float2 uv          : TEXCOORD0;
+    float3 worldPos    : TEXCOORD1;
+    float3 worldNormal : TEXCOORD2;
+    float  viewDepth   : TEXCOORD3;
+};
+
+float4 frag(PixelInput input) : SV_Target
+{
+    float3 N = normalize(input.worldNormal);
+    float3 V = normalize(gCameraPos.xyz - input.worldPos);
+    float3 L = normalize(gLightDir.xyz);
+    float rough = saturate(gSurfaceParams.x);
+    float metal = saturate(gSurfaceParams.y);
+    float style = gSurfaceParams.z;
+    float t     = gSurfaceParams.w;
+
+    float3 albedo = gBaseColor.rgb;
+
+    if (style > 0.5f && style < 1.5f)
+    {
+        // Dynamic strait wave normal perturbation
+        float2 p = input.worldPos.xz * 0.012f;
+        float w1 = sin(p.x * 1.9f + t * 1.15f) * cos(p.y * 1.4f - t * 0.85f);
+        float w2 = sin((p.x - p.y) * 3.1f - t * 1.6f) * 0.5f;
+        float w3 = cos(p.x * 7.2f + p.y * 5.8f + t * 2.1f) * 0.25f;
+        N = normalize(float3((w1 + w2) * 0.055f, 1.0f, (w2 - w3) * 0.055f));
+        float fres = pow(1.0f - saturate(dot(N, V)), 4.0f);
+        albedo = lerp(gBaseColor.rgb, float3(0.32f, 0.52f, 0.72f), fres * 0.55f);
+    }
+    else if (style >= 1.5f && style < 2.5f)
+    {
+        // Skyscraper glass curtain wall grid
+        float2 g = frac(input.worldPos.xy * 0.06f + input.worldPos.zy * 0.06f);
+        float frame = (g.x < 0.14f || g.y < 0.18f) ? 1.0f : 0.0f;
+        albedo = lerp(gBaseColor.rgb, gBaseColor.rgb * 0.42f, frame);
+    }
+    else if (style >= 2.5f)
+    {
+        // Airport runway asphalt micro-grain
+        float grain = 0.94f + 0.06f * sin(input.worldPos.x * 0.35f) * cos(input.worldPos.z * 0.35f);
+        albedo *= grain;
+    }
+
+    float ndotl = saturate(dot(N, L));
+    float3 H = normalize(L + V);
+    float ndoth = saturate(dot(N, H));
+    float specPow = lerp(96.0f, 12.0f, rough);
+    float spec = pow(ndoth, specPow) * lerp(0.18f, 1.15f, metal + (1.0f - rough) * 0.5f);
+
+    float3 sunColor = float3(1.18f, 1.05f, 0.88f);
+    float3 skyAmb   = lerp(float3(0.16f, 0.20f, 0.28f), float3(0.36f, 0.48f, 0.68f), saturate(N.y * 0.5f + 0.5f));
+    float3 lit = albedo * (skyAmb + sunColor * ndotl * 0.95f) + sunColor * spec * ndotl;
+
+    // High-altitude atmospheric perspective fog (50m..18000m)
+    float dist = input.viewDepth;
+    float fogFactor = saturate(1.0f - exp(-dist * 0.000085f));
+    float3 fogColor = float3(0.56f, 0.68f, 0.82f);
+    float3 finalColor = lerp(lit, fogColor, fogFactor * 0.62f);
+
+    finalColor = finalColor / (finalColor + 0.85f);
+    finalColor = pow(max(finalColor, 0.0f), 1.0f / 2.2f);
+    return float4(finalColor, 1.0f);
+}
