@@ -2,7 +2,7 @@
 
 > **登记日期**：2026-12-28
 >
-> **状态**：P0、P1、P2、P3、P4、P5.1 已完成（2026-12-29），待实施 P5.2～P6。下文保留整体迁移方案与 P0～P5.1 实测证据，P5.2～P6 尚待实施。
+> **状态**：P0、P1、P2、P3、P4、P5（P5.1、P5.2）已完成（2026-12-29），待实施 P6。下文保留整体迁移方案与 P0～P5 实测证据，P6 尚待实施。
 >
 > **实施顺序**：P0 验证工具链 → P1 建立生成与嵌入流程 → P2 以 `ReadbackApp` 试点 → P3～P5 分批迁移 → P6 收尾公共 Shader。
 >
@@ -53,10 +53,10 @@
 - [x] [`ClearColorMRTApp`](../../../source/Samples/ClearColorMRTApp/ClearColorMRTShaders.cpp)：MRT、透明累积与合成、窗口与玻璃材质；D3D11、GL4、Metal。
 - [x] [`OITApp`](../../../source/Samples/OITApp/OITShaders.cpp)：透明构建、普通前向和降级路径；D3D11、GL4。
 
-**P5：混合来源及计算类（P5.1 已完成，P5.2 待实施）**
+**P5：混合来源及计算类（已完成）**
 
 - [x] [`ComputeApp`](../../../source/Samples/ComputeApp/ComputeShaderSources.cpp)：44 个源码获取函数，覆盖 CS、VS、PS、GS。复用 13 个已有源文件（微调 5 个对齐格式/跨阶段寄存器/FXC 限制）、新增 28 个权威 HLSL 源文件（含 1 个四色编译期宏变体）；清理公共 `COMPUTE_LINEAR_WRITE*` 重复定义，删除 `kDummyVK`，登记 K25 GL 旧版 `SPIRV_Cross_Combined` 向后兼容测试特例。
-- [ ] [`HDRApp`](../../../source/Samples/HDRApp/HDRBloomComputeSources.cpp)：仅迁移 Downsample / Upsample 两个 Compute Bloom 内核。已有两个 `.cshader`，但运行时另行维护 HLSL 和 GLSL。图形路径随 P6 验证。
+- [x] [`HDRApp`](../../../source/Samples/HDRApp/HDRBloomComputeSources.cpp)：迁移 Downsample / Upsample 两个 Compute Bloom 内核至权威源 `HDRBloomDownsample.cshader` / `HDRBloomUpsample.cshader`，按 4 种 UAV 像素格式（`rgba16f`/`rgba32f`/`r11g11b10f`/`rgba8`）离线生成变体，运行时仅选择；消除手写 HLSL/GLSL 及 `%FORMAT%` 替换。图形路径随 P6 验证。
 
 ## 3. 目标设计
 
@@ -411,11 +411,47 @@ python generate_sample_shaders.py --verify
 
 #### P5.2 `HDRApp` Compute Bloom
 
-- [ ] 以 `HDRBloomDownsample.cshader`、`HDRBloomUpsample.cshader` 为候选权威源，核对线程组、边界条件和逐 Mip 读写。
-- [ ] 核对现有 `%FORMAT%` 替换涉及的 `rgba16f`、`rgba32f`、`r11f_g11f_b10f`、`rgba8`。优先生成按格式区分的变体，运行时仅选择。若 `scc` 无法正确表达格式，先登记工具链缺口。
-- [ ] 保留现有 Core 调度和 Pixel Shader 降级路径。使用至少两级 Bloom，核对 `downsample / upsample run as compute` 日志、实际派发、子资源绑定和结果；另测能力不足时的像素路径。
+- [x] 以 `HDRBloomDownsample.cshader`、`HDRBloomUpsample.cshader` 为候选权威源，核对线程组、边界条件和逐 Mip 读写。
+- [x] 核对现有 `%FORMAT%` 替换涉及的 `rgba16f`、`rgba32f`、`r11f_g11f_b10f`、`rgba8`。优先生成按格式区分的变体，运行时仅选择。若 `scc` 无法正确表达格式，先登记工具链缺口。
+- [x] 保留现有 Core 调度和 Pixel Shader 降级路径。使用至少两级 Bloom，核对 `downsample / upsample run as compute` 日志、实际派发、子资源绑定和结果；另测能力不足时的像素路径。
 
 **通过条件**：原有 D3D11 和 GL4 计算路径分别通过，像素路径回退不代替计算验收。参见 [HDRApp 回归引擎接口整改方案](HDRApp-Core-Migration-todo.md)。
+
+##### P5.2 验收记录（2026-12-29）
+
+**1. 权威源与 4 种格式变体核对结论（解决 P0 留存的 `r11f_g11f_b10f` 疑问）**
+
+- **DXC `[[vk::image_format(...)]]` 拼写核对**：P0 阶段使用 `[[vk::image_format("r11f_g11f_b10f")]]` 触发 DXC `-Wignored-attributes` 告警并退化为无格式限定符 `image2D`。经实测验证，DXC 接受的属性参数拼写为 **`[[vk::image_format("r11g11b10f")]]`**（零警告、编码为 SPIR-V `spv::ImageFormatR11fG11fB10f`），SPIRV-Cross 随后可无损生成 GLSL `layout(binding = 0, r11f_g11f_b10f) uniform writeonly image2D _Output;` 与 HLSL `RWTexture2D<float3> _Output : register(u0);`。无需修改底层工具链，`scc` 已完整支持全部 4 种 UAV 像素格式。
+- **权威源文件**：复用 [`assets/samples/shaders/HDRBloomDownsample.cshader`](../../../assets/samples/shaders/HDRBloomDownsample.cshader) 与 [`assets/samples/shaders/HDRBloomUpsample.cshader`](../../../assets/samples/shaders/HDRBloomUpsample.cshader)，核对线程组 `[numthreads(8, 8, 1)]`、越界保护（`_Output.GetDimensions(w, h)`）、逐 Mip 2x2 Box 降采样与 4-tap 双线性 Tent 升采样与原内联 HLSL/GLSL 逐项等价；通过 `HDR_BLOOM_FMT_{RGBA16F,RGBA32F,R11G11B10F,RGBA8}` 编译期宏切换 `[[vk::image_format("...")]]`（未定义宏时默认 `rgba16f`）。
+- **生成产物与运行时改造**：
+  - 在 [`shaders.json`](../../../source/Tools/SampleShaderEmbedder/shaders.json) 新增 `HDRApp` 输出组（`namespace Tiny3D::HDRBloomComputeGenerated`，`linkage: internal`），登记 `hdr_bloom_downsample_cs` 与 `hdr_bloom_upsample_cs` 各 4 个格式变体、目标 `["hlsl", "glsl"]`（`glsl` 指定 `version: "430"` 维持 OpenGL 4.3 最低要求），共 16 项编译任务生成 `source/Samples/HDRApp/Generated/HDRBloomComputeShaders_{hlsl,gl4}.h`。
+  - 重构 [`HDRBloomComputeSources.cpp`](../../../source/Samples/HDRApp/HDRBloomComputeSources.cpp)：彻底删除手写 HLSL/GLSL 字符串及运行时 `%FORMAT%` 替换逻辑，改为按 `(HDRBloomKernel, PixelFormat)` 选择对应编译期 `SampleShaderSourceSet` 并经 `createSampleShaderVariant()` 创建未编译 `ShaderVariant`（不支持的格式明确记录警告并返回 `nullptr`，未知后端绝不回退 HLSL），保持 Core `Pass -> Technique -> Shader` 组装与 `T3D_GRAPHICS.dispatchCompute` 调度及像素路径回退不变。
+  - 在 [`HDRApp.h`](../../../source/Samples/HDRApp/HDRApp.h) / [`.cpp`](../../../source/Samples/HDRApp/HDRApp.cpp) 与 [`HDRBloomTonemapBehaviour.h`](../../../source/Samples/HDRApp/HDRBloomTonemapBehaviour.h) / [`.cpp`](../../../source/Samples/HDRApp/HDRBloomTonemapBehaviour.cpp) 补充不影响默认行为的 `--no-compute-bloom`、`--bloom-format=<rgba16f|rgba32f|r11g11b10f|rgba8>`、`--frames=<N>` 测试开关与退出统计日志，覆盖全部 4 种格式变体与像素降级路径实机验收。
+
+**2. 静态编译与全量离线校验**
+
+- `glslangValidator.exe`（Vulkan SDK 1.4.341.1）对 `HDRBloomComputeShaders_gl4.h` 全部 8 个 GLSL 430 变体静态校验：`total=8, failed=0`。
+- `d3dcompiler_47.dll`（`D3DCompile`, `cs_5_0`, 入口 `main`）对 `HDRBloomComputeShaders_hlsl.h` 全部 8 个 HLSL 变体静态校验：`total=8, failed=0`（覆盖 `RWTexture2D<float4>`、`RWTexture2D<float3>`、`RWTexture2D<unorm float4>`）。
+- 重复生成幂等性：`python source/Tools/SampleShaderEmbedder/generate_sample_shaders.py --sample HDRApp` 二次运行 `compiled=0 | cached=16 | updated=0 | unchanged=2`。
+- 全量离线校验：`python source/Tools/SampleShaderEmbedder/generate_sample_shaders.py --verify` 返回 `exit=0`（`compiled=530 | matched=61 | missing=0 | stale=0 | extra=0`）。
+- 构建与反射：`HDRApp` 在 `source/vs2019-x64`（VS 2019 x64 Debug）0 警告 0 错误，`rpp.exe` `ERROR [0]`；源码残留扫描确认无手写多后端计算源码、无 `%FORMAT%`、无零散 `Core/Include/` include。
+
+**3. Windows x64（RTX 5060）迁移前后实机对照与校验结果**
+
+| 测试场景（`HDRApp --frames=10 ...`） | 后端 | 迁移前基线 / 迁移后实测 | 反射、派发与结论 |
+| --- | --- | --- | --- |
+| 默认 Compute Bloom（`rgba16f`, 6 mips） | Direct3D11 | 迁移前 `0 ERROR, 0 WARNING` → 迁移后 `rc=0, 0 ERROR, 0 WARNING` | `HDRBloomTonemap : 6 bloom mips in E_PF_R16G16B16A16_FLOAT ... downsample / upsample run as compute.`；`computeFrames=11, computeDispatches=110`（10 dispatches/帧）；`_MainTex(t0)`/`_BloomTex(t1)`/`_Output(kind=6, u0)` 一致，通过 |
+| `--bloom-format=rgba32f`（6 mips） | Direct3D11 | `rc=0, 0 ERROR, 0 WARNING` | `6 bloom mips in E_PF_R32G32B32A32_FLOAT ... run as compute`；`computeFrames=11, computeDispatches=110`，通过 |
+| `--bloom-format=r11g11b10f`（6 mips） | Direct3D11 | `rc=0, 0 ERROR, 0 WARNING` | `6 bloom mips in E_PF_R11G11B10_FLOAT ... run as compute`（`RWTexture2D<float3>`）；`computeFrames=11, computeDispatches=110`，通过 |
+| `--bloom-format=rgba8`（6 mips） | Direct3D11 | `rc=0, 0 ERROR, 0 WARNING` | `6 bloom mips in E_PF_R8G8B8A8 ... run as compute`（`RWTexture2D<unorm float4>`）；`computeFrames=11, computeDispatches=110`，通过 |
+| `--no-compute-bloom`（Pixel 降级路径） | Direct3D11 | `rc=0, 0 ERROR, 0 WARNING` | `6 bloom levels in E_PF_R16G16B16A16_FLOAT`；`computeFrames=0, computeDispatches=0, pixelFallbackFrames=11`，通过 |
+| 默认 Compute Bloom（`rgba16f`, 6 mips） | OpenGL 4 | 迁移前 `0 ERROR` → 迁移后 `rc=0, 0 ERROR`（仅含 P0 已记录的 8 条既有 NVIDIA GL shadow sampler 状态告警 `id=131222`） | `6 bloom mips in E_PF_R16G16B16A16_FLOAT ... run as compute`；`computeFrames=11, computeDispatches=110`；GL4 反射 `T3D_Combined_t0sxl8_MainTex(t0)`、`T3D_Combined_t1sxl9_BloomTex(t1)`、`_Output(kind=6, binding=0)` 及 `stage 5 texUnit=160/161` 一致，通过 |
+| `--bloom-format=rgba32f`（6 mips） | OpenGL 4 | `rc=0, 0 ERROR`（同上既有 shadow 告警） | `6 bloom mips in E_PF_R32G32B32A32_FLOAT ... run as compute`；`computeFrames=11, computeDispatches=110`，通过 |
+| `--bloom-format=r11g11b10f`（6 mips） | OpenGL 4 | `rc=0, 0 ERROR`（同上既有 shadow 告警） | `6 bloom mips in E_PF_R11G11B10_FLOAT ... run as compute`（`layout(binding = 0, r11f_g11f_b10f)`）；`computeFrames=11, computeDispatches=110`，通过 |
+| `--bloom-format=rgba8`（6 mips） | OpenGL 4 | `rc=0, 0 ERROR, 0 WARNING` | `6 bloom mips in E_PF_R8G8B8A8 ... run as compute`（`layout(binding = 0, rgba8)`）；`computeFrames=11, computeDispatches=110`，通过 |
+| `--no-compute-bloom`（Pixel 降级路径） | OpenGL 4 | `rc=0, 0 ERROR, 0 WARNING` | `6 bloom levels in E_PF_R16G16B16A16_FLOAT`；`computeFrames=0, computeDispatches=0, pixelFallbackFrames=11`，通过 |
+
+- **未支持目标与备注**：GLES3（`essl`，`HDRApp` 为桌面专用）、Vulkan（`spirv`，`createComputeShader` 未实现 `compute=0`）与 Metal（`msl_macos`/`msl_ios`，Metal Compute UAV 反射未实现）均在 `shaders.json` 中显式登记为 `unsupported`。另记录迁移前基线与迁移后一致的既有现象：Vulkan 下 `HDRApp` 在编译 `HDR-Emissive-Shader` 图形管线阶段发生既有访问冲突（`0xC0000005`，尚未进入 Bloom 阶段），随 P6 `HDRApp` 图形路径一并核查。
 
 ### P6：公共 Shader 与 Metal 收尾
 
