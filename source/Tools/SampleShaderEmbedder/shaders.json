@@ -173,6 +173,15 @@
       "linkage": "internal",
       "namespace": "Tiny3D::ComputeGenerated",
       "managedPattern": "ComputeShaders_*.h"
+    },
+    {
+      "id": "HDRApp",
+      "sample": "HDRApp",
+      "outputDir": "source/Samples/HDRApp/Generated",
+      "filePrefix": "HDRBloomComputeShaders",
+      "linkage": "internal",
+      "namespace": "Tiny3D::HDRBloomComputeGenerated",
+      "managedPattern": "HDRBloomComputeShaders_*.h"
     }
   ],
   "shaders": [
@@ -2402,6 +2411,56 @@
         "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
         "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
         "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "HDRApp",
+      "output": "HDRApp",
+      "id": "hdr_bloom_downsample_cs",
+      "source": "assets/samples/shaders/HDRBloomDownsample.cshader",
+      "stage": "compute",
+      "entry": "main",
+      "symbol": "HDR_BLOOM_DOWNSAMPLE_CS",
+      "targets": ["hlsl", "glsl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" }
+      },
+      "variants": [
+        { "name": "rgba16f", "defines": ["HDR_BLOOM_FMT_RGBA16F=1"], "symbolSuffix": "_RGBA16F" },
+        { "name": "rgba32f", "defines": ["HDR_BLOOM_FMT_RGBA32F=1"], "symbolSuffix": "_RGBA32F" },
+        { "name": "r11g11b10f", "defines": ["HDR_BLOOM_FMT_R11G11B10F=1"], "symbolSuffix": "_R11G11B10F" },
+        { "name": "rgba8", "defines": ["HDR_BLOOM_FMT_RGBA8=1"], "symbolSuffix": "_RGBA8" }
+      ],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "HDRApp is desktop-only in source/Samples/CMakeLists.txt." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute shader support (createComputeShader unimplemented, compute=0); HDRApp falls back to pixel shader bloom." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal compute UAV reflection is not yet implemented; HDRApp falls back to pixel shader bloom." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal compute UAV reflection is not yet implemented; HDRApp falls back to pixel shader bloom." }
+      }
+    },
+    {
+      "sample": "HDRApp",
+      "output": "HDRApp",
+      "id": "hdr_bloom_upsample_cs",
+      "source": "assets/samples/shaders/HDRBloomUpsample.cshader",
+      "stage": "compute",
+      "entry": "main",
+      "symbol": "HDR_BLOOM_UPSAMPLE_CS",
+      "targets": ["hlsl", "glsl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" }
+      },
+      "variants": [
+        { "name": "rgba16f", "defines": ["HDR_BLOOM_FMT_RGBA16F=1"], "symbolSuffix": "_RGBA16F" },
+        { "name": "rgba32f", "defines": ["HDR_BLOOM_FMT_RGBA32F=1"], "symbolSuffix": "_RGBA32F" },
+        { "name": "r11g11b10f", "defines": ["HDR_BLOOM_FMT_R11G11B10F=1"], "symbolSuffix": "_R11G11B10F" },
+        { "name": "rgba8", "defines": ["HDR_BLOOM_FMT_RGBA8=1"], "symbolSuffix": "_RGBA8" }
+      ],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "HDRApp is desktop-only in source/Samples/CMakeLists.txt." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute shader support (createComputeShader unimplemented, compute=0); HDRApp falls back to pixel shader bloom." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal compute UAV reflection is not yet implemented; HDRApp falls back to pixel shader bloom." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal compute UAV reflection is not yet implemented; HDRApp falls back to pixel shader bloom." }
       }
     }
   ]
