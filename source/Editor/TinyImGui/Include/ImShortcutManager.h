@@ -144,8 +144,9 @@ namespace Tiny3D
         /// 用户改键（传入 ImGuiKey_None 表示解绑）
         TResult setCustomBinding(const String &commandKey, ImGuiKeyChord newChord);
 
-        /// 还原单条或全部命令为默认键位
-        void resetBinding(const String &commandKey);
+        /// 还原单条命令为默认键位；若任一上下文的默认键位与同作用域其他命令冲突，则拒绝修改并返回失败
+        TResult resetBinding(const String &commandKey);
+        /// 还原全部命令为默认键位
         void resetAllBindings();
 
         /// 批量加载 / 导出用户覆写表（仅保存 activeChord != defaultChord 的差异项）

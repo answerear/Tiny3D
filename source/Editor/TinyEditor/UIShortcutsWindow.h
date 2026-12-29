@@ -78,6 +78,8 @@ namespace Tiny3D
 
         void collectConflictsForKey(const String &commandKey, ImGuiKeyChord chord,
             TArray<String> &outConflictKeys, String &outSummary) const;
+        void collectResetConflictsForKey(const String &commandKey,
+            TArray<String> &outConflictKeys, String &outSummary, ImGuiKeyChord &outFirstConflictChord) const;
 
         void persistOverrides() const;
 

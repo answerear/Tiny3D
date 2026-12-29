@@ -244,13 +244,35 @@ namespace Tiny3D
                 const ImGuiKeyChord parsed = IM_KEY_CHORD_UTIL.parse(overrideItr->second);
                 if (parsed != ImGuiKey_None)
                 {
-                    entry.activeChord = parsed;
+                    const auto conflicts = findConflicts(parsed, entry.scope, entry.contextWindowID, entry.commandKey);
+                    if (conflicts.empty())
+                    {
+                        entry.activeChord = parsed;
+                    }
+                    else
+                    {
+                        IMGUI_LOG_WARNING("Ignored conflicting shortcut override '%s' for command '%s' in context %u (conflicts with '%s').",
+                            overrideItr->second.c_str(), entry.commandKey.c_str(),
+                            entry.contextWindowID, conflicts.front()->commandKey.c_str());
+                    }
                 }
                 else
                 {
                     IMGUI_LOG_WARNING("Ignored invalid shortcut override '%s' for command '%s'.",
                         overrideItr->second.c_str(), entry.commandKey.c_str());
                 }
+            }
+        }
+
+        // 若最终生效键位（含回退后的 defaultChord）仍与同作用域已有命令冲突，则解绑以避免歧义绑定
+        if (entry.activeChord != ImGuiKey_None)
+        {
+            const auto conflicts = findConflicts(entry.activeChord, entry.scope, entry.contextWindowID, entry.commandKey);
+            if (!conflicts.empty())
+            {
+                IMGUI_LOG_WARNING("Unbound conflicting default shortcut for command '%s' in context %u (conflicts with '%s').",
+                    entry.commandKey.c_str(), entry.contextWindowID, conflicts.front()->commandKey.c_str());
+                entry.activeChord = ImGuiKey_None;
             }
         }
 
@@ -419,40 +441,52 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void ImShortcutManager::resetBinding(const String &commandKey)
+    TResult ImShortcutManager::resetBinding(const String &commandKey)
     {
         if (commandKey.empty())
         {
-            return;
+            return IM_ERR_INVALID_PARAM;
+        }
+
+        TArray<size_t> matchedIndices;
+        for (size_t i = 0; i < mCommands.size(); ++i)
+        {
+            if (mCommands[i].commandKey == commandKey)
+            {
+                matchedIndices.push_back(i);
+            }
+        }
+
+        // 先校验该 commandKey 所有上下文的默认键位是否与同作用域其他命令冲突，任一冲突则整体拒绝修改
+        for (size_t idx : matchedIndices)
+        {
+            const ImShortcutCommand &target = mCommands[idx];
+            if (target.defaultChord != ImGuiKey_None)
+            {
+                const auto conflicts = findConflicts(target.defaultChord, target.scope, target.contextWindowID, commandKey);
+                if (!conflicts.empty())
+                {
+                    IMGUI_LOG_WARNING("resetBinding rejected: default shortcut for '%s' conflicts with '%s' in context %u.",
+                        commandKey.c_str(), conflicts.front()->commandKey.c_str(), target.contextWindowID);
+                    return IM_ERR_FAIL;
+                }
+            }
         }
 
         mPendingOverrides.erase(commandKey);
 
-        bool changed = false;
-        for (ImShortcutCommand &cmd : mCommands)
+        if (!matchedIndices.empty())
         {
-            if (cmd.commandKey == commandKey)
+            for (size_t idx : matchedIndices)
             {
-                if (cmd.defaultChord != ImGuiKey_None)
-                {
-                    const auto conflicts = findConflicts(cmd.defaultChord, cmd.scope, cmd.contextWindowID, commandKey);
-                    if (!conflicts.empty())
-                    {
-                        IMGUI_LOG_WARNING("resetBinding: default shortcut for '%s' conflicts with '%s' in context %u.",
-                            commandKey.c_str(), conflicts.front()->commandKey.c_str(), cmd.contextWindowID);
-                    }
-                }
-
+                ImShortcutCommand &cmd = mCommands[idx];
                 cmd.activeChord = cmd.defaultChord;
                 refreshDisplayShortcut(cmd);
-                changed = true;
             }
-        }
-
-        if (changed)
-        {
             mIndicesDirty = true;
         }
+
+        return T3D_OK;
     }
 
     //--------------------------------------------------------------------------
@@ -474,42 +508,132 @@ namespace Tiny3D
 
     void ImShortcutManager::applyOverrides(const TUnorderedMap<String, String> &overrides)
     {
+        TUnorderedMap<String, ImGuiKeyChord> validTargets;
+
         for (const auto &kv : overrides)
         {
-            if (!kv.first.empty())
-            {
-                mPendingOverrides[kv.first] = kv.second;
-            }
-        }
-
-        for (ImShortcutCommand &cmd : mCommands)
-        {
-            const auto itr = overrides.find(cmd.commandKey);
-            if (itr == overrides.end())
+            if (kv.first.empty())
             {
                 continue;
             }
 
-            if (itr->second.empty())
+            if (kv.second.empty())
             {
-                cmd.activeChord = ImGuiKey_None;
+                mPendingOverrides[kv.first] = String();
+                validTargets[kv.first] = ImGuiKey_None;
             }
             else if (ImKeyChordUtil::getInstancePtr() != nullptr)
             {
-                const ImGuiKeyChord parsed = IM_KEY_CHORD_UTIL.parse(itr->second);
+                const ImGuiKeyChord parsed = IM_KEY_CHORD_UTIL.parse(kv.second);
                 if (parsed != ImGuiKey_None)
                 {
-                    cmd.activeChord = parsed;
+                    mPendingOverrides[kv.first] = kv.second;
+                    validTargets[kv.first] = parsed;
                 }
                 else
                 {
                     IMGUI_LOG_WARNING("applyOverrides: invalid chord '%s' for command '%s'.",
-                        itr->second.c_str(), cmd.commandKey.c_str());
-                    continue;
+                        kv.second.c_str(), kv.first.c_str());
+                }
+            }
+            else
+            {
+                IMGUI_LOG_WARNING("applyOverrides: ImKeyChordUtil is not initialized, skipped '%s'.",
+                    kv.first.c_str());
+            }
+        }
+
+        if (validTargets.empty() || mCommands.empty())
+        {
+            return;
+        }
+
+        struct AffectedEntry
+        {
+            size_t        index {0};
+            ImGuiKeyChord previousChord {ImGuiKey_None};
+        };
+
+        TUnorderedMap<String, TArray<AffectedEntry>> affectedByKey;
+        for (size_t i = 0; i < mCommands.size(); ++i)
+        {
+            const ImShortcutCommand &cmd = mCommands[i];
+            if (validTargets.find(cmd.commandKey) != validTargets.end())
+            {
+                affectedByKey[cmd.commandKey].push_back({ i, cmd.activeChord });
+            }
+        }
+
+        if (affectedByKey.empty())
+        {
+            return;
+        }
+
+        // 阶段 1：先将所有本次受影响的命令临时解绑，确保交换键位或“替换+解绑”组合不产生假冲突
+        TArray<String> orderedKeys;
+        orderedKeys.reserve(affectedByKey.size());
+        for (const auto &kv : affectedByKey)
+        {
+            orderedKeys.push_back(kv.first);
+            for (const AffectedEntry &entry : kv.second)
+            {
+                mCommands[entry.index].activeChord = ImGuiKey_None;
+            }
+        }
+        std::sort(orderedKeys.begin(), orderedKeys.end());
+
+        // 阶段 2：按确定顺序校验冲突并落位非空目标键位；冲突时回退原键位（若原键位仍冲突则保持解绑）
+        for (const String &key : orderedKeys)
+        {
+            const ImGuiKeyChord desiredChord = validTargets[key];
+            const TArray<AffectedEntry> &entries = affectedByKey[key];
+
+            if (desiredChord != ImGuiKey_None)
+            {
+                bool hasConflict = false;
+                for (const AffectedEntry &entry : entries)
+                {
+                    const ImShortcutCommand &target = mCommands[entry.index];
+                    const auto conflicts = findConflicts(desiredChord, target.scope, target.contextWindowID, key);
+                    if (!conflicts.empty())
+                    {
+                        IMGUI_LOG_WARNING("applyOverrides rejected: shortcut conflict for '%s' in context %u (conflicts with '%s').",
+                            key.c_str(), target.contextWindowID, conflicts.front()->commandKey.c_str());
+                        hasConflict = true;
+                        break;
+                    }
+                }
+
+                if (!hasConflict)
+                {
+                    for (const AffectedEntry &entry : entries)
+                    {
+                        mCommands[entry.index].activeChord = desiredChord;
+                    }
+                }
+                else
+                {
+                    mPendingOverrides.erase(key);
+                    for (const AffectedEntry &entry : entries)
+                    {
+                        ImShortcutCommand &target = mCommands[entry.index];
+                        if (entry.previousChord != ImGuiKey_None)
+                        {
+                            const auto prevConflicts = findConflicts(
+                                entry.previousChord, target.scope, target.contextWindowID, key);
+                            if (prevConflicts.empty())
+                            {
+                                target.activeChord = entry.previousChord;
+                            }
+                        }
+                    }
                 }
             }
 
-            refreshDisplayShortcut(cmd);
+            for (const AffectedEntry &entry : entries)
+            {
+                refreshDisplayShortcut(mCommands[entry.index]);
+            }
         }
 
         mIndicesDirty = true;

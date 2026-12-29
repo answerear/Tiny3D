@@ -632,33 +632,53 @@ namespace Tiny3D
             }
         }
 
-        if (newChord != ImGuiKey_None)
+        if (isResetAction)
         {
             TArray<String> conflictKeys;
             String conflictSummary;
-            collectConflictsForKey(commandKey, newChord, conflictKeys, conflictSummary);
+            ImGuiKeyChord firstConflictChord = ImGuiKey_None;
+            collectResetConflictsForKey(commandKey, conflictKeys, conflictSummary, firstConflictChord);
 
             if (!conflictKeys.empty())
             {
                 mPendingConflict.active = true;
-                mPendingConflict.isResetAction = isResetAction;
+                mPendingConflict.isResetAction = true;
                 mPendingConflict.targetCommandKey = commandKey;
                 mPendingConflict.targetContextWindowID = contextWindowID;
-                mPendingConflict.pendingChord = newChord;
+                mPendingConflict.pendingChord = (newChord != ImGuiKey_None) ? newChord : firstConflictChord;
                 mPendingConflict.conflictCommandKeys = std::move(conflictKeys);
                 mPendingConflict.conflictSummary = std::move(conflictSummary);
                 return;
             }
-        }
 
-        if (isResetAction)
-        {
-            IM_SHORTCUT_MGR.resetBinding(commandKey);
-            persistOverrides();
-            clearConflict();
+            const TResult ret = IM_SHORTCUT_MGR.resetBinding(commandKey);
+            if (T3D_SUCCEEDED(ret))
+            {
+                persistOverrides();
+                clearConflict();
+            }
         }
         else
         {
+            if (newChord != ImGuiKey_None)
+            {
+                TArray<String> conflictKeys;
+                String conflictSummary;
+                collectConflictsForKey(commandKey, newChord, conflictKeys, conflictSummary);
+
+                if (!conflictKeys.empty())
+                {
+                    mPendingConflict.active = true;
+                    mPendingConflict.isResetAction = false;
+                    mPendingConflict.targetCommandKey = commandKey;
+                    mPendingConflict.targetContextWindowID = contextWindowID;
+                    mPendingConflict.pendingChord = newChord;
+                    mPendingConflict.conflictCommandKeys = std::move(conflictKeys);
+                    mPendingConflict.conflictSummary = std::move(conflictSummary);
+                    return;
+                }
+            }
+
             const TResult ret = IM_SHORTCUT_MGR.setCustomBinding(commandKey, newChord);
             if (T3D_SUCCEEDED(ret))
             {
@@ -688,8 +708,11 @@ namespace Tiny3D
 
         if (conflict.isResetAction)
         {
-            IM_SHORTCUT_MGR.resetBinding(conflict.targetCommandKey);
-            persistOverrides();
+            const TResult ret = IM_SHORTCUT_MGR.resetBinding(conflict.targetCommandKey);
+            if (T3D_SUCCEEDED(ret))
+            {
+                persistOverrides();
+            }
         }
         else
         {
@@ -729,6 +752,57 @@ namespace Tiny3D
                 if (other == nullptr || other->commandKey.empty())
                 {
                     continue;
+                }
+
+                if (std::find(outConflictKeys.begin(), outConflictKeys.end(), other->commandKey)
+                    == outConflictKeys.end())
+                {
+                    outConflictKeys.push_back(other->commandKey);
+
+                    if (!outSummary.empty())
+                    {
+                        outSummary += ", ";
+                    }
+                    if (!other->category.empty())
+                    {
+                        outSummary += other->category;
+                        outSummary += " / ";
+                    }
+                    outSummary += other->displayName.empty() ? other->commandKey : other->displayName;
+                }
+            }
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void UIShortcutsWindow::collectResetConflictsForKey(const String &commandKey,
+        TArray<String> &outConflictKeys, String &outSummary, ImGuiKeyChord &outFirstConflictChord) const
+    {
+        outConflictKeys.clear();
+        outSummary.clear();
+        outFirstConflictChord = ImGuiKey_None;
+
+        const TArray<ImShortcutCommand> &commands = IM_SHORTCUT_MGR.getAllCommands();
+        for (const ImShortcutCommand &target : commands)
+        {
+            if (target.commandKey != commandKey || target.defaultChord == ImGuiKey_None)
+            {
+                continue;
+            }
+
+            const auto conflicts = IM_SHORTCUT_MGR.findConflicts(
+                target.defaultChord, target.scope, target.contextWindowID, commandKey);
+            for (const ImShortcutCommand *other : conflicts)
+            {
+                if (other == nullptr || other->commandKey.empty())
+                {
+                    continue;
+                }
+
+                if (outFirstConflictChord == ImGuiKey_None)
+                {
+                    outFirstConflictChord = target.defaultChord;
                 }
 
                 if (std::find(outConflictKeys.begin(), outConflictKeys.end(), other->commandKey)
