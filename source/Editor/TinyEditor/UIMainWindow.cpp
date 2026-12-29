@@ -391,8 +391,9 @@ namespace Tiny3D
 
         // Duplicate
         IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_DUPLICATE, STR(TXT_DUPLICATE), "Ctrl+D", "", queryDisableDefault, nullptr, nullptr)
-        // Rename
-        IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_RENAME, STR(TXT_RENAME), "", "", queryDisableDefault, nullptr, nullptr)
+        // Rename（关联 Hierarchy 局部场景重命名命令，不注册全局 F2）
+        IM_MENU_COMMAND_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_RENAME,
+            toCommandID(EditorCommandID::ID_CMD_SCENE_RENAME), STR(TXT_RENAME), "", nullptr)
         // Delete（关联 Hierarchy 局部场景删除命令，不注册全局 Delete）
         IM_MENU_COMMAND_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_DELETE,
             toCommandID(EditorCommandID::ID_CMD_SCENE_DELETE), STR(TXT_DELETE), "", nullptr)
@@ -485,12 +486,14 @@ namespace Tiny3D
         IM_MENU_ITEM_DATA(ImMenuItemType::kPopup, ID_MENU_ITEM_CREATE, STR(TXT_CREATE), "", "", nullptr, nullptr, nullptr)
 
         // Folder
-        IM_MENU_ITEM_DATA_DEFAULT(ImMenuItemType::kNormal, ID_MENU_ITEM_FOLDER, STR(TXT_FOLDER), "", "")
+        IM_MENU_COMMAND_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_FOLDER,
+            toCommandID(EditorCommandID::ID_CMD_ASSET_CREATE_FOLDER), STR(TXT_FOLDER), "", nullptr)
 
         // Type Script
         IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_TYPE_SCRIPT, STR(TXT_TYPE_SCRIPT), "", "", queryDisableDefault, nullptr, nullptr)
         // C++ Class
-        IM_MENU_ITEM_DATA_DEFAULT(ImMenuItemType::kNormal, ID_MENU_ITEM_CPP_CLASS, STR(TXT_CPP_CLASS), "", "")
+        IM_MENU_COMMAND_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_CPP_CLASS,
+            toCommandID(EditorCommandID::ID_CMD_ASSET_CREATE_CPP_CLASS), STR(TXT_CPP_CLASS), "", nullptr)
         // 2D
         IM_MENU_ITEM_DATA(ImMenuItemType::kPopup, ID_MENU_ITEM_2D, STR(TXT_2D), "", "", nullptr, nullptr, nullptr)
         // Physics Material 2D
@@ -577,10 +580,12 @@ namespace Tiny3D
         IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_SHOW_IN_EXPLORER, STR(TXT_SHOW_IN_EXPLORER), "", "", queryDisableDefault, nullptr, nullptr)
         // Open
         IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_OPEN, STR(TXT_OPEN), "", "", queryDisableDefault, nullptr, nullptr)
-        // Delete
-        IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_DELETE_ASSET, STR(TXT_DELETE), "", "", queryDisableDefault, nullptr, nullptr)
-        // Rename
-        IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_RENAME_ASSET, STR(TXT_RENAME), "", "", queryDisableDefault, nullptr, nullptr)
+        // Delete（关联 Project 局部资产删除命令）
+        IM_MENU_COMMAND_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_DELETE_ASSET,
+            toCommandID(EditorCommandID::ID_CMD_ASSET_DELETE), STR(TXT_DELETE), "", nullptr)
+        // Rename（关联 Project 局部资产重命名命令）
+        IM_MENU_COMMAND_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_RENAME_ASSET,
+            toCommandID(EditorCommandID::ID_CMD_ASSET_RENAME), STR(TXT_RENAME), "", nullptr)
         // Copy path
         IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_COPY_PATH, STR(TXT_COPY_PATH), "Alt+Ctrl+C", "", queryDisableDefault, nullptr, nullptr)
 
@@ -651,17 +656,23 @@ namespace Tiny3D
         // 3D Object
         IM_MENU_ITEM_DATA(ImMenuItemType::kPopup, ID_MENU_ITEM_3D_OBJECT, STR(TXT_3D_OBJECT), "", "", nullptr, nullptr, nullptr)
         // Cube
-        IM_MENU_ITEM_DATA_DEFAULT(ImMenuItemType::kNormal, ID_MENU_ITEM_CREATE_CUBE, STR(TXT_CUBE), "", "")
+        IM_MENU_COMMAND_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_CREATE_CUBE,
+            toCommandID(EditorCommandID::ID_CMD_SCENE_CREATE_CUBE), STR(TXT_CUBE), "", nullptr)
         // Sphere
-        IM_MENU_ITEM_DATA_DEFAULT(ImMenuItemType::kNormal, ID_MENU_ITEM_CREATE_SPHERE, STR(TXT_SPHERE), "", "")
+        IM_MENU_COMMAND_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_CREATE_SPHERE,
+            toCommandID(EditorCommandID::ID_CMD_SCENE_CREATE_SPHERE), STR(TXT_SPHERE), "", nullptr)
         // Capsule
-        IM_MENU_ITEM_DATA_DEFAULT(ImMenuItemType::kNormal, ID_MENU_ITEM_CREATE_CAPSULE, STR(TXT_CAPSULE), "", "")
+        IM_MENU_COMMAND_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_CREATE_CAPSULE,
+            toCommandID(EditorCommandID::ID_CMD_SCENE_CREATE_CAPSULE), STR(TXT_CAPSULE), "", nullptr)
         // Cylinder
-        IM_MENU_ITEM_DATA_DEFAULT(ImMenuItemType::kNormal, ID_MENU_ITEM_CREATE_CYLINDER, STR(TXT_CYLINDER), "", "")
+        IM_MENU_COMMAND_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_CREATE_CYLINDER,
+            toCommandID(EditorCommandID::ID_CMD_SCENE_CREATE_CYLINDER), STR(TXT_CYLINDER), "", nullptr)
         // Quad
-        IM_MENU_ITEM_DATA_DEFAULT(ImMenuItemType::kNormal, ID_MENU_ITEM_CREATE_QUAD, "Quad", "", "")
+        IM_MENU_COMMAND_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_CREATE_QUAD,
+            toCommandID(EditorCommandID::ID_CMD_SCENE_CREATE_QUAD), "Quad", "", nullptr)
         // Plane
-        IM_MENU_ITEM_DATA_DEFAULT(ImMenuItemType::kNormal, ID_MENU_ITEM_CREATE_PLANE, "Plane", "", "")
+        IM_MENU_COMMAND_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_CREATE_PLANE,
+            toCommandID(EditorCommandID::ID_CMD_SCENE_CREATE_PLANE), "Plane", "", nullptr)
         // Effects
         IM_MENU_ITEM_DATA(ImMenuItemType::kPopup, ID_MENU_ITEM_EFFECTS, STR(TXT_EFFECTS), "", "", queryDisableDefault, nullptr, nullptr)
         // Light
@@ -997,7 +1008,7 @@ namespace Tiny3D
                 IM_MENU_SEPARATOR() // Separator
 
                 IM_MENU_ITEM(ID_MENU_ITEM_DUPLICATE) // Duplicate
-                IM_MENU_ITEM(ID_MENU_ITEM_RENAME) // Rename
+                IM_MENU_ITEM_WITH_CONTEXT(ID_MENU_ITEM_RENAME, ID_HIERARCHY_WINDOW) // Rename
                 IM_MENU_ITEM_WITH_CONTEXT(ID_MENU_ITEM_DELETE, ID_HIERARCHY_WINDOW) // Delete
 
                 IM_MENU_SEPARATOR() // Separator
@@ -1062,12 +1073,12 @@ namespace Tiny3D
         IM_MENU_BEGIN(mMenuBar)
             IM_MENU_POPUP_BEGIN(ID_MENU_ASSETS)
                 IM_MENU_POPUP_BEGIN(ID_MENU_ITEM_CREATE)
-                    IM_MENU_ITEM(ID_MENU_ITEM_FOLDER)   // Folder
+                    IM_MENU_ITEM_WITH_CONTEXT(ID_MENU_ITEM_FOLDER, ID_PROJECT_WINDOW)   // Folder
 
                     IM_MENU_SEPARATOR() // Separator
 
                     IM_MENU_ITEM(ID_MENU_ITEM_TYPE_SCRIPT)  // Type Script
-                    IM_MENU_ITEM(ID_MENU_ITEM_CPP_CLASS)    // C++ Class
+                    IM_MENU_ITEM_WITH_CONTEXT(ID_MENU_ITEM_CPP_CLASS, ID_PROJECT_WINDOW)    // C++ Class
                     IM_MENU_POPUP_BEGIN(ID_MENU_ITEM_2D)    // 2D
                         IM_MENU_ITEM( ID_MENU_ITEM_PHYSICS_MATERIAL_2D)    // Physics Material 2D
                     IM_MENU_POPUP_END()
@@ -1147,8 +1158,8 @@ namespace Tiny3D
 
                 IM_MENU_ITEM(ID_MENU_ITEM_SHOW_IN_EXPLORER) // Show in Explorer
                 IM_MENU_ITEM(ID_MENU_ITEM_OPEN) // Open
-                IM_MENU_ITEM(ID_MENU_ITEM_DELETE_ASSET) // Delete
-                IM_MENU_ITEM(ID_MENU_ITEM_RENAME_ASSET) // Rename
+                IM_MENU_ITEM_WITH_CONTEXT(ID_MENU_ITEM_DELETE_ASSET, ID_PROJECT_WINDOW) // Delete
+                IM_MENU_ITEM_WITH_CONTEXT(ID_MENU_ITEM_RENAME_ASSET, ID_PROJECT_WINDOW) // Rename
                 IM_MENU_ITEM(ID_MENU_ITEM_COPY_PATH)    // Copy path
         
                 IM_MENU_SEPARATOR() // Separator
