@@ -1,0 +1,50 @@
+// OITApp authoritative HLSL fragment shader for Per-Pixel Linked List (PPLL) OITBuild pass.
+// Uses PS UAV head-pointer image (u1), structured node pool with atomic counter (u2), and early depth-stencil.
+// Cross-compiled offline by source/Tools/SampleShaderEmbedder/generate_sample_shaders.py via scc.
+
+#pragma fragment frag
+#pragma target 5.0
+
+#include "BarSceneCommon.cginc"
+
+cbuffer Tiny3DOITParams : register(b2)
+{
+    float4 tiny3d_OITParams; // x = capacity, y = width, z = height
+};
+
+struct OITNode
+{
+    uint color;
+    float depth;
+    uint next;
+    uint pad;
+};
+
+[[vk::image_format("r32ui")]]
+globallycoherent RWTexture2D<uint> gHeads : register(u1);
+RWStructuredBuffer<OITNode> gNodes : register(u2);
+
+uint packOITColor(float4 c)
+{
+    uint4 u = uint4(saturate(c) * 255.0f + 0.5f);
+    return u.r | (u.g << 8) | (u.b << 16) | (u.a << 24);
+}
+
+[earlydepthstencil]
+float4 frag(BarPSInput input) : SV_TARGET
+{
+    float4 c = barComputeGlassColor(input);
+    uint index = gNodes.IncrementCounter();
+    if (index < (uint)tiny3d_OITParams.x)
+    {
+        uint prev;
+        InterlockedExchange(gHeads[uint2(input.position.xy)], index, prev);
+        OITNode node;
+        node.color = packOITColor(c);
+        node.depth = input.position.z;
+        node.next = prev;
+        node.pad = 0u;
+        gNodes[index] = node;
+    }
+    return float4(0.0f, 0.0f, 0.0f, 0.0f);
+}
