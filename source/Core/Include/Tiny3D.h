@@ -102,6 +102,7 @@
 #include <Material/T3DShaderResourceParam.h>
 #include <Material/T3DShaderKeyword.h>
 #include <Material/T3DShaderVariant.h>
+#include <Material/T3DShaderVariantInstance.h>
 #include <Material/T3DShaderBinding.h>
 
 /** \brief Component，含 Prefab 实例、相机、变换、可渲染体与天空盒 */
