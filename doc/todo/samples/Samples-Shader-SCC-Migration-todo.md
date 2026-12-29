@@ -2,7 +2,7 @@
 
 > **登记日期**：2026-12-28
 >
-> **状态**：P0、P1、P2、P3、P4 已完成（2026-12-28），待实施 P5～P6。下文保留整体迁移方案与 P0～P4 实测证据，P5～P6 尚待实施。
+> **状态**：P0、P1、P2、P3、P4、P5.1 已完成（2026-12-29），待实施 P5.2～P6。下文保留整体迁移方案与 P0～P5.1 实测证据，P5.2～P6 尚待实施。
 >
 > **实施顺序**：P0 验证工具链 → P1 建立生成与嵌入流程 → P2 以 `ReadbackApp` 试点 → P3～P5 分批迁移 → P6 收尾公共 Shader。
 >
@@ -53,9 +53,9 @@
 - [x] [`ClearColorMRTApp`](../../../source/Samples/ClearColorMRTApp/ClearColorMRTShaders.cpp)：MRT、透明累积与合成、窗口与玻璃材质；D3D11、GL4、Metal。
 - [x] [`OITApp`](../../../source/Samples/OITApp/OITShaders.cpp)：透明构建、普通前向和降级路径；D3D11、GL4。
 
-**P5：混合来源及计算类**
+**P5：混合来源及计算类（P5.1 已完成，P5.2 待实施）**
 
-- [ ] [`ComputeApp`](../../../source/Samples/ComputeApp/ComputeShaderSources.cpp)：44 个源码获取函数，覆盖 CS、VS、PS、GS。已有 13 个候选源文件；部分 GL 测试明确使用了手工粘贴的 `scc` 输出。必须按函数和用例核对，不能将所有字符串视为手写实现。
+- [x] [`ComputeApp`](../../../source/Samples/ComputeApp/ComputeShaderSources.cpp)：44 个源码获取函数，覆盖 CS、VS、PS、GS。复用 13 个已有源文件（微调 5 个对齐格式/跨阶段寄存器/FXC 限制）、新增 28 个权威 HLSL 源文件（含 1 个四色编译期宏变体）；清理公共 `COMPUTE_LINEAR_WRITE*` 重复定义，删除 `kDummyVK`，登记 K25 GL 旧版 `SPIRV_Cross_Combined` 向后兼容测试特例。
 - [ ] [`HDRApp`](../../../source/Samples/HDRApp/HDRBloomComputeSources.cpp)：仅迁移 Downsample / Upsample 两个 Compute Bloom 内核。已有两个 `.cshader`，但运行时另行维护 HLSL 和 GLSL。图形路径随 P6 验证。
 
 ## 3. 目标设计
@@ -352,16 +352,62 @@ python generate_sample_shaders.py --verify
 
 #### P5.1 `ComputeApp`
 
-- [ ] 逐项建立 44 个获取函数与调用用例、阶段、源文件、后端、绑定及预期结果的对应关系。先对比已有 13 个源文件与实际内联逻辑，再决定复用或补齐。
-- [ ] 第一批：LinearWrite、Saxpy、RawTyped、ReducePass0/1、TextureWrite、ReflectProbe、MakeArgs、FilterCount。核对公共 `COMPUTE_LINEAR_WRITE*` 的占位和未引用状态，迁移后清理重复定义。
-- [ ] 第二批：粒子更新、裁剪、GPU / CPU 绘制及粒子 PS。检查间接绘制和 CPU 回退。
-- [ ] 第三批：其余 CS / VS / PS / GS，覆盖常量槽位、组合采样器、纹理数组、计数器、MRT、MSAA、UAV 和动态常量缓冲等测试。
-- [ ] 核对 [`ComputeCases.cpp`](../../../source/Samples/ComputeApp/ComputeCases.cpp) 和 [`ParticleSystem.cpp`](../../../source/Samples/ComputeApp/ParticleSystem.cpp) 的 `uavSlot()`。旧路径在 GL 上按 SRV 数量偏移 UAV，而 K31 等用例按 HLSL 原始寄存器编号绑定。逐项核实反射与绑定，不能统一加偏移或统一去掉偏移。
-- [ ] 删除 `kDummyVK` 的假数据。没有真实 SPIR-V 或缺少运行能力时显式报告不支持。
+- [x] 逐项建立 44 个获取函数与调用用例、阶段、源文件、后端、绑定及预期结果的对应关系。先对比已有 13 个源文件与实际内联逻辑，再决定复用或补齐。
+- [x] 第一批：LinearWrite、Saxpy、RawTyped、ReducePass0/1、TextureWrite、ReflectProbe、MakeArgs、FilterCount。核对公共 `COMPUTE_LINEAR_WRITE*` 的占位和未引用状态，迁移后清理重复定义。
+- [x] 第二批：粒子更新、裁剪、GPU / CPU 绘制及粒子 PS。检查间接绘制和 CPU 回退。
+- [x] 第三批：其余 CS / VS / PS / GS，覆盖常量槽位、组合采样器、纹理数组、计数器、MRT、MSAA、UAV 和动态常量缓冲等测试。
+- [x] 核对 [`ComputeCases.cpp`](../../../source/Samples/ComputeApp/ComputeCases.cpp) 和 [`ParticleSystem.cpp`](../../../source/Samples/ComputeApp/ParticleSystem.cpp) 的 `uavSlot()`。旧路径在 GL 上按 SRV 数量偏移 UAV，而 K31 等用例按 HLSL 原始寄存器编号绑定。逐项核实反射与绑定，不能统一加偏移或统一去掉偏移。
+- [x] 删除 `kDummyVK` 的假数据。没有真实 SPIR-V 或缺少运行能力时显式报告不支持。
 
 **测试特例**：K26～K28、K30～K32 等用例有意验证 `scc` 的命名、寄存器、计数器或语义。能够从源文件复现的必须改为生成；必须保留特定后端输入的，单独存放测试数据并登记用例、理由和预期结果。不得为了通过迁移而放宽断言或扩大跳过范围。
 
 **通过条件**：按后端逐项比较 PASS / FAIL / SKIP 和跳过原因，不只比较总数；粒子显示与回退路径单独验收。
+
+##### P5.1 验收记录（2026-12-29）
+
+**1. 发现并独立修复的底层工具链缺陷（`HLSLCross`）**
+
+- **Geometry / Hull / Domain 阶段的 HLSL 输出保留**（[`T3DHLSLCrossCompiler.cpp`](../../../source/Tools/HLSLCross/Source/T3DHLSLCrossCompiler.cpp)）：`SPIRV-Cross (CompilerHLSL)` 不支持从 SPIR-V 回译 `Geometry` / `Hull` / `Domain` 阶段（K28 `ComputePointExpandFullscreen.gshader` 触发 `Unsupported execution model for HLSL`）。修复为：当 `target == kHlsl` 且为 `kGeometry` / `kHull` / `kDomain`（与 P4 的 `hasStorageBuffers` 共用逻辑）时，先完成 `DXC (-spirv)` 完整语义校验，再走 `DxcDriver::preprocessToHlsl()` 直出展开后 HLSL。
+- **ESSL 310 多 SSBO 静态 binding 冲突重排**（[`T3DSpirvCrossDriver.cpp`](../../../source/Tools/HLSLCross/Source/T3DSpirvCrossDriver.cpp) `remapEsslStorageBufferBindings()`）：OpenGL ES 3.1/3.2 缺乏桌面 GL4 的 `glShaderStorageBlockBinding`，且 SPIRV-Cross 在 ESSL 下默认把 HLSL `t0` 和 `u0` 都映射到 `layout(binding = 0, std430)` 造成多 SSBO 绑定点碰撞（如 `ComputeSaxpy`、`ComputeRawTyped`、`ComputeReflectProbe`、`ComputeFilterCount`、`ComputeParticleCull`）。新增 `remapEsslStorageBufferBindings()` 仅对 `HLSLTarget::kEssl` 在 SRV/UAV SSBO 共存时，将 UAV SSBO 的 `binding` 按 `srvCount + origBinding` 偏移（并处理 counter buffer 避让），与 `T3DGLES3Context` 直接 `glBindBufferBase(..., slot, ssbo)` 及客户端 `uavSlot()` 严格对齐；对 GL4 / HLSL / MSL / SPIR-V 产物零变更。
+- **`SV_InstanceID` 跨后端语义对齐与 `glslang` 解析兼容**（[`T3DSpirvCrossDriver.cpp`](../../../source/Tools/HLSLCross/Source/T3DSpirvCrossDriver.cpp)）：将 `opts.vertex.support_nonzero_base_instance` 设为 `false`。HLSL `SV_InstanceID` 与 OpenGL / GLES `gl_InstanceID` 均从 `0` 起算、不含 `baseInstance`；关闭后不再生成 `GL_ARB_shader_draw_parameters` / `gl_BaseInstanceARB`（修复 `ParticleDraw.vshader` 在 `T3DGL4ContextBase` 的 `glslang` `#version 430` 反射解析报错 `'gl_BaseInstanceARB' : undeclared identifier`），也避免了 ESSL 310 生成多余的 `uniform int SPIRV_Cross_BaseInstance;`。
+
+**2. 迁移产物清单（41 个权威 HLSL 源 / 44 个逻辑 Shader、3 个专用生成头文件、1 个登记测试特例头文件）**
+
+- **复用已有 13 个候选源文件**（[`assets/samples/shaders/`](../../../assets/samples/shaders/)）：
+  - 原样复用 8 个：`ComputeLinearWrite.cshader`、`ComputeSaxpy.cshader`、`ComputeReducePass0.cshader`、`ComputeReducePass1.cshader`、`ComputeFilterCount.cshader`、`ComputeParticleUpdate.cshader`、`ComputeParticleCull.cshader`、`ParticleDraw.pshader`。
+  - 对齐微调 5 个：`ComputeRawTyped.cshader` 与 `ComputeTextureWrite.cshader`（为 `RWBuffer`/`RWTexture2D` 补充 `[[vk::image_format("rgba8")]]`）、`ComputeReflectProbe.cshader`（增加 `if (id.x == 0 && id.y == 0)` 避免 FXC `X3694` 错误并标注 `rgba8`）、`ComputeMakeArgs.cshader`（修正为 `RWByteAddressBuffer gArgs` + `.Store` 匹配 K7 原始字节间接参数）、`ParticleDraw.vshader`（将 `COLOR0` 置于 `SV_POSITION` 前，与 `ParticleDraw.pshader` D3D11 跨阶段寄存器对齐）。
+- **新增 28 个权威 HLSL 源文件**（[`assets/samples/shaders/ComputeApp/`](../../../assets/samples/shaders/ComputeApp/)）：
+  - 含 `ComputeSolidColor.pshader`（通过清单 `variants` 生成 `green` / `white` / `red` / `blue` 4 个编译期宏变体）、`ComputePointExpandFullscreen.gshader`（首个 `.gshader` 纳入 `SampleShaderEmbedder` 离线跨编译）、`ComputeVertexBufferRead.cshader`、`ComputeStructuredRead.cshader`、`ParticleDrawCpu.vshader`、`ComputeFullscreen.vshader`、`ComputeSampleOutside.pshader`、`ComputeSampleCenter.pshader`、`ComputeSampleTexture.vshader`、`ComputeCombineStageTextures.pshader`、`ComputeMsaaTextureInfo.pshader`、`ComputeMsaaArrayTextureInfo.pshader`、`ComputeCBSlots.cshader`、`ComputeCBSlotColor.pshader`、`ComputeTwoSamplers.pshader`、`ComputeInlineSampler.pshader`、`ComputeRegisterOrder.pshader`、`ComputeTextureArray.pshader`、`ComputeBufferKinds.cshader`、`ComputeBufferCounters.cshader`、`ComputeSemanticPositionColor.vshader`、`ComputeSemanticPositionOnly.vshader`、`ComputeVertexColor.pshader`、`ComputeMrtCBColors.pshader`、`ComputeCombineHighSlotSRV.pshader`、`ComputePsUavWrite.pshader`、`ComputeCsUavWriteTex.cshader`、`ComputeVertexColorTwoCB.pshader`。
+- **生成文件与公共清理**：
+  - 生成 `source/Samples/ComputeApp/Generated/ComputeShaders_{hlsl,gl4,gles3}.h`（`namespace Tiny3D::ComputeGenerated`，`linkage: internal`，包含 44 个 HLSL、43 个 GL4 GLSL、21 个 GLES3 ESSL）。
+  - 从 `shaders.json` 的 `Common` 组移除未引用的重复定义 `compute_linear_write`，同步清理 `source/Samples/Common/SampleShaders_{hlsl,gl4,gles3,vk}.h` 中的 `COMPUTE_LINEAR_WRITE*`。
+  - 重构 [`ComputeKernel.h`](../../../source/Samples/ComputeApp/ComputeKernel.h) / [`.cpp`](../../../source/Samples/ComputeApp/ComputeKernel.cpp) 与 [`ComputeShaderSources.cpp`](../../../source/Samples/ComputeApp/ComputeShaderSources.cpp)：统一使用 `SampleShaderSourceSet` / `selectSampleShaderSource` / `createSampleShaderVariant`，删除全部手写多后端源码和 `kDummyVK`；在 [`Tiny3D.h`](../../../source/Core/Include/Tiny3D.h) 补齐 `<Material/T3DShaderVariantInstance.h>` 并清理 `ComputeCases.cpp` 顶部零散的 `Core/Include/` include。
+- **已登记的测试特例（1 项）**：
+  - **K25（`CaseTwoSamplersOneTexture`）GLSL 输入**（[`ComputeLegacyTestShaders.h`](../../../source/Samples/ComputeApp/ComputeLegacyTestShaders.h)，已在 `shaders.json` 的 `exceptions.glsl` 登记）：K25 的 GL 侧专门验证旧版不带 `t#s#` 寄存器号的 `SPIRV_Cross_Combined<tex><samp>` 命名在 `GL4ContextBase::parseCombinedSamplerName` 中的向后兼容路径（`scc` 现产出新版 `T3D_Combined_t#s#l...`）；其 D3D11 HLSL 侧仍由 `ComputeTwoSamplers.pshader` 经 `scc` 生成，仅 GL4 输入保留独立测试数据文件。K26～K28、K30～K32 已全部由权威 HLSL 经 `scc` 生成并通过全部断言。
+
+**3. `uavSlot()`、反射与矩阵布局核对结果**
+
+- **`uavSlot(srvCount, uRegister)`**（[`ComputeCases.cpp`](../../../source/Samples/ComputeApp/ComputeCases.cpp)、[`ParticleSystem.cpp`](../../../source/Samples/ComputeApp/ParticleSystem.cpp)）：GL4 下所有 `scc` 生成的 SSBO 均带 `T3D_Buffer_*` 命名，`GL4Context::setupStorageBlockBindings` 自动动态重排 GL binding 并按 HLSL 原始 `t#` / `u#` 查槽（同时自动关联 `T3D_Buffer_cnt*` 到 `GLCounterBuffer`），因此 **D3D11 与 GL4 均直接传 `uRegister`**；仅 **GLES3**（无 `glShaderStorageBlockBinding`）按 `srvCount + uRegister` 偏移，与 `remapEsslStorageBufferBindings()` 一一对应。
+- **K6（`CaseReflect`）反射统一**：移除旧手写 GLSL 妥协分支 `if (isGLFamily())`，D3D11 与 GL4 走同一严格路径校验 5 个资源名称、种类（区分 `kStructured*` 与 `kByteAddress*`）和原始 HLSL 绑定号（`0, 1, 0, 1, 2`），两端全部 PASS。
+- **粒子系统 VS 反射与矩阵打包**（[`ParticleSystem.cpp`](../../../source/Samples/ComputeApp/ParticleSystem.cpp)）：`ParticleSystem::compileGraphics()` 改为复用 `ComputeKernel::compileGraphics()` 补齐 `variant->reflect()`（保证 GL4 `setupStorageBlockBindings` 准确识别 `gParticles`/`gVisible` 归属 VS 阶段）；移除 `ParticleSystem::packMatrix()` 中的 `isGLFamily() ? m.transpose() : m`，与 `scc` 为 `row_major float4x4` 生成的行向量右乘 GLSL 布局一致。
+
+**4. Windows x64（RTX 5060）迁移前后实机对照与校验结果**
+
+| 后端 | 迁移前基线（42 用例 + 可视轨） | 迁移后实测（42 用例 + 可视轨） | 逐项差异与结论 |
+| --- | --- | --- | --- |
+| Direct3D11 | `42 passed, 0 failed, 0 skipped`（K1～K9, K11～K43 全 PASS）；`[particles] ready=1 cpuFallback=0 cullReady=1 count=65536` | `42 passed, 0 failed, 0 skipped`（K1～K9, K11～K43 全 PASS）；`[particles] ready=1 cpuFallback=0 cullReady=1 count=65536`；D3D11 Debug Layer 0 Shader/Linkage 错误或警告 | 逐项完全一致，通过 |
+| OpenGL 4 | `42 passed, 0 failed, 0 skipped`（K1～K9, K11～K43 全 PASS，其中 K6 走 GL 宽松分支）；`[particles] ready=1 cpuFallback=0 cullReady=1 count=65536` | `42 passed, 0 failed, 0 skipped`（K1～K9, K11～K43 全 PASS，K6 升级为与 D3D11 相同严格反射校验）；`[particles] ready=1 cpuFallback=0 cullReady=1 count=65536`；0 `glslang` 错误，0 `setupStorageBlockBindings` 警告 | 逐项完全一致且 K6 校验更严格，通过 |
+| Vulkan | `0 passed, 0 failed, 42 skipped`（全因 `backend not in case's backendMask`）；因 `kDummyVK` 触发 4 条 `Failed to parse SPIR-V bytecode ! Error code : 9` | `0 passed, 0 failed, 42 skipped`（逐项跳过原因完全一致）；`Failed to parse SPIR-V bytecode` 降为 0，改为 `SampleShaderSource` 明确记录缺失 `target=[spirv]` 后安全退出 | 消除假字节码错误，跳过原因逐项一致，通过 |
+
+- **粒子可视轨三条路径单独验收（Windows x64 Direct3D11 & OpenGL 4）**：
+  - **默认 GPU 积分 + Vertex Pulling（65536 粒子）**：D3D11（~2768 Avg FPS）与 OpenGL 4（~2325 Avg FPS）实机截图对比，粒子分布、颜色与相机投影一致，无矩阵转置错位或塌陷。
+  - **GPU Cull + Indirect（按键 `V`）**：D3D11 与 OpenGL 4 均记录 `[ComputeApp] GPU cull+indirect -> ON` 及连续 `[K10] visible=65428..65536 / 65536 (clipScale=0.6)` 计数回读，画面绘制正常，无 RHI 报错。
+  - **CPU 回退路径（按键 `C`）**：D3D11 与 OpenGL 4 均记录 `[ComputeApp] particle mode -> CPU`，动态 VB 上传与 `ParticleDrawCpuVS` 绘制正常（D3D11 ~650 FPS），退出码均为 `0`。
+- **静态与全量校验**：
+  - `glslangValidator.exe`（Vulkan SDK 1.4.341.1）对 `ComputeShaders_gl4.h`（43 个 GLSL 430）与 `ComputeShaders_gles3.h`（21 个 ESSL 310）全部 64 个产物静态编译校验：`total=64, failed=0`（无语法或静态 binding 冲突）。
+  - `python source/Tools/SampleShaderEmbedder/generate_sample_shaders.py --verify` 返回 `exit=0`（`compiled=514 | matched=59 | missing=0 | stale=0 | extra=0`）。
+  - `HLSLCross` 与 `ComputeApp` 在 `source/vs2019-x64`（VS 2019 x64 Debug）均 0 警告 0 错误；源码残留扫描确认无未登记手写多后端源码、无 `kDummyVK`、无零散 `Core/Include/` include、`Common/SampleShaders_*.h` 中无 `COMPUTE_LINEAR_WRITE` 残留。
+- **未验证目标说明**：Android（`essl` 310）因当前环境无 Android 真机设备登记为 `unverified`（已完成 21 个 ESSL 310 产物的 `glslangValidator` 静态编译与 binding 排布审阅）；Vulkan（`spirv`）与 Metal（`msl_macos` / `msl_ios`）维持原 `ComputeApp` 不支持状态，登记为 `unsupported`。
 
 #### P5.2 `HDRApp` Compute Bloom
 
