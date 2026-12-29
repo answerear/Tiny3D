@@ -344,10 +344,46 @@ namespace Tiny3D
     {
         if (mTreeWidget != nullptr)
         {
+            // removeAllChildren 只把子控件排队到下次 ImWidget::GC 才执行 onDestroy。
+            // 在 reloadScene / refresh 等路径里，旧 TransformNode 会在 GC 之前被释放
+            // （内存甚至被新加载对象复用）或已重新绑定新 ImTreeNode，必须先同步切断双向引用。
+            detachSubTree(mTreeWidget);
             mTreeWidget->removeAllChildren();
         }
 
         mRoot = nullptr;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void UIHierarchyView::detachSubTree(ImWidget *widget)
+    {
+        if (widget == nullptr)
+        {
+            return;
+        }
+
+        if (widget->getWidgetType() == WidgetType::kTreeNode)
+        {
+            ImTreeNode *uiNode = static_cast<ImTreeNode *>(widget);
+
+            if (mTreeWidget != nullptr && mTreeWidget->getSelection() == uiNode)
+            {
+                mTreeWidget->clearSelection();
+            }
+
+            TransformNode *node = static_cast<TransformNode *>(uiNode->getUserData());
+            uiNode->setUserData(nullptr);
+            if (node != nullptr && node->getUserData() == uiNode)
+            {
+                node->setUserData(nullptr);
+            }
+        }
+
+        for (auto child : widget->getChildren())
+        {
+            detachSubTree(child);
+        }
     }
 
     //--------------------------------------------------------------------------
@@ -567,7 +603,7 @@ namespace Tiny3D
 
         TransformNode *node = static_cast<TransformNode *>(uiNode->getUserData());
         uiNode->setUserData(nullptr);
-        if (node != nullptr)
+        if (node != nullptr && node->getUserData() == uiNode)
         {
             node->setUserData(nullptr);
         }
@@ -1633,6 +1669,12 @@ namespace Tiny3D
 
             ImTreeNode *parentUi = static_cast<ImTreeNode *>(selection->getParent());
             ImWidget *parentWidget = selection->getParent();
+
+            // removeChild(selection, true) 延迟到下次 ImWidget::GC 才执行 onDestroy，
+            // 当删除由快捷键（在 ImWidget::endUpdate 之后派发）触发时，GameObject::destroy
+            // 会在本帧 Agent::endFrame 先释放 TransformNode，必须先同步切断整棵子树绑定。
+            detachSubTree(selection);
+
             if (parentWidget != nullptr)
             {
                 parentWidget->removeChild(selection, true);

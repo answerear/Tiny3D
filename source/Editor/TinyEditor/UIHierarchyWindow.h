@@ -89,6 +89,9 @@ namespace Tiny3D
         void treeNodeRClicked(ImTreeNode *node);
         void onTreeNodeDestroy(ImTreeNode *node);
 
+        /// 同步切断子树内 ImTreeNode 与 TransformNode 的双向 userData 绑定并清理选中态
+        void detachSubTree(ImWidget *widget);
+
         /// 广播选中的 game object，node 为空或为场景根时广播取消选中
         void postSelectionChanged(ImTreeNode *node);
 
