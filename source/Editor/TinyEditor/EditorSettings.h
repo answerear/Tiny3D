@@ -32,6 +32,19 @@ namespace Tiny3D
 {
     NS_BEGIN(Editor)
 
+    /// 单条快捷键用户自定义覆写项（按稳定 commandKey 持久化）
+    TSTRUCT()
+    struct ShortcutOverrideEntry
+    {
+        /// 稳定命令键名，如 "File.Save"
+        TPROPERTY()
+        String commandKey {};
+
+        /// 规范键位字符串，如 "Ctrl+Shift+S"；空字符串表示用户显式解绑
+        TPROPERTY()
+        String keyChord {};
+    };
+
     /// 编辑器本机偏好（不进工程目录）
     TSTRUCT()
     struct EditorSettings
@@ -51,6 +64,10 @@ namespace Tiny3D
         /// Play 模式下的 UI 染色乘算因子
         TPROPERTY()
         ColorRGBA playModeTint {0.80f, 0.80f, 0.80f, 1.00f};
+
+        /// 用户自定义快捷键覆写表（仅存与默认值不同的项）
+        TPROPERTY()
+        TArray<ShortcutOverrideEntry> shortcutOverrides {};
     };
 
     NS_END

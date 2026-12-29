@@ -60,6 +60,9 @@ namespace Tiny3D
         const EditorSettings &getEditorSettings() const { return mEditorSettings; }
 
         void saveEditorSettings();
+
+        /// 将当前 ImShortcutManager 的自定义键位覆写同步到 EditorSettings 并立即落盘
+        void saveShortcutOverrides();
         
     protected:  /// from Tiny3D::Application
         TResult applicationDidFinishLaunching(int32_t argc, char *argv[]) override;
@@ -106,6 +109,10 @@ namespace Tiny3D
         bool parseCommandLine(int32_t argc, char *argv[]);
 
         void readEditorSettings();
+
+        void applyShortcutOverridesFromSettings();
+
+        void syncShortcutOverridesToSettings();
         
     protected:
         struct StartOptions

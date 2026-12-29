@@ -37,6 +37,7 @@
 #include "EditorEventDefine.h"
 #include "ExternalIDELauncher.h"
 #include "TestScene.h"
+#include <algorithm>
 
 
 
@@ -342,6 +343,7 @@ namespace Tiny3D
             // 快捷键编解码与管理器（早于主窗口与各面板创建）
             mKeyChordUtil = new ImKeyChordUtil();
             mShortcutMgr = new ImShortcutManager();
+            applyShortcutOverridesFromSettings();
 
             // 菜单事件处理管理器
             mMenuEventMgr = new ImMenuEventManager();
@@ -475,6 +477,70 @@ namespace Tiny3D
         {
             EDITOR_LOG_WARNING("Serialize editor settings failed ! ERROR [%d]", ret);
         }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void EditorApp::saveShortcutOverrides()
+    {
+        syncShortcutOverridesToSettings();
+        saveEditorSettings();
+    }
+
+    //--------------------------------------------------------------------------
+
+    void EditorApp::applyShortcutOverridesFromSettings()
+    {
+        if (mShortcutMgr == nullptr || mEditorSettings.shortcutOverrides.empty())
+        {
+            return;
+        }
+
+        TUnorderedMap<String, String> overrides;
+        for (const ShortcutOverrideEntry &entry : mEditorSettings.shortcutOverrides)
+        {
+            if (!entry.commandKey.empty())
+            {
+                overrides[entry.commandKey] = entry.keyChord;
+            }
+        }
+
+        if (!overrides.empty())
+        {
+            mShortcutMgr->applyOverrides(overrides);
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void EditorApp::syncShortcutOverridesToSettings()
+    {
+        if (mShortcutMgr == nullptr)
+        {
+            return;
+        }
+
+        TUnorderedMap<String, String> overrides;
+        mShortcutMgr->collectOverrides(overrides);
+
+        mEditorSettings.shortcutOverrides.clear();
+        mEditorSettings.shortcutOverrides.reserve(overrides.size());
+        for (const auto &kv : overrides)
+        {
+            if (!kv.first.empty())
+            {
+                ShortcutOverrideEntry entry;
+                entry.commandKey = kv.first;
+                entry.keyChord = kv.second;
+                mEditorSettings.shortcutOverrides.push_back(std::move(entry));
+            }
+        }
+
+        std::sort(mEditorSettings.shortcutOverrides.begin(), mEditorSettings.shortcutOverrides.end(),
+            [](const ShortcutOverrideEntry &lhs, const ShortcutOverrideEntry &rhs)
+            {
+                return lhs.commandKey < rhs.commandKey;
+            });
     }
 
     //--------------------------------------------------------------------------
@@ -628,6 +694,7 @@ namespace Tiny3D
             mEngine->drainRHICommands();
         }
 
+        syncShortcutOverridesToSettings();
         saveEditorSettings();
 
         if (mMainWindow != nullptr)
@@ -907,9 +974,10 @@ namespace Tiny3D
         ImGui::DockSpaceOverViewport(nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
 
         
-        // 记录更新前的模态弹窗/弹出菜单状态，避免关闭弹窗当帧的按键穿透到底层快捷键
+        // 记录更新前的模态弹窗/弹出菜单与录键状态，避免关闭弹窗或结束录键当帧的按键穿透到底层快捷键
         const bool modalOrPopupBeforeUpdate = ImDialog::hasActiveDialog()
             || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+        const bool recordingBeforeUpdate = (mMainWindow != nullptr) && mMainWindow->isRecordingShortcut();
 
         ImWindow::resetFrameFocusState();
         ImWidget::beginUpdate();
@@ -930,6 +998,7 @@ namespace Tiny3D
         UISystem *uiSystem = T3D_AGENT.getUISystem();
         const bool uiWantsKeyboard = (uiSystem != nullptr && uiSystem->wantsKeyboard());
         const bool isPlayGameFocused = T3D_AGENT.isPlaying() && (focusedWindowID == ID_GAME_WINDOW);
+        const bool recordingAfterUpdate = (mMainWindow != nullptr) && mMainWindow->isRecordingShortcut();
 
         if (mShortcutMgr != nullptr)
         {
@@ -942,7 +1011,7 @@ namespace Tiny3D
                 || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
             shortcutCtx.isTextInputActive = io.WantTextInput || uiWantsKeyboard;
             shortcutCtx.isRightMouseDown = ImGui::IsMouseDown(ImGuiMouseButton_Right);
-            shortcutCtx.isRecordingShortcut = false;
+            shortcutCtx.isRecordingShortcut = recordingBeforeUpdate || recordingAfterUpdate;
 
             mShortcutMgr->processShortcuts(shortcutCtx);
         }

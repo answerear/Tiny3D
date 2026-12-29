@@ -39,6 +39,7 @@ namespace Tiny3D
     class UIProjectWindow;
     class UIConsoleWindow;
     class UIPreferencesWindow;
+    class UIShortcutsWindow;
     
     class UIMainWindow
         : public ImWindow
@@ -46,6 +47,8 @@ namespace Tiny3D
         , public ImMenuEventHandler
     {
     public:
+        /// 当前快捷键窗口是否正处于录制按键状态
+        bool isRecordingShortcut() const;
 
     protected:
         TResult onCreate() override;
@@ -112,6 +115,7 @@ namespace Tiny3D
         UIProjectWindow *mProjectWnd {nullptr};
         UIConsoleWindow *mConsoleWnd {nullptr};
         UIPreferencesWindow *mPreferencesWnd {nullptr};
+        UIShortcutsWindow *mShortcutsWnd {nullptr};
 
         /// 后台 C++ 构建的进度对话框，首次构建时才创建
         ImProgressDialog *mCppBuildProgressDlg {nullptr};

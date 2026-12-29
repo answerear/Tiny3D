@@ -32,6 +32,7 @@
 #include "UIInspectorWindow.h"
 #include "UIProjectWindow.h"
 #include "UIPreferencesWindow.h"
+#include "UIShortcutsWindow.h"
 #include "EditorApp.h"
 #include "EditorEventDefine.h"
 #include "EditorSceneImpl.h"
@@ -142,6 +143,14 @@ namespace Tiny3D
                 EDITOR_LOG_ERROR("Create preferences window failed ! ERROR [%d]", ret);
                 break;
             }
+
+            mShortcutsWnd = new UIShortcutsWindow();
+            ret = mShortcutsWnd->create(ID_SHORTCUTS_WINDOW, "Shortcuts", this);
+            if (T3D_FAILED(ret))
+            {
+                EDITOR_LOG_ERROR("Create shortcuts window failed ! ERROR [%d]", ret);
+                break;
+            }
         } while (false);
         
         return ret;
@@ -155,6 +164,8 @@ namespace Tiny3D
         // 这里只把引用清掉
         mCppBuildProgressDlg = nullptr;
         mCppBuildProgressShown = false;
+        mShortcutsWnd = nullptr;
+        mPreferencesWnd = nullptr;
 
         unregisterGlobalCommands();
         unregisterAllMenuEvents();
@@ -453,7 +464,8 @@ namespace Tiny3D
         // Preferences...
         IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_PREFERENCES, STR(TXT_PREFERENCES), "", "", queryEnableDefault, nullptr, nullptr)
         // Shortcuts...
-        IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_SHORTCUT, STR(TXT_SHORTCUTS), "", "", queryDisableDefault, nullptr, nullptr)
+        IM_MENU_COMMAND_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_SHORTCUT,
+            toCommandID(EditorCommandID::ID_CMD_EDIT_SHORTCUTS), STR(TXT_SHORTCUTS), "", nullptr)
         // Clear All PlayerPrefs
         IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_CLEAR_ALL_PLAYERPREFS, STR(TXT_CLEAR_ALL_PLAYERPREFS), "", "", queryDisableDefault, nullptr, nullptr)
         
@@ -1495,6 +1507,33 @@ namespace Tiny3D
             }
         }
 
+        // Edit -> Shortcuts... (默认未绑键，可在改键窗口自定义)
+        {
+            ImShortcutCommand cmd;
+            cmd.commandID = toCommandID(EditorCommandID::ID_CMD_EDIT_SHORTCUTS);
+            cmd.commandKey = "Edit.Shortcuts";
+            cmd.category = "Edit";
+            cmd.displayName = "Shortcuts...";
+            cmd.scope = ImShortcutScope::kGlobal;
+            cmd.contextWindowID = 0;
+            cmd.flags = kShortcutFlagNone;
+            cmd.defaultChord = ImGuiKey_None;
+            cmd.canExecute = [this]() { return mShortcutsWnd != nullptr; };
+            cmd.execute = [this]()
+            {
+                if (mShortcutsWnd != nullptr)
+                {
+                    mShortcutsWnd->show();
+                }
+            };
+
+            const TResult ret = IM_SHORTCUT_MGR.registerCommand(cmd);
+            if (T3D_FAILED(ret))
+            {
+                return ret;
+            }
+        }
+
         return T3D_OK;
     }
 
@@ -1511,6 +1550,14 @@ namespace Tiny3D
         IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_GAME_PLAY), 0);
         IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_GAME_STOP), 0);
         IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_EDIT_SELECT_PREFAB_ROOT), 0);
+        IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_EDIT_SHORTCUTS), 0);
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool UIMainWindow::isRecordingShortcut() const
+    {
+        return (mShortcutsWnd != nullptr) && mShortcutsWnd->isRecording();
     }
 
     //--------------------------------------------------------------------------
