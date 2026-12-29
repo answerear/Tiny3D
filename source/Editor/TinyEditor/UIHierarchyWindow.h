@@ -48,7 +48,6 @@ namespace Tiny3D
     class UIHierarchyView
         : public ImChildView
         , public EventHandler
-        , public ImMenuEventHandler
     {
     public:
         void setScene(Scene *scene)
@@ -106,41 +105,25 @@ namespace Tiny3D
         bool canCreateEmptyGameObject() const;
         /// 执行创建空 game object
         void executeCreateEmptyGameObject();
-        
-        /// 查询创建 cube 菜单状态
-        bool onMenuItemEnabledCreateCube(uint32_t id, ImWidget *menuItem);
-        /// 创建 cube 菜单响应
-        bool onMenuItemCreateCube(uint32_t id, ImWidget *menuItem);
 
-        /// 查询创建 sphere 菜单状态
-        bool onMenuItemEnabledCreateSphere(uint32_t id, ImWidget *menuItem);
-        /// 创建 sphere 菜单响应
-        bool onMenuItemCreateSphere(uint32_t id, ImWidget *menuItem);
-
-        /// 查询创建 capsule 菜单状态
-        bool onMenuItemEnabledCreateCapsule(uint32_t id, ImWidget *menuItem);
-        /// 创建 capsule 菜单响应
-        bool onMenuItemCreateCapsule(uint32_t id, ImWidget *menuItem);
-
-        /// 查询创建 cylinder 菜单状态
-        bool onMenuItemEnabledCreateCylinder(uint32_t id, ImWidget *menuItem);
-        /// 创建 cylinder 菜单响应
-        bool onMenuItemCreateCylinder(uint32_t id, ImWidget *menuItem);
-
-        /// 查询创建 quad 菜单状态
-        bool onMenuItemEnabledCreateQuad(uint32_t id, ImWidget *menuItem);
-        /// 创建 quad 菜单响应
-        bool onMenuItemCreateQuad(uint32_t id, ImWidget *menuItem);
-
-        /// 查询创建 plane 菜单状态
-        bool onMenuItemEnabledCreatePlane(uint32_t id, ImWidget *menuItem);
-        /// 创建 plane 菜单响应
-        bool onMenuItemCreatePlane(uint32_t id, ImWidget *menuItem);
+        /// 查询创建 3D 基础几何体是否可执行
+        bool canCreatePrimitive() const;
+        void executeCreateCube();
+        void executeCreateSphere();
+        void executeCreateCapsule();
+        void executeCreateCylinder();
+        void executeCreateQuad();
+        void executeCreatePlane();
 
         /// 查询删除选中 game object 是否可执行
         bool canDeleteSelection() const;
         /// 执行删除选中 game object
         void executeDeleteSelection();
+
+        /// 查询重命名选中 game object 是否可执行（ED-06 落地前保持禁用）
+        bool canRenameSelection() const;
+        /// 执行重命名选中 game object（ED-06 落地前为空操作）
+        void executeRenameSelection();
 
         TResult createTreeNode(TransformNode *node, const ImTreeNode::CallbackData &callbacks, const ImTreeNodeDestroyCallback &onDestroy);
 

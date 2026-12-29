@@ -214,37 +214,73 @@ namespace Tiny3D
         {
             ON_MEMBER(kEvtModifyScene, UIHierarchyView::onModifedScene);
             ON_MEMBER(kEvtPrefabInstanceChanged, UIHierarchyView::onPrefabInstanceChanged);
-            
-            ON_MENU_ITEM_MEMBER(ID_MENU_ITEM_CREATE_CUBE, UIHierarchyView::onMenuItemCreateCube);
-            ON_MENU_ITEM_MEMBER(ID_MENU_ITEM_CREATE_SPHERE, UIHierarchyView::onMenuItemCreateSphere);
-            ON_MENU_ITEM_MEMBER(ID_MENU_ITEM_CREATE_CAPSULE, UIHierarchyView::onMenuItemCreateCapsule);
-            ON_MENU_ITEM_MEMBER(ID_MENU_ITEM_CREATE_CYLINDER, UIHierarchyView::onMenuItemCreateCylinder);
-            ON_MENU_ITEM_MEMBER(ID_MENU_ITEM_CREATE_QUAD, UIHierarchyView::onMenuItemCreateQuad);
-            ON_MENU_ITEM_MEMBER(ID_MENU_ITEM_CREATE_PLANE, UIHierarchyView::onMenuItemCreatePlane);
-
-            ON_MENU_ITEM_QUERY_MEMBER(ID_MENU_ITEM_CREATE_CUBE, UIHierarchyView::onMenuItemEnabledCreateCube);
-            ON_MENU_ITEM_QUERY_MEMBER(ID_MENU_ITEM_CREATE_SPHERE, UIHierarchyView::onMenuItemEnabledCreateSphere);
-            ON_MENU_ITEM_QUERY_MEMBER(ID_MENU_ITEM_CREATE_CAPSULE, UIHierarchyView::onMenuItemEnabledCreateCapsule);
-            ON_MENU_ITEM_QUERY_MEMBER(ID_MENU_ITEM_CREATE_CYLINDER, UIHierarchyView::onMenuItemEnabledCreateCylinder);
-            ON_MENU_ITEM_QUERY_MEMBER(ID_MENU_ITEM_CREATE_QUAD, UIHierarchyView::onMenuItemEnabledCreateQuad);
-            ON_MENU_ITEM_QUERY_MEMBER(ID_MENU_ITEM_CREATE_PLANE, UIHierarchyView::onMenuItemEnabledCreatePlane);
 
             if (ImShortcutManager::getInstancePtr() != nullptr)
             {
-                // GameObject -> Create Empty (Ctrl+Shift+N)
-                ImShortcutCommand createEmptyCmd;
-                createEmptyCmd.commandID = toCommandID(EditorCommandID::ID_CMD_GAMEOBJECT_CREATE_EMPTY);
-                createEmptyCmd.commandKey = "GameObject.CreateEmpty";
-                createEmptyCmd.category = "GameObject";
-                createEmptyCmd.displayName = "Create Empty";
-                createEmptyCmd.scope = ImShortcutScope::kGlobal;
-                createEmptyCmd.contextWindowID = 0;
-                createEmptyCmd.defaultChord = ImGuiMod_Shortcut | ImGuiMod_Shift | ImGuiKey_N;
-                createEmptyCmd.canExecute = [this]() { return canCreateEmptyGameObject(); };
-                createEmptyCmd.execute = [this]() { executeCreateEmptyGameObject(); };
-                IM_SHORTCUT_MGR.registerCommand(createEmptyCmd);
+                auto registerGlobalCommand = [](EditorCommandID id, const char *key, const char *name,
+                    const ImShortcutCanExecuteCallback &canExecute, const ImShortcutExecuteCallback &execute,
+                    ImGuiKeyChord chord = ImGuiKey_None)
+                {
+                    ImShortcutCommand cmd;
+                    cmd.commandID = toCommandID(id);
+                    cmd.commandKey = key;
+                    cmd.category = "GameObject";
+                    cmd.displayName = name;
+                    cmd.scope = ImShortcutScope::kGlobal;
+                    cmd.contextWindowID = 0;
+                    cmd.defaultChord = chord;
+                    cmd.canExecute = canExecute;
+                    cmd.execute = execute;
+                    IM_SHORTCUT_MGR.registerCommand(cmd);
+                };
 
-                // Hierarchy 局部删除 (Delete，仅在 Hierarchy 窗口聚焦时经键盘触发)
+                // GameObject -> Create Empty (Ctrl+Shift+N)
+                registerGlobalCommand(
+                    EditorCommandID::ID_CMD_GAMEOBJECT_CREATE_EMPTY,
+                    "GameObject.CreateEmpty",
+                    "Create Empty",
+                    [this]() { return canCreateEmptyGameObject(); },
+                    [this]() { executeCreateEmptyGameObject(); },
+                    ImGuiMod_Shortcut | ImGuiMod_Shift | ImGuiKey_N);
+
+                registerGlobalCommand(
+                    EditorCommandID::ID_CMD_SCENE_CREATE_CUBE,
+                    "GameObject.CreateCube",
+                    "Cube",
+                    [this]() { return canCreatePrimitive(); },
+                    [this]() { executeCreateCube(); });
+                registerGlobalCommand(
+                    EditorCommandID::ID_CMD_SCENE_CREATE_SPHERE,
+                    "GameObject.CreateSphere",
+                    "Sphere",
+                    [this]() { return canCreatePrimitive(); },
+                    [this]() { executeCreateSphere(); });
+                registerGlobalCommand(
+                    EditorCommandID::ID_CMD_SCENE_CREATE_CAPSULE,
+                    "GameObject.CreateCapsule",
+                    "Capsule",
+                    [this]() { return canCreatePrimitive(); },
+                    [this]() { executeCreateCapsule(); });
+                registerGlobalCommand(
+                    EditorCommandID::ID_CMD_SCENE_CREATE_CYLINDER,
+                    "GameObject.CreateCylinder",
+                    "Cylinder",
+                    [this]() { return canCreatePrimitive(); },
+                    [this]() { executeCreateCylinder(); });
+                registerGlobalCommand(
+                    EditorCommandID::ID_CMD_SCENE_CREATE_QUAD,
+                    "GameObject.CreateQuad",
+                    "Quad",
+                    [this]() { return canCreatePrimitive(); },
+                    [this]() { executeCreateQuad(); });
+                registerGlobalCommand(
+                    EditorCommandID::ID_CMD_SCENE_CREATE_PLANE,
+                    "GameObject.CreatePlane",
+                    "Plane",
+                    [this]() { return canCreatePrimitive(); },
+                    [this]() { executeCreatePlane(); });
+
+                // Hierarchy 局部删除 / 重命名（仅在 Hierarchy 窗口聚焦时经键盘触发）
                 IM_SHORTCUT_MGR.registerWindowShortcut(
                     toCommandID(EditorCommandID::ID_CMD_SCENE_DELETE),
                     "Scene.Delete",
@@ -255,6 +291,17 @@ namespace Tiny3D
                     ImGuiKey_Delete,
                     [this]() { return canDeleteSelection(); },
                     [this]() { executeDeleteSelection(); });
+
+                IM_SHORTCUT_MGR.registerWindowShortcut(
+                    toCommandID(EditorCommandID::ID_CMD_SCENE_RENAME),
+                    "Scene.Rename",
+                    "Edit",
+                    "Rename",
+                    ImShortcutScope::kWindowFocused,
+                    ID_HIERARCHY_WINDOW,
+                    ImGuiKey_F2,
+                    [this]() { return canRenameSelection(); },
+                    [this]() { executeRenameSelection(); });
             }
             
             T3D_ASSERT(mTreeWidget == nullptr);
@@ -277,10 +324,15 @@ namespace Tiny3D
         if (ImShortcutManager::getInstancePtr() != nullptr)
         {
             IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_GAMEOBJECT_CREATE_EMPTY), 0);
+            IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_SCENE_CREATE_CUBE), 0);
+            IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_SCENE_CREATE_SPHERE), 0);
+            IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_SCENE_CREATE_CAPSULE), 0);
+            IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_SCENE_CREATE_CYLINDER), 0);
+            IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_SCENE_CREATE_QUAD), 0);
+            IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_SCENE_CREATE_PLANE), 0);
             IM_SHORTCUT_MGR.unregisterWindowShortcuts(ID_HIERARCHY_WINDOW);
         }
 
-        unregisterAllMenuEvents();
         unregisterAllEvent();
         mTreeWidget = nullptr;
         ImChildView::onDestroy();
@@ -653,43 +705,14 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    bool UIHierarchyView::onMenuItemEnabledCreateCube(uint32_t id, ImWidget *menuItem)
+    bool UIHierarchyView::canCreatePrimitive() const
     {
-        if (mTreeWidget != nullptr && mTreeWidget->getSelection() != nullptr)
-        {
-            return true;
-        }
-
-        return false;
+        return canCreateEmptyGameObject();
     }
 
     //--------------------------------------------------------------------------
 
-    bool UIHierarchyView::onMenuItemEnabledCreateSphere(uint32_t id, ImWidget *menuItem)
-    {
-        if (mTreeWidget != nullptr && mTreeWidget->getSelection() != nullptr)
-        {
-            return true;
-        }
-
-        return false;
-    }
-
-    //--------------------------------------------------------------------------
-
-    bool UIHierarchyView::onMenuItemEnabledCreateCapsule(uint32_t id, ImWidget *menuItem)
-    {
-        if (mTreeWidget != nullptr && mTreeWidget->getSelection() != nullptr)
-        {
-            return true;
-        }
-
-        return false;
-    }
-
-    //--------------------------------------------------------------------------
-
-    bool UIHierarchyView::onMenuItemCreateCube(uint32_t id, ImWidget *menuItem)
+    void UIHierarchyView::executeCreateCube()
     {
         do
         {
@@ -761,8 +784,6 @@ namespace Tiny3D
             EventParamModifyScene param(true);
             sendEvent(kEvtModifyScene, &param);
         } while (false);
-
-        return true;
     }
 
     //--------------------------------------------------------------------------
@@ -914,7 +935,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    bool UIHierarchyView::onMenuItemCreateSphere(uint32_t id, ImWidget *menuItem)
+    void UIHierarchyView::executeCreateSphere()
     {
         do
         {
@@ -986,8 +1007,6 @@ namespace Tiny3D
             EventParamModifyScene param(true);
             sendEvent(kEvtModifyScene, &param);
         } while (false);
-
-        return true;
     }
 
     //--------------------------------------------------------------------------
@@ -1043,7 +1062,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    bool UIHierarchyView::onMenuItemCreateCapsule(uint32_t id, ImWidget *menuItem)
+    void UIHierarchyView::executeCreateCapsule()
     {
         do
         {
@@ -1115,8 +1134,6 @@ namespace Tiny3D
             EventParamModifyScene param(true);
             sendEvent(kEvtModifyScene, &param);
         } while (false);
-
-        return true;
     }
 
     //--------------------------------------------------------------------------
@@ -1172,19 +1189,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    bool UIHierarchyView::onMenuItemEnabledCreateCylinder(uint32_t id, ImWidget *menuItem)
-    {
-        if (mTreeWidget != nullptr && mTreeWidget->getSelection() != nullptr)
-        {
-            return true;
-        }
-
-        return false;
-    }
-
-    //--------------------------------------------------------------------------
-
-    bool UIHierarchyView::onMenuItemCreateCylinder(uint32_t id, ImWidget *menuItem)
+    void UIHierarchyView::executeCreateCylinder()
     {
         do
         {
@@ -1256,8 +1261,6 @@ namespace Tiny3D
             EventParamModifyScene param(true);
             sendEvent(kEvtModifyScene, &param);
         } while (false);
-
-        return true;
     }
 
     //--------------------------------------------------------------------------
@@ -1313,19 +1316,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    bool UIHierarchyView::onMenuItemEnabledCreateQuad(uint32_t id, ImWidget *menuItem)
-    {
-        if (mTreeWidget != nullptr && mTreeWidget->getSelection() != nullptr)
-        {
-            return true;
-        }
-
-        return false;
-    }
-
-    //--------------------------------------------------------------------------
-
-    bool UIHierarchyView::onMenuItemCreateQuad(uint32_t id, ImWidget *menuItem)
+    void UIHierarchyView::executeCreateQuad()
     {
         do
         {
@@ -1397,8 +1388,6 @@ namespace Tiny3D
             EventParamModifyScene param(true);
             sendEvent(kEvtModifyScene, &param);
         } while (false);
-
-        return true;
     }
 
     //--------------------------------------------------------------------------
@@ -1454,19 +1443,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    bool UIHierarchyView::onMenuItemEnabledCreatePlane(uint32_t id, ImWidget *menuItem)
-    {
-        if (mTreeWidget != nullptr && mTreeWidget->getSelection() != nullptr)
-        {
-            return true;
-        }
-
-        return false;
-    }
-
-    //--------------------------------------------------------------------------
-
-    bool UIHierarchyView::onMenuItemCreatePlane(uint32_t id, ImWidget *menuItem)
+    void UIHierarchyView::executeCreatePlane()
     {
         do
         {
@@ -1538,8 +1515,6 @@ namespace Tiny3D
             EventParamModifyScene param(true);
             sendEvent(kEvtModifyScene, &param);
         } while (false);
-
-        return true;
     }
 
     //--------------------------------------------------------------------------
@@ -1676,6 +1651,20 @@ namespace Tiny3D
             EventParamModifyScene param(true);
             sendEvent(kEvtModifyScene, &param);
         } while (false);
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool UIHierarchyView::canRenameSelection() const
+    {
+        // ED-06 原地重命名尚未落地；仍注册 F2 占用 Hierarchy 焦点，避免回退到其他面板
+        return false;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void UIHierarchyView::executeRenameSelection()
+    {
     }
 
     //--------------------------------------------------------------------------
