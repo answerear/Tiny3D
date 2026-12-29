@@ -134,6 +134,23 @@ namespace Tiny3D
         registerKey(ImGuiKey_Semicolon,    ";",         { "Semicolon" });
         registerKey(ImGuiKey_Apostrophe,   "'",         { "Apostrophe" });
         registerKey(ImGuiKey_GraveAccent,  "`",         { "GraveAccent", "Backquote" });
+
+        // Numpad keys
+        for (int32_t i = 0; i < 10; ++i)
+        {
+            char name[16] = { 0 };
+            char alias[16] = { 0 };
+            snprintf(name, sizeof(name) - 1, "Keypad%d", i);
+            snprintf(alias, sizeof(alias) - 1, "Num%d", i);
+            registerKey(static_cast<ImGuiKey>(ImGuiKey_Keypad0 + i), name, { alias });
+        }
+        registerKey(ImGuiKey_KeypadDecimal,  "KeypadDecimal",  { "Num." });
+        registerKey(ImGuiKey_KeypadDivide,   "KeypadDivide",   { "Num/" });
+        registerKey(ImGuiKey_KeypadMultiply, "KeypadMultiply", { "Num*" });
+        registerKey(ImGuiKey_KeypadSubtract, "KeypadSubtract", { "Num-" });
+        registerKey(ImGuiKey_KeypadAdd,      "KeypadAdd",      { "Num+" });
+        registerKey(ImGuiKey_KeypadEnter,    "KeypadEnter",    { "NumEnter" });
+        registerKey(ImGuiKey_KeypadEqual,    "KeypadEqual",    { "Num=" });
     }
 
     //--------------------------------------------------------------------------
@@ -459,7 +476,7 @@ namespace Tiny3D
              ++rawKey)
         {
             const ImGuiKey key = static_cast<ImGuiKey>(rawKey);
-            if (isModifierKey(key))
+            if (isModifierKey(key) || mKeyToName.find(rawKey) == mKeyToName.end())
             {
                 continue;
             }
