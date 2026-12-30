@@ -1,0 +1,24 @@
+#pragma compute CSMain
+#pragma target 5.0
+
+// K31：t0 与 u0 同号，Append / Consume / IncrementCounter 各用一个计数器。
+
+StructuredBuffer<uint> gInput : register(t0);
+RWStructuredBuffer<uint> gOutput : register(u0);
+AppendStructuredBuffer<uint> gAppend : register(u1);
+ConsumeStructuredBuffer<uint> gConsume : register(u2);
+RWStructuredBuffer<uint> gCounted : register(u3);
+
+[numthreads(64, 1, 1)]
+void CSMain(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    gOutput[i] = gInput[i] ^ 0x5A5A5A5Au;
+    if ((i & 1u) == 0u)
+    {
+        gAppend.Append(i);
+    }
+    uint c = gConsume.Consume();
+    uint idx = gCounted.IncrementCounter();
+    gCounted[idx] = c + 1u;
+}

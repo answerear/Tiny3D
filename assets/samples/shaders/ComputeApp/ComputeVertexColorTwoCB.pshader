@@ -1,0 +1,15 @@
+#pragma fragment PSMain
+#pragma target 4.0
+
+// K43：读取 DynCBWriteParams b0 对顶点颜色做乘加并饱和
+
+cbuffer DynCBWriteParams : register(b0)
+{
+    float4 gMulColor;
+    float4 gAddColor;
+};
+
+float4 PSMain(float4 position : SV_POSITION, float4 color : COLOR0) : SV_TARGET
+{
+    return saturate(color * gMulColor + gAddColor);
+}

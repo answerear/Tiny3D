@@ -6,6 +6,7 @@
 // 引擎目前没有 R32G32B32A32 格式，所以不测 float4/1024。
 
 RWByteAddressBuffer gRaw : register(u0);
+[[vk::image_format("rgba8")]]
 RWBuffer<float4> gTyped : register(u1);
 
 [numthreads(64, 1, 1)]

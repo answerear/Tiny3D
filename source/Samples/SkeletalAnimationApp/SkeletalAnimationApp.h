@@ -27,6 +27,7 @@
 
 
 #include "../Common/SampleApp.h"
+#include "../Common/SampleShaders.h"
 
 
 class SkeletalAnimationApp : public SampleWindowApp
@@ -45,9 +46,18 @@ protected:
     void buildArm(Tiny3D::Transform3D *parent, const Tiny3D::Vector3 &pos, const Tiny3D::Radian &yAngles);
     void buildPlane(Tiny3D::Transform3D *parent);
     
-    Tiny3D::ShaderPtr buildShader(const String &name, const char *forwardVS, size_t forwardVSSize, const char *shadowVS, size_t shadowVSSize, const char *forwardVS4GPU, size_t forwardVS4GPUSize, const char *shadowVS4GPU, size_t shadowVS4GPUSize);
-    Tiny3D::PassPtr buildShadowPass(const char *vs, size_t vsSize, const char *vs4GPU, size_t vs4GPUSize);
-    Tiny3D::PassPtr buildForwardPass(const char *vs, size_t vsSize, const char *vs4GPU, size_t vs4GPUSize);
+    Tiny3D::ShaderPtr buildShader(
+        const String &name,
+        Tiny3D::CommonSampleShader forwardVS,
+        Tiny3D::CommonSampleShader shadowVS,
+        Tiny3D::CommonSampleShader forwardVS4GPU,
+        Tiny3D::CommonSampleShader shadowVS4GPU);
+    Tiny3D::PassPtr buildShadowPass(
+        Tiny3D::CommonSampleShader vs,
+        Tiny3D::CommonSampleShader vs4GPU);
+    Tiny3D::PassPtr buildForwardPass(
+        Tiny3D::CommonSampleShader vs,
+        Tiny3D::CommonSampleShader vs4GPU);
     
     Tiny3D::Texture2DPtr buildArmTexture();
     Tiny3D::MaterialPtr buildArmMaterial(Tiny3D::Shader *shader);

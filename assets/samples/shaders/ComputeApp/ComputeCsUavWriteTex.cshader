@@ -1,0 +1,13 @@
+#pragma compute CSMain
+#pragma target 5.0
+
+// K42：CS UAV 写入固定颜色纹理，验证 blit 冲突恢复后直接派发
+
+[[vk::image_format("rgba8")]]
+RWTexture2D<float4> gOutTex : register(u0);
+
+[numthreads(8, 8, 1)]
+void CSMain(uint3 id : SV_DispatchThreadID)
+{
+    gOutTex[id.xy] = float4(0.25f, 0.75f, 0.5f, 1.0f);
+}

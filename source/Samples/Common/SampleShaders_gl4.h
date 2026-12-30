@@ -33,8 +33,13 @@
 
 #pragma once
 
+namespace Tiny3D
+{
+namespace CommonShadersGenerated
+{
+
 // id=sample_vertex | source=assets/samples/shaders/GeometryApp.vshader | stage=vertex | entry=vert | defines=TINY3D_OPENGL=1
-const char *SAMPLE_VERTEX_SHADER_GL =
+static const char SAMPLE_VERTEX_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "\n"
@@ -94,7 +99,7 @@ const char *SAMPLE_VERTEX_SHADER_GL =
     "\n";
 
 // id=sample_pixel | source=assets/samples/shaders/GeometryApp.pshader | stage=fragment | entry=frag | defines=TINY3D_OPENGL=1
-const char *SAMPLE_PIXEL_SHADER_GL =
+static const char SAMPLE_PIXEL_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "\n"
@@ -123,7 +128,7 @@ const char *SAMPLE_PIXEL_SHADER_GL =
     "\n";
 
 // id=sample_lit_vertex | source=assets/samples/shaders/LitGeometryApp.vshader | stage=vertex | entry=vert | defines=TINY3D_OPENGL=1
-const char *SAMPLE_LIT_VERTEX_SHADER_GL =
+static const char SAMPLE_LIT_VERTEX_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "\n"
@@ -193,7 +198,7 @@ const char *SAMPLE_LIT_VERTEX_SHADER_GL =
     "\n";
 
 // id=sample_lit_pixel | source=assets/samples/shaders/LitGeometryApp.pshader | stage=fragment | entry=frag | defines=TINY3D_OPENGL=1
-const char *SAMPLE_LIT_PIXEL_SHADER_GL =
+static const char SAMPLE_LIT_PIXEL_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "#if defined(GL_EXT_control_flow_attributes)\n"
@@ -417,7 +422,7 @@ const char *SAMPLE_LIT_PIXEL_SHADER_GL =
     "\n";
 
 // id=shadow_vertex | source=assets/samples/shaders/ShadowPass.vshader | stage=vertex | entry=vert | defines=TINY3D_OPENGL=1
-const char *SHADOW_VERTEX_SHADER_GL =
+static const char SHADOW_VERTEX_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "\n"
@@ -470,7 +475,7 @@ const char *SHADOW_VERTEX_SHADER_GL =
     "\n";
 
 // id=forward_vertex | source=assets/samples/shaders/ForwardPass.vshader | stage=vertex | entry=vert | defines=TINY3D_OPENGL=1
-const char *FORWARD_VERTEX_SHADER_GL =
+static const char FORWARD_VERTEX_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "\n"
@@ -547,7 +552,7 @@ const char *FORWARD_VERTEX_SHADER_GL =
     "\n";
 
 // id=forward_pixel | source=assets/samples/shaders/ForwardPass.pshader | stage=fragment | entry=frag | defines=TINY3D_OPENGL=1
-const char *FORWARD_PIXEL_SHADER_GL =
+static const char FORWARD_PIXEL_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "#if defined(GL_EXT_control_flow_attributes)\n"
@@ -813,7 +818,7 @@ const char *FORWARD_PIXEL_SHADER_GL =
     "\n";
 
 // id=skin_shadow_vertex | source=assets/samples/shaders/SkinShadowPass.vshader | stage=vertex | entry=vert | defines=TINY3D_OPENGL=1
-const char *SKIN_SHADOW_VERTEX_SHADER_GL =
+static const char SKIN_SHADOW_VERTEX_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "\n"
@@ -870,7 +875,7 @@ const char *SKIN_SHADOW_VERTEX_SHADER_GL =
     "\n";
 
 // id=skin_forward_vertex | source=assets/samples/shaders/SkinForwardPass.vshader | stage=vertex | entry=vert | defines=TINY3D_OPENGL=1
-const char *SKIN_FORWARD_VERTEX_SHADER_GL =
+static const char SKIN_FORWARD_VERTEX_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "\n"
@@ -951,7 +956,7 @@ const char *SKIN_FORWARD_VERTEX_SHADER_GL =
     "\n";
 
 // id=gpu_skin_shadow_vertex | source=assets/samples/shaders/GPUSkinShadowPass.vshader | stage=vertex | entry=vert | defines=TINY3D_OPENGL=1
-const char *GPU_SKIN_SHADOW_VERTEX_SHADER_GL =
+static const char GPU_SKIN_SHADOW_VERTEX_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "#if defined(GL_EXT_control_flow_attributes)\n"
@@ -1034,7 +1039,7 @@ const char *GPU_SKIN_SHADOW_VERTEX_SHADER_GL =
     "\n";
 
 // id=gpu_skin_forward_vertex | source=assets/samples/shaders/GPUSkinForwardPass.vshader | stage=vertex | entry=vert | defines=TINY3D_OPENGL=1
-const char *GPU_SKIN_FORWARD_VERTEX_SHADER_GL =
+static const char GPU_SKIN_FORWARD_VERTEX_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "#if defined(GL_EXT_control_flow_attributes)\n"
@@ -1143,7 +1148,7 @@ const char *GPU_SKIN_FORWARD_VERTEX_SHADER_GL =
     "\n";
 
 // id=postprocess_vertex | source=assets/samples/shaders/PostProcessFullscreen.vshader | stage=vertex | entry=vert | defines=TINY3D_OPENGL=1
-const char *POSTPROCESS_VERTEX_SHADER_GL =
+static const char POSTPROCESS_VERTEX_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "\n"
@@ -1184,7 +1189,7 @@ const char *POSTPROCESS_VERTEX_SHADER_GL =
     "\n";
 
 // id=invert_pixel | source=assets/samples/shaders/InvertEffect.pshader | stage=fragment | entry=frag | defines=TINY3D_OPENGL=1
-const char *INVERT_PIXEL_SHADER_GL =
+static const char INVERT_PIXEL_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "\n"
@@ -1214,7 +1219,7 @@ const char *INVERT_PIXEL_SHADER_GL =
     "\n";
 
 // id=tint_pixel | source=assets/samples/shaders/TintEffect.pshader | stage=fragment | entry=frag | defines=TINY3D_OPENGL=1
-const char *TINT_PIXEL_SHADER_GL =
+static const char TINT_PIXEL_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "\n"
@@ -1244,7 +1249,7 @@ const char *TINT_PIXEL_SHADER_GL =
     "\n";
 
 // id=grayscale_pixel | source=assets/samples/shaders/GrayscaleEffect.pshader | stage=fragment | entry=frag | defines=TINY3D_OPENGL=1
-const char *GRAYSCALE_PIXEL_SHADER_GL =
+static const char GRAYSCALE_PIXEL_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "\n"
@@ -1274,30 +1279,8 @@ const char *GRAYSCALE_PIXEL_SHADER_GL =
     "}\n"
     "\n";
 
-// id=compute_linear_write | source=assets/samples/shaders/ComputeLinearWrite.cshader | stage=compute | entry=CSMain | defines=TINY3D_OPENGL=1
-const char *COMPUTE_LINEAR_WRITE_GL =
-    "#version 450\n"
-    "layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;\n"
-    "\n"
-    "layout(binding = 0, std430) buffer T3D_Buffer_rwsbl7gOutput\n"
-    "{\n"
-    "    uint _m0[];\n"
-    "} T3D_Buffer_rwsbl7gOutput_1;\n"
-    "\n"
-    "void src_CSMain(uvec3 id)\n"
-    "{\n"
-    "    T3D_Buffer_rwsbl7gOutput_1._m0[id.x] = id.x * 2u;\n"
-    "}\n"
-    "\n"
-    "void main()\n"
-    "{\n"
-    "    uvec3 param_var_id = gl_GlobalInvocationID;\n"
-    "    src_CSMain(param_var_id);\n"
-    "}\n"
-    "\n";
-
 // id=hdr_emissive_vertex | source=assets/samples/shaders/HDREmissive.vshader | stage=vertex | entry=vert | defines=TINY3D_OPENGL=1
-const char *HDR_EMISSIVE_VERTEX_SHADER_GL =
+static const char HDR_EMISSIVE_VERTEX_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "\n"
@@ -1356,7 +1339,7 @@ const char *HDR_EMISSIVE_VERTEX_SHADER_GL =
     "\n";
 
 // id=hdr_emissive_pixel | source=assets/samples/shaders/HDREmissive.pshader | stage=fragment | entry=frag | defines=TINY3D_OPENGL=1
-const char *HDR_EMISSIVE_PIXEL_SHADER_GL =
+static const char HDR_EMISSIVE_PIXEL_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "\n"
@@ -1390,7 +1373,7 @@ const char *HDR_EMISSIVE_PIXEL_SHADER_GL =
     "\n";
 
 // id=hdr_bloom_prefilter_pixel | source=assets/samples/shaders/HDRBloomPrefilter.pshader | stage=fragment | entry=frag | defines=TINY3D_OPENGL=1
-const char *HDR_BLOOM_PREFILTER_PIXEL_SHADER_GL =
+static const char HDR_BLOOM_PREFILTER_PIXEL_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "\n"
@@ -1444,7 +1427,7 @@ const char *HDR_BLOOM_PREFILTER_PIXEL_SHADER_GL =
     "\n";
 
 // id=hdr_bloom_downsample_pixel | source=assets/samples/shaders/HDRBloomDownsample.pshader | stage=fragment | entry=frag | defines=TINY3D_OPENGL=1
-const char *HDR_BLOOM_DOWNSAMPLE_PIXEL_SHADER_GL =
+static const char HDR_BLOOM_DOWNSAMPLE_PIXEL_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "\n"
@@ -1484,7 +1467,7 @@ const char *HDR_BLOOM_DOWNSAMPLE_PIXEL_SHADER_GL =
     "\n";
 
 // id=hdr_bloom_upsample_pixel | source=assets/samples/shaders/HDRBloomUpsample.pshader | stage=fragment | entry=frag | defines=TINY3D_OPENGL=1
-const char *HDR_BLOOM_UPSAMPLE_PIXEL_SHADER_GL =
+static const char HDR_BLOOM_UPSAMPLE_PIXEL_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "\n"
@@ -1524,7 +1507,7 @@ const char *HDR_BLOOM_UPSAMPLE_PIXEL_SHADER_GL =
     "\n";
 
 // id=hdr_tonemap_pixel | source=assets/samples/shaders/HDRTonemap.pshader | stage=fragment | entry=frag | defines=TINY3D_OPENGL=1
-const char *HDR_TONEMAP_PIXEL_SHADER_GL =
+static const char HDR_TONEMAP_PIXEL_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "\n"
@@ -1574,7 +1557,7 @@ const char *HDR_TONEMAP_PIXEL_SHADER_GL =
     "\n";
 
 // id=srgb_pattern_pixel | source=assets/samples/shaders/SRGBPattern.pshader | stage=fragment | entry=frag | defines=TINY3D_OPENGL=1
-const char *SRGB_PATTERN_PIXEL_SHADER_GL =
+static const char SRGB_PATTERN_PIXEL_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "\n"
@@ -1621,7 +1604,7 @@ const char *SRGB_PATTERN_PIXEL_SHADER_GL =
     "\n";
 
 // id=srgb_composite_pixel | source=assets/samples/shaders/SRGBComposite.pshader | stage=fragment | entry=frag | defines=TINY3D_OPENGL=1
-const char *SRGB_COMPOSITE_PIXEL_SHADER_GL =
+static const char SRGB_COMPOSITE_PIXEL_SHADER_GL[] =
     "#version 400\n"
     "#extension GL_ARB_separate_shader_objects : require\n"
     "\n"
@@ -1774,3 +1757,6 @@ const char *SRGB_COMPOSITE_PIXEL_SHADER_GL =
     "    out_var_SV_Target = src_frag(param_var_input);\n"
     "}\n"
     "\n";
+
+} // namespace CommonShadersGenerated
+} // namespace Tiny3D

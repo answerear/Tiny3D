@@ -42,43 +42,6 @@ namespace
         return x - floorf(x);
     }
 
-    bool pickSource(const ComputeShaderSource &source, const char *&code, size_t &size)
-    {
-        RHIRendererPtr renderer = T3D_AGENT.getActiveRHIRenderer();
-        if (renderer == nullptr)
-        {
-            return false;
-        }
-
-        const String &rendererName = renderer->getName();
-
-#if defined(T3D_OS_WINDOWS)
-        if (rendererName == RHIRenderer::OPENGL4)
-        {
-            code = source.gl;
-            size = (source.gl != nullptr) ? strlen(source.gl) : 0;
-        }
-        else if (rendererName == RHIRenderer::VULKAN)
-        {
-            code = reinterpret_cast<const char *>(source.vk);
-            size = source.vkSize;
-        }
-        else
-        {
-            code = source.hlsl;
-            size = (source.hlsl != nullptr) ? strlen(source.hlsl) : 0;
-        }
-#elif defined(T3D_OS_ANDROID)
-        code = source.gles;
-        size = (source.gles != nullptr) ? strlen(source.gles) : 0;
-#else
-        (void)rendererName;
-        code = nullptr;
-        size = 0;
-#endif
-        return (code != nullptr && size > 0);
-    }
-
     Buffer wrapBytes(void *data, size_t bytes)
     {
         Buffer buf;
@@ -106,7 +69,9 @@ bool ParticleSystem::isGLFamily() const
 
 uint32_t ParticleSystem::uavSlot(uint32_t srvCount, uint32_t uRegister) const
 {
-    return isGLFamily() ? (srvCount + uRegister) : uRegister;
+    // D3D11 与 GL4（scc 生成 T3D_Buffer_* 经 GL4Context::setupStorageBlockBindings 重排）
+    // 均按 HLSL 原始 u# 绑定；仅 GLES3 需要 srvCount 偏移。
+    return (currentBackendBit() == kBackendGLES3) ? (srvCount + uRegister) : uRegister;
 }
 
 void ParticleSystem::unbindComputeUAVs(RHIContext *ctx, uint32_t startSlot, uint32_t count)
@@ -136,44 +101,19 @@ void ParticleSystem::unbindCSStructuredBuffers(RHIContext *ctx, uint32_t startSl
 ShaderVariantPtr ParticleSystem::compileGraphics(const char *name, SHADER_STAGE stage,
     const ComputeShaderSource &source)
 {
-    const char *code = nullptr;
-    size_t codeSize = 0;
-    if (!pickSource(source, code, codeSize))
-    {
-        APP_LOG_DEBUG("[particles] no embedded %s source on this backend !", name);
-        return nullptr;
-    }
-
-    RHIRendererPtr renderer = T3D_AGENT.getActiveRHIRenderer();
-
-    ShaderKeyword keyword;
-    keyword.addKeyword("");
-    keyword.generate();
-
-    ShaderVariantPtr variant = ShaderVariant::create(std::move(keyword), code, codeSize);
+    // 复用 ComputeKernel::compileGraphics，经 SampleShaderSource 统一选择并执行 compile() + reflect()，
+    // 确保 GL4 的 setupStorageBlockBindings 能通过 VS 反射准确识别 gParticles / gVisible 归属 VS 阶段。
+    ShaderPtr dummy = nullptr;
+    ShaderVariantPtr variant = ComputeKernel::compileGraphics(name, stage, source, dummy);
     if (variant == nullptr)
     {
+        APP_LOG_DEBUG("[particles] failed to build [%s] on this backend !", name);
         return nullptr;
     }
-
-    variant->setShaderStage(stage);
-    variant->setLanguage(renderer->getShadingLanguage());
-
-    Tiny3D::ShaderPtr dummy = ComputeKernel::attachDummyPass(variant.get(), name);
-    if (dummy == nullptr)
+    if (dummy != nullptr)
     {
-        APP_LOG_DEBUG("[particles] failed to attach dummy pass for [%s] !", name);
-        return nullptr;
+        mDummyShaders.push_back(dummy);
     }
-    mDummyShaders.push_back(dummy);
-
-    const TResult ret = variant->compile();
-    if (T3D_FAILED(ret))
-    {
-        APP_LOG_DEBUG("[particles] failed to compile [%s] ! ERROR [%d]", name, ret);
-        return nullptr;
-    }
-
     return variant;
 }
 
@@ -447,12 +387,13 @@ void ParticleSystem::teardown()
 
 void ParticleSystem::packMatrix(float *dst, const Matrix4 &m) const
 {
-    const Matrix4 packed = isGLFamily() ? m.transpose() : m;
+    // scc 对 HLSL row_major float4x4 生成的 GLSL/ESSL 统一以行向量右乘（vec4 * mat4），
+    // 内存布局在 D3D11 / GL4 / GLES3 全后端保持行主序一致，不再按 GL 转置。
     for (int r = 0; r < 4; ++r)
     {
         for (int c = 0; c < 4; ++c)
         {
-            dst[r * 4 + c] = packed[r][c];
+            dst[r * 4 + c] = m[r][c];
         }
     }
 }

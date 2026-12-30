@@ -33,8 +33,13 @@
 
 #pragma once
 
+namespace Tiny3D
+{
+namespace CommonShadersGenerated
+{
+
 // id=sample_vertex | source=assets/samples/shaders/GeometryApp.vshader | stage=vertex | entry=vert | defines=TINY3D_OPENGLES=1
-const char *SAMPLE_VERTEX_SHADER_GLES =
+static const char SAMPLE_VERTEX_SHADER_GLES[] =
     "#version 310 es\n"
     "\n"
     "struct VertexInput\n"
@@ -88,7 +93,7 @@ const char *SAMPLE_VERTEX_SHADER_GLES =
     "\n";
 
 // id=sample_pixel | source=assets/samples/shaders/GeometryApp.pshader | stage=fragment | entry=frag | defines=TINY3D_OPENGLES=1
-const char *SAMPLE_PIXEL_SHADER_GLES =
+static const char SAMPLE_PIXEL_SHADER_GLES[] =
     "#version 310 es\n"
     "precision mediump float;\n"
     "precision highp int;\n"
@@ -118,7 +123,7 @@ const char *SAMPLE_PIXEL_SHADER_GLES =
     "\n";
 
 // id=sample_lit_vertex | source=assets/samples/shaders/LitGeometryApp.vshader | stage=vertex | entry=vert | defines=TINY3D_OPENGLES=1
-const char *SAMPLE_LIT_VERTEX_SHADER_GLES =
+static const char SAMPLE_LIT_VERTEX_SHADER_GLES[] =
     "#version 310 es\n"
     "\n"
     "struct VertexInput\n"
@@ -182,7 +187,7 @@ const char *SAMPLE_LIT_VERTEX_SHADER_GLES =
     "\n";
 
 // id=sample_lit_pixel | source=assets/samples/shaders/LitGeometryApp.pshader | stage=fragment | entry=frag | defines=TINY3D_OPENGLES=1
-const char *SAMPLE_LIT_PIXEL_SHADER_GLES =
+static const char SAMPLE_LIT_PIXEL_SHADER_GLES[] =
     "#version 310 es\n"
     "#if defined(GL_EXT_control_flow_attributes)\n"
     "#extension GL_EXT_control_flow_attributes : require\n"
@@ -407,7 +412,7 @@ const char *SAMPLE_LIT_PIXEL_SHADER_GLES =
     "\n";
 
 // id=shadow_vertex | source=assets/samples/shaders/ShadowPass.vshader | stage=vertex | entry=vert | defines=TINY3D_OPENGLES=1
-const char *SHADOW_VERTEX_SHADER_GLES =
+static const char SHADOW_VERTEX_SHADER_GLES[] =
     "#version 310 es\n"
     "\n"
     "struct VertexInput\n"
@@ -454,7 +459,7 @@ const char *SHADOW_VERTEX_SHADER_GLES =
     "\n";
 
 // id=forward_vertex | source=assets/samples/shaders/ForwardPass.vshader | stage=vertex | entry=vert | defines=TINY3D_OPENGLES=1
-const char *FORWARD_VERTEX_SHADER_GLES =
+static const char FORWARD_VERTEX_SHADER_GLES[] =
     "#version 310 es\n"
     "\n"
     "struct VertexInput\n"
@@ -525,7 +530,7 @@ const char *FORWARD_VERTEX_SHADER_GLES =
     "\n";
 
 // id=forward_pixel | source=assets/samples/shaders/ForwardPass.pshader | stage=fragment | entry=frag | defines=TINY3D_OPENGLES=1
-const char *FORWARD_PIXEL_SHADER_GLES =
+static const char FORWARD_PIXEL_SHADER_GLES[] =
     "#version 310 es\n"
     "#if defined(GL_EXT_control_flow_attributes)\n"
     "#extension GL_EXT_control_flow_attributes : require\n"
@@ -793,7 +798,7 @@ const char *FORWARD_PIXEL_SHADER_GLES =
     "\n";
 
 // id=skin_shadow_vertex | source=assets/samples/shaders/SkinShadowPass.vshader | stage=vertex | entry=vert | defines=TINY3D_OPENGLES=1
-const char *SKIN_SHADOW_VERTEX_SHADER_GLES =
+static const char SKIN_SHADOW_VERTEX_SHADER_GLES[] =
     "#version 310 es\n"
     "\n"
     "struct VertexInput\n"
@@ -844,7 +849,7 @@ const char *SKIN_SHADOW_VERTEX_SHADER_GLES =
     "\n";
 
 // id=skin_forward_vertex | source=assets/samples/shaders/SkinForwardPass.vshader | stage=vertex | entry=vert | defines=TINY3D_OPENGLES=1
-const char *SKIN_FORWARD_VERTEX_SHADER_GLES =
+static const char SKIN_FORWARD_VERTEX_SHADER_GLES[] =
     "#version 310 es\n"
     "\n"
     "struct VertexInput\n"
@@ -919,7 +924,7 @@ const char *SKIN_FORWARD_VERTEX_SHADER_GLES =
     "\n";
 
 // id=gpu_skin_shadow_vertex | source=assets/samples/shaders/GPUSkinShadowPass.vshader | stage=vertex | entry=vert | defines=TINY3D_OPENGLES=1
-const char *GPU_SKIN_SHADOW_VERTEX_SHADER_GLES =
+static const char GPU_SKIN_SHADOW_VERTEX_SHADER_GLES[] =
     "#version 310 es\n"
     "#if defined(GL_EXT_control_flow_attributes)\n"
     "#extension GL_EXT_control_flow_attributes : require\n"
@@ -996,7 +1001,7 @@ const char *GPU_SKIN_SHADOW_VERTEX_SHADER_GLES =
     "\n";
 
 // id=gpu_skin_forward_vertex | source=assets/samples/shaders/GPUSkinForwardPass.vshader | stage=vertex | entry=vert | defines=TINY3D_OPENGLES=1
-const char *GPU_SKIN_FORWARD_VERTEX_SHADER_GLES =
+static const char GPU_SKIN_FORWARD_VERTEX_SHADER_GLES[] =
     "#version 310 es\n"
     "#if defined(GL_EXT_control_flow_attributes)\n"
     "#extension GL_EXT_control_flow_attributes : require\n"
@@ -1099,7 +1104,7 @@ const char *GPU_SKIN_FORWARD_VERTEX_SHADER_GLES =
     "\n";
 
 // id=postprocess_vertex | source=assets/samples/shaders/PostProcessFullscreen.vshader | stage=vertex | entry=vert | defines=TINY3D_OPENGLES=1
-const char *POSTPROCESS_VERTEX_SHADER_GLES =
+static const char POSTPROCESS_VERTEX_SHADER_GLES[] =
     "#version 310 es\n"
     "\n"
     "struct VertexInput\n"
@@ -1134,7 +1139,7 @@ const char *POSTPROCESS_VERTEX_SHADER_GLES =
     "\n";
 
 // id=invert_pixel | source=assets/samples/shaders/InvertEffect.pshader | stage=fragment | entry=frag | defines=TINY3D_OPENGLES=1
-const char *INVERT_PIXEL_SHADER_GLES =
+static const char INVERT_PIXEL_SHADER_GLES[] =
     "#version 310 es\n"
     "precision mediump float;\n"
     "precision highp int;\n"
@@ -1165,7 +1170,7 @@ const char *INVERT_PIXEL_SHADER_GLES =
     "\n";
 
 // id=tint_pixel | source=assets/samples/shaders/TintEffect.pshader | stage=fragment | entry=frag | defines=TINY3D_OPENGLES=1
-const char *TINT_PIXEL_SHADER_GLES =
+static const char TINT_PIXEL_SHADER_GLES[] =
     "#version 310 es\n"
     "precision mediump float;\n"
     "precision highp int;\n"
@@ -1196,7 +1201,7 @@ const char *TINT_PIXEL_SHADER_GLES =
     "\n";
 
 // id=grayscale_pixel | source=assets/samples/shaders/GrayscaleEffect.pshader | stage=fragment | entry=frag | defines=TINY3D_OPENGLES=1
-const char *GRAYSCALE_PIXEL_SHADER_GLES =
+static const char GRAYSCALE_PIXEL_SHADER_GLES[] =
     "#version 310 es\n"
     "precision mediump float;\n"
     "precision highp int;\n"
@@ -1227,24 +1232,5 @@ const char *GRAYSCALE_PIXEL_SHADER_GLES =
     "}\n"
     "\n";
 
-// id=compute_linear_write | source=assets/samples/shaders/ComputeLinearWrite.cshader | stage=compute | entry=CSMain | defines=TINY3D_OPENGLES=1
-const char *COMPUTE_LINEAR_WRITE_GLES =
-    "#version 320 es\n"
-    "layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;\n"
-    "\n"
-    "layout(binding = 0, std430) buffer T3D_Buffer_rwsbl7gOutput\n"
-    "{\n"
-    "    uint _m0[];\n"
-    "} T3D_Buffer_rwsbl7gOutput_1;\n"
-    "\n"
-    "void src_CSMain(uvec3 id)\n"
-    "{\n"
-    "    T3D_Buffer_rwsbl7gOutput_1._m0[id.x] = id.x * 2u;\n"
-    "}\n"
-    "\n"
-    "void main()\n"
-    "{\n"
-    "    uvec3 param_var_id = gl_GlobalInvocationID;\n"
-    "    src_CSMain(param_var_id);\n"
-    "}\n"
-    "\n";
+} // namespace CommonShadersGenerated
+} // namespace Tiny3D

@@ -73,6 +73,14 @@ namespace Tiny3D
 
     void HDRBloomTonemapBehaviour::onDestroy()
     {
+        if (mComputeFrameCount > 0 || mPixelBloomFrameCount > 0)
+        {
+            T3D_LOG_INFO(LOG_TAG_APP,
+                "HDRBloomTonemap : summary -> computeFrames=%llu, computeDispatches=%llu, pixelFallbackFrames=%llu",
+                static_cast<unsigned long long>(mComputeFrameCount),
+                static_cast<unsigned long long>(mComputeDispatchCount),
+                static_cast<unsigned long long>(mPixelBloomFrameCount));
+        }
         releaseLevels();
         CameraEffectBehaviour::onDestroy();
     }
@@ -148,7 +156,9 @@ namespace Tiny3D
     {
         const uint32_t width = src->getWidth();
         const uint32_t height = src->getHeight();
-        const PixelFormat format = src->getPixelFormat();
+        const PixelFormat format = (mBloomFormatOverride != PixelFormat::E_PF_UNKNOWN)
+            ? mBloomFormatOverride
+            : src->getPixelFormat();
         if (width == mSrcWidth && height == mSrcHeight && format == mSrcFormat)
         {
             return mLevelCount > 0;
@@ -229,6 +239,12 @@ namespace Tiny3D
 
     bool HDRBloomTonemapBehaviour::ensureComputeChains(uint32_t width, uint32_t height, PixelFormat format, uint32_t levels)
     {
+        if (!mAllowCompute)
+        {
+            T3D_LOG_INFO(LOG_TAG_APP, "HDRBloomTonemap : compute bloom disabled by --no-compute-bloom, using pixel shader levels.");
+            return false;
+        }
+
         const RHICapabilities &caps = T3D_AGENT.getRenderCapabilities();
         if (!caps.supportsCompute || !caps.supportsUnorderedAccess || !caps.supportsTextureSubresourceViews
             || !caps.supportsFormat(format, kFormatSupportUnorderedAccess))
@@ -341,6 +357,7 @@ namespace Tiny3D
             T3D_GRAPHICS.blit(src, mDownChain, mPrefilterMaterial);
 
             runComputeChain();
+            ++mComputeFrameCount;
 
             // The tone map samples mUpChain with MipFilter none, i.e. only mip 0
             setPassParams(mTonemapMaterial, dst, Vector4(mExposure, mBloomIntensity, REAL_ZERO, REAL_ZERO));
@@ -348,6 +365,8 @@ namespace Tiny3D
             T3D_GRAPHICS.blit(src, dst, mTonemapMaterial);
             return;
         }
+
+        ++mPixelBloomFrameCount;
 
         // Bright pass : scene -> level 0
         setPassParams(mPrefilterMaterial, mLevels[0], Vector4(mThreshold, 0.5f, REAL_ZERO, REAL_ZERO));
@@ -392,6 +411,7 @@ namespace Tiny3D
             {
                 break;
             }
+            ++mComputeDispatchCount;
         }
 
         // Upsample : down mip i + blurred coarser level -> up mip i
@@ -407,6 +427,7 @@ namespace Tiny3D
             {
                 break;
             }
+            ++mComputeDispatchCount;
         }
     }
 

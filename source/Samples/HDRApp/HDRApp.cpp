@@ -29,6 +29,7 @@
 #include "NeonFlickerBehaviour.h"
 
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 
@@ -296,6 +297,47 @@ HDRApp::~HDRApp()
 
 TResult HDRApp::applicationDidFinishLaunching(int32_t argc, char *argv[])
 {
+    for (int32_t i = 1; i < argc; ++i)
+    {
+        if (argv[i] == nullptr)
+        {
+            continue;
+        }
+        const String arg(argv[i]);
+        if (arg == "--no-compute-bloom")
+        {
+            mAllowComputeBloom = false;
+        }
+        else if (arg.rfind("--bloom-format=", 0) == 0)
+        {
+            const String fmt = arg.substr(15);
+            if (fmt == "rgba16f")
+            {
+                mBloomFormatOverride = PixelFormat::E_PF_R16G16B16A16_FLOAT;
+            }
+            else if (fmt == "rgba32f")
+            {
+                mBloomFormatOverride = PixelFormat::E_PF_R32G32B32A32_FLOAT;
+            }
+            else if (fmt == "r11g11b10f" || fmt == "r11f_g11f_b10f")
+            {
+                mBloomFormatOverride = PixelFormat::E_PF_R11G11B10_FLOAT;
+            }
+            else if (fmt == "rgba8")
+            {
+                mBloomFormatOverride = PixelFormat::E_PF_R8G8B8A8;
+            }
+            else
+            {
+                T3D_LOG_WARNING(LOG_TAG_APP, "HDRApp : unknown --bloom-format=%s, ignoring.", fmt.c_str());
+            }
+        }
+        else if (arg.rfind("--frames=", 0) == 0)
+        {
+            mMaxFrames = static_cast<uint32_t>(std::strtoul(arg.substr(9).c_str(), nullptr, 10));
+        }
+    }
+
     ScenePtr scene = T3D_SCENE_MGR.createScene("HDRStreet");
     scene->init();
     T3D_SCENE_MGR.setCurrentScene(scene);
@@ -332,6 +374,24 @@ void HDRApp::applicationWillTerminate()
     mTextures.clear();
     mLitShader = nullptr;
     mEmissiveShader = nullptr;
+}
+
+bool HDRApp::pollEvents()
+{
+    if (!SampleWindowApp::pollEvents())
+    {
+        return false;
+    }
+    if (mMaxFrames > 0u && mRenderedFrames >= mMaxFrames)
+    {
+        return false;
+    }
+    return true;
+}
+
+void HDRApp::onPostRender()
+{
+    ++mRenderedFrames;
 }
 
 //------------------------------------------------------------------------------
@@ -395,6 +455,11 @@ void HDRApp::buildCamera(Transform3D *parent)
     effect->setExposure(1.6f);
     effect->setThreshold(1.0f);
     effect->setBloomIntensity(0.7f);
+    effect->setAllowCompute(mAllowComputeBloom);
+    if (mBloomFormatOverride != PixelFormat::E_PF_UNKNOWN)
+    {
+        effect->setBloomFormatOverride(mBloomFormatOverride);
+    }
 }
 
 //------------------------------------------------------------------------------

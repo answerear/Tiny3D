@@ -1,0 +1,13 @@
+#pragma compute CSMain
+#pragma target 5.0
+
+// K16：动态 StructuredBuffer 经 writeBuffer 更新后由计算着色器读取校验
+
+StructuredBuffer<uint> gInput : register(t0);
+RWStructuredBuffer<uint> gOutput : register(u0);
+
+[numthreads(64, 1, 1)]
+void CSMain(uint3 id : SV_DispatchThreadID)
+{
+    gOutput[id.x] = gInput[id.x] ^ 0x5A5A5A5Au;
+}

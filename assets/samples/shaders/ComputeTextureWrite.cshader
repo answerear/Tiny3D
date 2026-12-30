@@ -3,6 +3,7 @@
 
 // K5：RWTexture2D（D3D11 / GL4 / GLES3）。期望 px(x,y) == (x, y, 128, 255)。
 
+[[vk::image_format("rgba8")]]
 RWTexture2D<float4> gOutput : register(u0);
 
 [numthreads(8, 8, 1)]

@@ -1,0 +1,14 @@
+#pragma fragment PSMain
+#pragma target 4.0
+
+// K24：直接输出 b0（CBSlotA）的值，cbuffer 与 ComputeCBSlots 的 b0 同名
+
+cbuffer CBSlotA : register(b0)
+{
+    float4 gValueA;
+};
+
+float4 PSMain(float4 position : SV_POSITION) : SV_TARGET
+{
+    return gValueA;
+}

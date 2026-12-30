@@ -1,0 +1,29 @@
+#pragma compute CSMain
+#pragma target 5.0
+
+// K24：元素 0 写 b0（CBSlotA）的值，元素 1 写 b1（CBSlotB）的值
+
+cbuffer CBSlotA : register(b0)
+{
+    float4 gValueA;
+};
+
+cbuffer CBSlotB : register(b1)
+{
+    float4 gValueB;
+};
+
+RWStructuredBuffer<float4> gOutput : register(u0);
+
+[numthreads(64, 1, 1)]
+void CSMain(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x == 0)
+    {
+        gOutput[0] = gValueA;
+    }
+    else if (id.x == 1)
+    {
+        gOutput[1] = gValueB;
+    }
+}

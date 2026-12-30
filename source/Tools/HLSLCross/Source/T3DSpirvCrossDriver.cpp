@@ -214,6 +214,84 @@ namespace Tiny3D
                 compiler.set_name(id, "");
             }
         }
+
+        // OpenGL ES 3.1/3.2 不提供 glShaderStorageBlockBinding，所有 SSBO 共享同一套全局 binding 空间。
+        // DXC 为 HLSL 的 t#（SRV）和 u#（UAV）分别从 0 编号，导致两者在 ESSL 中静态冲突。
+        // 当存在 SRV 与 UAV SSBO 共存时，将 UAV SSBO 的 binding 按 srvCount + u# 偏移，
+        // 与 GLES3Context 的绑定约定一致；若有 counter SSBO 与之冲突则顺延至未占用槽位。
+        void remapEsslStorageBufferBindings(spirv_cross::Compiler &compiler)
+        {
+            const spirv_cross::ShaderResources resources = compiler.get_shader_resources();
+            if (resources.storage_buffers.size() <= 1)
+            {
+                return;
+            }
+
+            TArray<spirv_cross::Resource> srvs;
+            TArray<spirv_cross::Resource> uavs;
+            TArray<spirv_cross::Resource> counters;
+
+            for (const auto &res : resources.storage_buffers)
+            {
+                const String name = compiler.get_name(res.id);
+                if (name.compare(0, 14, "T3D_Buffer_sbl") == 0
+                    || name.compare(0, 15, "T3D_Buffer_babl") == 0)
+                {
+                    srvs.push_back(res);
+                }
+                else if (name.compare(0, 15, "T3D_Buffer_cntl") == 0)
+                {
+                    counters.push_back(res);
+                }
+                else
+                {
+                    uavs.push_back(res);
+                }
+            }
+
+            if (srvs.empty() || uavs.empty())
+            {
+                return;
+            }
+
+            uint32_t maxSrvBinding = 0;
+            TSet<uint32_t> usedBindings;
+            for (const auto &res : srvs)
+            {
+                const uint32_t b = compiler.has_decoration(res.id, spv::DecorationBinding)
+                    ? compiler.get_decoration(res.id, spv::DecorationBinding)
+                    : 0u;
+                if (b > maxSrvBinding)
+                {
+                    maxSrvBinding = b;
+                }
+                usedBindings.insert(b);
+            }
+            const uint32_t srvCount = maxSrvBinding + 1u;
+
+            for (const auto &res : uavs)
+            {
+                const uint32_t orig = compiler.has_decoration(res.id, spv::DecorationBinding)
+                    ? compiler.get_decoration(res.id, spv::DecorationBinding)
+                    : 0u;
+                const uint32_t remapped = srvCount + orig;
+                compiler.set_decoration(res.id, spv::DecorationBinding, remapped);
+                usedBindings.insert(remapped);
+            }
+
+            for (const auto &res : counters)
+            {
+                uint32_t b = compiler.has_decoration(res.id, spv::DecorationBinding)
+                    ? compiler.get_decoration(res.id, spv::DecorationBinding)
+                    : 0u;
+                while (usedBindings.count(b) > 0)
+                {
+                    ++b;
+                }
+                compiler.set_decoration(res.id, spv::DecorationBinding, b);
+                usedBindings.insert(b);
+            }
+        }
     }
 
     //--------------------------------------------------------------------------
@@ -319,7 +397,10 @@ namespace Tiny3D
             opts.vulkan_semantics = false;
             opts.vertex.fixup_clipspace = false;
             opts.vertex.flip_vert_y = false;
-            opts.vertex.support_nonzero_base_instance = true;
+            // HLSL SV_InstanceID 与 GL/GLES gl_InstanceID 均从 0 开始、不含 baseInstance；
+            // 关闭 support_nonzero_base_instance 可避免生成 GL_ARB_shader_draw_parameters / gl_BaseInstanceARB
+            // （以及无扩展时的 SPIRV_Cross_BaseInstance uniform），与 D3D11 语义保持一致并兼容 glslang 反射。
+            opts.vertex.support_nonzero_base_instance = false;
             compiler->set_common_options(opts);
 
             if (target.language == HLSLTarget::kHlsl)
@@ -443,6 +524,10 @@ namespace Tiny3D
             if (target.language == HLSLTarget::kGlsl || target.language == HLSLTarget::kEssl)
             {
                 renameStorageBuffers(*compiler);
+                if (target.language == HLSLTarget::kEssl)
+                {
+                    remapEsslStorageBufferBindings(*compiler);
+                }
 
                 // ESSL 300 不允许在跨阶段 varying（VS output / PS input）上使用 layout(location = N)，
                 // SPIRV-Cross 省略 location 后只能按变量名链接；而 DXC 分别命名 out.var.* 与 in.var.*，

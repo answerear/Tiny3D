@@ -51,11 +51,9 @@
       "sample": "Common",
       "outputDir": "source/Samples/Common",
       "filePrefix": "SampleShaders",
-      "linkage": "extern",
-      "managedPattern": "SampleShaders_*.h",
-      "ignoredLegacyFiles": [
-        "SampleShaders_msl.h"
-      ]
+      "linkage": "internal",
+      "namespace": "Tiny3D::CommonShadersGenerated",
+      "managedPattern": "SampleShaders_*.h"
     },
     {
       "id": "ReadbackApp",
@@ -164,6 +162,24 @@
       "linkage": "internal",
       "namespace": "Tiny3D::OITGenerated",
       "managedPattern": "OITShaders_*.h"
+    },
+    {
+      "id": "ComputeApp",
+      "sample": "ComputeApp",
+      "outputDir": "source/Samples/ComputeApp/Generated",
+      "filePrefix": "ComputeShaders",
+      "linkage": "internal",
+      "namespace": "Tiny3D::ComputeGenerated",
+      "managedPattern": "ComputeShaders_*.h"
+    },
+    {
+      "id": "HDRApp",
+      "sample": "HDRApp",
+      "outputDir": "source/Samples/HDRApp/Generated",
+      "filePrefix": "HDRBloomComputeShaders",
+      "linkage": "internal",
+      "namespace": "Tiny3D::HDRBloomComputeGenerated",
+      "managedPattern": "HDRBloomComputeShaders_*.h"
     }
   ],
   "shaders": [
@@ -178,8 +194,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -193,8 +209,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -208,8 +224,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -223,8 +239,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -238,8 +254,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -253,8 +269,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -268,8 +284,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -283,8 +299,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -298,8 +314,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -313,8 +329,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -328,8 +344,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -343,8 +359,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -358,8 +374,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -373,8 +389,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -388,24 +404,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
-      }
-    },
-    {
-      "sample": "Common",
-      "output": "Common",
-      "id": "compute_linear_write",
-      "source": "assets/samples/shaders/ComputeLinearWrite.cshader",
-      "stage": "compute",
-      "entry": "CSMain",
-      "symbol": "COMPUTE_LINEAR_WRITE",
-      "targets": ["hlsl", "glsl", "essl", "spirv"],
-      "exceptions": {
-        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "spirv": { "status": "unverified", "reason": "T3DVKContext::createComputeShader is currently a stub; SPIR-V generated & validated only." },
-        "msl_macos": { "status": "unsupported", "reason": "Metal compute UAV reflection not yet implemented (see Metal doc 12)." },
-        "msl_ios": { "status": "unsupported", "reason": "Metal compute UAV reflection not yet implemented (see Metal doc 12)." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -419,8 +419,8 @@
       "targets": ["hlsl", "glsl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unsupported", "reason": "HDRApp is desktop-only in source/Samples/CMakeLists.txt." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -434,8 +434,8 @@
       "targets": ["hlsl", "glsl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unsupported", "reason": "HDRApp is desktop-only in source/Samples/CMakeLists.txt." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -449,8 +449,8 @@
       "targets": ["hlsl", "glsl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unsupported", "reason": "HDRApp is desktop-only in source/Samples/CMakeLists.txt." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -464,8 +464,8 @@
       "targets": ["hlsl", "glsl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unsupported", "reason": "HDRApp is desktop-only in source/Samples/CMakeLists.txt." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -479,8 +479,8 @@
       "targets": ["hlsl", "glsl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unsupported", "reason": "HDRApp is desktop-only in source/Samples/CMakeLists.txt." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -494,8 +494,8 @@
       "targets": ["hlsl", "glsl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unsupported", "reason": "HDRApp is desktop-only in source/Samples/CMakeLists.txt." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -509,8 +509,8 @@
       "targets": ["hlsl", "glsl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unsupported", "reason": "SRGBApp is desktop-only in source/Samples/CMakeLists.txt." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -524,8 +524,8 @@
       "targets": ["hlsl", "glsl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unsupported", "reason": "SRGBApp is desktop-only in source/Samples/CMakeLists.txt." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -1651,6 +1651,814 @@
         "spirv": { "status": "unsupported", "reason": "Vulkan path not enabled in original OITApp; ForwardRenderPipeline PPLL OIT currently supports D3D11 and OpenGL 4." },
         "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in original OITApp." },
         "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in original OITApp." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_linear_write",
+      "source": "assets/samples/shaders/ComputeLinearWrite.cshader",
+      "stage": "compute",
+      "entry": "CSMain",
+      "symbol": "COMPUTE_LINEAR_WRITE",
+      "targets": ["hlsl", "glsl", "essl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" },
+        "essl": { "version": "310" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_saxpy",
+      "source": "assets/samples/shaders/ComputeSaxpy.cshader",
+      "stage": "compute",
+      "entry": "CSMain",
+      "symbol": "COMPUTE_SAXPY",
+      "targets": ["hlsl", "glsl", "essl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" },
+        "essl": { "version": "310" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_raw_typed",
+      "source": "assets/samples/shaders/ComputeRawTyped.cshader",
+      "stage": "compute",
+      "entry": "CSMain",
+      "symbol": "COMPUTE_RAW_TYPED",
+      "targets": ["hlsl", "glsl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" }
+      },
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "K3 raw typed case backendMask is D3D11 | GL4 (GLES 3.1 lacks imageBuffer)." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_reduce_pass0",
+      "source": "assets/samples/shaders/ComputeReducePass0.cshader",
+      "stage": "compute",
+      "entry": "CSMain",
+      "symbol": "COMPUTE_REDUCE_PASS0",
+      "targets": ["hlsl", "glsl", "essl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" },
+        "essl": { "version": "310" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_reduce_pass1",
+      "source": "assets/samples/shaders/ComputeReducePass1.cshader",
+      "stage": "compute",
+      "entry": "CSMain",
+      "symbol": "COMPUTE_REDUCE_PASS1",
+      "targets": ["hlsl", "glsl", "essl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" },
+        "essl": { "version": "310" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_texture_write",
+      "source": "assets/samples/shaders/ComputeTextureWrite.cshader",
+      "stage": "compute",
+      "entry": "CSMain",
+      "symbol": "COMPUTE_TEXTURE_WRITE",
+      "targets": ["hlsl", "glsl", "essl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" },
+        "essl": { "version": "310" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_reflect_probe",
+      "source": "assets/samples/shaders/ComputeReflectProbe.cshader",
+      "stage": "compute",
+      "entry": "CSMain",
+      "symbol": "COMPUTE_REFLECT_PROBE",
+      "targets": ["hlsl", "glsl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" }
+      },
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "K6 reflect case backendMask is D3D11 | GL4." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_make_args",
+      "source": "assets/samples/shaders/ComputeMakeArgs.cshader",
+      "stage": "compute",
+      "entry": "CSMain",
+      "symbol": "COMPUTE_MAKE_ARGS",
+      "targets": ["hlsl", "glsl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" }
+      },
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "K7 dispatchIndirect case backendMask is D3D11 | GL4." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_filter_count",
+      "source": "assets/samples/shaders/ComputeFilterCount.cshader",
+      "stage": "compute",
+      "entry": "CSMain",
+      "symbol": "COMPUTE_FILTER_COUNT",
+      "targets": ["hlsl", "glsl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" }
+      },
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "K8 copyStructureCount case backendMask is D3D11 | GL4." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_vertex_buffer_read",
+      "source": "assets/samples/shaders/ComputeApp/ComputeVertexBufferRead.cshader",
+      "stage": "compute",
+      "entry": "CSMain",
+      "symbol": "COMPUTE_VERTEX_BUFFER_READ",
+      "targets": ["hlsl", "glsl", "essl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" },
+        "essl": { "version": "310" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_structured_read",
+      "source": "assets/samples/shaders/ComputeApp/ComputeStructuredRead.cshader",
+      "stage": "compute",
+      "entry": "CSMain",
+      "symbol": "COMPUTE_STRUCTURED_READ",
+      "targets": ["hlsl", "glsl", "essl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" },
+        "essl": { "version": "310" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_particle_update",
+      "source": "assets/samples/shaders/ComputeParticleUpdate.cshader",
+      "stage": "compute",
+      "entry": "CSMain",
+      "symbol": "COMPUTE_PARTICLE_UPDATE",
+      "targets": ["hlsl", "glsl", "essl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" },
+        "essl": { "version": "310" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_particle_cull",
+      "source": "assets/samples/shaders/ComputeParticleCull.cshader",
+      "stage": "compute",
+      "entry": "CSMain",
+      "symbol": "COMPUTE_PARTICLE_CULL",
+      "targets": ["hlsl", "glsl", "essl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" },
+        "essl": { "version": "310" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment; GLES3Context currently binds UAV counters as atomic_uint rather than SSBO counter block." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_particle_draw_vs",
+      "source": "assets/samples/shaders/ParticleDraw.vshader",
+      "stage": "vertex",
+      "entry": "main",
+      "symbol": "COMPUTE_PARTICLE_DRAW_VS",
+      "targets": ["hlsl", "glsl", "essl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" },
+        "essl": { "version": "310" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_particle_draw_cpu_vs",
+      "source": "assets/samples/shaders/ComputeApp/ParticleDrawCpu.vshader",
+      "stage": "vertex",
+      "entry": "VSMain",
+      "symbol": "COMPUTE_PARTICLE_DRAW_CPU_VS",
+      "targets": ["hlsl", "glsl", "essl"],
+      "targetOverrides": {
+        "essl": { "version": "310" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_particle_draw_ps",
+      "source": "assets/samples/shaders/ParticleDraw.pshader",
+      "stage": "fragment",
+      "entry": "main",
+      "symbol": "COMPUTE_PARTICLE_DRAW_PS",
+      "targets": ["hlsl", "glsl", "essl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" },
+        "essl": { "version": "310" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_fullscreen_vs",
+      "source": "assets/samples/shaders/ComputeApp/ComputeFullscreen.vshader",
+      "stage": "vertex",
+      "entry": "VSMain",
+      "symbol": "COMPUTE_FULLSCREEN_VS",
+      "targets": ["hlsl", "glsl", "essl"],
+      "targetOverrides": {
+        "essl": { "version": "310" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_solid_color_ps",
+      "source": "assets/samples/shaders/ComputeApp/ComputeSolidColor.pshader",
+      "stage": "fragment",
+      "entry": "PSMain",
+      "symbol": "COMPUTE_SOLID",
+      "targets": ["hlsl", "glsl", "essl"],
+      "targetOverrides": {
+        "essl": { "version": "310" }
+      },
+      "variants": [
+        { "name": "green", "defines": ["SOLID_COLOR_GREEN=1"], "symbolSuffix": "_GREEN_PS" },
+        { "name": "white", "defines": ["SOLID_COLOR_WHITE=1"], "symbolSuffix": "_WHITE_PS" },
+        { "name": "red", "defines": ["SOLID_COLOR_RED=1"], "symbolSuffix": "_RED_PS" },
+        { "name": "blue", "defines": ["SOLID_COLOR_BLUE=1"], "symbolSuffix": "_BLUE_PS" }
+      ],
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_sample_outside_ps",
+      "source": "assets/samples/shaders/ComputeApp/ComputeSampleOutside.pshader",
+      "stage": "fragment",
+      "entry": "PSMain",
+      "symbol": "COMPUTE_SAMPLE_OUTSIDE_PS",
+      "targets": ["hlsl", "glsl", "essl"],
+      "targetOverrides": {
+        "essl": { "version": "310" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_sample_center_ps",
+      "source": "assets/samples/shaders/ComputeApp/ComputeSampleCenter.pshader",
+      "stage": "fragment",
+      "entry": "PSMain",
+      "symbol": "COMPUTE_SAMPLE_CENTER_PS",
+      "targets": ["hlsl", "glsl", "essl"],
+      "targetOverrides": {
+        "essl": { "version": "310" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_sample_texture_vs",
+      "source": "assets/samples/shaders/ComputeApp/ComputeSampleTexture.vshader",
+      "stage": "vertex",
+      "entry": "VSMain",
+      "symbol": "COMPUTE_SAMPLE_TEXTURE_VS",
+      "targets": ["hlsl", "glsl", "essl"],
+      "targetOverrides": {
+        "essl": { "version": "310" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_combine_stage_textures_ps",
+      "source": "assets/samples/shaders/ComputeApp/ComputeCombineStageTextures.pshader",
+      "stage": "fragment",
+      "entry": "PSMain",
+      "symbol": "COMPUTE_COMBINE_STAGE_TEXTURES_PS",
+      "targets": ["hlsl", "glsl", "essl"],
+      "targetOverrides": {
+        "essl": { "version": "310" }
+      },
+      "exceptions": {
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_msaa_texture_info_ps",
+      "source": "assets/samples/shaders/ComputeApp/ComputeMsaaTextureInfo.pshader",
+      "stage": "fragment",
+      "entry": "PSMain",
+      "symbol": "COMPUTE_MSAA_TEXTURE_INFO_PS",
+      "targets": ["hlsl", "glsl"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "K20 MSAA texture case backendMask is D3D11 | GL4 (textureSamples requires GLSL 450)." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_msaa_array_texture_info_ps",
+      "source": "assets/samples/shaders/ComputeApp/ComputeMsaaArrayTextureInfo.pshader",
+      "stage": "fragment",
+      "entry": "PSMain",
+      "symbol": "COMPUTE_MSAA_ARRAY_TEXTURE_INFO_PS",
+      "targets": ["hlsl", "glsl"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "K20 MSAA texture case backendMask is D3D11 | GL4 (textureSamples requires GLSL 450)." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_cb_slots_cs",
+      "source": "assets/samples/shaders/ComputeApp/ComputeCBSlots.cshader",
+      "stage": "compute",
+      "entry": "CSMain",
+      "symbol": "COMPUTE_CB_SLOTS_CS",
+      "targets": ["hlsl", "glsl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" }
+      },
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "K24 constant buffer slots case backendMask is D3D11 | GL4." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_cb_slot_color_ps",
+      "source": "assets/samples/shaders/ComputeApp/ComputeCBSlotColor.pshader",
+      "stage": "fragment",
+      "entry": "PSMain",
+      "symbol": "COMPUTE_CB_SLOT_COLOR_PS",
+      "targets": ["hlsl", "glsl"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "K24 constant buffer slots case backendMask is D3D11 | GL4." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_two_samplers_ps",
+      "source": "assets/samples/shaders/ComputeApp/ComputeTwoSamplers.pshader",
+      "stage": "fragment",
+      "entry": "PSMain",
+      "symbol": "COMPUTE_TWO_SAMPLERS_PS",
+      "targets": ["hlsl"],
+      "exceptions": {
+        "glsl": { "status": "unsupported", "reason": "Registered test fixture: K25 GL path intentionally feeds legacy SPIRV_Cross_Combined naming without register numbers (source/Samples/ComputeApp/ComputeLegacyTestShaders.h) to cover GL4ContextBase::parseCombinedSamplerName fallback." },
+        "essl": { "status": "unsupported", "reason": "K25 two samplers case backendMask is D3D11 | GL4." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_inline_sampler_ps",
+      "source": "assets/samples/shaders/ComputeApp/ComputeInlineSampler.pshader",
+      "stage": "fragment",
+      "entry": "PSMain",
+      "symbol": "COMPUTE_INLINE_SAMPLER_PS",
+      "targets": ["hlsl", "glsl"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "K27 inline sampler case backendMask is D3D11 | GL4." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_register_order_ps",
+      "source": "assets/samples/shaders/ComputeApp/ComputeRegisterOrder.pshader",
+      "stage": "fragment",
+      "entry": "PSMain",
+      "symbol": "COMPUTE_REGISTER_ORDER_PS",
+      "targets": ["hlsl", "glsl"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "K26 register order case backendMask is D3D11 | GL4." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_texture_array_ps",
+      "source": "assets/samples/shaders/ComputeApp/ComputeTextureArray.pshader",
+      "stage": "fragment",
+      "entry": "PSMain",
+      "symbol": "COMPUTE_TEXTURE_ARRAY_PS",
+      "targets": ["hlsl", "glsl"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "K28 texture array slots case backendMask is D3D11 | GL4." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_buffer_kinds",
+      "source": "assets/samples/shaders/ComputeApp/ComputeBufferKinds.cshader",
+      "stage": "compute",
+      "entry": "CSMain",
+      "symbol": "COMPUTE_BUFFER_KINDS",
+      "targets": ["hlsl", "glsl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" }
+      },
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "K30 buffer kinds reflect case backendMask is D3D11 | GL4." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_buffer_counters",
+      "source": "assets/samples/shaders/ComputeApp/ComputeBufferCounters.cshader",
+      "stage": "compute",
+      "entry": "CSMain",
+      "symbol": "COMPUTE_BUFFER_COUNTERS",
+      "targets": ["hlsl", "glsl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" }
+      },
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "K31 scc buffer slots and counters case backendMask is D3D11 | GL4." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_semantic_pos_color_vs",
+      "source": "assets/samples/shaders/ComputeApp/ComputeSemanticPositionColor.vshader",
+      "stage": "vertex",
+      "entry": "VSMain",
+      "symbol": "COMPUTE_SEMANTIC_POS_COLOR_VS",
+      "targets": ["hlsl", "glsl"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "K32/K43 vertex semantic cases backendMask is D3D11 | GL4." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_semantic_pos_only_vs",
+      "source": "assets/samples/shaders/ComputeApp/ComputeSemanticPositionOnly.vshader",
+      "stage": "vertex",
+      "entry": "VSMain",
+      "symbol": "COMPUTE_SEMANTIC_POS_ONLY_VS",
+      "targets": ["hlsl", "glsl"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "K32 vertex semantics case backendMask is D3D11 | GL4." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_vertex_color_ps",
+      "source": "assets/samples/shaders/ComputeApp/ComputeVertexColor.pshader",
+      "stage": "fragment",
+      "entry": "PSMain",
+      "symbol": "COMPUTE_VERTEX_COLOR_PS",
+      "targets": ["hlsl", "glsl"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "K32 vertex semantics case backendMask is D3D11 | GL4." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_mrt_cb_colors_ps",
+      "source": "assets/samples/shaders/ComputeApp/ComputeMrtCBColors.pshader",
+      "stage": "fragment",
+      "entry": "PSMain",
+      "symbol": "COMPUTE_MRT_CB_COLORS_PS",
+      "targets": ["hlsl", "glsl"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "K42 blit state isolation case backendMask is D3D11 | GL4." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_point_expand_fullscreen_gs",
+      "source": "assets/samples/shaders/ComputeApp/ComputePointExpandFullscreen.gshader",
+      "stage": "geometry",
+      "entry": "GSMain",
+      "symbol": "COMPUTE_POINT_EXPAND_FULLSCREEN_GS",
+      "targets": ["hlsl", "glsl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" }
+      },
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "K42 blit state isolation case backendMask is D3D11 | GL4." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks geometry shader support; dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal does not support geometry shaders." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal does not support geometry shaders." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_combine_high_slot_srv_ps",
+      "source": "assets/samples/shaders/ComputeApp/ComputeCombineHighSlotSRV.pshader",
+      "stage": "fragment",
+      "entry": "PSMain",
+      "symbol": "COMPUTE_COMBINE_HIGH_SLOT_SRV_PS",
+      "targets": ["hlsl", "glsl"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "K42 blit state isolation case backendMask is D3D11 | GL4." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_ps_uav_write_ps",
+      "source": "assets/samples/shaders/ComputeApp/ComputePsUavWrite.pshader",
+      "stage": "fragment",
+      "entry": "PSMain",
+      "symbol": "COMPUTE_PS_UAV_WRITE_PS",
+      "targets": ["hlsl", "glsl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" }
+      },
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "K42 blit state isolation case backendMask is D3D11 | GL4." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_cs_uav_write_tex",
+      "source": "assets/samples/shaders/ComputeApp/ComputeCsUavWriteTex.cshader",
+      "stage": "compute",
+      "entry": "CSMain",
+      "symbol": "COMPUTE_CS_UAV_WRITE_TEX",
+      "targets": ["hlsl", "glsl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" }
+      },
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "K42 blit state isolation case backendMask is D3D11 | GL4." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "ComputeApp",
+      "output": "ComputeApp",
+      "id": "compute_vertex_color_two_cb_ps",
+      "source": "assets/samples/shaders/ComputeApp/ComputeVertexColorTwoCB.pshader",
+      "stage": "fragment",
+      "entry": "PSMain",
+      "symbol": "COMPUTE_VERTEX_COLOR_TWO_CB_PS",
+      "targets": ["hlsl", "glsl"],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "K43 dynamic CB write case backendMask is D3D11 | GL4." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." }
+      }
+    },
+    {
+      "sample": "HDRApp",
+      "output": "HDRApp",
+      "id": "hdr_bloom_downsample_cs",
+      "source": "assets/samples/shaders/HDRBloomDownsample.cshader",
+      "stage": "compute",
+      "entry": "main",
+      "symbol": "HDR_BLOOM_DOWNSAMPLE_CS",
+      "targets": ["hlsl", "glsl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" }
+      },
+      "variants": [
+        { "name": "rgba16f", "defines": ["HDR_BLOOM_FMT_RGBA16F=1"], "symbolSuffix": "_RGBA16F" },
+        { "name": "rgba32f", "defines": ["HDR_BLOOM_FMT_RGBA32F=1"], "symbolSuffix": "_RGBA32F" },
+        { "name": "r11g11b10f", "defines": ["HDR_BLOOM_FMT_R11G11B10F=1"], "symbolSuffix": "_R11G11B10F" },
+        { "name": "rgba8", "defines": ["HDR_BLOOM_FMT_RGBA8=1"], "symbolSuffix": "_RGBA8" }
+      ],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "HDRApp is desktop-only in source/Samples/CMakeLists.txt." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute shader support (createComputeShader unimplemented, compute=0); HDRApp falls back to pixel shader bloom." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal compute UAV reflection is not yet implemented; HDRApp falls back to pixel shader bloom." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal compute UAV reflection is not yet implemented; HDRApp falls back to pixel shader bloom." }
+      }
+    },
+    {
+      "sample": "HDRApp",
+      "output": "HDRApp",
+      "id": "hdr_bloom_upsample_cs",
+      "source": "assets/samples/shaders/HDRBloomUpsample.cshader",
+      "stage": "compute",
+      "entry": "main",
+      "symbol": "HDR_BLOOM_UPSAMPLE_CS",
+      "targets": ["hlsl", "glsl"],
+      "targetOverrides": {
+        "glsl": { "version": "430" }
+      },
+      "variants": [
+        { "name": "rgba16f", "defines": ["HDR_BLOOM_FMT_RGBA16F=1"], "symbolSuffix": "_RGBA16F" },
+        { "name": "rgba32f", "defines": ["HDR_BLOOM_FMT_RGBA32F=1"], "symbolSuffix": "_RGBA32F" },
+        { "name": "r11g11b10f", "defines": ["HDR_BLOOM_FMT_R11G11B10F=1"], "symbolSuffix": "_R11G11B10F" },
+        { "name": "rgba8", "defines": ["HDR_BLOOM_FMT_RGBA8=1"], "symbolSuffix": "_RGBA8" }
+      ],
+      "exceptions": {
+        "essl": { "status": "unsupported", "reason": "HDRApp is desktop-only in source/Samples/CMakeLists.txt." },
+        "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute shader support (createComputeShader unimplemented, compute=0); HDRApp falls back to pixel shader bloom." },
+        "msl_macos": { "status": "unsupported", "reason": "Metal compute UAV reflection is not yet implemented; HDRApp falls back to pixel shader bloom." },
+        "msl_ios": { "status": "unsupported", "reason": "Metal compute UAV reflection is not yet implemented; HDRApp falls back to pixel shader bloom." }
       }
     }
   ]

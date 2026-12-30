@@ -2,13 +2,14 @@
 #pragma target 5.0
 
 // K7：写 DispatchIndirectArgs{4,1,1}，随后 dispatchIndirect 恰好跑 256 线程。
+// D3D11 的 MISC_BUFFER_STRUCTURED 与 MISC_DRAWINDIRECT_ARGS 互斥，必须用 RWByteAddressBuffer。
 
-RWStructuredBuffer<uint> gArgs : register(u0);
+RWByteAddressBuffer gArgs : register(u0);
 
 [numthreads(1, 1, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID)
 {
-    gArgs[0] = 4;
-    gArgs[1] = 1;
-    gArgs[2] = 1;
+    gArgs.Store(0, 4);
+    gArgs.Store(4, 1);
+    gArgs.Store(8, 1);
 }

@@ -2,10 +2,19 @@
 #pragma target 5.0
 
 // HDRApp Bloom 上采样：t0 为下采样链 mip N，t1 为更粗一级（mip N+1），UAV 写上采样链 mip N（G-05 子资源绑定）。
-// 源码内嵌在 source/Samples/HDRApp/HDRBloomComputeSources.cpp，改动需两边同步。
+// 权威 HLSL 源，由 SampleShaderEmbedder 离线跨编译并内嵌至 source/Samples/HDRApp/Generated/HDRBloomComputeShaders_*.h。
 
 Texture2D<float4> _MainTex : register(t0);
 Texture2D<float4> _BloomTex : register(t1);
+#if defined(HDR_BLOOM_FMT_RGBA32F)
+[[vk::image_format("rgba32f")]]
+#elif defined(HDR_BLOOM_FMT_R11G11B10F)
+[[vk::image_format("r11g11b10f")]]
+#elif defined(HDR_BLOOM_FMT_RGBA8)
+[[vk::image_format("rgba8")]]
+#else
+[[vk::image_format("rgba16f")]]
+#endif
 RWTexture2D<float4> _Output : register(u0);
 
 // Bilinear tap at a texel-space coordinate, clamped to the edge

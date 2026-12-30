@@ -1,0 +1,19 @@
+#pragma fragment PSMain
+#pragma target 4.0
+
+// K27：t0 配自带的 samplertex 与独立的 samplerPointClamp，t1 只做 Load。
+// R、G 用 samplerPointClamp 分别在 u = 0.375、1.25 处采样，B 是 t1 的 (0, 0)，A 用 samplertex 在 u = 0.375 处采样。
+
+Texture2D tex : register(t0);
+Texture2D dataTex : register(t1);
+SamplerState samplertex : register(s0);
+SamplerState samplerPointClamp : register(s1);
+
+float4 PSMain(float4 position : SV_POSITION) : SV_TARGET
+{
+    float r = tex.SampleLevel(samplerPointClamp, float2(0.375f, 0.5f), 0.0f).r;
+    float g = tex.SampleLevel(samplerPointClamp, float2(1.25f, 0.5f), 0.0f).r;
+    float b = dataTex.Load(int3(0, 0, 0)).r;
+    float a = tex.SampleLevel(samplertex, float2(0.375f, 0.5f), 0.0f).r;
+    return float4(r, g, b, a);
+}

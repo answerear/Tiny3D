@@ -33,8 +33,13 @@
 
 #pragma once
 
+namespace Tiny3D
+{
+namespace CommonShadersGenerated
+{
+
 // id=sample_vertex | source=assets/samples/shaders/GeometryApp.vshader | stage=vertex | entry=vert | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *SAMPLE_VERTEX_SHADER_MSL_OSX =
+static const char SAMPLE_VERTEX_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "\n"
     "#include <metal_stdlib>\n"
@@ -102,7 +107,7 @@ const char *SAMPLE_VERTEX_SHADER_MSL_OSX =
     "\n";
 
 // id=sample_pixel | source=assets/samples/shaders/GeometryApp.pshader | stage=fragment | entry=frag | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *SAMPLE_PIXEL_SHADER_MSL_OSX =
+static const char SAMPLE_PIXEL_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "\n"
     "#include <metal_stdlib>\n"
@@ -143,7 +148,7 @@ const char *SAMPLE_PIXEL_SHADER_MSL_OSX =
     "\n";
 
 // id=sample_lit_vertex | source=assets/samples/shaders/LitGeometryApp.vshader | stage=vertex | entry=vert | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *SAMPLE_LIT_VERTEX_SHADER_MSL_OSX =
+static const char SAMPLE_LIT_VERTEX_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "\n"
     "#include <metal_stdlib>\n"
@@ -221,7 +226,7 @@ const char *SAMPLE_LIT_VERTEX_SHADER_MSL_OSX =
     "\n";
 
 // id=sample_lit_pixel | source=assets/samples/shaders/LitGeometryApp.pshader | stage=fragment | entry=frag | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *SAMPLE_LIT_PIXEL_SHADER_MSL_OSX =
+static const char SAMPLE_LIT_PIXEL_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "\n"
     "#include <metal_stdlib>\n"
@@ -447,7 +452,7 @@ const char *SAMPLE_LIT_PIXEL_SHADER_MSL_OSX =
     "\n";
 
 // id=shadow_vertex | source=assets/samples/shaders/ShadowPass.vshader | stage=vertex | entry=vert | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *SHADOW_VERTEX_SHADER_MSL_OSX =
+static const char SHADOW_VERTEX_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "\n"
     "#include <metal_stdlib>\n"
@@ -509,7 +514,7 @@ const char *SHADOW_VERTEX_SHADER_MSL_OSX =
     "\n";
 
 // id=forward_vertex | source=assets/samples/shaders/ForwardPass.vshader | stage=vertex | entry=vert | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *FORWARD_VERTEX_SHADER_MSL_OSX =
+static const char FORWARD_VERTEX_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "\n"
     "#include <metal_stdlib>\n"
@@ -593,7 +598,7 @@ const char *FORWARD_VERTEX_SHADER_MSL_OSX =
     "\n";
 
 // id=forward_pixel | source=assets/samples/shaders/ForwardPass.pshader | stage=fragment | entry=frag | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *FORWARD_PIXEL_SHADER_MSL_OSX =
+static const char FORWARD_PIXEL_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "#pragma clang diagnostic ignored \"-Wmissing-braces\"\n"
     "\n"
@@ -925,7 +930,7 @@ const char *FORWARD_PIXEL_SHADER_MSL_OSX =
     "\n";
 
 // id=skin_shadow_vertex | source=assets/samples/shaders/SkinShadowPass.vshader | stage=vertex | entry=vert | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *SKIN_SHADOW_VERTEX_SHADER_MSL_OSX =
+static const char SKIN_SHADOW_VERTEX_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "\n"
     "#include <metal_stdlib>\n"
@@ -991,7 +996,7 @@ const char *SKIN_SHADOW_VERTEX_SHADER_MSL_OSX =
     "\n";
 
 // id=skin_forward_vertex | source=assets/samples/shaders/SkinForwardPass.vshader | stage=vertex | entry=vert | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *SKIN_FORWARD_VERTEX_SHADER_MSL_OSX =
+static const char SKIN_FORWARD_VERTEX_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "\n"
     "#include <metal_stdlib>\n"
@@ -1079,7 +1084,7 @@ const char *SKIN_FORWARD_VERTEX_SHADER_MSL_OSX =
     "\n";
 
 // id=gpu_skin_shadow_vertex | source=assets/samples/shaders/GPUSkinShadowPass.vshader | stage=vertex | entry=vert | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *GPU_SKIN_SHADOW_VERTEX_SHADER_MSL_OSX =
+static const char GPU_SKIN_SHADOW_VERTEX_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "\n"
     "#include <metal_stdlib>\n"
@@ -1158,7 +1163,7 @@ const char *GPU_SKIN_SHADOW_VERTEX_SHADER_MSL_OSX =
     "\n";
 
 // id=gpu_skin_forward_vertex | source=assets/samples/shaders/GPUSkinForwardPass.vshader | stage=vertex | entry=vert | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *GPU_SKIN_FORWARD_VERTEX_SHADER_MSL_OSX =
+static const char GPU_SKIN_FORWARD_VERTEX_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "\n"
     "#include <metal_stdlib>\n"
@@ -1261,7 +1266,7 @@ const char *GPU_SKIN_FORWARD_VERTEX_SHADER_MSL_OSX =
     "\n";
 
 // id=postprocess_vertex | source=assets/samples/shaders/PostProcessFullscreen.vshader | stage=vertex | entry=vert | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *POSTPROCESS_VERTEX_SHADER_MSL_OSX =
+static const char POSTPROCESS_VERTEX_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "\n"
     "#include <metal_stdlib>\n"
@@ -1312,7 +1317,7 @@ const char *POSTPROCESS_VERTEX_SHADER_MSL_OSX =
     "\n";
 
 // id=invert_pixel | source=assets/samples/shaders/InvertEffect.pshader | stage=fragment | entry=frag | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *INVERT_PIXEL_SHADER_MSL_OSX =
+static const char INVERT_PIXEL_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "\n"
     "#include <metal_stdlib>\n"
@@ -1354,7 +1359,7 @@ const char *INVERT_PIXEL_SHADER_MSL_OSX =
     "\n";
 
 // id=tint_pixel | source=assets/samples/shaders/TintEffect.pshader | stage=fragment | entry=frag | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *TINT_PIXEL_SHADER_MSL_OSX =
+static const char TINT_PIXEL_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "\n"
     "#include <metal_stdlib>\n"
@@ -1396,7 +1401,7 @@ const char *TINT_PIXEL_SHADER_MSL_OSX =
     "\n";
 
 // id=grayscale_pixel | source=assets/samples/shaders/GrayscaleEffect.pshader | stage=fragment | entry=frag | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *GRAYSCALE_PIXEL_SHADER_MSL_OSX =
+static const char GRAYSCALE_PIXEL_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "\n"
     "#include <metal_stdlib>\n"
@@ -1439,7 +1444,7 @@ const char *GRAYSCALE_PIXEL_SHADER_MSL_OSX =
     "\n";
 
 // id=hdr_emissive_vertex | source=assets/samples/shaders/HDREmissive.vshader | stage=vertex | entry=vert | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *HDR_EMISSIVE_VERTEX_SHADER_MSL_OSX =
+static const char HDR_EMISSIVE_VERTEX_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "\n"
     "#include <metal_stdlib>\n"
@@ -1508,7 +1513,7 @@ const char *HDR_EMISSIVE_VERTEX_SHADER_MSL_OSX =
     "\n";
 
 // id=hdr_emissive_pixel | source=assets/samples/shaders/HDREmissive.pshader | stage=fragment | entry=frag | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *HDR_EMISSIVE_PIXEL_SHADER_MSL_OSX =
+static const char HDR_EMISSIVE_PIXEL_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "\n"
     "#include <metal_stdlib>\n"
@@ -1554,7 +1559,7 @@ const char *HDR_EMISSIVE_PIXEL_SHADER_MSL_OSX =
     "\n";
 
 // id=hdr_bloom_prefilter_pixel | source=assets/samples/shaders/HDRBloomPrefilter.pshader | stage=fragment | entry=frag | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *HDR_BLOOM_PREFILTER_PIXEL_SHADER_MSL_OSX =
+static const char HDR_BLOOM_PREFILTER_PIXEL_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "\n"
     "#include <metal_stdlib>\n"
@@ -1619,7 +1624,7 @@ const char *HDR_BLOOM_PREFILTER_PIXEL_SHADER_MSL_OSX =
     "\n";
 
 // id=hdr_bloom_downsample_pixel | source=assets/samples/shaders/HDRBloomDownsample.pshader | stage=fragment | entry=frag | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *HDR_BLOOM_DOWNSAMPLE_PIXEL_SHADER_MSL_OSX =
+static const char HDR_BLOOM_DOWNSAMPLE_PIXEL_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "\n"
     "#include <metal_stdlib>\n"
@@ -1672,7 +1677,7 @@ const char *HDR_BLOOM_DOWNSAMPLE_PIXEL_SHADER_MSL_OSX =
     "\n";
 
 // id=hdr_bloom_upsample_pixel | source=assets/samples/shaders/HDRBloomUpsample.pshader | stage=fragment | entry=frag | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *HDR_BLOOM_UPSAMPLE_PIXEL_SHADER_MSL_OSX =
+static const char HDR_BLOOM_UPSAMPLE_PIXEL_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "\n"
     "#include <metal_stdlib>\n"
@@ -1723,7 +1728,7 @@ const char *HDR_BLOOM_UPSAMPLE_PIXEL_SHADER_MSL_OSX =
     "\n";
 
 // id=hdr_tonemap_pixel | source=assets/samples/shaders/HDRTonemap.pshader | stage=fragment | entry=frag | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *HDR_TONEMAP_PIXEL_SHADER_MSL_OSX =
+static const char HDR_TONEMAP_PIXEL_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "\n"
     "#include <metal_stdlib>\n"
@@ -1785,7 +1790,7 @@ const char *HDR_TONEMAP_PIXEL_SHADER_MSL_OSX =
     "\n";
 
 // id=srgb_pattern_pixel | source=assets/samples/shaders/SRGBPattern.pshader | stage=fragment | entry=frag | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *SRGB_PATTERN_PIXEL_SHADER_MSL_OSX =
+static const char SRGB_PATTERN_PIXEL_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "\n"
     "#include <metal_stdlib>\n"
@@ -1844,7 +1849,7 @@ const char *SRGB_PATTERN_PIXEL_SHADER_MSL_OSX =
     "\n";
 
 // id=srgb_composite_pixel | source=assets/samples/shaders/SRGBComposite.pshader | stage=fragment | entry=frag | defines=TINY3D_METAL=1,TINY3D_METAL_MACOS=1
-const char *SRGB_COMPOSITE_PIXEL_SHADER_MSL_OSX =
+static const char SRGB_COMPOSITE_PIXEL_SHADER_MSL_OSX[] =
     "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
     "\n"
     "#include <metal_stdlib>\n"
@@ -2003,3 +2008,6 @@ const char *SRGB_COMPOSITE_PIXEL_SHADER_MSL_OSX =
     "    return out;\n"
     "}\n"
     "\n";
+
+} // namespace CommonShadersGenerated
+} // namespace Tiny3D

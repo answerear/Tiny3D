@@ -29,6 +29,7 @@ include_directories(
 # Setup project header files
 set_project_files(include ${CMAKE_CURRENT_SOURCE_DIR}/ .h)
 set_project_files(common ${CMAKE_CURRENT_SOURCE_DIR}/../Common/ .h)
+tiny3d_filter_common_sample_shaders(SOURCE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/../Common")
 
 
 # Setup project source files

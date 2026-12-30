@@ -1,0 +1,18 @@
+#pragma fragment PSMain
+#pragma target 4.0
+
+// K28：Texture2DArray 与 Texture2D 混用，寄存器的声明顺序与编号相反。
+
+Texture2DArray texLayers : register(t1);
+Texture2D texPlain : register(t0);
+SamplerState samplerLinear : register(s1);
+SamplerState samplerPoint : register(s0);
+
+float4 PSMain(float4 position : SV_POSITION) : SV_TARGET
+{
+    float a = texLayers.SampleLevel(samplerLinear, float3(0.375f, 0.5f, 1.0f), 0.0f).r;
+    float b = texLayers.SampleLevel(samplerPoint, float3(0.375f, 0.5f, 0.0f), 0.0f).r;
+    float c = texLayers.Load(int4(1, 0, 1, 0)).r;
+    float d = texPlain.SampleLevel(samplerLinear, float2(0.625f, 0.5f), 0.0f).r;
+    return float4(a, b, c, d);
+}

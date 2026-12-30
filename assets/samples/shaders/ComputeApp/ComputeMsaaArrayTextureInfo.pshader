@@ -1,0 +1,13 @@
+#pragma fragment PSMain
+#pragma target 5.0
+
+// K20：输出 Texture2DMSArray t0 的 (采样数 / 8, 宽 / 64, 高 / 64, 层数 / 8)
+
+Texture2DMSArray<float4> msTex : register(t0);
+
+float4 PSMain(float4 position : SV_POSITION) : SV_TARGET
+{
+    uint w, h, layers, samples;
+    msTex.GetDimensions(w, h, layers, samples);
+    return float4(samples / 8.0f, w / 64.0f, h / 64.0f, layers / 8.0f);
+}

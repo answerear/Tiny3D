@@ -25,6 +25,15 @@
 
 #include "HDRBloomComputeSources.h"
 
+#include "../Common/SampleShaderSource.h"
+
+#if defined(T3D_OS_WINDOWS)
+#include "Generated/HDRBloomComputeShaders_hlsl.h"
+#include "Generated/HDRBloomComputeShaders_gl4.h"
+#elif defined(T3D_OS_LINUX)
+#include "Generated/HDRBloomComputeShaders_gl4.h"
+#endif
+
 #define LOG_TAG_APP     "APP"
 
 
@@ -32,153 +41,92 @@ namespace Tiny3D
 {
     namespace
     {
-        // Sources of assets/samples/shaders/HDRBloomDownsample.cshader and HDRBloomUpsample.cshader.
-        // The SRVs select one mip each, so mip 0 inside the shader is the selected level
-        // and GetDimensions / textureSize report that level's size.
+#if defined(T3D_OS_WINDOWS)
+        #define T3D_HDR_BLOOM_HLSL_BLOB(sym)    makeTextShaderBlob(HDRBloomComputeGenerated::sym)
+        #define T3D_HDR_BLOOM_GL_BLOB(sym)      makeTextShaderBlob(HDRBloomComputeGenerated::sym##_GL)
+#elif defined(T3D_OS_LINUX)
+        #define T3D_HDR_BLOOM_HLSL_BLOB(sym)    SampleShaderBlob {}
+        #define T3D_HDR_BLOOM_GL_BLOB(sym)      makeTextShaderBlob(HDRBloomComputeGenerated::sym##_GL)
+#else
+        #define T3D_HDR_BLOOM_HLSL_BLOB(sym)    SampleShaderBlob {}
+        #define T3D_HDR_BLOOM_GL_BLOB(sym)      SampleShaderBlob {}
+#endif
 
-        const char *kDownsampleHLSL = R"(
-Texture2D<float4> _MainTex : register(t0);
-RWTexture2D<float4> _Output : register(u0);
-
-[numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID)
-{
-    uint w, h;
-    _Output.GetDimensions(w, h);
-    if (id.x >= w || id.y >= h)
-        return;
-
-    // Destination is floor(src / 2), so p + 1 never leaves the source
-    int2 p = int2(id.xy) * 2;
-    float3 color = (_MainTex.Load(int3(p, 0)).rgb + _MainTex.Load(int3(p + int2(1, 0), 0)).rgb
-        + _MainTex.Load(int3(p + int2(0, 1), 0)).rgb + _MainTex.Load(int3(p + int2(1, 1), 0)).rgb) * 0.25f;
-    _Output[id.xy] = float4(color, 1.0f);
-}
-)";
-
-        const char *kUpsampleHLSL = R"(
-Texture2D<float4> _MainTex : register(t0);
-Texture2D<float4> _BloomTex : register(t1);
-RWTexture2D<float4> _Output : register(u0);
-
-// Bilinear tap at a texel-space coordinate, clamped to the edge
-float3 bilinear(float2 coord, int2 size)
-{
-    float2 t = coord - 0.5f;
-    int2 i0 = int2(floor(t));
-    float2 f = t - float2(i0);
-    int2 i1 = min(i0 + 1, size - 1);
-    i0 = clamp(i0, int2(0, 0), size - 1);
-    float3 a = _BloomTex.Load(int3(i0.x, i0.y, 0)).rgb;
-    float3 b = _BloomTex.Load(int3(i1.x, i0.y, 0)).rgb;
-    float3 c = _BloomTex.Load(int3(i0.x, i1.y, 0)).rgb;
-    float3 d = _BloomTex.Load(int3(i1.x, i1.y, 0)).rgb;
-    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
-}
-
-[numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID)
-{
-    uint w, h;
-    _Output.GetDimensions(w, h);
-    if (id.x >= w || id.y >= h)
-        return;
-
-    uint bw, bh;
-    _BloomTex.GetDimensions(bw, bh);
-    int2 bsize = int2(bw, bh);
-    float2 bscale = float2(bw, bh);
-
-    float3 color = _MainTex.Load(int3(int2(id.xy), 0)).rgb;
-    float2 d = 1.0f / float2(w, h);
-    float2 uv = (float2(id.xy) + 0.5f) * d;
-    float3 bloom = bilinear((uv + float2(-d.x, -d.y)) * bscale, bsize)
-        + bilinear((uv + float2(d.x, -d.y)) * bscale, bsize)
-        + bilinear((uv + float2(-d.x, d.y)) * bscale, bsize)
-        + bilinear((uv + float2(d.x, d.y)) * bscale, bsize);
-    _Output[id.xy] = float4(color + bloom * 0.25f, 1.0f);
-}
-)";
-
-        // GL : sampler names follow the T3D_Combined_t<slot>sxl<len><name> convention so the
-        // backend maps them to the same t# slots as HLSL; the image format is patched in.
-        const char *kDownsampleGL = R"(#version 430
-layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
-uniform sampler2D T3D_Combined_t0sxl8_MainTex;
-layout(%FORMAT%, binding = 0) uniform writeonly image2D _Output;
-
-void main()
-{
-    ivec2 id = ivec2(gl_GlobalInvocationID.xy);
-    ivec2 size = imageSize(_Output);
-    if (id.x >= size.x || id.y >= size.y)
-        return;
-
-    ivec2 p = id * 2;
-    vec3 color = (texelFetch(T3D_Combined_t0sxl8_MainTex, p, 0).rgb
-        + texelFetch(T3D_Combined_t0sxl8_MainTex, p + ivec2(1, 0), 0).rgb
-        + texelFetch(T3D_Combined_t0sxl8_MainTex, p + ivec2(0, 1), 0).rgb
-        + texelFetch(T3D_Combined_t0sxl8_MainTex, p + ivec2(1, 1), 0).rgb) * 0.25;
-    imageStore(_Output, id, vec4(color, 1.0));
-}
-)";
-
-        const char *kUpsampleGL = R"(#version 430
-layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
-uniform sampler2D T3D_Combined_t0sxl8_MainTex;
-uniform sampler2D T3D_Combined_t1sxl9_BloomTex;
-layout(%FORMAT%, binding = 0) uniform writeonly image2D _Output;
-
-vec3 bilinear(vec2 coord, ivec2 size)
-{
-    vec2 t = coord - 0.5;
-    ivec2 i0 = ivec2(floor(t));
-    vec2 f = t - vec2(i0);
-    ivec2 i1 = min(i0 + 1, size - 1);
-    i0 = clamp(i0, ivec2(0), size - 1);
-    vec3 a = texelFetch(T3D_Combined_t1sxl9_BloomTex, ivec2(i0.x, i0.y), 0).rgb;
-    vec3 b = texelFetch(T3D_Combined_t1sxl9_BloomTex, ivec2(i1.x, i0.y), 0).rgb;
-    vec3 c = texelFetch(T3D_Combined_t1sxl9_BloomTex, ivec2(i0.x, i1.y), 0).rgb;
-    vec3 d = texelFetch(T3D_Combined_t1sxl9_BloomTex, ivec2(i1.x, i1.y), 0).rgb;
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-}
-
-void main()
-{
-    ivec2 id = ivec2(gl_GlobalInvocationID.xy);
-    ivec2 size = imageSize(_Output);
-    if (id.x >= size.x || id.y >= size.y)
-        return;
-
-    ivec2 bsize = textureSize(T3D_Combined_t1sxl9_BloomTex, 0);
-    vec2 bscale = vec2(bsize);
-
-    vec3 color = texelFetch(T3D_Combined_t0sxl8_MainTex, id, 0).rgb;
-    vec2 d = 1.0 / vec2(size);
-    vec2 uv = (vec2(id) + 0.5) * d;
-    vec3 bloom = bilinear((uv + vec2(-d.x, -d.y)) * bscale, bsize)
-        + bilinear((uv + vec2(d.x, -d.y)) * bscale, bsize)
-        + bilinear((uv + vec2(-d.x, d.y)) * bscale, bsize)
-        + bilinear((uv + vec2(d.x, d.y)) * bscale, bsize);
-    imageStore(_Output, id, vec4(color + bloom * 0.25, 1.0));
-}
-)";
-
-        const char *glImageFormat(PixelFormat format)
+        bool makeComputeSourceSet(HDRBloomKernel kernel, PixelFormat format, SampleShaderSourceSet &outSet)
         {
+            outSet = SampleShaderSourceSet {};
+            outSet.sampleName = "HDRApp";
+            outSet.stage = SHADER_STAGE::kCompute;
+
+            const bool isUp = (kernel == HDRBloomKernel::kUpsample);
             switch (format)
             {
             case PixelFormat::E_PF_R16G16B16A16_FLOAT:
-                return "rgba16f";
+                if (isUp)
+                {
+                    outSet.shaderId = "hdr_bloom_upsample_cs[rgba16f]";
+                    outSet.hlsl = T3D_HDR_BLOOM_HLSL_BLOB(HDR_BLOOM_UPSAMPLE_CS_RGBA16F);
+                    outSet.glsl = T3D_HDR_BLOOM_GL_BLOB(HDR_BLOOM_UPSAMPLE_CS_RGBA16F);
+                }
+                else
+                {
+                    outSet.shaderId = "hdr_bloom_downsample_cs[rgba16f]";
+                    outSet.hlsl = T3D_HDR_BLOOM_HLSL_BLOB(HDR_BLOOM_DOWNSAMPLE_CS_RGBA16F);
+                    outSet.glsl = T3D_HDR_BLOOM_GL_BLOB(HDR_BLOOM_DOWNSAMPLE_CS_RGBA16F);
+                }
+                return true;
+
             case PixelFormat::E_PF_R32G32B32A32_FLOAT:
-                return "rgba32f";
+                if (isUp)
+                {
+                    outSet.shaderId = "hdr_bloom_upsample_cs[rgba32f]";
+                    outSet.hlsl = T3D_HDR_BLOOM_HLSL_BLOB(HDR_BLOOM_UPSAMPLE_CS_RGBA32F);
+                    outSet.glsl = T3D_HDR_BLOOM_GL_BLOB(HDR_BLOOM_UPSAMPLE_CS_RGBA32F);
+                }
+                else
+                {
+                    outSet.shaderId = "hdr_bloom_downsample_cs[rgba32f]";
+                    outSet.hlsl = T3D_HDR_BLOOM_HLSL_BLOB(HDR_BLOOM_DOWNSAMPLE_CS_RGBA32F);
+                    outSet.glsl = T3D_HDR_BLOOM_GL_BLOB(HDR_BLOOM_DOWNSAMPLE_CS_RGBA32F);
+                }
+                return true;
+
             case PixelFormat::E_PF_R11G11B10_FLOAT:
-                return "r11f_g11f_b10f";
+                if (isUp)
+                {
+                    outSet.shaderId = "hdr_bloom_upsample_cs[r11g11b10f]";
+                    outSet.hlsl = T3D_HDR_BLOOM_HLSL_BLOB(HDR_BLOOM_UPSAMPLE_CS_R11G11B10F);
+                    outSet.glsl = T3D_HDR_BLOOM_GL_BLOB(HDR_BLOOM_UPSAMPLE_CS_R11G11B10F);
+                }
+                else
+                {
+                    outSet.shaderId = "hdr_bloom_downsample_cs[r11g11b10f]";
+                    outSet.hlsl = T3D_HDR_BLOOM_HLSL_BLOB(HDR_BLOOM_DOWNSAMPLE_CS_R11G11B10F);
+                    outSet.glsl = T3D_HDR_BLOOM_GL_BLOB(HDR_BLOOM_DOWNSAMPLE_CS_R11G11B10F);
+                }
+                return true;
+
             case PixelFormat::E_PF_R8G8B8A8:
             case PixelFormat::E_PF_B8G8R8A8:
-                return "rgba8";
+                if (isUp)
+                {
+                    outSet.shaderId = "hdr_bloom_upsample_cs[rgba8]";
+                    outSet.hlsl = T3D_HDR_BLOOM_HLSL_BLOB(HDR_BLOOM_UPSAMPLE_CS_RGBA8);
+                    outSet.glsl = T3D_HDR_BLOOM_GL_BLOB(HDR_BLOOM_UPSAMPLE_CS_RGBA8);
+                }
+                else
+                {
+                    outSet.shaderId = "hdr_bloom_downsample_cs[rgba8]";
+                    outSet.hlsl = T3D_HDR_BLOOM_HLSL_BLOB(HDR_BLOOM_DOWNSAMPLE_CS_RGBA8);
+                    outSet.glsl = T3D_HDR_BLOOM_GL_BLOB(HDR_BLOOM_DOWNSAMPLE_CS_RGBA8);
+                }
+                return true;
+
             default:
-                return nullptr;
+                T3D_LOG_WARNING(LOG_TAG_APP,
+                    "HDRBloom : no embedded compute shader variant for format %s, falling back to pixel shaders.",
+                    PixelFormatUtil::getName(format));
+                return false;
             }
         }
 
@@ -193,47 +141,19 @@ void main()
 
     ShaderPtr createHDRBloomComputeShader(HDRBloomKernel kernel, PixelFormat format)
     {
-        RHIRendererPtr renderer = T3D_AGENT.getActiveRHIRenderer();
-        if (renderer == nullptr)
+        SampleShaderSourceSet sourceSet {};
+        if (!makeComputeSourceSet(kernel, format, sourceSet))
+        {
+            return nullptr;
+        }
+
+        ShaderVariantPtr variant = createSampleShaderVariant(sourceSet);
+        if (variant == nullptr)
         {
             return nullptr;
         }
 
         const bool isUp = (kernel == HDRBloomKernel::kUpsample);
-        String code;
-        const String &rendererName = renderer->getName();
-        if (rendererName == RHIRenderer::DIRECT3D11)
-        {
-            code = isUp ? kUpsampleHLSL : kDownsampleHLSL;
-        }
-        else if (rendererName == RHIRenderer::OPENGL4)
-        {
-            const char *qualifier = glImageFormat(format);
-            if (qualifier == nullptr)
-            {
-                return nullptr;
-            }
-            code = isUp ? kUpsampleGL : kDownsampleGL;
-            const String placeholder = "%FORMAT%";
-            code.replace(code.find(placeholder), placeholder.size(), qualifier);
-        }
-        else
-        {
-            return nullptr;
-        }
-
-        ShaderKeyword keyword;
-        keyword.addKeyword("");
-        keyword.generate();
-
-        ShaderVariantPtr variant = ShaderVariant::create(std::move(keyword), code.c_str(), code.size());
-        if (variant == nullptr)
-        {
-            return nullptr;
-        }
-        variant->setShaderStage(SHADER_STAGE::kCompute);
-        variant->setLanguage(renderer->getShadingLanguage());
-
         const String suffix = std::to_string(nextKernelId());
         const String name = String(isUp ? "HDRBloomUpsampleCS-" : "HDRBloomDownsampleCS-") + suffix;
         PassPtr pass = Pass::create(name);

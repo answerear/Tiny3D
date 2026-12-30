@@ -24,94 +24,22 @@
 
 
 #include "SRGBShaderSources.h"
-
-
-#if defined(T3D_OS_WINDOWS)
-extern const char *POSTPROCESS_VERTEX_SHADER;
-extern const char *SRGB_PATTERN_PIXEL_SHADER;
-extern const char *SRGB_COMPOSITE_PIXEL_SHADER;
-
-extern const char *POSTPROCESS_VERTEX_SHADER_GL;
-extern const char *SRGB_PATTERN_PIXEL_SHADER_GL;
-extern const char *SRGB_COMPOSITE_PIXEL_SHADER_GL;
-
-extern const unsigned char POSTPROCESS_VERTEX_SHADER_VK[];
-extern const size_t POSTPROCESS_VERTEX_SHADER_VK_SIZE;
-extern const unsigned char SRGB_PATTERN_PIXEL_SHADER_VK[];
-extern const size_t SRGB_PATTERN_PIXEL_SHADER_VK_SIZE;
-extern const unsigned char SRGB_COMPOSITE_PIXEL_SHADER_VK[];
-extern const size_t SRGB_COMPOSITE_PIXEL_SHADER_VK_SIZE;
-#elif defined(T3D_OS_OSX) || defined(T3D_OS_IOS)
-extern const char *POSTPROCESS_VERTEX_SHADER_MSL;
-extern const char *SRGB_PATTERN_PIXEL_SHADER_MSL;
-extern const char *SRGB_COMPOSITE_PIXEL_SHADER_MSL;
-#endif
+#include "../Common/SampleShaders.h"
 
 
 namespace Tiny3D
 {
     namespace
     {
-        bool getSRGBShaderCode(SRGBShader id, const char *&code, size_t &size)
+        CommonSampleShader mapSRGBShader(SRGBShader id)
         {
-            code = nullptr;
-            size = 0;
-
-            RHIRendererPtr renderer = T3D_AGENT.getActiveRHIRenderer();
-            if (renderer == nullptr)
+            switch (id)
             {
-                return false;
+            case SRGBShader::kPostVS:      return CommonSampleShader::kPostProcessVS;
+            case SRGBShader::kPatternPS:   return CommonSampleShader::kSrgbPatternPS;
+            case SRGBShader::kCompositePS: return CommonSampleShader::kSrgbCompositePS;
+            default:                       return CommonSampleShader::kCount;
             }
-
-#if defined(T3D_OS_WINDOWS)
-            struct EmbeddedShader
-            {
-                const char *hlsl;
-                const char *gl;
-                const unsigned char *vk;
-                const size_t *vkSize;
-            };
-
-            static const EmbeddedShader kShaders[] =
-            {
-                { POSTPROCESS_VERTEX_SHADER, POSTPROCESS_VERTEX_SHADER_GL, POSTPROCESS_VERTEX_SHADER_VK, &POSTPROCESS_VERTEX_SHADER_VK_SIZE },
-                { SRGB_PATTERN_PIXEL_SHADER, SRGB_PATTERN_PIXEL_SHADER_GL, SRGB_PATTERN_PIXEL_SHADER_VK, &SRGB_PATTERN_PIXEL_SHADER_VK_SIZE },
-                { SRGB_COMPOSITE_PIXEL_SHADER, SRGB_COMPOSITE_PIXEL_SHADER_GL, SRGB_COMPOSITE_PIXEL_SHADER_VK, &SRGB_COMPOSITE_PIXEL_SHADER_VK_SIZE },
-            };
-
-            const EmbeddedShader &shader = kShaders[static_cast<uint32_t>(id)];
-            const String &rendererName = renderer->getName();
-            if (rendererName == RHIRenderer::VULKAN)
-            {
-                code = reinterpret_cast<const char *>(shader.vk);
-                size = *shader.vkSize;
-            }
-            else if (rendererName == RHIRenderer::OPENGL4)
-            {
-                code = shader.gl;
-                size = (code != nullptr) ? strlen(code) : 0;
-            }
-            else
-            {
-                code = shader.hlsl;
-                size = (code != nullptr) ? strlen(code) : 0;
-            }
-#elif defined(T3D_OS_OSX) || defined(T3D_OS_IOS)
-            if (renderer->getName() == RHIRenderer::METAL)
-            {
-                static const char *const kMetalShaders[] =
-                {
-                    POSTPROCESS_VERTEX_SHADER_MSL,
-                    SRGB_PATTERN_PIXEL_SHADER_MSL,
-                    SRGB_COMPOSITE_PIXEL_SHADER_MSL,
-                };
-                code = kMetalShaders[static_cast<uint32_t>(id)];
-                size = (code != nullptr) ? strlen(code) : 0;
-            }
-#else
-            (void)id;
-#endif
-            return code != nullptr && size > 0;
         }
     }
 
@@ -119,20 +47,15 @@ namespace Tiny3D
 
     ShaderVariantPtr createSRGBShaderVariant(SRGBShader id, SHADER_STAGE stage)
     {
-        const char *code = nullptr;
-        size_t size = 0;
-        if (!getSRGBShaderCode(id, code, size))
+        SampleShaderSource source;
+        if (!selectCommonSampleShaderSource(mapSRGBShader(id), source))
         {
             return nullptr;
         }
-
-        ShaderKeyword keyword;
-        keyword.addKeyword("");
-        keyword.generate();
-
-        ShaderVariantPtr variant = ShaderVariant::create(std::move(keyword), code, size);
-        variant->setShaderStage(stage);
-        variant->setLanguage(T3D_AGENT.getActiveRHIRenderer()->getShadingLanguage());
-        return variant;
+        if (stage != SHADER_STAGE::kUnknown && source.stage != stage)
+        {
+            return nullptr;
+        }
+        return createSampleShaderVariant(source);
     }
 }
