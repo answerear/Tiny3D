@@ -57,6 +57,45 @@ function(tiny3d_deploy_sample target)
     endif ()
 endfunction()
 
+# 按平台过滤 Common 目录下由 scc 生成的公共 Shader 头文件，仅保留当前平台需要的文件。
+function(tiny3d_filter_common_sample_shaders source_list_var common_dir)
+    string(REGEX REPLACE "/+$" "" _common_dir "${common_dir}")
+    set(_files "${${source_list_var}}")
+    if (TINY3D_OS_WINDOWS)
+        list(REMOVE_ITEM _files
+            "${_common_dir}/SampleShaders_gles3.h"
+            "${_common_dir}/SampleShaders_msl_osx.h"
+            "${_common_dir}/SampleShaders_msl_ios.h")
+    elseif (TINY3D_OS_ANDROID)
+        list(REMOVE_ITEM _files
+            "${_common_dir}/SampleShaders_hlsl.h"
+            "${_common_dir}/SampleShaders_gl4.h"
+            "${_common_dir}/SampleShaders_msl_osx.h"
+            "${_common_dir}/SampleShaders_msl_ios.h")
+    elseif (TINY3D_OS_LINUX)
+        list(REMOVE_ITEM _files
+            "${_common_dir}/SampleShaders_hlsl.h"
+            "${_common_dir}/SampleShaders_gles3.h"
+            "${_common_dir}/SampleShaders_msl_osx.h"
+            "${_common_dir}/SampleShaders_msl_ios.h")
+    elseif (TINY3D_OS_MACOSX)
+        list(REMOVE_ITEM _files
+            "${_common_dir}/SampleShaders_hlsl.h"
+            "${_common_dir}/SampleShaders_gl4.h"
+            "${_common_dir}/SampleShaders_gles3.h"
+            "${_common_dir}/SampleShaders_vk.h"
+            "${_common_dir}/SampleShaders_msl_ios.h")
+    elseif (TINY3D_OS_IOS)
+        list(REMOVE_ITEM _files
+            "${_common_dir}/SampleShaders_hlsl.h"
+            "${_common_dir}/SampleShaders_gl4.h"
+            "${_common_dir}/SampleShaders_gles3.h"
+            "${_common_dir}/SampleShaders_vk.h"
+            "${_common_dir}/SampleShaders_msl_osx.h")
+    endif ()
+    set(${source_list_var} "${_files}" PARENT_SCOPE)
+endfunction()
+
 add_subdirectory(HelloApp)
 add_subdirectory(CameraApp)
 add_subdirectory(GeometryApp)
