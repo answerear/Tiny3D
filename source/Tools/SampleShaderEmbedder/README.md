@@ -41,6 +41,11 @@ python generate_sample_shaders.py --sample Common --target glsl
 python generate_sample_shaders.py --verify
 python generate_sample_shaders.py --verify --verbose
 
+# PowerShell 兼容封装（直接转发到 generate_sample_shaders.py）
+.\embed-sample-shaders.ps1
+.\embed-sample-shaders.ps1 -Verify
+.\embed-sample-shaders.ps1 -Sample Common -Target msl_macos
+
 # 显式指定 scc 路径或强制跳过缓存
 python generate_sample_shaders.py --all --scc ..\..\bin\Windows\Debug\scc.exe --no-cache
 ```
@@ -48,7 +53,7 @@ python generate_sample_shaders.py --all --scc ..\..\bin\Windows\Debug\scc.exe --
 可选 CMake 目标（需在启用 `TINY3D_BUILD_TOOLS` 且找到 Python 3 时自动注册，普通 Sample 构建不依赖它们）：
 
 - `GenerateSampleShaders`：触发 `generate_sample_shaders.py --all`
-- `VerifySampleShaders`：触发 `generate_sample_shaders.py --verify`
+- `VerifySampleShaders`：触发 `generate_sample_shaders.py --verify`（可用 `cmake --build source/vs2019-x64 --config Debug --target VerifySampleShaders` 直接执行全量校验）
 
 ## 校验与安全机制
 
@@ -63,7 +68,29 @@ python generate_sample_shaders.py --all --scc ..\..\bin\Windows\Debug\scc.exe --
 
 ## Samples 公共运行时接口
 
-`source/Samples/Common/SampleShaderSource.h/.cpp` 提供统一的内嵌源选择与 `ShaderVariant` 创建助手：
+1. **通用内嵌源抽象**（`source/Samples/Common/SampleShaderSource.h/.cpp`）：
+   - 文本通过 `makeTextShaderBlob(...)` 构造（长度不含末尾 `\0`）；SPIR-V 通过 `makeBinaryShaderBlob(...)` 构造（绝不使用 `strlen`，并校验 20 字节头、4 字节对齐和魔数）。
+   - `SampleShaderTarget` 显式区分 `kMslMacOS` 与 `kMslIOS`，未知 Renderer 一律返回 `kUnknown` 并记录含 Sample / Shader / Stage / Renderer 的错误日志，绝不静默回退为 HLSL。
+2. **公共 Sample Shader 访问层**（`source/Samples/Common/SampleShaders.h/.cpp`）：
+   - 将 `Common` 组的全部 23 个公共逻辑 Shader 收敛到 `enum class CommonSampleShader`、`getCommonSampleShaderSourceSet(...)`、`selectCommonSampleShaderSource(...)` 和 `createCommonSampleShaderVariant(...)`。
+   - `SampleShaders.cpp` 内部按当前平台仅 `#include` 所需生成头文件（Windows：`hlsl`/`gl4`/`vk`；Android：`gles3`/`vk`；Linux：`gl4`/`vk`；macOS：`msl_osx`；iOS：`msl_ios`）；各 Sample 只需 `#include "../Common/SampleShaders.h"`，禁止再手写 `extern const char *` 或重复编写 `#if defined(T3D_OS_...)` Renderer 分支。
+3. **CMake 平台过滤约定**（`source/Samples/CMakeLists.txt`）：
+   - 所有引入 `../Common/` 头文件的 Sample `CMakeLists.txt` 在 `set_project_files(common ${CMAKE_CURRENT_SOURCE_DIR}/../Common/ .h)` 后统一调用：
+     ```cmake
+     tiny3d_filter_common_sample_shaders(SOURCE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/../Common")
+     ```
+   - 禁止在各 Sample 的 `CMakeLists.txt` 中复制手写 `SampleShaders_*.h` 的 `list(REMOVE_ITEM ...)` 平台过滤逻辑。
 
-- 文本通过 `makeTextShaderBlob(...)` 构造（长度不含末尾 `\0`）；SPIR-V 通过 `makeBinaryShaderBlob(...)` 构造（绝不使用 `strlen`，并校验 20 字节头、4 字节对齐和魔数）。
-- `SampleShaderTarget` 显式区分 `kMslMacOS` 与 `kMslIOS`，未知 Renderer 一律返回 `kUnknown` 并记录含 Sample / Shader / Stage / Renderer 的错误日志，绝不静默回退为 HLSL。
+## 新增 Sample 或修改 Shader 检查流程
+
+1. **优先复用公共 Shader**：若所需功能已包含在 `Common` 组（`CommonSampleShader` 枚举），直接通过 `../Common/SampleShaders.h` 调用 `createCommonSampleShaderVariant(...)`。
+2. **编写单一权威 HLSL 源文件**：新增专用 Shader 放在 `assets/samples/shaders/<SampleName>/`（共享结构/光照函数放 `assets/samples/shaders/Include/*.cginc`），显式写明 `#pragma vertex|pixel|compute|geometry <entry>` 与 `#pragma target <profile>`；如需变体使用编译期 `-D` 宏，严禁运行时字符串拼接或占位符替换。
+3. **在 `shaders.json` 中登记**：
+   - 新增独立输出组（推荐 `linkage: "internal"`、`namespace: "Tiny3D::<Sample>Generated"`、`outputDir: "source/Samples/<Sample>/Generated"`），逐项登记 `id`、`source`、`stage`、`entry`、`symbol`、`targets`、`variants`、`defines` 与 `exceptions`（显式区分 `unsupported` 与 `unverified` 并注明原因）。
+4. **生成并接入 C++ / CMake**：
+   - 运行 `python source/Tools/SampleShaderEmbedder/generate_sample_shaders.py --sample <SampleName>` 生成专用头文件。
+   - 在 Sample 中封装只读访问函数并调用 `SampleShaderSource.h` 的 `selectSampleShaderSource` / `createSampleShaderVariant`；在 `CMakeLists.txt` 中使用 `tiny3d_filter_common_sample_shaders(...)`。
+5. **全量校验与回归**：
+   - 执行全量 `python source/Tools/SampleShaderEmbedder/generate_sample_shaders.py --verify`（或 `cmake --build <build_dir> --target VerifySampleShaders`），确认 `exit=0` 且 `missing=0 | stale=0 | extra=0`。
+   - 编译目标 Sample（0 警告 0 错误）并在本机可用后端（如 Windows 下 D3D11 / OpenGL 4 / Vulkan）完成实机编译、反射与运行验收。
+

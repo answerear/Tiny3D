@@ -29,10 +29,11 @@ alwaysApply: false
 
 ## 标准修改流程
 
-1. 新增或修改 `assets/samples/shaders/` 下的源 Shader（及 `.cginc`）。
-2. 在嵌入工具清单中登记（或复用已有映射），调用 `scc` 编译所需目标后端。
-3. 运行 `source/Tools/SampleShaderEmbedder/` 工具生成并校验对应 C++ 头文件。
-4. 在 Sample 代码中按当前平台与 Renderer 读取生成的常量/字节数组及长度，创建 `ShaderVariant`。
+1. 优先复用公共 Shader：若属于 `Common` 组（23 项公共 VS/PS/PostProcessing/HDR 图形/SRGB），直接 `#include "../Common/SampleShaders.h"` 并调用 `createCommonSampleShaderVariant(...)`；禁止手写 `extern` 或重复的 Renderer 选择分支。
+2. 新增或修改专用 Shader：在 `assets/samples/shaders/` 下维护权威 HLSL 源文件（及 `.cginc`），并在 `source/Tools/SampleShaderEmbedder/shaders.json` 中登记输出组（推荐 `linkage: "internal"`）、变体、宏与 `exceptions`（区分 `unsupported` / `unverified`）。
+3. 运行 `python source/Tools/SampleShaderEmbedder/generate_sample_shaders.py --sample <Sample>`（或 `--all`）生成 C++ 头文件，并通过 `../Common/SampleShaderSource.h` 选择目标后端和创建 `ShaderVariant`。
+4. Sample 的 `CMakeLists.txt` 统一调用 `tiny3d_filter_common_sample_shaders(SOURCE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/../Common")` 过滤公共生成头文件。
+5. 提交前运行全量 `python source/Tools/SampleShaderEmbedder/generate_sample_shaders.py --verify`（或 CMake 目标 `VerifySampleShaders`），确认 `missing=0 | stale=0 | extra=0`。
 
 ## 示例
 

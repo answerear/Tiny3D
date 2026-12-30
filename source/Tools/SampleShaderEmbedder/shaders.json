@@ -51,11 +51,9 @@
       "sample": "Common",
       "outputDir": "source/Samples/Common",
       "filePrefix": "SampleShaders",
-      "linkage": "extern",
-      "managedPattern": "SampleShaders_*.h",
-      "ignoredLegacyFiles": [
-        "SampleShaders_msl.h"
-      ]
+      "linkage": "internal",
+      "namespace": "Tiny3D::CommonShadersGenerated",
+      "managedPattern": "SampleShaders_*.h"
     },
     {
       "id": "ReadbackApp",
@@ -196,8 +194,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -211,8 +209,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -226,8 +224,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -241,8 +239,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -256,8 +254,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -271,8 +269,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -286,8 +284,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -301,8 +299,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -316,8 +314,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -331,8 +329,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -346,8 +344,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -361,8 +359,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -376,8 +374,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -391,8 +389,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -406,8 +404,8 @@
       "targets": ["hlsl", "glsl", "essl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unverified", "reason": "No Android/GLES3 hardware in current environment." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -421,8 +419,8 @@
       "targets": ["hlsl", "glsl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unsupported", "reason": "HDRApp is desktop-only in source/Samples/CMakeLists.txt." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -436,8 +434,8 @@
       "targets": ["hlsl", "glsl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unsupported", "reason": "HDRApp is desktop-only in source/Samples/CMakeLists.txt." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -451,8 +449,8 @@
       "targets": ["hlsl", "glsl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unsupported", "reason": "HDRApp is desktop-only in source/Samples/CMakeLists.txt." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -466,8 +464,8 @@
       "targets": ["hlsl", "glsl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unsupported", "reason": "HDRApp is desktop-only in source/Samples/CMakeLists.txt." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -481,8 +479,8 @@
       "targets": ["hlsl", "glsl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unsupported", "reason": "HDRApp is desktop-only in source/Samples/CMakeLists.txt." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -496,8 +494,8 @@
       "targets": ["hlsl", "glsl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unsupported", "reason": "HDRApp is desktop-only in source/Samples/CMakeLists.txt." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -511,8 +509,8 @@
       "targets": ["hlsl", "glsl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unsupported", "reason": "SRGBApp is desktop-only in source/Samples/CMakeLists.txt." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
@@ -526,8 +524,8 @@
       "targets": ["hlsl", "glsl", "spirv", "msl_macos", "msl_ios"],
       "exceptions": {
         "essl": { "status": "unsupported", "reason": "SRGBApp is desktop-only in source/Samples/CMakeLists.txt." },
-        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; Metal switch scheduled in P6." },
-        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; Metal switch scheduled in P6." }
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current environment; verified via T3DMetalMSLReflect and macOS selection unit test." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current environment; verified via T3DMetalMSLReflect and iOS selection unit test." }
       }
     },
     {
