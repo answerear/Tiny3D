@@ -51,6 +51,7 @@ endif ()
 
 function(tiny3d_deploy_sample target)
     get_target_property(_sample_source_dir ${target} SOURCE_DIR)
+    get_target_property(_sample_binary_dir ${target} BINARY_DIR)
     get_filename_component(_sample_name "${_sample_source_dir}" NAME)
     if (CMAKE_GENERATOR MATCHES "Visual Studio")
         set_property(TARGET ${target} PROPERTY PROJECT_LABEL "${_sample_name}")
@@ -58,6 +59,13 @@ function(tiny3d_deploy_sample target)
     if (TINY3D_OS_WINDOWS)
         set_property(TARGET ${target} PROPERTY OUTPUT_NAME "${_sample_name}")
     endif ()
+
+    # 为每个示例生成独立头文件提供带编号的示例名，供窗口标题栏显示（不污染 COMPILE_DEFINITIONS）。
+    configure_file(
+        "${CMAKE_SOURCE_DIR}/Samples/Common/SampleName.h.in"
+        "${_sample_binary_dir}/SampleName.h"
+        @ONLY)
+    target_include_directories(${target} PRIVATE "${_sample_binary_dir}")
 
     if (TARGET Tiny3DSampleRuntime)
         add_dependencies(${target} Tiny3DSampleRuntime)

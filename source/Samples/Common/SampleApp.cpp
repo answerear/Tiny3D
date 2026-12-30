@@ -101,6 +101,24 @@ bool SampleWindowApp::processEvents(const Tiny3D::AppEvent &event)
     return running;
 }
 
+String SampleWindowApp::formatBaseWindowTitle(const String &rawTitle)
+{
+    static const String kDefaultTitle = "Tiny3D Sample";
+    const String sampleName(TINY3D_SAMPLE_NAME);
+    if (sampleName.empty() || sampleName == kDefaultTitle)
+    {
+        return rawTitle;
+    }
+
+    String result = rawTitle;
+    const size_t pos = result.find(kDefaultTitle);
+    if (pos != String::npos)
+    {
+        result.replace(pos, kDefaultTitle.size(), sampleName);
+    }
+    return result;
+}
+
 void SampleWindowApp::updateTitleBarFPS()
 {
     RenderWindowPtr window = T3D_AGENT.getDefaultRenderWindow();
@@ -111,7 +129,12 @@ void SampleWindowApp::updateTitleBarFPS()
 
     if (!mTitleInitialized)
     {
-        mBaseWindowTitle = window->getTitle();
+        const String rawTitle = window->getTitle();
+        mBaseWindowTitle = formatBaseWindowTitle(rawTitle);
+        if (mBaseWindowTitle != rawTitle)
+        {
+            window->setTitle(mBaseWindowTitle);
+        }
         mTitleInitialized = true;
     }
 

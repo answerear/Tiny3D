@@ -28,6 +28,16 @@
 
 #include <Tiny3D.h>
 
+#if defined(__has_include)
+#if __has_include("SampleName.h")
+#include "SampleName.h"
+#endif
+#endif
+
+#ifndef TINY3D_SAMPLE_NAME
+#define TINY3D_SAMPLE_NAME "Tiny3D Sample"
+#endif
+
 #define LOG_TAG_APP     "APP"
 
 #define APP_LOG_DEBUG(fmt, ...)  T3D_LOG_DEBUG(LOG_TAG_APP, fmt, ##__VA_ARGS__)
@@ -65,6 +75,8 @@ protected:  /// from Tiny3D::Application
     bool processEvents(const Tiny3D::AppEvent &event) override;
 
 protected:
+    static String formatBaseWindowTitle(const String &rawTitle);
+
     void updateTitleBarFPS();
 
     String          mBaseWindowTitle {};

@@ -1802,7 +1802,8 @@ void GPUQueryApp::updateWindowTitle()
 
     char titleBuf[512] = { 0 };
     snprintf(titleBuf, sizeof(titleBuf) - 1,
-        "GPUQueryApp [%s] | %s | F#%u | Occ(A=%llu B=%llu C=%llu D=%llu) BinD=%llu | TS Light=%.3fms Heavy(%ux)=%.3fms | [Space/Arrows/A/UpDown/ESC]",
+        "%s [%s] | %s | F#%u | Occ(A=%llu B=%llu C=%llu D=%llu) BinD=%llu | TS Light=%.3fms Heavy(%ux)=%.3fms | [Space/Arrows/A/UpDown/ESC]",
+        TINY3D_SAMPLE_NAME,
         rName,
         mStatus.allOk() ? "ALL PASS" : "FAIL",
         mRenderedFrames,

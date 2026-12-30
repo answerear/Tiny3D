@@ -187,7 +187,7 @@ TResult ResizeWindowApp::applicationDidFinishLaunching(int32_t argc, char *argv[
     // 通过引擎标准跨平台 Settings 开启窗口可自由缩放（无需平台私有 API）
     Settings &settings = T3D_AGENT.getSettings();
     settings.renderSettings.resizable = true;
-    settings.renderSettings.title = "ResizeWindowApp";
+    settings.renderSettings.title = TINY3D_SAMPLE_NAME;
 
     RenderWindowPtr rw;
     TResult ret = T3D_AGENT.createDefaultRenderWindow(rw, true);
@@ -845,7 +845,8 @@ void ResizeWindowApp::updateWindowTitle()
 
     char titleBuf[512];
     snprintf(titleBuf, sizeof(titleBuf),
-        "ResizeWindowApp [%s] | Win:%ux%u MSAA:%ux | OffscreenRT:%ux%u (%s, #%llu) | Scissor:%s | FPS:%.1f | [R/C/P/M/ESC]",
+        "%s [%s] | Win:%ux%u MSAA:%ux | OffscreenRT:%ux%u (%s, #%llu) | Scissor:%s | FPS:%.1f | [R/C/P/M/ESC]",
+        TINY3D_SAMPLE_NAME,
         rendererName,
         desc.Width, desc.Height, desc.MSAA.Count,
         mCurrentOffW, mCurrentOffH,

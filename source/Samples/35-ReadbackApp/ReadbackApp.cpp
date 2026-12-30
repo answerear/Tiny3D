@@ -384,7 +384,7 @@ TResult ReadbackApp::applicationDidFinishLaunching(int32_t argc, char *argv[])
 
     Settings &settings = T3D_AGENT.getSettings();
     settings.renderSettings.resizable = true;
-    settings.renderSettings.title = "ReadbackApp";
+    settings.renderSettings.title = TINY3D_SAMPLE_NAME;
 
     RenderWindowPtr rw;
     TResult ret = T3D_AGENT.createDefaultRenderWindow(rw, true);
@@ -1540,7 +1540,8 @@ void ReadbackApp::updateWindowTitle()
 
     char titleBuf[512];
     snprintf(titleBuf, sizeof(titleBuf),
-        "ReadbackApp [%s] | %s | F#%u | Full:%s ROI(%u,%u):%s Snap1/2:%s MSAA4x:%s Lin:%s Neg:%s | %s | [Space/Arrows/A/I/ESC]",
+        "%s [%s] | %s | F#%u | Full:%s ROI(%u,%u):%s Snap1/2:%s MSAA4x:%s Lin:%s Neg:%s | %s | [Space/Arrows/A/I/ESC]",
+        TINY3D_SAMPLE_NAME,
         rendererName,
         (mReadbackSupported && mStatus.allOk()) ? "ALL PASS" : (mReadbackSupported ? "FAIL" : "UNSUPPORTED"),
         mRenderedFrames,
