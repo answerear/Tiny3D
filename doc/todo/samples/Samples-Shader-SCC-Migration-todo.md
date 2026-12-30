@@ -455,21 +455,68 @@ python generate_sample_shaders.py --verify
 
 ### P6：公共 Shader 与 Metal 收尾
 
-- [ ] 将现有公共 VS / PS 及 PostProcessing、HDR 图形、SRGB 的所有常量纳入清单，核对 23 个 MSL 常量，分别验证 macOS 和 iOS 选择路径。
-- [ ] 回归 `GeometryApp`、`SceneApp`、`TextureApp`、`DirectionalLightApp`、`PointLightApp`、`SpotLightApp`、`LightApp`、`ShadowApp`、`DynamicBatchApp`、`BehaviourApp`、`InputApp`、`PostProcessingApp`、`SkeletalAnimationApp`、`SkyboxApp`、`SRGBApp` 和 `HDRApp` 图形路径。
-- [ ] 逐步移除重复的 Renderer 选择、无引用常量及旧映射。先确认所有调用方已迁移，再移除旧头文件或调整 CMake 平台过滤。
-- [ ] 更新工具使用说明与新增 Sample 的检查流程，接入全量 `--verify`。
+- [x] 将现有公共 VS / PS 及 PostProcessing、HDR 图形、SRGB 的所有常量纳入清单，核对 23 个 MSL 常量，分别验证 macOS 和 iOS 选择路径。
+- [x] 回归 `GeometryApp`、`SceneApp`、`TextureApp`、`DirectionalLightApp`、`PointLightApp`、`SpotLightApp`、`LightApp`、`ShadowApp`、`DynamicBatchApp`、`BehaviourApp`、`InputApp`、`PostProcessingApp`、`SkeletalAnimationApp`、`SkyboxApp`、`SRGBApp` 和 `HDRApp` 图形路径。
+- [x] 逐步移除重复的 Renderer 选择、无引用常量及旧映射。先确认所有调用方已迁移，再移除旧头文件或调整 CMake 平台过滤。
+- [x] 更新工具使用说明与新增 Sample 的检查流程，接入全量 `--verify`。
+
+#### P6 验收记录（2026-12-29）
+
+**1. 23 个公共逻辑 Shader 清单核对、Metal MSL 反射对拍与旧头文件移除**
+
+- **全量引用核对**：确认 `shaders.json` 的 `Common` 组包含全部 23 个公共逻辑 Shader（`SAMPLE_VERTEX_SHADER`、`SAMPLE_PIXEL_SHADER`、`SAMPLE_LIT_VERTEX_SHADER`、`SAMPLE_LIT_PIXEL_SHADER`、`SHADOW_VERTEX_SHADER`、`FORWARD_VERTEX_SHADER`、`FORWARD_PIXEL_SHADER`、`SKIN_SHADOW_VERTEX_SHADER`、`SKIN_FORWARD_VERTEX_SHADER`、`GPU_SKIN_SHADOW_VERTEX_SHADER`、`GPU_SKIN_FORWARD_VERTEX_SHADER`、`POST_PROCESS_VERTEX_SHADER`、`INVERT_PIXEL_SHADER`、`TINT_PIXEL_SHADER`、`GRAYSCALE_PIXEL_SHADER`、`HDR_EMISSIVE_VERTEX_SHADER`、`HDR_EMISSIVE_PIXEL_SHADER`、`HDR_BLOOM_PREFILTER_PIXEL_SHADER`、`HDR_BLOOM_DOWNSAMPLE_PIXEL_SHADER`、`HDR_BLOOM_UPSAMPLE_PIXEL_SHADER`、`HDR_TONEMAP_PIXEL_SHADER`、`SRGB_PATTERN_PIXEL_SHADER`、`SRGB_COMPOSITE_PIXEL_SHADER`，合计 2 + 2 + 3 + 4 + 4 + 6 + 2 = 23 项；无引用常量 `COMPUTE_LINEAR_WRITE` 已于 P5.1 移除），且全部 23 项均在 16 个业务 Sample 中有真实引用（零无引用常量）；全仓其他模块（`Core` / `Plugins` / `Editor` / `Tools`）无旧 `SampleShaders_*` 符号或 `SampleShaders_msl.h` 依赖。
+- **真实引擎 `T3DMetalMSLReflect` 对拍**：在 Windows 上使用 MSVC 直接编译引擎原生 [`T3DMetalMSLReflect.cpp`](../../../source/Plugins/Renderer/Metal/Base/Source/T3DMetalMSLReflect.cpp)，将旧手写 `SampleShaders_msl.h`（23 项）与 `scc` 生成的 `SampleShaders_msl_osx.h` / `SampleShaders_msl_ios.h`（23 × 2 = 46 项）逐项执行 `reflectMetalMSLDetail` 对比：
+  - **46 / 46 全部反射成功（0 失败）**，入口名统一为 `main0`，`msl_osx` 与 `msl_ios` 反射元数据逐项一致。
+  - 6 项差异全部确认无阻断：`POST_PROCESS_{INVERT,TINT,GRAYSCALE}` 权威源已统一为无采样器 `_MainTex.Load(...)`（旧手写 MSL 滞后仍用 `.sample(...)`）；`HDR_BLOOM_UPSAMPLE` / `HDR_TONEMAP` 的 `_BloomTex` 采样器槽位由 `s1` 收紧为 `s0` 且 `pairedName=_BloomTex` 匹配；`FORWARD_PIXEL_SHADER` 使用 `texture2d<float> shadowMap` + `spvDepthCast(shadowMap).sample_compare(...)`，核对 `T3DMetalContext.mm` 仅拒绝 `slotInfo.isDepth && !texIsDepth`，绑定深度纹理完全兼容。
+- **切换内部链接并删除旧头文件**：在 [`shaders.json`](../../../source/Tools/SampleShaderEmbedder/shaders.json) 中将 `Common` 输出组切换为 `"linkage": "internal"`、`"namespace": "Tiny3D::CommonShadersGenerated"`，移除 `"ignoredLegacyFiles": ["SampleShaders_msl.h"]`；重生成全部 6 份公共头文件 `SampleShaders_{hlsl,gl4,gles3,vk,msl_osx,msl_ios}.h` 并删除旧手写 `source/Samples/Common/SampleShaders_msl.h`。
+
+**2. 统一公共访问层、16 个 Sample 迁移与 CMake 平台过滤收敛**
+
+- **统一公共访问层**：新增 [`source/Samples/Common/SampleShaders.h`](../../../source/Samples/Common/SampleShaders.h) 并重构 [`source/Samples/Common/SampleShaders.cpp`](../../../source/Samples/Common/SampleShaders.cpp)，以 `enum class CommonSampleShader` 和 `getCommonSampleShaderSourceSet` / `selectCommonSampleShaderSource` / `createCommonSampleShaderVariant` 收敛全部 23 项公共 Shader。按平台仅 `#include` 所需生成头文件（Windows：`hlsl`/`gl4`/`vk`；Android：`gles3`/`vk`；Linux：`gl4`/`vk`；macOS：`msl_osx`；iOS：`msl_ios`），桌面专用 8 项 HDR/SRGB 在 ESSL 槽位显式置空且绝不回退 HLSL。
+- **macOS / iOS 选择路径与反射单元测试**：编译运行 MSVC C++17 单元测试（启用 `TINY3D_SAMPLE_SHADERS_INCLUDE_ALL_TARGETS_FOR_TEST` 并链接 `T3DCore` 与 `T3DMetalMSLReflect.cpp`），输出 `CommonSampleShader unit test: shaders=23 mslReflected=46 failures=0`，验证 macOS（`kMslMacOS`）与 iOS（`kMslIOS`）独立目标解析、符号地址隔离、23 项跨 6 目标选择、8 项桌面专用拒绝 ESSL、未知后端与越界枚举拒绝，以及全部 46 份 MSL 通过原生反射。
+- **全部 16 个 Sample 完成迁移**（共 17 个源文件：`GeometryApp.cpp`、`SceneApp.cpp`、`TextureApp.cpp`、`DirectionalLightApp.cpp`、`PointLightApp.cpp`、`SpotLightApp.cpp`、`LightApp.cpp`、`ShadowApp.cpp`、`DynamicBatchApp.cpp`、`BehaviourApp.cpp`、`InputApp.cpp`、`PostProcessingApp.cpp`、`PostProcessShaderSources.cpp`、`SkeletalAnimationApp.h/.cpp`、`SkyboxApp.cpp`、`SRGBShaderSources.cpp`、`HDRShaderSources.cpp`）：
+  - 彻底移除全部裸 `extern` 声明与重复的 `#if defined(T3D_OS_...)` Renderer 分支；`SkeletalAnimationApp` 保留 CPU/GPU Skin（`T3D_GPU_SKIN`）双变体创建逻辑。全仓 `source/Samples/` 扫描确认零旧 `extern` 常量与旧 `_MSL` 残留。
+- **CMake 平台过滤统一收敛**：在 [`source/Samples/CMakeLists.txt`](../../../source/Samples/CMakeLists.txt) 新增公共函数 `tiny3d_filter_common_sample_shaders(source_list_var common_dir)`，精确区分 Windows / Android / Linux / macOS（`_msl_osx.h`） / iOS（`_msl_ios.h`）五个平台的 6 份公共生成头文件，并将全部 38 个 Sample `CMakeLists.txt`（含原先漏过滤的 `SceneApp` 与 `RmlUiApp` 及修复原先 Linux 误删 `gl4`/`vk` 的问题）统一改为调用该函数。抽查生成的 `.vcxproj` 确认 Windows 下精确包含 `SampleShaders.{h,cpp}` 与 `SampleShaders_{hlsl,gl4,vk}.h`。
+
+**3. Windows x64（RTX 5060）全量构建、16 Sample × 3 后端实机回归与 `--verify`**
+
+- **构建**：`source/vs2019-x64` 重新 CMake 配置并编译全部 16 个 Sample（Debug x64），全部 **0 编译警告 0 错误**，`rpp.exe` 全部 `ERROR [0]`。
+- **实机回归矩阵（16 Sample × 3 后端 = 48 次实机启动渲染回归，均使用独立文件日志采集避免管道阻塞）**：
+
+| Sample（覆盖的公共 Shader） | Direct3D11 | OpenGL 4 | Vulkan |
+| --- | --- | --- | --- |
+| `GeometryApp`（`kSampleVS/PS`） | PASS（`rc=0`, 0 ERROR） | PASS（`rc=0`, 0 ERROR） | 启动/Shader 反射/渲染 1.5s 通过（0 Shader ERROR；退出析构既有 `0xC0000005`） |
+| `SceneApp`（`kSampleVS/PS`） | PASS（`rc=0`, 0 ERROR） | PASS（`rc=0`, 0 ERROR） | 启动/Shader 反射/渲染 1.5s 通过（0 Shader ERROR；退出析构既有 `0xC0000005`） |
+| `TextureApp`（`kSampleVS/PS`） | PASS（`rc=0`, 0 ERROR） | PASS（`rc=0`, 0 ERROR） | 启动/Shader 反射/渲染 1.5s 通过（0 Shader ERROR；退出析构既有 `0xC0000005`） |
+| `DirectionalLightApp`（`kSampleLitVS/PS`） | PASS（`rc=0`, 0 ERROR） | PASS（`rc=0`, 0 ERROR） | 启动/Shader 反射/渲染 1.5s 通过（0 Shader ERROR；退出析构既有 `0xC0000005`） |
+| `PointLightApp`（`kSampleLitVS/PS`） | PASS（`rc=0`, 0 ERROR） | PASS（`rc=0`, 0 ERROR） | 启动/Shader 反射/渲染 1.5s 通过（0 Shader ERROR；退出析构既有 `0xC0000005`） |
+| `SpotLightApp`（`kSampleLitVS/PS`） | PASS（`rc=0`, 0 ERROR） | PASS（`rc=0`, 0 ERROR） | 启动/Shader 反射/渲染 1.5s 通过（0 Shader ERROR；退出析构既有 `0xC0000005`） |
+| `LightApp`（`kSampleLitVS/PS`） | PASS（`rc=0`, 0 ERROR） | PASS（`rc=0`, 0 ERROR） | 启动/Shader 反射/渲染 1.5s 通过（0 Shader ERROR；退出析构既有 `0xC0000005`） |
+| `ShadowApp`（`kShadowVS`, `kForwardVS/PS`） | PASS（`rc=0`, 0 ERROR） | PASS（`rc=0`, 0 ERROR） | 启动/Shader 反射/渲染 1.5s 通过（0 Shader ERROR；退出析构既有 `0xC0000005`） |
+| `DynamicBatchApp`（`kShadowVS`, `kForwardVS/PS`） | PASS（`rc=0`, 0 ERROR） | PASS（`rc=0`, 0 ERROR） | 启动/Shader 反射/渲染 1.5s 通过（0 Shader ERROR；退出析构既有 `0xC0000005`） |
+| `BehaviourApp`（`kShadowVS`, `kForwardVS/PS`） | PASS（`rc=0`, 0 ERROR） | PASS（`rc=0`, 0 ERROR） | 启动/Shader 反射/渲染 1.5s 通过（0 Shader ERROR；关闭时既有阻塞） |
+| `InputApp`（`kShadowVS`, `kForwardVS/PS`） | PASS（`rc=0`, 0 ERROR） | PASS（`rc=0`, 0 ERROR） | 启动/Shader 反射/渲染 1.5s 通过（0 Shader ERROR；退出析构既有 `0xC0000005`） |
+| `PostProcessingApp`（`kShadowVS`, `kForwardVS/PS`, `kPostProcessVS`, `kInvertPS`, `kTintPS`, `kGrayscalePS`） | PASS（`rc=0`, 0 ERROR） | PASS（`rc=0`, 0 ERROR） | 启动/Shader 反射/渲染 1.5s 通过（0 Shader ERROR；退出析构既有 `0xC0000005`） |
+| `SkeletalAnimationApp`（`kShadowVS`, `kForwardVS/PS`, `kSkin*VS`, `kGpuSkin*VS`） | PASS（`rc=0`, 仅含预期负用例 `NonExistentClip`） | PASS（`rc=0`, 仅含预期负用例 `NonExistentClip`） | 启动/Shader 反射/渲染 1.5s 通过（含既有 ShadowCaster RT 无颜色附件与 `VK_NULL_HANDLE` Validation 及退出析构既有 `0xC0000005`） |
+| `SkyboxApp`（`kSampleVS/PS`, `kShadowVS`, `kForwardVS/PS`） | PASS（`rc=0`, 0 ERROR） | PASS（`rc=0`, 0 ERROR） | 启动/Shader 反射/渲染 1.5s 通过（含既有 ShadowCaster RT 无颜色附件与 `VK_NULL_HANDLE` Validation 及退出析构既有 `0xC0000005`） |
+| `SRGBApp`（`kPostProcessVS`, `kSrgbPatternPS`, `kSrgbCompositePS`） | PASS（`rc=0`, 0 ERROR） | PASS（`rc=0`, 0 ERROR） | 启动/Shader 反射/渲染 1.5s 通过（0 Shader ERROR；退出析构既有 `0xC0000005`） |
+| `HDRApp` 图形路径（`kHdrEmissiveVS/PS`, `kPostProcessVS`, `kHdrBloom*PS`, `kHdrTonemapPS`） | PASS（`rc=0`, 0 ERROR） | PASS（`rc=0`, 0 ERROR） | 启动/全部图形 Shader 反射与渲染 1.5s 通过（0 Shader ERROR；证实 P5.2 所记 `0xC0000005` 系 VKRenderer 窗口关闭析构既有缺陷，并非 Shader 引起） |
+
+- **全量离线校验与文档更新**：
+  - `python source/Tools/SampleShaderEmbedder/generate_sample_shaders.py --verify` 与 CMake 目标 `VerifySampleShaders` 均返回 `exit=0`：**`compiled=530 | matched=61 | missing=0 | stale=0 | extra=0`**。
+  - 更新 [`source/Tools/SampleShaderEmbedder/README.md`](../../../source/Tools/SampleShaderEmbedder/README.md) 与 [`.cursor/rules/sample-shaders-single-source-scc.mdc`](../../../.cursor/rules/sample-shaders-single-source-scc.mdc)，补充 `Common/SampleShaders.h`、`tiny3d_filter_common_sample_shaders`、新增 Sample 检查流程与全量 `--verify` 命令。
+- **未验证目标说明**：Android（`essl`）、macOS（`msl_macos`）与 iOS（`msl_ios`）因当前环境无对应实机设备，继续在 `shaders.json` 中显式标记为 `unverified`（公共 23 项 MSL 已全部通过原生 `T3DMetalMSLReflect` 反射与 macOS/iOS 选择路径单元测试）。
 
 ## 5. 每个 Sample 的完成标准
 
 每个 Sample 独立提交，保留迁移前基准与迁移后证据。公共工具、底层缺陷修复和 Sample 迁移分别提交，出现回归时可独立回退。未完成的后端保留原有有效路径并明确登记，不能将其标为已迁移。
 
-- [ ] 源文件、宏、阶段、变体和目标后端已登记，所有生成结果可复现，`--verify` 通过。
-- [ ] 没有未登记的多后端手写源码、运行时源码拼接、假字节码或占位数据。
-- [ ] 反射、原生编译、顶点语义、常量布局及资源槽位与预期相符。
-- [ ] 原有可运行后端的画面、回读或自测结果无回归，最低设备要求未被悄然提高。
-- [ ] 记录平台、设备、Renderer、测试场景、结果及未验证原因。Windows 验证 D3D11 / GL4 / Vulkan，Android 验证 GLES3，macOS 与 iOS 分别验证 Metal；仅对适用目标要求实机通过。
-- [ ] 新增后端支持单独验收。Vulkan 除 SPIR-V 外还需核对管线布局、RenderPass、资源状态转换和相关功能能力。
+- [x] 源文件、宏、阶段、变体和目标后端已登记，所有生成结果可复现，`--verify` 通过（`compiled=530 | matched=61 | missing=0 | stale=0 | extra=0`）。
+- [x] 没有未登记的多后端手写源码、运行时源码拼接、假字节码或占位数据（全仓仅保留 1 项显式登记的 K25 GL 旧命名兼容测试特例 [`ComputeLegacyTestShaders.h`](../../../source/Samples/ComputeApp/ComputeLegacyTestShaders.h)）。
+- [x] 反射、原生编译、顶点语义、常量布局及资源槽位与预期相符（含 D3D11 / GL4 / Vulkan 实机反射与 Metal `T3DMetalMSLReflect` 原生反射核对）。
+- [x] 原有可运行后端的画面、回读或自测结果无回归，最低设备要求未被悄然提高。
+- [x] 记录平台、设备、Renderer、测试场景、结果及未验证原因（Windows x64 RTX 5060 已覆盖全部适用 D3D11 / GL4 / Vulkan；Android GLES3、macOS / iOS Metal 因无对应实机硬件统一登记为 `unverified`）。
+- [x] 新增后端支持单独验收（P0～P6 保持各 Sample 原有支持矩阵，未私自启用未经验证的后端路径；`unsupported` 目标均在 `shaders.json` 明确登记原因）。
 
 ## 6. 关联文档
 
