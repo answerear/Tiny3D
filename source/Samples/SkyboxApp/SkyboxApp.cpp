@@ -23,6 +23,7 @@
  ******************************************************************************/
 
 #include "SkyboxApp.h"
+#include "../Common/SampleShaders.h"
 
 
 #define ARCHIVE_TYPE_BUNDLE         "BundleFileSystem"
@@ -36,45 +37,6 @@ static const char *SUB_MESH_NAME = "#0";
 
 
 SkyboxApp theApp;
-
-#if defined(T3D_OS_WINDOWS)
-extern const char *SAMPLE_VERTEX_SHADER;
-extern const char *SAMPLE_PIXEL_SHADER;
-extern const char *SHADOW_VERTEX_SHADER;
-extern const char *FORWARD_VERTEX_SHADER;
-extern const char *FORWARD_PIXEL_SHADER;
-extern const char *SAMPLE_VERTEX_SHADER_GL;
-extern const char *SAMPLE_PIXEL_SHADER_GL;
-extern const char *SHADOW_VERTEX_SHADER_GL;
-extern const char *FORWARD_VERTEX_SHADER_GL;
-extern const char *FORWARD_PIXEL_SHADER_GL;
-#endif
-#if defined(T3D_OS_WINDOWS) || defined(T3D_OS_ANDROID)
-extern const unsigned char SAMPLE_VERTEX_SHADER_VK[];
-extern const size_t SAMPLE_VERTEX_SHADER_VK_SIZE;
-extern const unsigned char SAMPLE_PIXEL_SHADER_VK[];
-extern const size_t SAMPLE_PIXEL_SHADER_VK_SIZE;
-extern const unsigned char SHADOW_VERTEX_SHADER_VK[];
-extern const size_t SHADOW_VERTEX_SHADER_VK_SIZE;
-extern const unsigned char FORWARD_VERTEX_SHADER_VK[];
-extern const size_t FORWARD_VERTEX_SHADER_VK_SIZE;
-extern const unsigned char FORWARD_PIXEL_SHADER_VK[];
-extern const size_t FORWARD_PIXEL_SHADER_VK_SIZE;
-#endif
-#if defined(T3D_OS_ANDROID)
-extern const char *SAMPLE_VERTEX_SHADER_GLES;
-extern const char *SAMPLE_PIXEL_SHADER_GLES;
-extern const char *SHADOW_VERTEX_SHADER_GLES;
-extern const char *FORWARD_VERTEX_SHADER_GLES;
-extern const char *FORWARD_PIXEL_SHADER_GLES;
-#endif
-#if defined(T3D_OS_OSX)
-extern const char *SAMPLE_VERTEX_SHADER_MSL;
-extern const char *SAMPLE_PIXEL_SHADER_MSL;
-extern const char *SHADOW_VERTEX_SHADER_MSL;
-extern const char *FORWARD_VERTEX_SHADER_MSL;
-extern const char *FORWARD_PIXEL_SHADER_MSL;
-#endif
 
 
 SkyboxApp::SkyboxApp()
@@ -342,113 +304,9 @@ void SkyboxApp::buildTransparentPlanes(Transform3D *parent)
 
 PassPtr SkyboxApp::buildTransparentForwardPass()
 {
-    ShaderKeyword vkeyword;
-    vkeyword.addKeyword("");
-    vkeyword.generate();
-    ShaderKeyword pkeyword(vkeyword);
-
-    RHIRendererPtr renderer = T3D_AGENT.getActiveRHIRenderer();
-    const String rendererName = renderer->getName();
-    const SHADER_LANGUAGE shadingLang = renderer->getShadingLanguage();
-    const char *vsCode = nullptr;
-    size_t vsSize = 0;
-
-#if defined(T3D_OS_WINDOWS)
-    if (rendererName == RHIRenderer::VULKAN)
-    {
-        vsCode = reinterpret_cast<const char*>(SAMPLE_VERTEX_SHADER_VK);
-        vsSize = SAMPLE_VERTEX_SHADER_VK_SIZE;
-    }
-    else if (rendererName == RHIRenderer::OPENGL4)
-    {
-        vsCode = SAMPLE_VERTEX_SHADER_GL;
-        vsSize = strlen(SAMPLE_VERTEX_SHADER_GL);
-    }
-    else
-    {
-        vsCode = SAMPLE_VERTEX_SHADER;
-        vsSize = strlen(SAMPLE_VERTEX_SHADER);
-    }
-#elif defined(T3D_OS_ANDROID)
-    if (rendererName == RHIRenderer::VULKAN)
-    {
-        vsCode = reinterpret_cast<const char*>(SAMPLE_VERTEX_SHADER_VK);
-        vsSize = SAMPLE_VERTEX_SHADER_VK_SIZE;
-    }
-    else
-    {
-        vsCode = SAMPLE_VERTEX_SHADER_GLES;
-        vsSize = strlen(SAMPLE_VERTEX_SHADER_GLES);
-    }
-#elif defined(T3D_OS_OSX)
-    vsCode = SAMPLE_VERTEX_SHADER_MSL;
-    vsSize = strlen(SAMPLE_VERTEX_SHADER_MSL);
-#elif defined(T3D_OS_LINUX)
-    if (rendererName == RHIRenderer::VULKAN)
-    {
-        vsCode = reinterpret_cast<const char*>(SAMPLE_VERTEX_SHADER_VK);
-        vsSize = SAMPLE_VERTEX_SHADER_VK_SIZE;
-    }
-    else
-    {
-        vsCode = SAMPLE_VERTEX_SHADER_GL;
-        vsSize = strlen(SAMPLE_VERTEX_SHADER_GL);
-    }
-#endif
-
-    ShaderVariantPtr vshader = ShaderVariant::create(std::move(vkeyword), vsCode, vsSize);
-    vshader->setShaderStage(SHADER_STAGE::kVertex);
-    vshader->setLanguage(shadingLang);
-
-    const char *psCode = nullptr;
-    size_t psSize = 0;
-
-#if defined(T3D_OS_WINDOWS)
-    if (rendererName == RHIRenderer::VULKAN)
-    {
-        psCode = reinterpret_cast<const char*>(SAMPLE_PIXEL_SHADER_VK);
-        psSize = SAMPLE_PIXEL_SHADER_VK_SIZE;
-    }
-    else if (rendererName == RHIRenderer::OPENGL4)
-    {
-        psCode = SAMPLE_PIXEL_SHADER_GL;
-        psSize = strlen(SAMPLE_PIXEL_SHADER_GL);
-    }
-    else
-    {
-        psCode = SAMPLE_PIXEL_SHADER;
-        psSize = strlen(SAMPLE_PIXEL_SHADER);
-    }
-#elif defined(T3D_OS_ANDROID)
-    if (rendererName == RHIRenderer::VULKAN)
-    {
-        psCode = reinterpret_cast<const char*>(SAMPLE_PIXEL_SHADER_VK);
-        psSize = SAMPLE_PIXEL_SHADER_VK_SIZE;
-    }
-    else
-    {
-        psCode = SAMPLE_PIXEL_SHADER_GLES;
-        psSize = strlen(SAMPLE_PIXEL_SHADER_GLES);
-    }
-#elif defined(T3D_OS_OSX)
-    psCode = SAMPLE_PIXEL_SHADER_MSL;
-    psSize = strlen(SAMPLE_PIXEL_SHADER_MSL);
-#elif defined(T3D_OS_LINUX)
-    if (rendererName == RHIRenderer::VULKAN)
-    {
-        psCode = reinterpret_cast<const char*>(SAMPLE_PIXEL_SHADER_VK);
-        psSize = SAMPLE_PIXEL_SHADER_VK_SIZE;
-    }
-    else
-    {
-        psCode = SAMPLE_PIXEL_SHADER_GL;
-        psSize = strlen(SAMPLE_PIXEL_SHADER_GL);
-    }
-#endif
-
-    ShaderVariantPtr pshader = ShaderVariant::create(std::move(pkeyword), psCode, psSize);
-    pshader->setShaderStage(SHADER_STAGE::kPixel);
-    pshader->setLanguage(shadingLang);
+    ShaderVariantPtr vshader = createCommonSampleShaderVariant(CommonSampleShader::kSampleVS);
+    ShaderVariantPtr pshader = createCommonSampleShaderVariant(CommonSampleShader::kSamplePS);
+    T3D_ASSERT(vshader != nullptr && pshader != nullptr);
 
     PassPtr pass = Pass::create("TransparentForwardBase");
     TResult ret = pass->addShaderVariant(vshader->getShaderKeyword(), vshader);
@@ -611,64 +469,8 @@ MeshPtr SkyboxApp::buildVerticalQuadMesh(const String &name, const Tiny3D::UUID 
 
 PassPtr SkyboxApp::buildShadowPass()
 {
-    ShaderKeyword vkeyword;
-    vkeyword.addKeyword("");
-    vkeyword.generate();
-
-    RHIRendererPtr renderer = T3D_AGENT.getActiveRHIRenderer();
-    const String rendererName = renderer->getName();
-    const SHADER_LANGUAGE shadingLang = renderer->getShadingLanguage();
-    const char *vsCode = nullptr;
-    size_t vsSize = 0;
-
-#if defined(T3D_OS_WINDOWS)
-    if (rendererName == RHIRenderer::VULKAN)
-    {
-        vsCode = reinterpret_cast<const char*>(SHADOW_VERTEX_SHADER_VK);
-        vsSize = SHADOW_VERTEX_SHADER_VK_SIZE;
-    }
-    else if (rendererName == RHIRenderer::OPENGL4)
-    {
-        vsCode = SHADOW_VERTEX_SHADER_GL;
-        vsSize = strlen(SHADOW_VERTEX_SHADER_GL);
-    }
-    else  // DirectX/HLSL
-    {
-        vsCode = SHADOW_VERTEX_SHADER;
-        vsSize = strlen(SHADOW_VERTEX_SHADER);
-    }
-#elif defined(T3D_OS_ANDROID)
-    if (rendererName == RHIRenderer::VULKAN)
-    {
-        vsCode = reinterpret_cast<const char*>(SHADOW_VERTEX_SHADER_VK);
-        vsSize = SHADOW_VERTEX_SHADER_VK_SIZE;
-    }
-    else  // OpenGL ES
-    {
-        vsCode = SHADOW_VERTEX_SHADER_GLES;
-        vsSize = strlen(SHADOW_VERTEX_SHADER_GLES);
-    }
-#elif defined(T3D_OS_IOS)
-    // TODO: Metal or GLES
-#elif defined(T3D_OS_OSX)
-    vsCode = SHADOW_VERTEX_SHADER_MSL;
-    vsSize = strlen(SHADOW_VERTEX_SHADER_MSL);
-#elif defined(T3D_OS_LINUX)
-    if (rendererName == RHIRenderer::VULKAN)
-    {
-        vsCode = reinterpret_cast<const char*>(SHADOW_VERTEX_SHADER_VK);
-        vsSize = SHADOW_VERTEX_SHADER_VK_SIZE;
-    }
-    else  // OpenGL4
-    {
-        vsCode = SHADOW_VERTEX_SHADER_GL;
-        vsSize = strlen(SHADOW_VERTEX_SHADER_GL);
-    }
-#endif
-
-    ShaderVariantPtr vshader = ShaderVariant::create(std::move(vkeyword), vsCode, vsSize);
-    vshader->setShaderStage(SHADER_STAGE::kVertex);
-    vshader->setLanguage(shadingLang);
+    ShaderVariantPtr vshader = createCommonSampleShaderVariant(CommonSampleShader::kShadowVS);
+    T3D_ASSERT(vshader != nullptr);
 
     PassPtr pass = Pass::create("ShadowCaster");
     TResult ret = pass->addShaderVariant(vshader->getShaderKeyword(), vshader);
@@ -694,117 +496,9 @@ PassPtr SkyboxApp::buildShadowPass()
 
 PassPtr SkyboxApp::buildForwardPass()
 {
-    ShaderKeyword vkeyword;
-    vkeyword.addKeyword("");
-    vkeyword.generate();
-    ShaderKeyword pkeyword(vkeyword);
-
-    RHIRendererPtr renderer = T3D_AGENT.getActiveRHIRenderer();
-    const String rendererName = renderer->getName();
-    const SHADER_LANGUAGE shadingLang = renderer->getShadingLanguage();
-    const char *vsCode = nullptr;
-    size_t vsSize = 0;
-
-#if defined(T3D_OS_WINDOWS)
-    if (rendererName == RHIRenderer::VULKAN)
-    {
-        vsCode = reinterpret_cast<const char*>(FORWARD_VERTEX_SHADER_VK);
-        vsSize = FORWARD_VERTEX_SHADER_VK_SIZE;
-    }
-    else if (rendererName == RHIRenderer::OPENGL4)
-    {
-        vsCode = FORWARD_VERTEX_SHADER_GL;
-        vsSize = strlen(FORWARD_VERTEX_SHADER_GL);
-    }
-    else  // DirectX/HLSL
-    {
-        vsCode = FORWARD_VERTEX_SHADER;
-        vsSize = strlen(FORWARD_VERTEX_SHADER);
-    }
-#elif defined(T3D_OS_ANDROID)
-    if (rendererName == RHIRenderer::VULKAN)
-    {
-        vsCode = reinterpret_cast<const char*>(FORWARD_VERTEX_SHADER_VK);
-        vsSize = FORWARD_VERTEX_SHADER_VK_SIZE;
-    }
-    else  // OpenGL ES
-    {
-        vsCode = FORWARD_VERTEX_SHADER_GLES;
-        vsSize = strlen(FORWARD_VERTEX_SHADER_GLES);
-    }
-#elif defined(T3D_OS_IOS)
-    // TODO: Metal or GLES
-#elif defined(T3D_OS_OSX)
-    vsCode = FORWARD_VERTEX_SHADER_MSL;
-    vsSize = strlen(FORWARD_VERTEX_SHADER_MSL);
-#elif defined(T3D_OS_LINUX)
-    if (rendererName == RHIRenderer::VULKAN)
-    {
-        vsCode = reinterpret_cast<const char*>(FORWARD_VERTEX_SHADER_VK);
-        vsSize = FORWARD_VERTEX_SHADER_VK_SIZE;
-    }
-    else  // OpenGL4
-    {
-        vsCode = FORWARD_VERTEX_SHADER_GL;
-        vsSize = strlen(FORWARD_VERTEX_SHADER_GL);
-    }
-#endif
-
-    ShaderVariantPtr vshader = ShaderVariant::create(std::move(vkeyword), vsCode, vsSize);
-    vshader->setShaderStage(SHADER_STAGE::kVertex);
-    vshader->setLanguage(shadingLang);
-
-    const char *psCode = nullptr;
-    size_t psSize = 0;
-
-#if defined(T3D_OS_WINDOWS)
-    if (rendererName == RHIRenderer::VULKAN)
-    {
-        psCode = reinterpret_cast<const char*>(FORWARD_PIXEL_SHADER_VK);
-        psSize = FORWARD_PIXEL_SHADER_VK_SIZE;
-    }
-    else if (rendererName == RHIRenderer::OPENGL4)
-    {
-        psCode = FORWARD_PIXEL_SHADER_GL;
-        psSize = strlen(FORWARD_PIXEL_SHADER_GL);
-    }
-    else  // DirectX/HLSL
-    {
-        psCode = FORWARD_PIXEL_SHADER;
-        psSize = strlen(FORWARD_PIXEL_SHADER);
-    }
-#elif defined(T3D_OS_ANDROID)
-    if (rendererName == RHIRenderer::VULKAN)
-    {
-        psCode = reinterpret_cast<const char*>(FORWARD_PIXEL_SHADER_VK);
-        psSize = FORWARD_PIXEL_SHADER_VK_SIZE;
-    }
-    else  // OpenGL ES
-    {
-        psCode = FORWARD_PIXEL_SHADER_GLES;
-        psSize = strlen(FORWARD_PIXEL_SHADER_GLES);
-    }
-#elif defined(T3D_OS_IOS)
-    // TODO: Metal or GLES
-#elif defined(T3D_OS_OSX)
-    psCode = FORWARD_PIXEL_SHADER_MSL;
-    psSize = strlen(FORWARD_PIXEL_SHADER_MSL);
-#elif defined(T3D_OS_LINUX)
-    if (rendererName == RHIRenderer::VULKAN)
-    {
-        psCode = reinterpret_cast<const char*>(FORWARD_PIXEL_SHADER_VK);
-        psSize = FORWARD_PIXEL_SHADER_VK_SIZE;
-    }
-    else  // OpenGL4
-    {
-        psCode = FORWARD_PIXEL_SHADER_GL;
-        psSize = strlen(FORWARD_PIXEL_SHADER_GL);
-    }
-#endif
-
-    ShaderVariantPtr pshader = ShaderVariant::create(std::move(pkeyword), psCode, psSize);
-    pshader->setShaderStage(SHADER_STAGE::kPixel);
-    pshader->setLanguage(shadingLang);
+    ShaderVariantPtr vshader = createCommonSampleShaderVariant(CommonSampleShader::kForwardVS);
+    ShaderVariantPtr pshader = createCommonSampleShaderVariant(CommonSampleShader::kForwardPS);
+    T3D_ASSERT(vshader != nullptr && pshader != nullptr);
 
     PassPtr pass = Pass::create("ForwardBase");
     TResult ret = pass->addShaderVariant(vshader->getShaderKeyword(), vshader);

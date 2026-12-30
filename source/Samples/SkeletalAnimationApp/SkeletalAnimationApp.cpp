@@ -45,59 +45,6 @@ const char *DEFINE_GPU_SKIN = "T3D_GPU_SKIN";
 
 SkeletalAnimationApp theApp;
 
-#if defined(T3D_OS_WINDOWS)
-// extern const char *SAMPLE_LIT_VERTEX_SHADER;
-// extern const char *SAMPLE_LIT_PIXEL_SHADER;
-extern const char *FORWARD_VERTEX_SHADER;
-extern const char *SHADOW_VERTEX_SHADER;
-extern const char *SKIN_SHADOW_VERTEX_SHADER;
-extern const char *SKIN_FORWARD_VERTEX_SHADER;
-extern const char *FORWARD_PIXEL_SHADER;
-extern const char *GPU_SKIN_SHADOW_VERTEX_SHADER;
-extern const char *GPU_SKIN_FORWARD_VERTEX_SHADER;
-extern const char *FORWARD_VERTEX_SHADER_GL;
-extern const char *SHADOW_VERTEX_SHADER_GL;
-extern const char *SKIN_SHADOW_VERTEX_SHADER_GL;
-extern const char *SKIN_FORWARD_VERTEX_SHADER_GL;
-extern const char *FORWARD_PIXEL_SHADER_GL;
-extern const char *GPU_SKIN_SHADOW_VERTEX_SHADER_GL;
-extern const char *GPU_SKIN_FORWARD_VERTEX_SHADER_GL;
-#endif
-#if defined(T3D_OS_WINDOWS) || defined(T3D_OS_ANDROID)
-extern const unsigned char FORWARD_VERTEX_SHADER_VK[];
-extern const size_t FORWARD_VERTEX_SHADER_VK_SIZE;
-extern const unsigned char SHADOW_VERTEX_SHADER_VK[];
-extern const size_t SHADOW_VERTEX_SHADER_VK_SIZE;
-extern const unsigned char SKIN_SHADOW_VERTEX_SHADER_VK[];
-extern const size_t SKIN_SHADOW_VERTEX_SHADER_VK_SIZE;
-extern const unsigned char SKIN_FORWARD_VERTEX_SHADER_VK[];
-extern const size_t SKIN_FORWARD_VERTEX_SHADER_VK_SIZE;
-extern const unsigned char FORWARD_PIXEL_SHADER_VK[];
-extern const size_t FORWARD_PIXEL_SHADER_VK_SIZE;
-extern const unsigned char GPU_SKIN_SHADOW_VERTEX_SHADER_VK[];
-extern const size_t GPU_SKIN_SHADOW_VERTEX_SHADER_VK_SIZE;
-extern const unsigned char GPU_SKIN_FORWARD_VERTEX_SHADER_VK[];
-extern const size_t GPU_SKIN_FORWARD_VERTEX_SHADER_VK_SIZE;
-#endif
-#if defined(T3D_OS_ANDROID)
-extern const char *FORWARD_VERTEX_SHADER_GLES;
-extern const char *SHADOW_VERTEX_SHADER_GLES;
-extern const char *SKIN_SHADOW_VERTEX_SHADER_GLES;
-extern const char *SKIN_FORWARD_VERTEX_SHADER_GLES;
-extern const char *FORWARD_PIXEL_SHADER_GLES;
-extern const char *GPU_SKIN_SHADOW_VERTEX_SHADER_GLES;
-extern const char *GPU_SKIN_FORWARD_VERTEX_SHADER_GLES;
-#endif
-#if defined(T3D_OS_OSX)
-extern const char *FORWARD_VERTEX_SHADER_MSL;
-extern const char *SHADOW_VERTEX_SHADER_MSL;
-extern const char *SKIN_SHADOW_VERTEX_SHADER_MSL;
-extern const char *SKIN_FORWARD_VERTEX_SHADER_MSL;
-extern const char *FORWARD_PIXEL_SHADER_MSL;
-extern const char *GPU_SKIN_SHADOW_VERTEX_SHADER_MSL;
-extern const char *GPU_SKIN_FORWARD_VERTEX_SHADER_MSL;
-#endif
-
 SkeletalAnimationApp::SkeletalAnimationApp()
 {
 }
@@ -141,206 +88,19 @@ TResult SkeletalAnimationApp::applicationDidFinishLaunching(int32_t argc, char *
     light->setSpecularIntensity(1.0f);
 
     // cube shader & material
-    const String rendererName = T3D_AGENT.getActiveRHIRenderer()->getName();
-    bool isVK = (rendererName == RHIRenderer::VULKAN);
-#if defined(T3D_OS_ANDROID)
-    bool isGLES = true;  // Android: non-VK uses GLES
-    bool isGL = false;
-#elif defined(T3D_OS_WINDOWS) || defined(T3D_OS_LINUX)
-    bool isGLES = false;
-    bool isGL = (rendererName == RHIRenderer::OPENGL4);
-#else
-    bool isGLES = false;
-    bool isGL = false;
-#endif
-
-    const char *skinForwardVS = nullptr;
-    size_t skinForwardVSSize = 0;
-    const char *skinShadowVS = nullptr;
-    size_t skinShadowVSSize = 0;
-    const char *gpuSkinForwardVS = nullptr;
-    size_t gpuSkinForwardVSSize = 0;
-    const char *gpuSkinShadowVS = nullptr;
-    size_t gpuSkinShadowVSSize = 0;
-
-#if defined(T3D_OS_WINDOWS)
-    if (isVK)
-    {
-        skinForwardVS = reinterpret_cast<const char*>(SKIN_FORWARD_VERTEX_SHADER_VK);
-        skinForwardVSSize = SKIN_FORWARD_VERTEX_SHADER_VK_SIZE;
-        skinShadowVS = reinterpret_cast<const char*>(SKIN_SHADOW_VERTEX_SHADER_VK);
-        skinShadowVSSize = SKIN_SHADOW_VERTEX_SHADER_VK_SIZE;
-        gpuSkinForwardVS = reinterpret_cast<const char*>(GPU_SKIN_FORWARD_VERTEX_SHADER_VK);
-        gpuSkinForwardVSSize = GPU_SKIN_FORWARD_VERTEX_SHADER_VK_SIZE;
-        gpuSkinShadowVS = reinterpret_cast<const char*>(GPU_SKIN_SHADOW_VERTEX_SHADER_VK);
-        gpuSkinShadowVSSize = GPU_SKIN_SHADOW_VERTEX_SHADER_VK_SIZE;
-    }
-    else if (isGL)
-    {
-        skinForwardVS = SKIN_FORWARD_VERTEX_SHADER_GL;
-        skinForwardVSSize = strlen(SKIN_FORWARD_VERTEX_SHADER_GL);
-        skinShadowVS = SKIN_SHADOW_VERTEX_SHADER_GL;
-        skinShadowVSSize = strlen(SKIN_SHADOW_VERTEX_SHADER_GL);
-        gpuSkinForwardVS = GPU_SKIN_FORWARD_VERTEX_SHADER_GL;
-        gpuSkinForwardVSSize = strlen(GPU_SKIN_FORWARD_VERTEX_SHADER_GL);
-        gpuSkinShadowVS = GPU_SKIN_SHADOW_VERTEX_SHADER_GL;
-        gpuSkinShadowVSSize = strlen(GPU_SKIN_SHADOW_VERTEX_SHADER_GL);
-    }
-    else  // DirectX/HLSL
-    {
-        skinForwardVS = SKIN_FORWARD_VERTEX_SHADER;
-        skinForwardVSSize = strlen(SKIN_FORWARD_VERTEX_SHADER);
-        skinShadowVS = SKIN_SHADOW_VERTEX_SHADER;
-        skinShadowVSSize = strlen(SKIN_SHADOW_VERTEX_SHADER);
-        gpuSkinForwardVS = GPU_SKIN_FORWARD_VERTEX_SHADER;
-        gpuSkinForwardVSSize = strlen(GPU_SKIN_FORWARD_VERTEX_SHADER);
-        gpuSkinShadowVS = GPU_SKIN_SHADOW_VERTEX_SHADER;
-        gpuSkinShadowVSSize = strlen(GPU_SKIN_SHADOW_VERTEX_SHADER);
-    }
-#elif defined(T3D_OS_ANDROID)
-    if (isVK)
-    {
-        skinForwardVS = reinterpret_cast<const char*>(SKIN_FORWARD_VERTEX_SHADER_VK);
-        skinForwardVSSize = SKIN_FORWARD_VERTEX_SHADER_VK_SIZE;
-        skinShadowVS = reinterpret_cast<const char*>(SKIN_SHADOW_VERTEX_SHADER_VK);
-        skinShadowVSSize = SKIN_SHADOW_VERTEX_SHADER_VK_SIZE;
-        gpuSkinForwardVS = reinterpret_cast<const char*>(GPU_SKIN_FORWARD_VERTEX_SHADER_VK);
-        gpuSkinForwardVSSize = GPU_SKIN_FORWARD_VERTEX_SHADER_VK_SIZE;
-        gpuSkinShadowVS = reinterpret_cast<const char*>(GPU_SKIN_SHADOW_VERTEX_SHADER_VK);
-        gpuSkinShadowVSSize = GPU_SKIN_SHADOW_VERTEX_SHADER_VK_SIZE;
-    }
-    else  // OpenGL ES
-    {
-        skinForwardVS = SKIN_FORWARD_VERTEX_SHADER_GLES;
-        skinForwardVSSize = strlen(SKIN_FORWARD_VERTEX_SHADER_GLES);
-        skinShadowVS = SKIN_SHADOW_VERTEX_SHADER_GLES;
-        skinShadowVSSize = strlen(SKIN_SHADOW_VERTEX_SHADER_GLES);
-        gpuSkinForwardVS = GPU_SKIN_FORWARD_VERTEX_SHADER_GLES;
-        gpuSkinForwardVSSize = strlen(GPU_SKIN_FORWARD_VERTEX_SHADER_GLES);
-        gpuSkinShadowVS = GPU_SKIN_SHADOW_VERTEX_SHADER_GLES;
-        gpuSkinShadowVSSize = strlen(GPU_SKIN_SHADOW_VERTEX_SHADER_GLES);
-    }
-#elif defined(T3D_OS_IOS)
-    // TODO: Metal or GLES
-#elif defined(T3D_OS_OSX)
-    if (rendererName == RHIRenderer::METAL)
-    {
-        skinForwardVS = SKIN_FORWARD_VERTEX_SHADER_MSL;
-        skinForwardVSSize = strlen(SKIN_FORWARD_VERTEX_SHADER_MSL);
-        skinShadowVS = SKIN_SHADOW_VERTEX_SHADER_MSL;
-        skinShadowVSSize = strlen(SKIN_SHADOW_VERTEX_SHADER_MSL);
-        gpuSkinForwardVS = GPU_SKIN_FORWARD_VERTEX_SHADER_MSL;
-        gpuSkinForwardVSSize = strlen(GPU_SKIN_FORWARD_VERTEX_SHADER_MSL);
-        gpuSkinShadowVS = GPU_SKIN_SHADOW_VERTEX_SHADER_MSL;
-        gpuSkinShadowVSSize = strlen(GPU_SKIN_SHADOW_VERTEX_SHADER_MSL);
-    }
-#elif defined(T3D_OS_LINUX)
-    if (isVK)
-    {
-        skinForwardVS = reinterpret_cast<const char*>(SKIN_FORWARD_VERTEX_SHADER_VK);
-        skinForwardVSSize = SKIN_FORWARD_VERTEX_SHADER_VK_SIZE;
-        skinShadowVS = reinterpret_cast<const char*>(SKIN_SHADOW_VERTEX_SHADER_VK);
-        skinShadowVSSize = SKIN_SHADOW_VERTEX_SHADER_VK_SIZE;
-        gpuSkinForwardVS = reinterpret_cast<const char*>(GPU_SKIN_FORWARD_VERTEX_SHADER_VK);
-        gpuSkinForwardVSSize = GPU_SKIN_FORWARD_VERTEX_SHADER_VK_SIZE;
-        gpuSkinShadowVS = reinterpret_cast<const char*>(GPU_SKIN_SHADOW_VERTEX_SHADER_VK);
-        gpuSkinShadowVSSize = GPU_SKIN_SHADOW_VERTEX_SHADER_VK_SIZE;
-    }
-    else  // OpenGL4
-    {
-        skinForwardVS = SKIN_FORWARD_VERTEX_SHADER_GL;
-        skinForwardVSSize = strlen(SKIN_FORWARD_VERTEX_SHADER_GL);
-        skinShadowVS = SKIN_SHADOW_VERTEX_SHADER_GL;
-        skinShadowVSSize = strlen(SKIN_SHADOW_VERTEX_SHADER_GL);
-        gpuSkinForwardVS = GPU_SKIN_FORWARD_VERTEX_SHADER_GL;
-        gpuSkinForwardVSSize = strlen(GPU_SKIN_FORWARD_VERTEX_SHADER_GL);
-        gpuSkinShadowVS = GPU_SKIN_SHADOW_VERTEX_SHADER_GL;
-        gpuSkinShadowVSSize = strlen(GPU_SKIN_SHADOW_VERTEX_SHADER_GL);
-    }
-#endif
-
     ShaderPtr shader = buildShader("Cube-Shader",
-        skinForwardVS, skinForwardVSSize,
-        skinShadowVS, skinShadowVSSize,
-        gpuSkinForwardVS, gpuSkinForwardVSSize,
-        gpuSkinShadowVS, gpuSkinShadowVSSize);
+        CommonSampleShader::kSkinForwardVS,
+        CommonSampleShader::kSkinShadowVS,
+        CommonSampleShader::kGpuSkinForwardVS,
+        CommonSampleShader::kGpuSkinShadowVS);
     mCubeMaterial = buildArmMaterial(shader);
-    
+
     // plane shader & material
-    const char *planeForwardVS = nullptr;
-    size_t planeForwardVSSize = 0;
-    const char *planeShadowVS = nullptr;
-    size_t planeShadowVSSize = 0;
-
-#if defined(T3D_OS_WINDOWS)
-    if (isVK)
-    {
-        planeForwardVS = reinterpret_cast<const char*>(FORWARD_VERTEX_SHADER_VK);
-        planeForwardVSSize = FORWARD_VERTEX_SHADER_VK_SIZE;
-        planeShadowVS = reinterpret_cast<const char*>(SHADOW_VERTEX_SHADER_VK);
-        planeShadowVSSize = SHADOW_VERTEX_SHADER_VK_SIZE;
-    }
-    else if (isGL)
-    {
-        planeForwardVS = FORWARD_VERTEX_SHADER_GL;
-        planeForwardVSSize = strlen(FORWARD_VERTEX_SHADER_GL);
-        planeShadowVS = SHADOW_VERTEX_SHADER_GL;
-        planeShadowVSSize = strlen(SHADOW_VERTEX_SHADER_GL);
-    }
-    else  // DirectX/HLSL
-    {
-        planeForwardVS = FORWARD_VERTEX_SHADER;
-        planeForwardVSSize = strlen(FORWARD_VERTEX_SHADER);
-        planeShadowVS = SHADOW_VERTEX_SHADER;
-        planeShadowVSSize = strlen(SHADOW_VERTEX_SHADER);
-    }
-#elif defined(T3D_OS_ANDROID)
-    if (isVK)
-    {
-        planeForwardVS = reinterpret_cast<const char*>(FORWARD_VERTEX_SHADER_VK);
-        planeForwardVSSize = FORWARD_VERTEX_SHADER_VK_SIZE;
-        planeShadowVS = reinterpret_cast<const char*>(SHADOW_VERTEX_SHADER_VK);
-        planeShadowVSSize = SHADOW_VERTEX_SHADER_VK_SIZE;
-    }
-    else  // OpenGL ES
-    {
-        planeForwardVS = FORWARD_VERTEX_SHADER_GLES;
-        planeForwardVSSize = strlen(FORWARD_VERTEX_SHADER_GLES);
-        planeShadowVS = SHADOW_VERTEX_SHADER_GLES;
-        planeShadowVSSize = strlen(SHADOW_VERTEX_SHADER_GLES);
-    }
-#elif defined(T3D_OS_IOS)
-    // TODO: Metal or GLES
-#elif defined(T3D_OS_OSX)
-    if (rendererName == RHIRenderer::METAL)
-    {
-        planeForwardVS = FORWARD_VERTEX_SHADER_MSL;
-        planeForwardVSSize = strlen(FORWARD_VERTEX_SHADER_MSL);
-        planeShadowVS = SHADOW_VERTEX_SHADER_MSL;
-        planeShadowVSSize = strlen(SHADOW_VERTEX_SHADER_MSL);
-    }
-#elif defined(T3D_OS_LINUX)
-    if (isVK)
-    {
-        planeForwardVS = reinterpret_cast<const char*>(FORWARD_VERTEX_SHADER_VK);
-        planeForwardVSSize = FORWARD_VERTEX_SHADER_VK_SIZE;
-        planeShadowVS = reinterpret_cast<const char*>(SHADOW_VERTEX_SHADER_VK);
-        planeShadowVSSize = SHADOW_VERTEX_SHADER_VK_SIZE;
-    }
-    else  // OpenGL4
-    {
-        planeForwardVS = FORWARD_VERTEX_SHADER_GL;
-        planeForwardVSSize = strlen(FORWARD_VERTEX_SHADER_GL);
-        planeShadowVS = SHADOW_VERTEX_SHADER_GL;
-        planeShadowVSSize = strlen(SHADOW_VERTEX_SHADER_GL);
-    }
-#endif
-
     shader = buildShader("Plane-Shader",
-        planeForwardVS, planeForwardVSSize,
-        planeShadowVS, planeShadowVSSize,
-        gpuSkinShadowVS, gpuSkinShadowVSSize,
-        gpuSkinShadowVS, gpuSkinShadowVSSize);
+        CommonSampleShader::kForwardVS,
+        CommonSampleShader::kShadowVS,
+        CommonSampleShader::kGpuSkinShadowVS,
+        CommonSampleShader::kGpuSkinShadowVS);
     mPlaneMaterial = buildPlaneMaterial(shader);
 
     // cube mesh
@@ -426,19 +186,13 @@ void SkeletalAnimationApp::buildCamera(Transform3D *parent)
     T3D_ASSERT(frustum != nullptr);
 }
 
-PassPtr SkeletalAnimationApp::buildShadowPass(const char *vs, size_t vsSize, const char *vs4GPU, size_t vs4GPUSize)
+PassPtr SkeletalAnimationApp::buildShadowPass(
+    CommonSampleShader vs,
+    CommonSampleShader vs4GPU)
 {
-    const SHADER_LANGUAGE shadingLang = T3D_AGENT.getActiveRHIRenderer()->getShadingLanguage();
-
-    // CPU_SKIN keyword for shadow pass
-    ShaderKeyword keyCPUSkin;
-    keyCPUSkin.addKeyword("");
-    keyCPUSkin.generate();
-
-    // vertex shader for shadow pass
-    ShaderVariantPtr vshader = ShaderVariant::create(std::move(keyCPUSkin), vs, vsSize);
-    vshader->setShaderStage(SHADER_STAGE::kVertex);
-    vshader->setLanguage(shadingLang);
+    // vertex shader for shadow pass (CPU skin)
+    ShaderVariantPtr vshader = createCommonSampleShaderVariant(vs);
+    T3D_ASSERT(vshader != nullptr);
 
     // GPU_SKIN keyword for shadow pass
     ShaderKeyword keyGPUSkin;
@@ -446,9 +200,8 @@ PassPtr SkeletalAnimationApp::buildShadowPass(const char *vs, size_t vsSize, con
     keyGPUSkin.generate();
 
     // GPU skin vertex shader for shadow pass
-    ShaderVariantPtr vshader4GPU = ShaderVariant::create(std::move(keyGPUSkin), vs4GPU, vs4GPUSize);
-    vshader4GPU->setShaderStage(SHADER_STAGE::kVertex);
-    vshader4GPU->setLanguage(shadingLang);
+    ShaderVariantPtr vshader4GPU = createCommonSampleShaderVariant(vs4GPU, std::move(keyGPUSkin));
+    T3D_ASSERT(vshader4GPU != nullptr);
 
     // shadow pass
     PassPtr pass = Pass::create("ShadowCaster");
@@ -479,21 +232,13 @@ PassPtr SkeletalAnimationApp::buildShadowPass(const char *vs, size_t vsSize, con
     return pass;
 }
 
-PassPtr SkeletalAnimationApp::buildForwardPass(const char *vs, size_t vsSize, const char *vs4GPU, size_t vs4GPUSize)
+PassPtr SkeletalAnimationApp::buildForwardPass(
+    CommonSampleShader vs,
+    CommonSampleShader vs4GPU)
 {
-    RHIRendererPtr renderer = T3D_AGENT.getActiveRHIRenderer();
-    const SHADER_LANGUAGE shadingLang = renderer->getShadingLanguage();
-
-    // vertex & pixel shader keyword for forward pass
-    ShaderKeyword keyCPUSkin;
-    keyCPUSkin.addKeyword("");
-    keyCPUSkin.generate();
-    ShaderKeyword pkeyword(keyCPUSkin);
-    
-    // vertex shader for forward pass 
-    ShaderVariantPtr vshader = ShaderVariant::create(std::move(keyCPUSkin), vs, vsSize);
-    vshader->setShaderStage(SHADER_STAGE::kVertex);
-    vshader->setLanguage(shadingLang);
+    // vertex shader for forward pass (CPU skin)
+    ShaderVariantPtr vshader = createCommonSampleShaderVariant(vs);
+    T3D_ASSERT(vshader != nullptr);
 
     // GPU_SKIN keyword for forward pass
     ShaderKeyword keyGPUSkin;
@@ -501,66 +246,12 @@ PassPtr SkeletalAnimationApp::buildForwardPass(const char *vs, size_t vsSize, co
     keyGPUSkin.generate();
 
     // GPU skin vertex shader for forward pass
-    ShaderVariantPtr vshader4GPU = ShaderVariant::create(std::move(keyGPUSkin), vs4GPU, vs4GPUSize);
-    vshader4GPU->setShaderStage(SHADER_STAGE::kVertex);
-    vshader4GPU->setLanguage(shadingLang);
+    ShaderVariantPtr vshader4GPU = createCommonSampleShaderVariant(vs4GPU, std::move(keyGPUSkin));
+    T3D_ASSERT(vshader4GPU != nullptr);
 
     // pixel shader for forward pass
-    const String rendererName = renderer->getName();
-    const char *psCode = nullptr;
-    size_t psSize = 0;
-
-#if defined(T3D_OS_WINDOWS)
-    if (rendererName == RHIRenderer::VULKAN)
-    {
-        psCode = reinterpret_cast<const char*>(FORWARD_PIXEL_SHADER_VK);
-        psSize = FORWARD_PIXEL_SHADER_VK_SIZE;
-    }
-    else if (rendererName == RHIRenderer::OPENGL4)
-    {
-        psCode = FORWARD_PIXEL_SHADER_GL;
-        psSize = strlen(FORWARD_PIXEL_SHADER_GL);
-    }
-    else  // DirectX/HLSL
-    {
-        psCode = FORWARD_PIXEL_SHADER;
-        psSize = strlen(FORWARD_PIXEL_SHADER);
-    }
-#elif defined(T3D_OS_ANDROID)
-    if (rendererName == RHIRenderer::VULKAN)
-    {
-        psCode = reinterpret_cast<const char*>(FORWARD_PIXEL_SHADER_VK);
-        psSize = FORWARD_PIXEL_SHADER_VK_SIZE;
-    }
-    else  // OpenGL ES
-    {
-        psCode = FORWARD_PIXEL_SHADER_GLES;
-        psSize = strlen(FORWARD_PIXEL_SHADER_GLES);
-    }
-#elif defined(T3D_OS_IOS)
-    // TODO: Metal or GLES
-#elif defined(T3D_OS_OSX)
-    if (rendererName == RHIRenderer::METAL)
-    {
-        psCode = FORWARD_PIXEL_SHADER_MSL;
-        psSize = strlen(FORWARD_PIXEL_SHADER_MSL);
-    }
-#elif defined(T3D_OS_LINUX)
-    if (rendererName == RHIRenderer::VULKAN)
-    {
-        psCode = reinterpret_cast<const char*>(FORWARD_PIXEL_SHADER_VK);
-        psSize = FORWARD_PIXEL_SHADER_VK_SIZE;
-    }
-    else  // OpenGL4
-    {
-        psCode = FORWARD_PIXEL_SHADER_GL;
-        psSize = strlen(FORWARD_PIXEL_SHADER_GL);
-    }
-#endif
-
-    ShaderVariantPtr pshader = ShaderVariant::create(std::move(pkeyword), psCode, psSize);
-    pshader->setShaderStage(SHADER_STAGE::kPixel);
-    pshader->setLanguage(shadingLang);
+    ShaderVariantPtr pshader = createCommonSampleShaderVariant(CommonSampleShader::kForwardPS);
+    T3D_ASSERT(pshader != nullptr);
 
     // forward pass
     PassPtr pass = Pass::create("ForwardBase");
@@ -592,13 +283,18 @@ PassPtr SkeletalAnimationApp::buildForwardPass(const char *vs, size_t vsSize, co
 }
 
 
-ShaderPtr SkeletalAnimationApp::buildShader(const String &name, const char *forwardVS, size_t forwardVSSize, const char *shadowVS, size_t shadowVSSize, const char *forwardVS4GPU, size_t forwardVS4GPUSize, const char *shadowVS4GPU, size_t shadowVS4GPUSize)
+ShaderPtr SkeletalAnimationApp::buildShader(
+    const String &name,
+    CommonSampleShader forwardVS,
+    CommonSampleShader shadowVS,
+    CommonSampleShader forwardVS4GPU,
+    CommonSampleShader shadowVS4GPU)
 {
     // shadow pass
-    PassPtr shadowPass= buildShadowPass(shadowVS, shadowVSSize, shadowVS4GPU, shadowVS4GPUSize);
+    PassPtr shadowPass = buildShadowPass(shadowVS, shadowVS4GPU);
 
     // forward pass
-    PassPtr forwardPass = buildForwardPass(forwardVS, forwardVSSize, forwardVS4GPU, forwardVS4GPUSize);
+    PassPtr forwardPass = buildForwardPass(forwardVS, forwardVS4GPU);
 
     // technique
     TechniquePtr tech = Technique::create("Default-Technique");
