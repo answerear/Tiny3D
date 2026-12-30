@@ -17,7 +17,7 @@ if (!plugins.hasPlugin('com.android.application') ||
     return
 }
 
-def sample = projectDir.parentFile.parentFile.name
+def sample = projectDir.parentFile.parentFile.name.replaceFirst(/^\d+-/, '')
 // 这两个底层旧工程不在 Samples/CMakeLists.txt 的运行时样例列表内。
 if (sample in ['PlatformApp', 'FrameworkApp']) {
     return
