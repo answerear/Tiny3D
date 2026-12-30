@@ -521,4 +521,4 @@ grep -E "TINY3D_SDK_OSX_(ARCHITECTURES|DEPLOYMENT_TARGET)" source/bin/OSX/Debug/
 - [x] **T1-6**：修复 `source/Math/CMakeLists.txt` 的 `-msse4.1` 宿主机误判（改 `SHELL:-Xarch_x86_64 -msse4.1`）
 - [x] **T1-7**：在 `GenerateTiny3DSDK.cmake` / `Tiny3DSDK.cmake.in` / `CppBuildSystem.cpp` 中透传 `CMAKE_OSX_ARCHITECTURES`、`CMAKE_OSX_DEPLOYMENT_TARGET` 与多架构 `ONLY_ACTIVE_ARCH=NO`
 - [x] **T1-8**：清理 `Core` Windows zlib include、`T3DOSXDeviceInfo.mm` 的 `kIOMasterPortDefault`、`dependencies/dxc/VERSION.txt` 过时注释及非 Xcode 生成器的 `RmlUi` PCH 保护
-- [x] **最终验收**：Universal（`x86_64;arm64`）Debug 全量 98 目标编译通过；535 个 Tiny3D 产物 100% 双架构且 0 Homebrew 污染；`arm64` / `x86_64` / `x86_64;arm64` 三模式切换与 `rpp`/`scc`/`MeshConverter`/`TransformationApp` 双切片实机启动通过（`Release` 全量编译可按需在发布前执行）
+- [x] **最终验收**：Universal（`x86_64;arm64`）Debug 全量 98 目标编译通过；535 个 Tiny3D 产物 100% 双架构且 0 Homebrew 污染；`arm64` / `x86_64` / `x86_64;arm64` 三模式切换与 `rpp`/`scc`/`MeshConverter`/`02-TransformationApp` 双切片实机启动通过（`Release` 全量编译可按需在发布前执行）

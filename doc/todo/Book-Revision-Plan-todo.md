@@ -4,7 +4,7 @@
 > 依据：当前 `source/` 源码（分析日期 2026-11-19）
 > 状态：第 0 阶段（编辑问题修复）、第 1 阶段（章节骨架重排）、第 2 阶段（第 1–3 章按代码重写）已完成；下一步为第 3 阶段
 >
-> 第 2 阶段遗留：待补图 图1-1、图1-2、图3-1（平台层类图，04-platform.png 与代码不符）、图3-6（HelloApp 时序图）、图3-7/3-8（Windows/Android 运行截图）；待证实项见各章 book-writer 报告（macOS cmake 流程、Android APK 内插件 .so 是否齐全、Linux 下 rpp 能否编译等）。
+> 第 2 阶段遗留：待补图 图1-1、图1-2、图3-1（平台层类图，04-platform.png 与代码不符）、图3-6（01-HelloApp 时序图）、图3-7/3-8（Windows/Android 运行截图）；待证实项见各章 book-writer 报告（macOS cmake 流程、Android APK 内插件 .so 是否齐全、Linux 下 rpp 能否编译等）。
 
 ---
 
@@ -16,7 +16,7 @@
 |---|---|---|
 | 工程篇 | 一、整体设计（目标 20 条、四块架构图） | 有正文，内容为早期形态 |
 | | 二、开发环境（Windows / Android / iOS·macOS / Linux） | 有正文，内容为早期形态 |
-| | 三、第一个程序 HelloApp（目录结构、Android 工程、生成脚本、单例 / 抽象工厂 / 桥接，Application / Window / Factory / System / Engine） | 有正文，内容为早期形态 |
+| | 三、第一个程序 01-HelloApp（目录结构、Android 工程、生成脚本、单例 / 抽象工厂 / 桥接，Application / Window / Factory / System / Engine） | 有正文，内容为早期形态 |
 | 数学篇 | 四、坐标系 | 有正文 |
 | | 五、向量 | 有正文 |
 | | 六、矩阵（线性变换、行列式、逆、正交、齐次、透视、仿射分解） | 有正文 |
@@ -81,7 +81,7 @@
 
 - **渲染后端**：书稿列 GL 3.0/4.0、GLES 2.0/3.0、Vulkan、D3D9、D3D11。实际在 RHI 上可用的是 D3D11、OpenGL4、Vulkan、GLES3、Metal、Null（`source/Plugins/Renderer/CMakeLists.txt`）。D3D9、Reference3D 仍是旧 `HardwareBufferManager` 接口，未迁移到 RHI，默认不编译；OpenGLES2 只有 42 行占位；Metal 不在书稿目标里。
 - **场景管理**：书稿写"简单 Scene Graph"，实际是 GameObject-Component 架构（`source/Core/Include/Kernel/T3DGameObject.h`、`Component/`），Scene 是 Resource，另有 Prefab。
-- **地形、字体**：代码中不存在。**粒子**仅 `source/Samples/ComputeApp/ParticleSystem.h` 示例。
+- **地形、字体**：代码中不存在。**粒子**仅 `source/Samples/20-ComputeApp/ParticleSystem.h` 示例。
 - 1.2 节四块架构图（Platform / Plugins / 3rd Party / Core）已无法反映现有分层。
 
 ### 2.5 几何章节与数学库
@@ -136,7 +136,7 @@
 **第一部分 工程篇**
 1. 整体目标与架构（按现有分层重画架构图与模块依赖图）
 2. 开发环境与构建（CMake 选项、各平台生成脚本、依赖目录、Android gradle 工程）
-3. 第一个程序 HelloApp（Application / Window / Platform / Agent 最小闭环，三种设计模式）
+3. 第一个程序 01-HelloApp（Application / Window / Platform / Agent 最小闭环，三种设计模式）
 
 **第二部分 基础系统篇**
 4. 平台层（合并旧第三章平台部分与旧第十一章：工厂与适配层、Console、DeviceInfo、IO 流与 Dir、FSMonitor、Locale、进程、动态库）
@@ -187,7 +187,7 @@
 |---|---|---|
 | 一、整体设计 | 重写 | 第 1 章 |
 | 二、开发环境 | 重写 | 第 2 章 |
-| 三、HelloApp | 拆分：3.1 目录与脚本并入第 2 章；3.2–3.5 按现有代码重写 | 第 2、3、4 章 |
+| 三、01-HelloApp | 拆分：3.1 目录与脚本并入第 2 章；3.2–3.5 按现有代码重写 | 第 2、3、4 章 |
 | 四到八、数学 | 保留，统一坐标系约定；八补包围体 | 第 12–16 章 |
 | 九、几何检测 | 重写（按代码重排） | 第 17 章 |
 | 十、渲染流水线 | 移动 | 第 19 章 |

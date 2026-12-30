@@ -1,31 +1,31 @@
-# G-16 按附件清除颜色能力下沉 Core 与 `OITApp` 去 RHI 化设计方案
+# G-16 按附件清除颜色能力下沉 Core 与 `28-OITApp` 去 RHI 化设计方案
 
 > **登记日期**：2026-12-17
 >
 > **状态**：✅ 阶段一全部完成（`G16-C1`、`G16-C2`、`G16-C3` 与 `G16-C4` 均已落地并通过 D3D11 / GL4 双后端截图与读回实测；阶段二 `G16-C5` 待配合 `Pipeline-OIT-Design-todo.md` 推进）
 >
-> **定位**：在实现 G-16（`clearColor` 支持 `ColorRGBA`、按颜色附件清除与可选矩形清除）时，`source/Samples/OITApp/OITApp.cpp` 直接调用了 `T3D_AGENT.getActiveRHIContext()`、`T3D_RENDER_STATE_MGR` 以及一系列 `ctx->setRenderTarget / clearColor / clearColorRect / setBlendState / setScissorRect / map / unmap` 原语。同时，历史遗留的 `OITBehaviour.cpp`（G-10 / G-11 / G-12）也仍直接手写裸 `RHIContext` 渲染。
+> **定位**：在实现 G-16（`clearColor` 支持 `ColorRGBA`、按颜色附件清除与可选矩形清除）时，`source/Samples/28-OITApp/OITApp.cpp` 直接调用了 `T3D_AGENT.getActiveRHIContext()`、`T3D_RENDER_STATE_MGR` 以及一系列 `ctx->setRenderTarget / clearColor / clearColorRect / setBlendState / setScissorRect / map / unmap` 原语。同时，历史遗留的 `OITBehaviour.cpp`（G-10 / G-11 / G-12）也仍直接手写裸 `RHIContext` 渲染。
 >
 > 按照引擎分层原则（**Sample 只通过引擎 Core 能力驱动，不主动调用 `RHIContext` API**）以及 [`RHI-D3D11-Modern-Engine-Gaps-todo.md`](RHI-D3D11-Modern-Engine-Gaps-todo.md) §7.1「用真实场景效果直观验证、数据校验只作补充」的要求，本文档给出系统性的下沉与重构方案：
 > 1. **阶段一（G-16 能力下沉 Core + 契约归位 + 可视化验证，独立可落地）**：
 >    - `Camera` 升级 `ColorRGBA` 清屏色并新增按附件清屏色配置，`ForwardRenderPipeline` 完整承接按附件与带 Alpha 清屏；
 >    - `RenderTarget` 新增引擎级清屏门面（`clearColor` / `clearColorRect` / `clearDepthStencil`），收敛 `RHIContext` 转发；
->    - 将 `OITApp.cpp` 中纯 RHI 状态交互与负向契约测试归位至 `ComputeApp`（新增 `K38`）；
+>    - 将 `OITApp.cpp` 中纯 RHI 状态交互与负向契约测试归位至 `20-ComputeApp`（新增 `K38`）；
 >    - 清理 `OITApp.cpp` 的全部 `RHIContext` 直调，改走 `RenderTarget::clearColor*`、`RenderTexture::map/unmap` 与 `T3D_AGENT.getRenderCapabilities()`，并引入肉眼可见的双附件 MRT 清屏效果（如酒柜彩色酒瓶 WBOIT）。
 > 2. **阶段二（彻底消除 `OITBehaviour` 历史 RHI 直调，衔接 [`Pipeline-OIT-Design-todo.md`](Pipeline-OIT-Design-todo.md)）**：
->    - 在 `Material` / `RenderState` 补齐 `BlendConstant` 支持，并与 `E-05 ~ E-07`（PPLL OIT 管线化）协同，将 `OITBehaviour.cpp` 全部迁回标准 `GameObject` + `Geometry` + `Material` + `ForwardRenderPipeline`，最终实现整个 `OITApp` **零 `RHIContext` 直调**。
+>    - 在 `Material` / `RenderState` 补齐 `BlendConstant` 支持，并与 `E-05 ~ E-07`（PPLL OIT 管线化）协同，将 `OITBehaviour.cpp` 全部迁回标准 `GameObject` + `Geometry` + `Material` + `ForwardRenderPipeline`，最终实现整个 `28-OITApp` **零 `RHIContext` 直调**。
 >
 > **关联文件**：
 > - 相机与管线：`source/Core/Include/Component/T3DCamera.h`、`source/Core/Source/Component/T3DCamera.cpp`、`source/Core/Source/Render/T3DForwardRenderPipeline.cpp`
 > - 渲染目标与状态：`source/Core/Include/Render/T3DRenderTarget.h`、`source/Core/Source/Render/T3DRenderTarget.cpp`、`source/Core/Include/Render/T3DRenderState.h`
-> - 现有 Sample：`source/Samples/OITApp/*`、`source/Samples/ComputeApp/ComputeCases.cpp`
+> - 现有 Sample：`source/Samples/28-OITApp/*`、`source/Samples/20-ComputeApp/ComputeCases.cpp`
 > - 关联文档：[`RHI-D3D11-Modern-Engine-Gaps-todo.md`](RHI-D3D11-Modern-Engine-Gaps-todo.md)（G-10～G-12、G-16、§7.1）、[`Texture-Update-Core-And-Sample-Design-todo.md`](Texture-Update-Core-And-Sample-Design-todo.md)（同类上收范例）、[`Pipeline-OIT-Design-todo.md`](Pipeline-OIT-Design-todo.md)（`E-05 ~ E-07`）
 
 ---
 
 ## 1. 现状问题与架构边界拆解
 
-`OITApp` 中当前直接调用 `RHIContext` 的代码由**两块不同来源、不同粒度的逻辑**组成，不能混为一谈：
+`28-OITApp` 中当前直接调用 `RHIContext` 的代码由**两块不同来源、不同粒度的逻辑**组成，不能混为一谈：
 
 | 来源 | 文件 | 直调内容 | 根因归类 |
 |---|---|---|---|
@@ -41,7 +41,7 @@
 | **C1** | `Camera::mClearColor` 为单个 `ColorRGB`，无 Alpha，也无按附件清屏色配置 | `T3DCamera.h:194-198, 405`；`T3DForwardRenderPipeline.cpp:678` | 使用标准 `Camera` + `ForwardRenderPipeline` 渲染多附件 MRT（如 WBOIT / G-Buffer）或透明合成目标（`alpha = 0`）时，无法由管线按附件清屏，只能绕开管线手写 RHI |
 | **C2** | `RenderTarget` 为纯数据容器，缺少引擎级清屏门面 | `T3DRenderTarget.h/.cpp` | 对比 `Texture::update/blitTo/map/unmap` 与 `RenderTexture::generateMips/resize`，上层对离屏 `RenderTarget` 做离屏清除或局部 `ClearRect` 清除时只能直接拿 `RHIContext` |
 | **C3** | `OITApp.cpp` 绕过了 Core 既有门面 | `OITApp.cpp:356, 428-615` | `RenderTexture` 继承自 `Texture`，已具备 `map()` / `unmap()`；`Agent` 已具备 `getRenderCapabilities()`，但自检代码仍直接调 `ctx->map` / `ctx->unmap` / `ctx->getCapabilities()` |
-| **C4** | 纯 RHI 底层状态交互与负向契约未归位至 `ComputeApp` | `OITApp.cpp:440-515` | 「`IndependentBlend` `ColorMask=0` + 激活 `scissor` 时 `clearColor` 必须穿透生效」以及越界/负起点/depth-only RT 等纯 RHI 契约断言需要直接构造 RHI 底层状态，不应滞留在渲染 Sample 中 |
+| **C4** | 纯 RHI 底层状态交互与负向契约未归位至 `20-ComputeApp` | `OITApp.cpp:440-515` | 「`IndependentBlend` `ColorMask=0` + 激活 `scissor` 时 `clearColor` 必须穿透生效」以及越界/负起点/depth-only RT 等纯 RHI 契约断言需要直接构造 RHI 底层状态，不应滞留在渲染 Sample 中 |
 
 ### 1.2 验证形式缺口
 
@@ -200,12 +200,12 @@ TResult clearDepthStencil(Real depth = 1.0f, uint8_t stencil = 0);
 
 | 归属 | 职责边界 | 是否允许直调 `RHIContext` |
 |---|---|---|
-| **`ComputeApp`（新增 `K38`）** | 纯 RHI 层接口与底层状态隔离契约自检 | ✅ 允许（RHI 原语与契约回归测试集） |
-| **`OITApp`（Core 引擎层验证）** | 真实场景可视化验证 + 引擎层补充读回自检 | ❌ **严禁**（阶段一消除 `OITApp.cpp` 全部直调；阶段二结合 `E-05~E-07` 消除 `OITBehaviour.cpp` 历史直调） |
+| **`20-ComputeApp`（新增 `K38`）** | 纯 RHI 层接口与底层状态隔离契约自检 | ✅ 允许（RHI 原语与契约回归测试集） |
+| **`28-OITApp`（Core 引擎层验证）** | 真实场景可视化验证 + 引擎层补充读回自检 | ❌ **严禁**（阶段一消除 `OITApp.cpp` 全部直调；阶段二结合 `E-05~E-07` 消除 `OITBehaviour.cpp` 历史直调） |
 
-### 3.1 纯 RHI 契约测试归位 `ComputeApp`（新增 `K38`）
+### 3.1 纯 RHI 契约测试归位 `20-ComputeApp`（新增 `K38`）
 
-涉及文件：`source/Samples/ComputeApp/ComputeCases.cpp`
+涉及文件：`source/Samples/20-ComputeApp/ComputeCases.cpp`
 
 参照 `K37 texture update RHI contract`，新增 **`K38 clearColor RHI contract`**，完整承接目前 `OITApp.cpp` 中依赖裸 RHI 状态的 22 项测试：
 1. **带 Alpha 的整目标 `clearColor(ColorRGBA)`**：验证 `RGBA8` 与 `RGBA16F` 的 `alpha = 0.0f` 不被写死为 `1.0f`；
@@ -215,9 +215,9 @@ TResult clearDepthStencil(Real depth = 1.0f, uint8_t stencil = 0);
 5. **`clearColorRect` 精度与 Y 轴方向**：当 `caps.supportsClearColorRect == true` 时，验证 `RGBA8`、`RGBA16F`、`R32_UINT` 矩形内外逐像素精确匹配，以及 `mip 1`（`8×8`）越界裁剪（`[2,1,10,4] -> [2,1,6,4]`）；不支持时标 `SKIP`；
 6. **负向契约**：越界 `attachmentIndex` 返回 `T3D_ERR_OUT_OF_BOUND`、超长 `ColorArray` 返回 `T3D_ERR_OUT_OF_BOUND`、负起点 `ClearRect` 返回 `T3D_ERR_INVALID_PARAM`、空 `ClearRect` 返回 `T3D_OK`、depth-only RT 下 `clearColor(color)` 为 `T3D_OK` 而 `clearColor(0, color)` 返回 `T3D_ERR_OUT_OF_BOUND`。
 
-### 3.2 `OITApp` 阶段一改造：零 `RHIContext` 自检 + 画面直观验证 G-16
+### 3.2 `28-OITApp` 阶段一改造：零 `RHIContext` 自检 + 画面直观验证 G-16
 
-涉及文件：`source/Samples/OITApp/OITApp.h`、`source/Samples/OITApp/OITApp.cpp`（及可选的新增 WBOIT 场景对象/材质）
+涉及文件：`source/Samples/28-OITApp/OITApp.h`、`source/Samples/28-OITApp/OITApp.cpp`（及可选的新增 WBOIT 场景对象/材质）
 
 1. **彻底清除 `OITApp.h/.cpp` 的全部 RHI 直调**：
    - 删除 `#include "RHI/T3DRHIContext.h"`、`#include "Render/T3DBlendState.h"`；
@@ -246,7 +246,7 @@ TResult clearDepthStencil(Real depth = 1.0f, uint8_t stencil = 0);
    - `E-05`：`Camera::setTransparentMode(TransparentMode::kOITLinkedList)` + MSAA 1× 兼容与能力回退；
    - `E-06`：`ForwardRenderPipeline` 内置 `OITHeads` / `OITNodes` 管理、`T3D_OIT_PPLL` 变体、透明队列分流（A-后 / PPLL B / A-前）；
    - `E-07`：将 `OITBehaviour.cpp` 全部几何与材质迁入标准 `GameObject` + `Geometry` + `Material`，移除 `onPostRender(RHIContext *)` 中的全部手写绘制。
-3. **阶段二完成后**：整个 `source/Samples/OITApp/` 目录彻底不再包含 `#include "RHI/T3DRHIContext.h"`，与 `TextureUpdateApp` 保持同一架构洁净度。
+3. **阶段二完成后**：整个 `source/Samples/28-OITApp/` 目录彻底不再包含 `#include "RHI/T3DRHIContext.h"`，与 `29-TextureUpdateApp` 保持同一架构洁净度。
 
 ---
 
@@ -270,20 +270,20 @@ TResult clearDepthStencil(Real depth = 1.0f, uint8_t stencil = 0);
 |---|---|---|---|---|
 | **阶段一** | **G16-C1** | ✅ 已完成 | `Camera` 升级 `ColorRGBA` 清屏色并新增 `AttachmentClearColors`；`ForwardRenderPipeline::renderForward()` 接入按附件清屏 | `T3DCamera.h/.cpp`、`T3DForwardRenderPipeline.cpp` |
 | **阶段一** | **G16-C2** | ✅ 已完成 | `RenderTarget` 新增 `clearColor` / `clearColorRect` / `clearDepthStencil` 引擎级门面；顺带修补 `D3D11Context::setRenderTarget(nullptr)` 判空 | `T3DRenderTarget.h/.cpp`、`T3DD3D11Context.cpp` |
-| **阶段一** | **G16-C3** | ✅ 已完成 | `ComputeApp` 新增 `K38 clearColor RHI contract` 承接全部 RHI 状态隔离（`ColorMask=0 + scissor`）与负向契约测试 | `source/Samples/ComputeApp/ComputeCases.cpp` |
-| **阶段一** | **G16-C4** | ✅ 已完成 | 清理 `OITApp.h/.cpp` 的全部 `RHIContext` 直调，改用 Core 门面（23 项 Core 自检双后端全绿）；同时将酒吧 51 只彩色酒瓶升级为双附件 MRT WBOIT（`RT0=RGBA16F`、`RT1=RGBA8`、共享深度），支持热键 `1/2/3/4/G/P` 与命令行 `--clear-mode=1..4` 实时对照正常 MRT 清屏、Alpha 写死 1、单色统一清 0 与 `clearColorRect` 实时屏幕矩形追踪 | `source/Samples/OITApp/OITApp.h/.cpp`、`OITBehaviour.h/.cpp`、`OITShaders.h/.cpp` |
-| **阶段二** | **G16-C5** | 📋 待实施 | 补齐 `Material` / `RenderState` 的 `BlendConstant` 支持并推进 `Pipeline-OIT-Design-todo.md`（`E-05 ~ E-07`），彻底清空 `OITBehaviour.cpp` 历史 RHI 直调 | `T3DRenderState.h/.cpp`、`T3DForwardRenderPipeline.cpp`、`source/Samples/OITApp/OITBehaviour.*` |
+| **阶段一** | **G16-C3** | ✅ 已完成 | `20-ComputeApp` 新增 `K38 clearColor RHI contract` 承接全部 RHI 状态隔离（`ColorMask=0 + scissor`）与负向契约测试 | `source/Samples/20-ComputeApp/ComputeCases.cpp` |
+| **阶段一** | **G16-C4** | ✅ 已完成 | 清理 `OITApp.h/.cpp` 的全部 `RHIContext` 直调，改用 Core 门面（23 项 Core 自检双后端全绿）；同时将酒吧 51 只彩色酒瓶升级为双附件 MRT WBOIT（`RT0=RGBA16F`、`RT1=RGBA8`、共享深度），支持热键 `1/2/3/4/G/P` 与命令行 `--clear-mode=1..4` 实时对照正常 MRT 清屏、Alpha 写死 1、单色统一清 0 与 `clearColorRect` 实时屏幕矩形追踪 | `source/Samples/28-OITApp/OITApp.h/.cpp`、`OITBehaviour.h/.cpp`、`OITShaders.h/.cpp` |
+| **阶段二** | **G16-C5** | 📋 待实施 | 补齐 `Material` / `RenderState` 的 `BlendConstant` 支持并推进 `Pipeline-OIT-Design-todo.md`（`E-05 ~ E-07`），彻底清空 `OITBehaviour.cpp` 历史 RHI 直调 | `T3DRenderState.h/.cpp`、`T3DForwardRenderPipeline.cpp`、`source/Samples/28-OITApp/OITBehaviour.*` |
 
 ### 5.2 实测验证记录（2026-12-17）
 
-- **编译验收**：`T3DCore`、`T3DCoreEditor`、`D3D11Renderer`、`GL4Renderer`、`VKRenderer`、`NullRenderer`、`OITApp`、`ComputeApp`、`TinyEditor`（含 `rpp` 反射重新生成 `T3DCamera.generated.cpp`）全目标 Debug 编译通过；全仓库既有 `camera->setClearColor(ColorRGB(...))` 零改动兼容。
-- **架构洁净度验收**：`source/Samples/OITApp/OITApp.h` 与 `OITApp.cpp` 已完全移除 `T3DRHIContext.h`、`T3DBlendState.h`、`getActiveRHIContext()`、`T3D_RENDER_STATE_MGR` 及全部裸 `ctx->*` 调用。
+- **编译验收**：`T3DCore`、`T3DCoreEditor`、`D3D11Renderer`、`GL4Renderer`、`VKRenderer`、`NullRenderer`、`28-OITApp`、`20-ComputeApp`、`TinyEditor`（含 `rpp` 反射重新生成 `T3DCamera.generated.cpp`）全目标 Debug 编译通过；全仓库既有 `camera->setClearColor(ColorRGB(...))` 零改动兼容。
+- **架构洁净度验收**：`source/Samples/28-OITApp/OITApp.h` 与 `OITApp.cpp` 已完全移除 `T3DRHIContext.h`、`T3DBlendState.h`、`getActiveRHIContext()`、`T3D_RENDER_STATE_MGR` 及全部裸 `ctx->*` 调用。
 - **D3D11 实机运行**：
-  - `ComputeApp`：`PASS K38 clearColor RHI contract`，总计 `37 passed, 0 failed, 0 skipped`；
-  - `OITApp`：`G-16 ClearColor Core self-check summary -> PASS=23, FAIL=0, SKIP=0`，零 D3D11 Debug Layer error/warning。
+  - `20-ComputeApp`：`PASS K38 clearColor RHI contract`，总计 `37 passed, 0 failed, 0 skipped`；
+  - `28-OITApp`：`G-16 ClearColor Core self-check summary -> PASS=23, FAIL=0, SKIP=0`，零 D3D11 Debug Layer error/warning。
 - **GL4 实机运行（RTX 5060, OpenGL 4.5.0 NVIDIA 596.49）**：
-  - `ComputeApp`：`PASS K38 clearColor RHI contract`，总计 `37 passed, 0 failed, 0 skipped`；
-  - `OITApp`：`G-16 ClearColor Core self-check summary -> PASS=23, FAIL=0, SKIP=0`。
+  - `20-ComputeApp`：`PASS K38 clearColor RHI contract`，总计 `37 passed, 0 failed, 0 skipped`；
+  - `28-OITApp`：`G-16 ClearColor Core self-check summary -> PASS=23, FAIL=0, SKIP=0`。
 - **视觉效果实机验收（2026-12-18）**：
   - 酒吧 51 只彩色酒瓶（后柜双排 45 只 + 吧台 5 只 + 展柜 1 只）已接入双附件 MRT WBOIT，通过 Core 门面 `RenderTarget::clearColor(ColorArray)` / `RenderTarget::clearColor(ColorRGBA)` / `RenderTarget::clearColorRect` 驱动；
   - D3D11 与 OpenGL 4 四模式截图像素级一致：模式 1 彩色酒瓶通透叠色、模式 2（`RT0.alpha=1`）酒瓶明显变黑、模式 3（`clearColor(0)`）背景漆黑、模式 4（`clearColorRect` 实时追踪酒瓶屏幕包围盒）上下左右边界双后端完全重合；
@@ -292,9 +292,9 @@ TResult clearDepthStencil(Real depth = 1.0f, uint8_t stencil = 0);
 ### 5.3 验收标准（D3D11 & GL4 双后端）
 
 1. **阶段一验收**：
-   - `source/Samples/OITApp/OITApp.h` 与 `OITApp.cpp` 不再包含 `T3DRHIContext.h` 或任何 `RHIContext` / `T3D_RENDER_STATE_MGR` 直调；
+   - `source/Samples/28-OITApp/OITApp.h` 与 `OITApp.cpp` 不再包含 `T3DRHIContext.h` 或任何 `RHIContext` / `T3D_RENDER_STATE_MGR` 直调；
    - 全仓库已有 `camera->setClearColor(ColorRGB(...))` 零改动编译通过；编辑器 Inspector 可编辑 `Camera::ClearColor` 的 Alpha 通道；
-   - `ComputeApp` 在 D3D11 与 GL4 上 `K38 clearColor RHI contract` 全绿（0 failed）；
-   - `OITApp` 在 D3D11 与 GL4 上实机运行：画面上直观可见按附件不同清屏色（含 `alpha = 0`）带来的半透明合成效果，引擎层补充读回自检全绿，D3D11 Debug Layer 与 GL Debug Context 均无 error / warning，退出 0 泄漏。
+   - `20-ComputeApp` 在 D3D11 与 GL4 上 `K38 clearColor RHI contract` 全绿（0 failed）；
+   - `28-OITApp` 在 D3D11 与 GL4 上实机运行：画面上直观可见按附件不同清屏色（含 `alpha = 0`）带来的半透明合成效果，引擎层补充读回自检全绿，D3D11 Debug Layer 与 GL Debug Context 均无 error / warning，退出 0 泄漏。
 2. **阶段二验收**：
-   - 整个 `source/Samples/OITApp/` 目录 100% 零 `RHIContext` 直调，满足 [`Pipeline-OIT-Design-todo.md`](Pipeline-OIT-Design-todo.md) §4.1 全部检查点。
+   - 整个 `source/Samples/28-OITApp/` 目录 100% 零 `RHIContext` 直调，满足 [`Pipeline-OIT-Design-todo.md`](Pipeline-OIT-Design-todo.md) §4.1 全部检查点。

@@ -121,11 +121,11 @@ flowchart TD
 
 ### 6.5 runtime 模式挂载策略
 
-在 runtime 启动流程（Application 初始化）挂载 `BundleFileSystem`（桌面）/ 平台对应 bundle，优先级：主包 > 补丁包 > builtin 包。参照 `source/Samples/ResourceApp/ResourceApp.cpp` 现有 bundle 加载路径。
+在 runtime 启动流程（Application 初始化）挂载 `BundleFileSystem`（桌面）/ 平台对应 bundle，优先级：主包 > 补丁包 > builtin 包。参照 `source/Samples/14-ResourceApp/ResourceApp.cpp` 现有 bundle 加载路径。
 
 ### 6.6 渐进迁移调用点
 
-先让门面可用并保留旧 API，逐步把 Sample / Editor 里 `loadArchive + loadXxx(archive, ...)` 改为 `T3D_ASSET_MGR.loadXxx(name)`。首批迁移 `ResourceApp`，作为 runtime 门面用法样例。
+先让门面可用并保留旧 API，逐步把 Sample / Editor 里 `loadArchive + loadXxx(archive, ...)` 改为 `T3D_ASSET_MGR.loadXxx(name)`。首批迁移 `14-ResourceApp`，作为 runtime 门面用法样例。
 
 ---
 
@@ -250,7 +250,7 @@ flowchart TD
 3. 在 `T3DAgent` 中创建 / 销毁 `AssetManager` 单例。
 4. `ProjectManager` 打开 / 关闭工程时挂载 / 卸载 `MetaFileSystem` 搜索链（assets > compiledShaders > builtin）。
 5. runtime 启动流程挂载 `BundleFileSystem` 搜索链（主包 > 补丁包 > builtin），Android 同样用 `BundleFileSystem`，不走 `FileSystem`。
-6. 迁移 `ResourceApp` 等调用点到 `T3D_ASSET_MGR`，验证一步加载与跨包依赖。
+6. 迁移 `14-ResourceApp` 等调用点到 `T3D_ASSET_MGR`，验证一步加载与跨包依赖。
 7. （未来）实现第八节可插拔字节来源，支持热更 / StreamingAssets。
 
 ---
@@ -268,7 +268,7 @@ flowchart TD
 - 可写路径接口：`source/Platform/Include/IO/T3DDir.h`
 - Engine 初始化：`source/Core/Source/Kernel/T3DAgent.cpp`
 - editor 多 archive：`source/Editor/TinyEditor/ProjectManager.h` / `.cpp`
-- 示例用法：`source/Samples/ResourceApp/ResourceApp.cpp`
+- 示例用法：`source/Samples/14-ResourceApp/ResourceApp.cpp`
 
 ---
 
@@ -318,11 +318,11 @@ flowchart TD
    Archive *archive = mArchive.get();
    return T3D_SKELETON_MGR.loadSkeleton(archive, filename); // 或 uuid
    ```
-3. 检查 `source/Core/Source/Component/T3DSkinnedGeometry.cpp` 与 `Samples/SkeletalAnimationApp` 等调用点，将 `T3D_MESH_MGR.loadSkinnedMesh(T3D_ASSET_MGR.getArchive(), ...)` 简化为 `T3D_ASSET_MGR.loadSkinnedMesh(...)`。
+3. 检查 `source/Core/Source/Component/T3DSkinnedGeometry.cpp` 与 `Samples/13-SkeletalAnimationApp` 等调用点，将 `T3D_MESH_MGR.loadSkinnedMesh(T3D_ASSET_MGR.getArchive(), ...)` 简化为 `T3D_ASSET_MGR.loadSkinnedMesh(...)`。
 
 ### 11.4 验收标准（已完成）
 
 - ✅ `T3DCore` 与 `T3DCoreEditor` 编译通过；
 - ✅ `MeshManager` 补齐 `loadSkinnedMesh(Archive *, const String &)` 与 `loadSkinnedMesh(Archive *, const UUID &)`；
 - ✅ `AssetManager` 补齐 `loadSkinnedMesh`、`loadSkeleton`、`loadAnimation`（文件名与 UUID 双重载）与 `loadDylib`；
-- ✅ `ResourceApp` 通过 `T3D_ASSET_MGR.loadSkinnedMesh` / `loadSkeleton` / `loadAnimation` 正常加载并播放骨骼动画。
+- ✅ `14-ResourceApp` 通过 `T3D_ASSET_MGR.loadSkinnedMesh` / `loadSkeleton` / `loadAnimation` 正常加载并播放骨骼动画。

@@ -392,7 +392,7 @@ RTTR 支持 DLL 卸载时自动注销其注册的类型
 ### 9.2 GamePlugin 生命周期
 
 - `install` / `startup`：可空或做轻量初始化；**类型注册靠 DLL 加载时的 `RTTR_REGISTRATION`**
-- 业务逻辑写在 `Behaviour` 派生类中（与 `source/Samples/BehaviourApp/RotateBehaviour` 同模式）
+- 业务逻辑写在 `Behaviour` 派生类中（与 `source/Samples/15-BehaviourApp/RotateBehaviour` 同模式）
 
 ### 9.3 业务代码必须只用 Runtime 稳定 API
 

@@ -12,7 +12,7 @@
 ## 2. 独立待批前置（逐项确认）
 
 1. **构建与平台**：`Plugins/Renderer/CMakeLists.txt` 的 iOS 默认 Metal 开关被注释，先显式传缓存开关；改父级、工具链、平台实现或依赖须另批。核验 iOS SDK、宿主反射工具、SDL2、FreeImage、rttr 等的设备和模拟器切片及平台标记；同为 arm64 也不能混用。`T3DiOSFactory.cpp` 的 `createPlatformZipAssetManager()` 返回空；使用文件系统需验证 Bundle 路径，若依赖 Zip 则先补齐平台实现。
-2. **样例与签名**：`HelloApp`、`GeometryApp`、`TextureApp` 各自的 iOS CMake、Info.plist 和入口须核实。现有脚本有固定 `iphoneos`、`9.0`、旧签名标识、重复 `com.tiny3d.hello`、复制目录通配符等问题。需独立 Bundle ID、正确 SDK 和最低系统版本、实际目标目录、可用的插件链接/注册与签名方案。`GeometryApp` / `TextureApp` 的 `T3D_OS_IOS` 着色器分支当前是占位，须经 iOS 样例接入确认后提供非空 MSL。
+2. **样例与签名**：`01-HelloApp`、`05-GeometryApp`、`06-TextureApp` 各自的 iOS CMake、Info.plist 和入口须核实。现有脚本有固定 `iphoneos`、`9.0`、旧签名标识、重复 `com.tiny3d.hello`、复制目录通配符等问题。需独立 Bundle ID、正确 SDK 和最低系统版本、实际目标目录、可用的插件链接/注册与签名方案。`05-GeometryApp` / `06-TextureApp` 的 `T3D_OS_IOS` 着色器分支当前是占位，须经 iOS 样例接入确认后提供非空 MSL。
 3. **配置与资源**：`assets/config/iOS/Tiny3D.cfg` 仍指向 `R3DRenderer` / `Reference3D`，Hello 的复制路径也与 Texture 不同。待批后按当前配置格式选择 `MetalRenderer` / `Metal`，部署归档、解码器及 `assets/samples/textures/blocks.ttex` 等真实资源。额外样例改包见 E-10。涉及离线资产时按 [03](./03-MSL-Reflection-And-Console-Toolchain.md) 的 E-3/4/11/5c 审批，在宿主临时目录单独生成并回载 `msl_ios`；与 `msl_macos` 同占 `kMSL`，必须分包，不覆盖原资产。
 4. **实测环境**：分别确认可用的 Metal 模拟器、对应 runtime 和受信任且开启开发者模式的真机、团队证书与描述文件。两条线独立记录，不能相互代验；无审批、依赖、签名、设备或验证工具的分项记**阻塞**。
 
@@ -93,7 +93,7 @@ xcrun devicectl list devices
 
 1. **构建**：每条线记录 SDK、架构、目标、签名状态、Bundle ID 和包内插件/资源，确认 `MetalRenderer` 没被 `find_package(Metal)` 跳过。
 2. **启动**：分别安装、启动三个 App，核实真实 renderer、device、UIKit layer、首帧 drawable 与 present。`HelloApp::applicationDidFinishLaunching` 只打日志，不单独证明绘制。
-3. **功能命中**：`GeometryApp` 必须有 MSL VS/PS、有效 PSO 与实际 draw，`TextureApp` 必须加载 `blocks.ttex` 并命中上传、纹理/采样器绑定和采样绘制；旋转、进后台再恢复，检查尺寸变化与新帧提交。
+3. **功能命中**：`05-GeometryApp` 必须有 MSL VS/PS、有效 PSO 与实际 draw，`06-TextureApp` 必须加载 `blocks.ttex` 并命中上传、纹理/采样器绑定和采样绘制；旋转、进后台再恢复，检查尺寸变化与新帧提交。
 4. **结果**：留存设备日志与帧捕获，比对几何、贴图、方向、比例及恢复后连续呈现；无验证错误、挂起或旧附件残留。零执行、回退、SKIP 均不能 PASS，缺任何一条环境只能报告该项阻塞。
 
 ## 5. 执行勾选清单

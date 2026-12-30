@@ -1,21 +1,21 @@
-# `HDRApp` 回归引擎接口整改方案
+# `23-HDRApp` 回归引擎接口整改方案
 
 > **登记日期**：2026-12-22
 >
-> **状态**：✅ 已完成（2026-12-24：阶段一能力查询清理与阶段二 Core Compute Stage / `TextureSubresource` / UAV / `T3D_GRAPHICS.dispatchCompute` 门面补齐及 `HDRApp` 迁移全部落地，D3D11 + OpenGL 4 双后端实机验收通过）
+> **状态**：✅ 已完成（2026-12-24：阶段一能力查询清理与阶段二 Core Compute Stage / `TextureSubresource` / UAV / `T3D_GRAPHICS.dispatchCompute` 门面补齐及 `23-HDRApp` 迁移全部落地，D3D11 + OpenGL 4 双后端实机验收通过）
 >
 > **整改优先级**：
 > - **阶段一（清理能力查询直调）**：P0，可立即实施（零 Core 改动）；
 > - **阶段二（Compute Bloom 去 RHI 化）**：P2，依赖 [`../T3-3-Material-Pass-ComputeStage-Plan-todo.md`](../T3-3-Material-Pass-ComputeStage-Plan-todo.md) 落地并补充 `TextureSubresource` / UAV 调度门面。
 >
-> **定位**：`HDRApp`（G-01 HDR 格式能力查询与 ACES 色调映射 + G-05 Compute 逐级 Mip 写 Bloom 链）的场景渲染与像素着色器降级 Bloom 链已经完全由 `ForwardRenderPipeline` + `Material` + `CameraEffectBehaviour` + `drawFullscreen` 驱动，但存在两类 RHI 直调：
+> **定位**：`23-HDRApp`（G-01 HDR 格式能力查询与 ACES 色调映射 + G-05 Compute 逐级 Mip 写 Bloom 链）的场景渲染与像素着色器降级 Bloom 链已经完全由 `ForwardRenderPipeline` + `Material` + `CameraEffectBehaviour` + `drawFullscreen` 驱动，但存在两类 RHI 直调：
 > 1. `HDRApp.cpp` 与 `HDRBloomTonemapBehaviour.cpp` 中 3 处仍通过 `T3D_AGENT.getActiveRHIContext()->getCapabilities()` 查询能力；
 > 2. `HDRBloomTonemapBehaviour::dispatchKernel` / `runComputeChain` 直接使用 `RHIContext` 绑定 Compute Shader、逐 Mip 的 SRV/UAV、派发 `ctx->dispatch` 与 `ctx->uavBarrier`。
 >
-> 本文档分两阶段指导将 `HDRApp` 彻底迁回引擎接口。
+> 本文档分两阶段指导将 `23-HDRApp` 彻底迁回引擎接口。
 >
 > **关联文件**：
-> - Sample：`source/Samples/HDRApp/HDRApp.cpp`、`HDRBloomTonemapBehaviour.h/.cpp`、`HDRBloomComputeSources.h/.cpp`
+> - Sample：`source/Samples/23-HDRApp/HDRApp.cpp`、`HDRBloomTonemapBehaviour.h/.cpp`、`HDRBloomComputeSources.h/.cpp`
 > - Core（阶段二）：`source/Core/Include/Material/T3DPass.h/.cpp`、`T3DPassInstance.h/.cpp`、`T3DShaderVariantInstance.h/.cpp`、`source/Core/Include/Resource/T3DMaterial.h/.cpp`
 > - 关联文档：[`../T3-3-Material-Pass-ComputeStage-Plan-todo.md`](../T3-3-Material-Pass-ComputeStage-Plan-todo.md)、[`../RHI-D3D11-Modern-Engine-Gaps-todo.md`](../RHI-D3D11-Modern-Engine-Gaps-todo.md)（G-01、G-05）
 
@@ -81,7 +81,7 @@
      ```
    - 这样上层既无需手动算 `(w + gx - 1) / gx`，也无需手写 `uavBarrier` 和易漏的解绑样板代码！
 
-### 3.2 `HDRApp` Sample 侧迁移步骤
+### 3.2 `23-HDRApp` Sample 侧迁移步骤
 
 1. **改造 `HDRBloomComputeSources.h/.cpp`**：
    - 删除 dummy `Shader` 绕行写法；
@@ -119,11 +119,11 @@
 ## 4. 验收清单
 
 1. **阶段一验收**：
-   - [x] `source/Samples/HDRApp/` 中 `getActiveRHIContext` 匹配数为 `0`；
+   - [x] `source/Samples/23-HDRApp/` 中 `getActiveRHIContext` 匹配数为 `0`；
    - [x] `HDRApp.cpp` 不再包含 `RHI/T3DRHIContext.h`。
 2. **阶段二验收**：
-   - [x] `source/Samples/HDRApp/` 下全局搜索 `T3DRHIContext`、`getActiveRHIContext`、`setComputeShader`、`setCSUnorderedAccessBuffers`、`uavBarrier`、`->dispatch(`，匹配数均为 `0`；
+   - [x] `source/Samples/23-HDRApp/` 下全局搜索 `T3DRHIContext`、`getActiveRHIContext`、`setComputeShader`、`setCSUnorderedAccessBuffers`、`uavBarrier`、`->dispatch(`，匹配数均为 `0`；
    - [x] Compute 派发门面落地为 `Graphics::dispatchCompute(Material *, widthOrGroupsX, heightOrGroupsY, depthOrGroupsZ, sizeInPixels)`（经 `T3D_GRAPHICS.dispatchCompute` 调用，底层委托 `PassInstance::dispatch`），与既有 `T3D_GRAPHICS.blit` 风格完全一致；
-   - [x] `T3DCore`、`T3DCoreEditor`、`HDRApp`、`ShaderCrossCompiler`、`BundleBuilder` 全部 Debug x64 编译通过，RTTR `Pass::ComputeShaders` 反射代码已生成；
+   - [x] `T3DCore`、`T3DCoreEditor`、`23-HDRApp`、`ShaderCrossCompiler`、`BundleBuilder` 全部 Debug x64 编译通过，RTTR `Pass::ComputeShaders` 反射代码已生成；
    - [x] D3D11 与 OpenGL 4 双后端实机运行验证通过：均打印 `HDRBloomTonemap : 6 bloom mips in E_PF_R16G16B16A16_FLOAT for a 1280x720 source, downsample / upsample run as compute.`，霓虹灯光晕与 ACES 色调映射画面一致，无 D3D11 Debug Layer SRV/UAV Hazard 警告、无 Compute/UAV GL 错误、退出无泄漏；
    - [x] 保留不支持 Compute / Subresource View / 格式不支持 UAV 时向像素着色器 Bloom 链（`T3D_GRAPHICS.blit`）的自动回退路径。

@@ -2,12 +2,12 @@
 
 > **登记日期**：2026-12-22
 >
-> **状态**：✅ 已完成（2026-12-22：`T3DGraphics` 单例直接基于 `RHIContext` 实现 `blit` 与 `copyTexture`（与 `RenderPipeline` 平行同级解耦），`CameraEffectBehaviour::onRenderImage` 签名收敛落地；`T3DCore` / `T3DCoreEditor` / `TinyEditor` / `SRGBApp` / `PostProcessingApp` / `HDRApp` 全量编译通过；D3D11 + GL4 双后端实机与读回验收通过）
+> **状态**：✅ 已完成（2026-12-22：`T3DGraphics` 单例直接基于 `RHIContext` 实现 `blit` 与 `copyTexture`（与 `RenderPipeline` 平行同级解耦），`CameraEffectBehaviour::onRenderImage` 签名收敛落地；`T3DCore` / `T3DCoreEditor` / `TinyEditor` / `24-SRGBApp` / `19-PostProcessingApp` / `23-HDRApp` 全量编译通过；D3D11 + GL4 双后端实机与读回验收通过）
 >
 > **整改优先级**：P1（Core 引擎分层基础能力建设；落地后全仓库后处理 Sample 彻底脱离 `ForwardRenderPipeline` 与 `RHIContext`）
 >
 > **背景与动机**：
-> 在完成 [`SRGBApp-Core-Migration-todo.md`](samples/SRGBApp-Core-Migration-todo.md) 清理 `T3D_AGENT.getActiveRHIContext()` 直调后，代码复盘发现全仓库所有基于 `CameraEffectBehaviour` 的后处理与全屏测试 Sample（`SRGBApp`、`PostProcessingApp`、`HDRApp`）仍存在两处违背引擎分层设计原则的耦合：
+> 在完成 [`SRGBApp-Core-Migration-todo.md`](samples/SRGBApp-Core-Migration-todo.md) 清理 `T3D_AGENT.getActiveRHIContext()` 直调后，代码复盘发现全仓库所有基于 `CameraEffectBehaviour` 的后处理与全屏测试 Sample（`24-SRGBApp`、`19-PostProcessingApp`、`23-HDRApp`）仍存在两处违背引擎分层设计原则的耦合：
 > 1. **向下强转具体管线子类**：应用层普遍 `#include "Render/T3DForwardRenderPipeline.h"` 并执行 `static_cast<ForwardRenderPipeline &>(T3D_RENDER_PIPELINE).drawFullscreen(ctx, mat, src, dst)`；
 > 2. **向应用层回调泄露底层 `RHIContext *`**：`CameraEffectBehaviour::onRenderImage(RHIContext *ctx, RenderTexture *src, RenderTexture *dst, RenderTexture *depth)` 将 RHI 上下文暴露给应用层脚本签名，而应用层本质上并不应接触 `RHIContext`。
 >
@@ -21,9 +21,9 @@
 >   - `source/Core/Include/Behaviour/T3DCameraEffectBehaviour.h`、`source/Core/Source/Behaviour/T3DCameraEffectBehaviour.cpp`
 >   - `source/Core/Include/T3DPrerequisites.h`、`source/Core/Include/T3DTypedef.h`、`source/Core/Include/Tiny3D.h`
 > - Sample（迁移）：
->   - `source/Samples/SRGBApp/SRGBTestBehaviour.h/.cpp`
->   - `source/Samples/PostProcessingApp/{Copy,Grayscale,Tint,Invert}EffectBehaviour.h/.cpp`
->   - `source/Samples/HDRApp/HDRBloomTonemapBehaviour.h/.cpp`
+>   - `source/Samples/24-SRGBApp/SRGBTestBehaviour.h/.cpp`
+>   - `source/Samples/19-PostProcessingApp/{Copy,Grayscale,Tint,Invert}EffectBehaviour.h/.cpp`
+>   - `source/Samples/23-HDRApp/HDRBloomTonemapBehaviour.h/.cpp`
 > - 关联文档：
 >   - [`Camera-PostProcess-Design-todo.md`](Camera-PostProcess-Design-todo.md)
 >   - [`Texture-Update-Core-And-Sample-Design-todo.md`](Texture-Update-Core-And-Sample-Design-todo.md)
@@ -40,12 +40,12 @@
 
 | 类别 | 文件 | 当前写法 | 存在问题 |
 |---|---|---|---|
-| **后处理 / 全屏测试 Sample** | `source/Samples/SRGBApp/SRGBTestBehaviour.h/.cpp` | `#include "Render/T3DForwardRenderPipeline.h"`<br>`static_cast<ForwardRenderPipeline &>(T3D_RENDER_PIPELINE).drawFullscreen(ctx, ...)` | 向下强转具体管线子类；被迫把离屏校验 RT 绘制塞进 `onRenderImage` 蹭 `ctx` |
-| **后处理 Sample** | `source/Samples/PostProcessingApp/GrayscaleEffectBehaviour.h/.cpp`<br>`TintEffectBehaviour.h/.cpp`<br>`InvertEffectBehaviour.h/.cpp` | `#include "Render/T3DForwardRenderPipeline.h"`<br>`static_cast<ForwardRenderPipeline &>(T3D_RENDER_PIPELINE).drawFullscreen(ctx, mMaterial.get(), src, dst)` | 3 个效果类各自复制同样的强转模板代码 |
-| **后处理 Sample** | `source/Samples/PostProcessingApp/CopyEffectBehaviour.h/.cpp` | `onRenderImage(RHIContext *ctx, ...)` 内调用 `blitCopy(ctx, src, dst)` | 签名暴露 `RHIContext *` |
-| **HDR Sample** | `source/Samples/HDRApp/HDRBloomTonemapBehaviour.h/.cpp` | `#include "Render/T3DForwardRenderPipeline.h"`<br>`static_cast<ForwardRenderPipeline &>(T3D_RENDER_PIPELINE).drawFullscreen(ctx, ...)`<br>（以及阶段二待迁移的 `runComputeChain(ctx)`） | 全屏 Pass 强耦合 `ForwardRenderPipeline`；Compute 链在 `T3-3` 落地前暂需过渡方案（见 §3.5） |
+| **后处理 / 全屏测试 Sample** | `source/Samples/24-SRGBApp/SRGBTestBehaviour.h/.cpp` | `#include "Render/T3DForwardRenderPipeline.h"`<br>`static_cast<ForwardRenderPipeline &>(T3D_RENDER_PIPELINE).drawFullscreen(ctx, ...)` | 向下强转具体管线子类；被迫把离屏校验 RT 绘制塞进 `onRenderImage` 蹭 `ctx` |
+| **后处理 Sample** | `source/Samples/19-PostProcessingApp/GrayscaleEffectBehaviour.h/.cpp`<br>`TintEffectBehaviour.h/.cpp`<br>`InvertEffectBehaviour.h/.cpp` | `#include "Render/T3DForwardRenderPipeline.h"`<br>`static_cast<ForwardRenderPipeline &>(T3D_RENDER_PIPELINE).drawFullscreen(ctx, mMaterial.get(), src, dst)` | 3 个效果类各自复制同样的强转模板代码 |
+| **后处理 Sample** | `source/Samples/19-PostProcessingApp/CopyEffectBehaviour.h/.cpp` | `onRenderImage(RHIContext *ctx, ...)` 内调用 `blitCopy(ctx, src, dst)` | 签名暴露 `RHIContext *` |
+| **HDR Sample** | `source/Samples/23-HDRApp/HDRBloomTonemapBehaviour.h/.cpp` | `#include "Render/T3DForwardRenderPipeline.h"`<br>`static_cast<ForwardRenderPipeline &>(T3D_RENDER_PIPELINE).drawFullscreen(ctx, ...)`<br>（以及阶段二待迁移的 `runComputeChain(ctx)`） | 全屏 Pass 强耦合 `ForwardRenderPipeline`；Compute 链在 `T3-3` 落地前暂需过渡方案（见 §3.5） |
 
-> **说明（范围外登记）**：`source/Samples/OcclusionCullingApp/OcclusionCullingBehaviour.cpp:29, 192` 引入 `T3DForwardRenderPipeline.h` 是为了 `dynamic_cast<ForwardRenderPipeline *>` 查询 `getOcclusionStats(camera)`，属于管线统计接口上移至 `RenderPipeline` 基类的独立议题，不混入本文档改动，可另行单列清理。
+> **说明（范围外登记）**：`source/Samples/26-OcclusionCullingApp/OcclusionCullingBehaviour.cpp:29, 192` 引入 `T3DForwardRenderPipeline.h` 是为了 `dynamic_cast<ForwardRenderPipeline *>` 查询 `getOcclusionStats(camera)`，属于管线统计接口上移至 `RenderPipeline` 基类的独立议题，不混入本文档改动，可另行单列清理。
 
 ### 1.2 暴露出的 4 个 Core 层设计缺陷
 
@@ -61,7 +61,7 @@
 ### 2.1 分层调用关系
 
 ```text
-应用层 / Sample（SRGBApp / PostProcessingApp / HDRApp / 未来业务脚本）
+应用层 / Sample（24-SRGBApp / 19-PostProcessingApp / 23-HDRApp / 未来业务脚本）
   │  （零 #include "Render/T3DForwardRenderPipeline.h"、零 RHIContext * 依赖）
   ├── CameraEffectBehaviour::onRenderImage(RenderTexture *src, RenderTexture *dst, RenderTexture *depth)
   ├── Application::onRender() / 其他帧录制窗口回调
@@ -94,8 +94,8 @@
 | 接口 | 所属层次 | 核心语义 | 是否支持材质 Shader | 底层实现 | 典型场景 |
 |---|---|---|---|---|---|
 | **`T3D_GRAPHICS.blit(src, dst, mat)`** | 高层即刻图形门面单例 | 全屏渲染/后处理 Blit（`mat == nullptr` 时为 RT 纯拷贝；`mat != nullptr` 且允许 `src == nullptr` 时执行全屏三角形 Pass） | **支持**（`Material` + `ForwardBase` Pass） | 直调 `RHIContext`（`ctx->blit` 或全屏三角形 + `PassInstance::bind` + `ctx->reset()`） | 相机后处理链、Tone Mapping、Bloom 降/升采样、测试图/LUT 离屏生成 |
-| **`Texture::blitTo(dst, ...)`** | 纹理资源门面 | 纹理到纹理的 GPU 硬件缩放/跨格式/指定子资源拷贝（含 Cubemap 6 面或单面、局部矩形） | 不支持 | 直转 `ctx->blit` | `ReflectionProbeApp` 环境图缩放、`TextureUpdateApp` 动态纹理回拷 |
-| **`Texture::copyTo(dst, ...)`** / **`T3D_GRAPHICS.copyTexture(...)`** | 纹理资源 / 图形门面 | 同格式同采样数精确子资源/三维盒拷贝（含 BC 压缩格式、无缩放） | 不支持 | 直转 `ctx->copyTexture` | `HiZOcclusionApp` 深度拷入 mip0、压缩块搬运 |
+| **`Texture::blitTo(dst, ...)`** | 纹理资源门面 | 纹理到纹理的 GPU 硬件缩放/跨格式/指定子资源拷贝（含 Cubemap 6 面或单面、局部矩形） | 不支持 | 直转 `ctx->blit` | `31-ReflectionProbeApp` 环境图缩放、`29-TextureUpdateApp` 动态纹理回拷 |
+| **`Texture::copyTo(dst, ...)`** / **`T3D_GRAPHICS.copyTexture(...)`** | 纹理资源 / 图形门面 | 同格式同采样数精确子资源/三维盒拷贝（含 BC 压缩格式、无缩放） | 不支持 | 直转 `ctx->copyTexture` | `32-HiZOcclusionApp` 深度拷入 mip0、压缩块搬运 |
 
 ---
 
@@ -193,7 +193,7 @@ namespace Tiny3D
 
 > **二期预留扩展（本期不实现，依托 `Singleton<Graphics>` 生命周期自然演进）**：
 > - `T3D_GRAPHICS.blit(Texture *src, RenderTexture *dst, Material *material, const String &passName)`（支持多 Pass 后处理材质）；
-> - `T3D_GRAPHICS.dispatchCompute(Material *material, uint32_t groupsX, uint32_t groupsY, uint32_t groupsZ)`（衔接 [`T3-3-Material-Pass-ComputeStage-Plan-todo.md`](T3-3-Material-Pass-ComputeStage-Plan-todo.md) 与 `HDRApp` 阶段二）；
+> - `T3D_GRAPHICS.dispatchCompute(Material *material, uint32_t groupsX, uint32_t groupsY, uint32_t groupsZ)`（衔接 [`T3-3-Material-Pass-ComputeStage-Plan-todo.md`](T3-3-Material-Pass-ComputeStage-Plan-todo.md) 与 `23-HDRApp` 阶段二）；
 > - `T3D_GRAPHICS.getTemporaryRT(...)` / `releaseTemporaryRT(...)`（将临时 RT 池统一收口为引擎级临时 RT 门面）。
 
 ### 3.2 `Agent` 托管 `Graphics` 生命周期与帧录制守卫（`T3DAgent.h/.cpp`）
@@ -239,13 +239,13 @@ namespace Tiny3D
      - `HDRBloomTonemapBehaviour` 立即切换为新签名 `onRenderImage(RenderTexture *src, RenderTexture *dst, RenderTexture *depth)`，移除 `#include "Render/T3DForwardRenderPipeline.h"` 与全部 `static_cast<ForwardRenderPipeline &>`，所有全屏 Pass（Prefilter、PS 降/升采样链、Tonemap、Fallback 拷贝）统一改用 `T3D_GRAPHICS.blit(...)`；
      - 仅在 `runComputeChain()` 内部临时通过 `RHIContext *ctx = T3D_AGENT.getActiveRHIContext();` 获取上下文（加注释指向 `HDRApp-Core-Migration-todo.md` 阶段二），待 `T3-3` + `T3D_GRAPHICS.dispatchCompute` 落地后彻底消除。
 5. **关于 `CameraBehaviour::onPreRender(RHIContext *)` / `onPostRender(RHIContext *)` 的边界说明**：
-   - 目前 `SoftParticleApp`、`ClearColorMRTApp` 等尚未完成 P1/P2 整改的 Sample 仍在 `CameraBehaviour::onPostRender(RHIContext *ctx)` 中直接使用 `ctx`，故**本期不改动 `CameraBehaviour` 签名**，避免扩大破坏面；待其余 Sample 迁回 Core 后再单独移除 `CameraBehaviour` 的 `RHIContext *` 参数。
+   - 目前 `27-SoftParticleApp`、`30-ClearColorMRTApp` 等尚未完成 P1/P2 整改的 Sample 仍在 `CameraBehaviour::onPostRender(RHIContext *ctx)` 中直接使用 `ctx`，故**本期不改动 `CameraBehaviour` 签名**，避免扩大破坏面；待其余 Sample 迁回 Core 后再单独移除 `CameraBehaviour` 的 `RHIContext *` 参数。
 
 ---
 
 ## 4. 受影响 Sample 迁移清单
 
-### 4.1 `SRGBApp`（`source/Samples/SRGBApp/SRGBTestBehaviour.h/.cpp`）
+### 4.1 `24-SRGBApp`（`source/Samples/24-SRGBApp/SRGBTestBehaviour.h/.cpp`）
 
 1. 移除 `#include "Render/T3DForwardRenderPipeline.h"`，引入 `#include "Render/T3DGraphics.h"`（或经 `<Tiny3D.h>` 间接引入）。
 2. 修改 `SRGBTestBehaviour::onRenderImage` 签名与实现：
@@ -277,16 +277,16 @@ namespace Tiny3D
        ++mFramesRendered;
    }
    ```
-   > **收益**：`SRGBApp` 的 Pattern / Composite 着色器全部采样自显式绑定的 `_SrcTex` / `_Atlas*` / `_Store*` / `_Checker*`，并不读 `_MainTex`。支持 `src == nullptr` 后，不再需要无意义地把相机空画面 `src` 绑进 `_MainTex` 并修改其采样器。
-3. **可选加分优化**：由于 `T3D_GRAPHICS.blit` 同样支持在 `Application::onRender()` 内调用，`SRGBApp` 后续可将静态的 `mChecks` 离屏绘制移出每帧 `onRenderImage`，改为在第 3 帧 `onRender()` 中按「`T3D_GRAPHICS.blit` 填充校验 RT -> `Texture::map` 读回」顺序一次性执行，减少非必要每帧重绘（本期实现可先保持 `onRenderImage` 行为 100% 等价，再视需要优化）。
+   > **收益**：`24-SRGBApp` 的 Pattern / Composite 着色器全部采样自显式绑定的 `_SrcTex` / `_Atlas*` / `_Store*` / `_Checker*`，并不读 `_MainTex`。支持 `src == nullptr` 后，不再需要无意义地把相机空画面 `src` 绑进 `_MainTex` 并修改其采样器。
+3. **可选加分优化**：由于 `T3D_GRAPHICS.blit` 同样支持在 `Application::onRender()` 内调用，`24-SRGBApp` 后续可将静态的 `mChecks` 离屏绘制移出每帧 `onRenderImage`，改为在第 3 帧 `onRender()` 中按「`T3D_GRAPHICS.blit` 填充校验 RT -> `Texture::map` 读回」顺序一次性执行，减少非必要每帧重绘（本期实现可先保持 `onRenderImage` 行为 100% 等价，再视需要优化）。
 
-### 4.2 `PostProcessingApp`（4 个 EffectBehaviour）
+### 4.2 `19-PostProcessingApp`（4 个 EffectBehaviour）
 
 涉及文件：
-- `source/Samples/PostProcessingApp/CopyEffectBehaviour.h/.cpp`
-- `source/Samples/PostProcessingApp/GrayscaleEffectBehaviour.h/.cpp`
-- `source/Samples/PostProcessingApp/TintEffectBehaviour.h/.cpp`
-- `source/Samples/PostProcessingApp/InvertEffectBehaviour.h/.cpp`
+- `source/Samples/19-PostProcessingApp/CopyEffectBehaviour.h/.cpp`
+- `source/Samples/19-PostProcessingApp/GrayscaleEffectBehaviour.h/.cpp`
+- `source/Samples/19-PostProcessingApp/TintEffectBehaviour.h/.cpp`
+- `source/Samples/19-PostProcessingApp/InvertEffectBehaviour.h/.cpp`
 
 改动统一且极简：
 1. 删除 3 个材质效果 `.cpp` 中的 `#include "Render/T3DForwardRenderPipeline.h"`；
@@ -302,9 +302,9 @@ namespace Tiny3D
    }
    T3D_GRAPHICS.blit(src, dst, mMaterial.get());
    ```
-5. **Android 同步核查**：`PostProcessingApp/Android` 复用同一套 `EffectBehaviour` 源码，修改后需确认 Android NDK 编译同步通过（无单独副本遗漏）。
+5. **Android 同步核查**：`19-PostProcessingApp/Android` 复用同一套 `EffectBehaviour` 源码，修改后需确认 Android NDK 编译同步通过（无单独副本遗漏）。
 
-### 4.3 `HDRApp`（`source/Samples/HDRApp/HDRBloomTonemapBehaviour.h/.cpp`）
+### 4.3 `23-HDRApp`（`source/Samples/23-HDRApp/HDRBloomTonemapBehaviour.h/.cpp`）
 
 1. 删除 `#include "Render/T3DForwardRenderPipeline.h"` 与 `ForwardRenderPipeline &pipeline = static_cast<ForwardRenderPipeline &>(...)`；
 2. 修改 `onRenderImage(RenderTexture *src, RenderTexture *dst, RenderTexture *depth)` 签名；
@@ -323,7 +323,7 @@ namespace Tiny3D
 | **Step 3** | 从 `ForwardRenderPipeline` 移除原 `drawFullscreen` 公有方法与 `mPostProcessVertexDecl`；在 `runCameraPostprocessing` 末尾调用 `invalidateRHIStateCache()` 防止外部 `Graphics::blit` 留下过期管线缓存 | `T3DForwardRenderPipeline.h/.cpp` |
 | **Step 4** | 重新运行 CMake configure 使 `T3DCore` Runtime 与 Editor 工程均纳入 `T3DGraphics.h/.cpp`（`Runtime/CMakeLists.txt` 与 `Editor/CMakeLists.txt` 均通过目录通配收集 `Include/Render` 与 `Source/Render`） | CMake |
 | **Step 5** | 收敛 `CameraEffectBehaviour::onRenderImage` 签名，移除 `T3DCameraEffectBehaviour.cpp` 对 `T3DRHIContext.h` 的依赖与旧 `blitCopy`，同步更新 `T3DForwardRenderPipeline.cpp:3785` 调用点 | `T3DCameraEffectBehaviour.h/.cpp`、`T3DForwardRenderPipeline.cpp` |
-| **Step 6** | 迁移 `SRGBApp`、`PostProcessingApp`（4 个 EffectBehaviour）、`HDRApp`；检查 `ReflectionPreprocessor` 自动重新生成的 `*.generated.cpp` 无异常；完成编译与双后端实机验收 | `SRGBApp`、`PostProcessingApp`、`HDRApp` |
+| **Step 6** | 迁移 `24-SRGBApp`、`19-PostProcessingApp`（4 个 EffectBehaviour）、`23-HDRApp`；检查 `ReflectionPreprocessor` 自动重新生成的 `*.generated.cpp` 无异常；完成编译与双后端实机验收 | `24-SRGBApp`、`19-PostProcessingApp`、`23-HDRApp` |
 | **Step 7** | 同步更新 [`Camera-PostProcess-Design-todo.md`](Camera-PostProcess-Design-todo.md)、[`RHI-D3D11-Modern-Engine-Gaps-todo.md`](RHI-D3D11-Modern-Engine-Gaps-todo.md)（§7.1 补充「禁止 Sample 向下强转具体管线子类」条款）、[`samples/SRGBApp-Core-Migration-todo.md`](samples/SRGBApp-Core-Migration-todo.md) 与 [`samples/HDRApp-Core-Migration-todo.md`](samples/HDRApp-Core-Migration-todo.md) | `doc/todo/*` |
 
 ---
@@ -352,7 +352,7 @@ namespace Tiny3D
 
 ### 7.1 静态检查
 
-1. 在 `source/Samples/SRGBApp/`、`source/Samples/PostProcessingApp/`、`source/Samples/HDRApp/` 下全局搜索：
+1. 在 `source/Samples/24-SRGBApp/`、`source/Samples/19-PostProcessingApp/`、`source/Samples/23-HDRApp/` 下全局搜索：
    - `T3DForwardRenderPipeline`：匹配数为 **`0`**；
    - `drawFullscreen`：匹配数为 **`0`**；
    - `onRenderImage\s*\(\s*RHIContext`：全 `source/` 目录匹配数为 **`0`**。
@@ -361,14 +361,14 @@ namespace Tiny3D
 
 ### 7.2 编译验收
 
-- `T3DCore`、`SRGBApp`、`PostProcessingApp`、`HDRApp` 在 Windows（VS2019 Debug）全部零错误编译通过；`ReflectionPreprocessor` 报告 `ERROR [0]`。
+- `T3DCore`、`24-SRGBApp`、`19-PostProcessingApp`、`23-HDRApp` 在 Windows（VS2019 Debug）全部零错误编译通过；`ReflectionPreprocessor` 报告 `ERROR [0]`。
 - 若启用 Editor 构建目标，确认 `T3DCoreEditor` / `TinyEditor` 链接通过。
 
 ### 7.3 功能与视觉实机验收（D3D11 + GL4 双后端）
 
 | Sample | D3D11 验收标准 | GL4 验收标准 |
 |---|---|---|
-| **`SRGBApp`** | 第 3 帧读回 `8 passed, 0 failed, 0 skipped`；四行测试图视觉与整改前一致；退出无 `ObjectTracer` 泄漏 | 第 3 帧读回 `7 passed, 0 failed, 1 skipped`（UAV 项按能力表 SKIP）；画面正常；退出无泄漏 |
-| **`PostProcessingApp`** | 默认及各预设热键切换（原图拷贝、灰度、反相、染色、效果链叠加）画面正确，日志无 `ERROR` | 同左，重点确认单 mip 临时 RT 无黑屏 |
-| **`HDRApp`** | Compute Bloom 路径与 PS 降级路径（如强制关闭 Compute 测试）均正常出图、色调映射与 Bloom 泛光无异常、无验证层报错 | 同左，确认采样器保护逻辑未引入黑屏或块状锯齿 |
+| **`24-SRGBApp`** | 第 3 帧读回 `8 passed, 0 failed, 0 skipped`；四行测试图视觉与整改前一致；退出无 `ObjectTracer` 泄漏 | 第 3 帧读回 `7 passed, 0 failed, 1 skipped`（UAV 项按能力表 SKIP）；画面正常；退出无泄漏 |
+| **`19-PostProcessingApp`** | 默认及各预设热键切换（原图拷贝、灰度、反相、染色、效果链叠加）画面正确，日志无 `ERROR` | 同左，重点确认单 mip 临时 RT 无黑屏 |
+| **`23-HDRApp`** | Compute Bloom 路径与 PS 降级路径（如强制关闭 Compute 测试）均正常出图、色调映射与 Bloom 泛光无异常、无验证层报错 | 同左，确认采样器保护逻辑未引入黑屏或块状锯齿 |
 | **生命周期与边界负向验证（可选）** | 引擎启动后 `Graphics::getInstancePtr() != nullptr`，关闭后归 `nullptr`；`T3D_GRAPHICS.blit(nullptr, dst, nullptr)` 返回 `T3D_ERR_INVALID_PARAM`；录制窗口外调用返回 `T3D_ERR_FAIL` 并打 `ERROR` | 同左 |

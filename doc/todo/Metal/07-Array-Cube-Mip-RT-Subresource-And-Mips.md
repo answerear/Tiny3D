@@ -55,7 +55,7 @@ metal_run ReflectionProbeApp
 
 1. 确认构建与各进程 Metal 启动。Probe 验证两种创建入口的 0 mip、2DArray、六面 Cube 和双 Cube 数组；给非零层/面、非零级的颜色和深度写不同标记，验证裁剪、相邻层不变。负测越界、尺寸/样本错配、非法 Cube、多层附件和错误生成标志。
 2. VS/PS 分别采样全量、单面数组视图和受限 mip；检查重复命中、解绑、替换底层纹理后不再读旧色。非零起点连续多层执行等格式复制及缩放转换，对比层号、角标和边界。给各面基级写不同棋盘色，生成后对照末级均值（给出格式容差）、层间隔离及基级不变。
-3. `PointLightShadowApp` 核对六个距离矩 Pass、生成 mip 与连续阴影；`ReflectionProbeApp` 核对六面更新、生成 mip 和不同粗糙度反射。10 前不依赖 Sample 读回自检，使用已知颜色、捕获或测试私有原生校验。记录计数与结果：Probe 全部命中、Metal 验证无错误且断言通过才输出 `CASE subresources PASS`；失败输出 `CASE subresources FAIL` 并非零退出。必测零执行、回退、SKIP 不得 PASS。
+3. `25-PointLightShadowApp` 核对六个距离矩 Pass、生成 mip 与连续阴影；`31-ReflectionProbeApp` 核对六面更新、生成 mip 和不同粗糙度反射。10 前不依赖 Sample 读回自检，使用已知颜色、捕获或测试私有原生校验。记录计数与结果：Probe 全部命中、Metal 验证无错误且断言通过才输出 `CASE subresources PASS`；失败输出 `CASE subresources FAIL` 并非零退出。必测零执行、回退、SKIP 不得 PASS。
 
 ## 5. 执行勾选清单
 

@@ -48,7 +48,7 @@
 4. `RmlSystemInterface` + 输入桥：时间、日志、剪贴板、光标、软键盘 / IME；`AppEvent` → `Rml::Context::ProcessXxx`。
 5. `RmlUiSystem` 实现 `UISystem` 接口；`RmlCanvas` 组件挂在 Camera 所在 GameObject 上，持有一个 `Rml::Context`，默认**在相机后处理之后绘制**（屏幕空间 Overlay 语义）。
 6. 编辑器：Add Component 可添加、GameView 正确显示与交互、Inspector 可编辑属性；Play 模式外静态预览。
-7. `source/Samples/RmlUiApp/` 分阶段验收样例，含 Android 工程。
+7. `source/Samples/21-RmlUiApp/` 分阶段验收样例，含 Android 工程。
 
 ### 1.3 本期边界（暂不实现）
 
@@ -242,7 +242,7 @@ RmlUi 的字体图集纹理、文档缓存是**全局**的，`Rml::Shutdown()` �
 - **编辑器输入门控**：仅 Play 模式、焦点在 `Game` / `GameView` 窗口、且 ImGui 不在文本输入时，`Input::setEnabled(true)`（`EditorApp.cpp:879-897`）。RmlUi 输入桥复用 `T3D_INPUT.isEnabled()`（`T3DInput.h:100`）作为同一道门。
 - **RHI 线程**：`T3D_ENABLE_RHI_THREAD` 默认 0（`T3DConfig.h:42-45`），但架构支持命令入队、在 RHI 线程执行。渲染接口只能通过 `RHIContext` / 资源管理器发命令，不得缓存原生句柄；释放资源靠丢弃智能指针，交给资源管理器的 `GC()`（`T3DAgent.cpp:735-736`）。
 - **Vulkan 的 pass 约束**：绘制必须包在 `beginPass / endPass` 内。`UISystem::render` 进入时上一个 pass 已结束，RmlUi 绘制前要自己 `setRenderTarget + beginPass`（不清屏），结束后 `endPass`（UI 接口文档 §6）。
-- **Android 插件形态**：Android 上渲染器、档案等插件都是 `SHARED`，`.so` 被拷进 `app/libs/<ABI>`（`HelloApp/CMakeLists.txt:122-127`）。RmlUi 相关库按同一方式部署。
+- **Android 插件形态**：Android 上渲染器、档案等插件都是 `SHARED`，`.so` 被拷进 `app/libs/<ABI>`（`01-HelloApp/CMakeLists.txt:122-127`）。RmlUi 相关库按同一方式部署。
 - **`PixelBuffer2DDesc` 必须堆分配**：`PixelBufferT` 内部保存 desc 指针，栈上的 desc 会悬空（`ImGuiImplTiny3D.cpp:403-405` 注释）。
 
 ---
@@ -263,7 +263,7 @@ source/Plugins/RmlUi/                      引擎适配层 T3DRmlUi，SHARED
 
 `T3DRmlUi` 是运行时后端插件，编辑器对应 `T3DRmlUiEditor`。`install` 创建 `RmlUiSystem`，经 `T3D_AGENT.setUISystem(...)` 登记，`uninstall` 注销。宿主决定加载哪些插件，Core 不按插件名选择实现。Editor / Player 经 `UISystem` 驱动运行时 UI；场景编辑与受管画布的区别见 [UI 接口文档 §2.2](UI-System-Interface-Design-todo.md)。
 
-- `Samples`（含 `RmlUiApp`）与 `GamePlugin` 只经 `<Tiny3D.h>` 或聚合它的公共头使用 Core。业务创建 `UICanvas`、按值发布 `UIState`、保留 `UIConnection`，不包含或前置声明后端类型，不通过反射按名称创建具体组件，不链接插件或第三方 UI 库。
+- `Samples`（含 `21-RmlUiApp`）与 `GamePlugin` 只经 `<Tiny3D.h>` 或聚合它的公共头使用 Core。业务创建 `UICanvas`、按值发布 `UIState`、保留 `UIConnection`，不包含或前置声明后端类型，不通过反射按名称创建具体组件，不链接插件或第三方 UI 库。
 - 业务可传 `.rml` 路径；不要在 C++ 中内嵌布局、拼接样式、访问 DOM、缓存文档指针、注册原生监听器或手动 `Update()`。更换后端时仍需适配资源，编辑器自身的 ImGui 不在本次范围内。
 - Core 管理画布身份、订阅、动作队列和文档状态。插件拥有组件、Context、模型快照与原生桥接对象。运行库与资产由部署层按开关交付，打包不构成业务链接（§10）。
 - 插件通过 `T3DRmlUiPrerequisites.h` 引入 `<Tiny3D.h>`，不应再零散包含 Core 子头。`RmlCanvas` 当前的 `getContext()`、`documentsLoaded()`、`setDocumentsLoaded()`、`releaseContext()` 虽为 C++ 公有成员，但仅供后端内部使用。后续应收紧访问权限，保留系统和输入桥所需的访问，不通过反射、脚本或 Core 暴露原生对象。
@@ -773,7 +773,7 @@ set_property(TARGET rmlui PROPERTY FOLDER "External/RmlUi")
 以下针对动态插件路径。`Samples` 的公共部署逻辑负责库、配置和资源清单，单独构建样例可用构建顺序依赖或部署目标，不用 `target_link_libraries` 捎带生成插件。静态宿主如需注册，由最终装配层单独处理，不能据此推断静态启动链已验证。
 
 - 以 `assets/config/{Windows,Android}/Tiny3D.cfg` 为模板，在部署目录按 `TINY3D_BUILD_RMLUI` 生成或选择最终配置。只处理 `pluginSettings.plugins` 中对应插件条目，保持其他插件顺序，不覆盖仓库模板。
-- **ON**：最终配置只有一个 `T3DRmlUi` 条目，部署插件及其真实动态依赖、RML/RCSS、字体、纹理和着色器；加入 `RmlUiApp`。检查 Windows 实际启动目录和共享该配置的每个 APK 的 `assets/Tiny3D.cfg`、`assets/assets/samples/ui/` 与 `lib/<abi>/`。Gradle 与 CMake 使用同一开关和同一份配置，避免后续复制覆盖。
+- **ON**：最终配置只有一个 `T3DRmlUi` 条目，部署插件及其真实动态依赖、RML/RCSS、字体、纹理和着色器；加入 `21-RmlUiApp`。检查 Windows 实际启动目录和共享该配置的每个 APK 的 `assets/Tiny3D.cfg`、`assets/assets/samples/ui/` 与 `lib/<abi>/`。Gradle 与 CMake 使用同一开关和同一份配置，避免后续复制覆盖。
 - **OFF**：最终配置不请求该插件，排除残留 UI 库，不构建专用样例。普通样例应能无 HUD 启动，仍保留快捷键、触摸与自检。配置仍要求加载但库缺失时，应报告部署错误；不能全局忽略插件加载失败。
 - **边界检查**：检查三个样例的手写源码、实际编译命令和链接响应文件，排除插件及第三方头路径、原生类型、字符串反射和内嵌标记。用 Windows `dumpbin /DEPENDENTS` 或 NDK `llvm-readelf -d` 检查样例自身可执行文件或 `.so`，不应直接导入 UI 插件或第三方 UI 库。插件自己的依赖与打包清单另查。
 
@@ -841,7 +841,7 @@ set_property(TARGET rmlui PROPERTY FOLDER "External/RmlUi")
 | 10 | `source/Core/Include/Input/T3DInput.h/.cpp` | `setPointerMapping / mapPointer`，`getMousePosition` 同步走映射（§6.2） | 3 |
 | 11 | `source/Editor/TinyEditor/UIGameWindow.cpp` | 每帧设置指针映射 | 3 |
 | 12 | Windows / Android 配置与样例部署逻辑 | 按开关处理最终插件条目、运行库和资源（§10.4） | 1 |
-| 13 | `DynamicBatchApp`、`ClearColorMRTApp`、`RmlUiApp` 与 `assets/samples/ui/` | 业务使用 Core API，布局和样式移入资源；移除后端编译与链接依赖 | 1–4 |
+| 13 | `22-DynamicBatchApp`、`30-ClearColorMRTApp`、`21-RmlUiApp` 与 `assets/samples/ui/` | 业务使用 Core API，布局和样式移入资源；移除后端编译与链接依赖 | 1–4 |
 | 14 | `source/Core/.../Script/T3DScriptEngine.h`（V8 文档 M4.2） | 新增手写原生绑定注册接口（如 `registerNativeModule`），供非 RTTR 类型使用（§9.3） | S1 |
 | 15 | `source/Core/Source/Kernel/T3DAgent.cpp` | 核对 `~Agent` 中 `ScriptEngine::shutdown()` 与 `UISystem::shutdown()` 的先后顺序（§9.5） | S1 |
 | 16 | V8 文档 M4.7 热重载流程 | 明确「旧实例 `onDisable` → `Reset` → 新实例回填 → `onEnable`」（§9.5） | S1 |
@@ -855,15 +855,15 @@ set_property(TARGET rmlui PROPERTY FOLDER "External/RmlUi")
 
 已执行的用例和未覆盖项见 [UI 接口文档 §8.1](UI-System-Interface-Design-todo.md)。`RmlModelTests` 与 `*AppUITests` 属于后端白盒测试，只有专用测试代码可以直接驱动原生模型或查询 DOM；验证业务依赖时检查正式样例目标。
 
-- **平台与开关**：按 §10.4 检查配置和最终产物。Windows ON 测三个样例，OFF 测两个普通样例；Android ON 测 `RmlUiApp`、`DynamicBatchApp`，OFF 测 `DynamicBatchApp` 及一个非 UI 样例。在同一输出环境至少切换一次 ON → OFF → ON，另测配置要求插件但缺库的负例。
-- **DynamicBatchApp**：`dynamic_batch.rml` 与同名 RCSS；切换、启用、禁用三个按钮与快捷键同步，HUD 点击和空白轻触各只切换一次，拖动不误触。第 N 帧 `onPostRender` 提交的统计在 N+1 显示。
-- **ClearColorMRTApp**：`clear_color_mrt.rml` 与同名 RCSS；只在 PresentCamera 上绘制 Overlay。四个模式、轮换、暂停、隐藏和恢复与 `1`–`4`、`G`、`P`、`H` 一致，当帧状态在 UI 更新前或动作中提交。场景降级或无 HUD 时仍执行 ClearColor 自检。
-- **RmlUiApp**：`main.rml` 的 `hud` 模型覆盖 `clicks`、`hp`、`score` 和 `items`。检查 `ping` 单次加一、血量从 86 每次减 10 至 0、得分从 120 每次加 25、`data-for` 增删、清空再添加，回归中文 IME、滚动、图片、裁剪和旋转。
+- **平台与开关**：按 §10.4 检查配置和最终产物。Windows ON 测三个样例，OFF 测两个普通样例；Android ON 测 `21-RmlUiApp`、`22-DynamicBatchApp`，OFF 测 `22-DynamicBatchApp` 及一个非 UI 样例。在同一输出环境至少切换一次 ON → OFF → ON，另测配置要求插件但缺库的负例。
+- **22-DynamicBatchApp**：`dynamic_batch.rml` 与同名 RCSS；切换、启用、禁用三个按钮与快捷键同步，HUD 点击和空白轻触各只切换一次，拖动不误触。第 N 帧 `onPostRender` 提交的统计在 N+1 显示。
+- **30-ClearColorMRTApp**：`clear_color_mrt.rml` 与同名 RCSS；只在 PresentCamera 上绘制 Overlay。四个模式、轮换、暂停、隐藏和恢复与 `1`–`4`、`G`、`P`、`H` 一致，当帧状态在 UI 更新前或动作中提交。场景降级或无 HUD 时仍执行 ClearColor 自检。
+- **21-RmlUiApp**：`main.rml` 的 `hud` 模型覆盖 `clicks`、`hp`、`score` 和 `items`。检查 `ping` 单次加一、血量从 86 每次减 10 至 0、得分从 120 每次加 25、`data-for` 增删、清空再添加，回归中文 IME、滚动、图片、裁剪和旋转。
 - **时序与清理**：验证首次显示、缺文件后修复重试、RML 和 RCSS 各重载三次后状态保留且单击只触发一次、双相机阶段隔离、DPI 和尺寸变化后的触点对齐。检查每活动画布每帧一次正常更新；关闭、相机销毁、反复 Play / Stop、退出后无残留回调和过期句柄访问。`T3D_RMLUI_SMOKE` 退出烟测不能代替交互验收。
 
 ### 后端分阶段目标
 
-每阶段以 `source/Samples/RmlUiApp/` 中一个可运行场景作为验收；「四后端」指 D3D11 / GL4 / Vulkan（Windows）+ GLES3（Android）。
+每阶段以 `source/Samples/21-RmlUiApp/` 中一个可运行场景作为验收；「四后端」指 D3D11 / GL4 / Vulkan（Windows）+ GLES3（Android）。
 
 **前置**：UI 接口文档中的 `UISystem` 接口与 Core 调用点落地，并用其中的 `DebugUISystem` 测试实现完成验证（UI 接口文档 §8）。这一步不依赖 RmlUi，可以先做。
 
@@ -871,7 +871,7 @@ set_property(TARGET rmlui PROPERTY FOLDER "External/RmlUi")
 
 FreeType + RmlUi 源码编入；`FindFreetype.cmake` 改写；`T3DRmlUi` 最小模块：插件 `install` 注册 `RmlUiSystem`，`startup()` 执行 `Rml::Initialise()`，`shutdown()` 执行 `Rml::Shutdown()`，其余接口方法空实现。
 
-**验收**：Windows 与 Android 全量构建通过；`RmlUiApp` 启动日志出现 RmlUi 版本号；退出时 `Rml::Shutdown()` 先于 RHI 销毁，无泄漏、无崩溃。
+**验收**：Windows 与 Android 全量构建通过；`21-RmlUiApp` 启动日志出现 RmlUi 版本号；退出时 `Rml::Shutdown()` 先于 RHI 销毁，无泄漏、无崩溃。
 
 ### Phase 1：最小渲染链路（风险最高）
 

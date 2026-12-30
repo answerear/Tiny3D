@@ -1,6 +1,6 @@
 ---
 name: deploy-samples-to-debug
-description: This skill deploys ONLY the sample assets to the Debug build output. It first runs bundlebuilder to rebuild assets/samples/bundle from assets/samples/meshes (same as ResourceApp POST_BUILD), then copies assets/samples (including the fresh bundle) to source/bin/Windows/Debug/Assets/samples. Use this when the user wants to deploy just the sample resources without touching editor assets. Trigger phrases include "deploy samples", "deploy sample assets", "copy samples to debug", "update debug samples", "sync samples to build", "build samples bundle", "run bundlebuilder then deploy samples", "deploy only samples", or any reference to copying sample assets into the Debug build directory without editor.
+description: This skill deploys ONLY the sample assets to the Debug build output. It first runs bundlebuilder to rebuild assets/samples/bundle from assets/samples/meshes (same as 14-ResourceApp POST_BUILD), then copies assets/samples (including the fresh bundle) to source/bin/Windows/Debug/Assets/samples. Use this when the user wants to deploy just the sample resources without touching editor assets. Trigger phrases include "deploy samples", "deploy sample assets", "copy samples to debug", "update debug samples", "sync samples to build", "build samples bundle", "run bundlebuilder then deploy samples", "deploy only samples", or any reference to copying sample assets into the Debug build directory without editor.
 ---
 
 # Deploy Sample Assets to Debug Build Skill
@@ -9,7 +9,7 @@ description: This skill deploys ONLY the sample assets to the Debug build output
 
 Deploy **only** the sample assets to the Debug build output so the running application loads the latest sample resources.
 
-The flow matches ResourceApp's POST_BUILD:
+The flow matches 14-ResourceApp's POST_BUILD:
 
 1. Run `bundlebuilder` to rebuild `assets/samples/bundle` from `assets/samples/meshes`
 2. Copy `assets/samples/` (including the fresh bundle) to the Debug output
@@ -105,7 +105,7 @@ python .codebuddy/skills/deploy-samples-to-debug/scripts/deploy_samples.py --wor
 ## Prerequisites
 
 - `bundlebuilder.exe` must be built (`source/bin/Windows/Debug/bundlebuilder.exe`) unless `--skip-bundle` is used
-- Editor plugins next to the exe must be present (FileSystemArchiveEditor / MetaFSArchiveEditor / NullRendererEditor), same as ResourceApp POST_BUILD
+- Editor plugins next to the exe must be present (FileSystemArchiveEditor / MetaFSArchiveEditor / NullRendererEditor), same as 14-ResourceApp POST_BUILD
 - `assets/samples/meshes/` must exist and contain the assets to pack
 
 ## Notes

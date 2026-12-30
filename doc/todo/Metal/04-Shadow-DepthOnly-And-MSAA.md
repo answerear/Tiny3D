@@ -12,7 +12,7 @@
 ## 2. 改动边界
 
 - `source/Plugins/Renderer/Metal/`：以 `Source/T3DMetalContext.mm` 的建纹理、切目标、编码、PSO 和 SRV 绑定为主；按需调整 `T3DMetalRenderBuffer` 的 Resolve 生命周期。只在 `Metal/Tests/` 为 01 计划新增的可选 macOS `MetalRHIProbe.app` 增加独立直调 RHI 用例 `depth-msaa`。
-- E-5a / E-5b 只补 `ShadowApp.cpp`（阴影与前向）和 `ReversedZShaders.cpp` 的 Metal MSL 分支，沿用 03 的入口和反射。复测 02 的 `DynamicBatchApp`。不改 Core；其他 Sample 测试或打包（E-10）、RmlUi（E-9）须先确认。
+- E-5a / E-5b 只补 `ShadowApp.cpp`（阴影与前向）和 `ReversedZShaders.cpp` 的 Metal MSL 分支，沿用 03 的入口和反射。复测 02 的 `22-DynamicBatchApp`。不改 Core；其他 Sample 测试或打包（E-10）、RmlUi（E-9）须先确认。
 
 ## 3. 实现与失败处理
 
@@ -42,15 +42,15 @@ metal_run ShadowApp
 
 1. 构建成功并确认各进程实际启动 Metal。Probe 用相同 VS 在纯深度、挂色无 PS、正常着色间切换；绘制前景后强制拆 Pass，再用遮挡与模板比较验证前景保留、挂色哨兵不变。切走后采样 ShadowMap，核对遮挡/受光两区。
 2. 在支持的机器上交替跑 1× 和真实 4×（或设备支持的其他 >1×），含多采样纯深度、颜色+深度模板；两次 Pass 分区写入，再由普通 SRV 显示 Resolve。捕获核对实际样本数、PSO、两区颜色和斜边部分覆盖值；错配样本数必须在编码前失败。10 前用已知颜色、GPU 捕获或测试私有原生校验，不依赖 RHI 读回。
-3. `ShadowApp` 查方向光阴影与非恒定深度。记录命中计数、预期与实测；Probe 等 GPU 完成，成功输出 `CASE depth-msaa PASS`，失败输出 `CASE depth-msaa FAIL` 并非零退出。必测零执行、回退到 1×、SKIP 或 Metal 验证错误都不能 PASS。
+3. `12-ShadowApp` 查方向光阴影与非恒定深度。记录命中计数、预期与实测；Probe 等 GPU 完成，成功输出 `CASE depth-msaa PASS`，失败输出 `CASE depth-msaa FAIL` 并非零退出。必测零执行、回退到 1×、SKIP 或 Metal 验证错误都不能 PASS。
 
-`DynamicBatchApp` 的阴影与可选 HUD 分项验收。无 UI 后端且配置未请求插件时，可用快捷键开关合批，验证完整阴影；启用后端后另测 Core 画布上的按钮和统计同步。若需改 RmlUi，先确认 E-9，未解决时登记 HUD 验收阻塞，不能删去 HUD 或阴影，也不能把无 HUD 运行计为完整通过。检查 Shadow、Forward 绘制数均非零且阴影一致：
+`22-DynamicBatchApp` 的阴影与可选 HUD 分项验收。无 UI 后端且配置未请求插件时，可用快捷键开关合批，验证完整阴影；启用后端后另测 Core 画布上的按钮和统计同步。若需改 RmlUi，先确认 E-9，未解决时登记 HUD 验收阻塞，不能删去 HUD 或阴影，也不能把无 HUD 运行计为完整通过。检查 Shadow、Forward 绘制数均非零且阴影一致：
 
 ```bash
 metal_build DynamicBatchApp && metal_run DynamicBatchApp
 ```
 
-`ReversedZApp` 的 macOS 分支缺 `tiny3d_setup_macos_sample`，打包修复待 E-10 确认，未解决登记阻塞。获批并补齐后另跑：
+`33-ReversedZApp` 的 macOS 分支缺 `tiny3d_setup_macos_sample`，打包修复待 E-10 确认，未解决登记阻塞。获批并补齐后另跑：
 
 ```bash
 metal_build ReversedZApp && metal_run ReversedZApp

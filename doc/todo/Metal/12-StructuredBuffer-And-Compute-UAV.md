@@ -11,7 +11,7 @@
 ## 2. 改动范围
 
 - `source/Plugins/Renderer/Metal/`：在 `T3DMetalRenderBuffer.h/.cpp`、`T3DMetalShader.h/.cpp` 增加资源和 PSO 所有权；`T3DMetalContext.h/.mm` 接入创建、绑定、派发、同步、清除及能力探测；扩展 03 计划的 Metal 反射。仅在 `Metal/Tests/` 给 01 计划新增的 macOS `MetalRHIProbe.app` 加独立 RHI 用例 `compute-uav`。
-- E-5b 只允许补 `ComputeApp` 和 `HDRApp` 对应的 MSL 选择与源码。跨编译规则（E-4）、样例掩码、执行逻辑或打包（E-10）均待确认；不改 Core、其他后端，独立验收不依赖这些审批。
+- E-5b 只允许补 `20-ComputeApp` 和 `23-HDRApp` 对应的 MSL 选择与源码。跨编译规则（E-4）、样例掩码、执行逻辑或打包（E-10）均待确认；不改 Core、其他后端，独立验收不依赖这些审批。
 
 ## 3. 实现与错误处理
 

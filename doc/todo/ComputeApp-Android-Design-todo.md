@@ -1,8 +1,8 @@
-# ComputeApp 移动端（Android）：设计与实施计划
+# 20-ComputeApp 移动端（Android）：设计与实施计划
 
-> 让 `ComputeApp` 在 Android 真机上跑起来，承接 `ComputeApp-Sample-Design-todo.md` §7 的 **S5** 期。桌面版靠 `R` / `1-8` / `C` / `V` / `P` 五类热键驱动自检轨与可视轨，手机上没有键盘，需要把这些操作从键盘输入里解耦出来换成触摸手势。
+> 让 `20-ComputeApp` 在 Android 真机上跑起来，承接 `ComputeApp-Sample-Design-todo.md` §7 的 **S5** 期。桌面版靠 `R` / `1-8` / `C` / `V` / `P` 五类热键驱动自检轨与可视轨，手机上没有键盘，需要把这些操作从键盘输入里解耦出来换成触摸手势。
 >
-> **结论先行：这次移植的构建侧几乎不用动。** `ComputeApp/CMakeLists.txt` 的 Android 分支、`Samples/CMakeLists.txt` 的注册、两处 `pickSource` 的 `T3D_OS_ANDROID` 分支、11 个内核里 9 个的 ESSL 变体，全都已经在仓库里了。缺的是 Gradle 工程目录、触摸输入、以及真机核对。
+> **结论先行：这次移植的构建侧几乎不用动。** `20-ComputeApp/CMakeLists.txt` 的 Android 分支、`Samples/CMakeLists.txt` 的注册、两处 `pickSource` 的 `T3D_OS_ANDROID` 分支、11 个内核里 9 个的 ESSL 变体，全都已经在仓库里了。缺的是 Gradle 工程目录、触摸输入、以及真机核对。
 >
 > **但有一条会静默画错的路径必须在上机之前修掉**，见 §0。它会伪装成「GPU 算错了」，把真机调试引向完全错误的方向。
 >
@@ -13,8 +13,8 @@
 > - Sample 本体：`doc/todo/ComputeApp-Sample-Design-todo.md`（用例矩阵 K0–K10、可视轨设计、D3D11 落地实测的 P1–P10；本文只改输入层与平台，用例语义不动）
 > - RHI 能力蓝图：`doc/todo/RHI-Compute-UAV-Indirect-Draw-Design-todo.md`（§12.5 对移动端 compute 可用性的预警，本文 §6 是它的实际检验）
 > - 移植模板与先例：`doc/todo/PostProcessingApp-Android-Design-todo.md`（同一套方法论：脚手架整份照抄 + 输入层解耦；其 §6 的照抄纪律本文全部沿用）
-> - **Android 工程参考：`source/Samples/PostProcessingApp/Android/`**（整份照抄，理由与差异分析见 §4.0）
-> - 命令源参考实现：`source/Samples/PostProcessingApp/PostProcessCommand.h`、`TouchCommandSource.{h,cpp}`
+> - **Android 工程参考：`source/Samples/19-PostProcessingApp/Android/`**（整份照抄，理由与差异分析见 §4.0）
+> - 命令源参考实现：`source/Samples/19-PostProcessingApp/PostProcessCommand.h`、`TouchCommandSource.{h,cpp}`
 > - GPU 读回：`doc/todo/GPU-Readback-onRender-Design-todo.md`（自检轨的 `verify()` 全部依赖它）
 
 ---
@@ -34,11 +34,11 @@
 
 这不是后端偷懒。**`GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS` 在 ES 3.1 规范里的最小值就是 0** —— 顶点阶段的 SSBO 是可选能力，compute 阶段的不是。设备支持 compute 不能推出它支持顶点阶段读 SSBO。
 
-而 ComputeApp 可视轨的 GPU 路径恰好整条建立在这个能力上：`particleDrawVSSource()` 的 ESSL 变体用 `layout(std430, binding = 0) readonly buffer gParticles` 做 vertex pulling，VS 一个顶点属性都不读，粒子状态全靠 SSBO 索引。
+而 20-ComputeApp 可视轨的 GPU 路径恰好整条建立在这个能力上：`particleDrawVSSource()` 的 ESSL 变体用 `layout(std430, binding = 0) readonly buffer gParticles` 做 vertex pulling，VS 一个顶点属性都不读，粒子状态全靠 SSBO 索引。
 
 问题在调用点没有检查返回值：
 
-```660:663:source\Samples\ComputeApp\ParticleSystem.cpp
+```660:663:source\Samples\20-ComputeApp\ParticleSystem.cpp
         StructuredBuffers vsSrvs;
         vsSrvs.push_back(mParticles);
         vsSrvs.push_back(mVisible);
@@ -63,7 +63,7 @@
 
 | # | 目标 | 验收方式 |
 |---|------|----------|
-| 1 | Android 真机能装能跑 `ComputeApp` | APK 安装启动，logcat 出现 K0 能力位 |
+| 1 | Android 真机能装能跑 `20-ComputeApp` | APK 安装启动，logcat 出现 K0 能力位 |
 | 2 | 自检轨在 GLES3 上给出**正确的**结论 | 3 passed / 0 failed / 5 skipped，且 5 条 SKIP 的原因逐条核对（§6.1） |
 | 3 | 可视轨在 GLES3 上成立 | 粒子在动；切 CPU 参考实现后画面看不出区别 |
 | 4 | 触摸手势覆盖桌面 `R` / `C` / `V` / `P` 的语义 | §5.3 手势表逐条过 |
@@ -78,18 +78,18 @@
 - **不补 K7 / K8 的 ESSL 变体。** 技术上可做（§6.2），但放在真机跑通之后，列为 M6 可选。
 - **不做移动端像素断言。** 自检轨的回读断言已经是机器判定，可视轨继续用人眼 + CPU 对照。
 - **不做自动轮播。** 桌面版没有这个功能，移动端也不加 —— 输入层两端分叉会给「移动端表现不同」多添一个不必要的嫌疑人。三条理由见 §5.3。
-- **不改 `assets/config/Android/Tiny3D.cfg`。** MSAA 路径已由 PostProcessingApp 在真机上验过。
-- **不把命令源做成反射组件。** 与 PostProcessingApp 同一规矩：sample 内部的裸接口实现，不进 `TCLASS()` / 序列化。
+- **不改 `assets/config/Android/Tiny3D.cfg`。** MSAA 路径已由 19-PostProcessingApp 在真机上验过。
+- **不把命令源做成反射组件。** 与 19-PostProcessingApp 同一规矩：sample 内部的裸接口实现，不进 `TCLASS()` / 序列化。
 
 ---
 
 ## 2. 现状盘点
 
-### 2.1 已经就绪（这次移植比 PostProcessingApp 轻得多的原因）
+### 2.1 已经就绪（这次移植比 19-PostProcessingApp 轻得多的原因）
 
 | 项 | 位置 | 说明 |
 |----|------|------|
-| **CMake Android 分支** | `ComputeApp/CMakeLists.txt:86-124` | `add_library(SHARED)` + 链接引擎各模块；PRE_LINK 建 `Android/app/libs/${ANDROID_ABI}` 并拷 SDL2；POST_BUILD 拷 `Tiny3D.cfg` 与 `GLES3Renderer.so`。**与 `PostProcessingApp/CMakeLists.txt` 的 Android 段逐行相同** |
+| **CMake Android 分支** | `20-ComputeApp/CMakeLists.txt:86-124` | `add_library(SHARED)` + 链接引擎各模块；PRE_LINK 建 `Android/app/libs/${ANDROID_ABI}` 并拷 SDL2；POST_BUILD 拷 `Tiny3D.cfg` 与 `GLES3Renderer.so`。**与 `19-PostProcessingApp/CMakeLists.txt` 的 Android 段逐行相同** |
 | 参与 Android 构建 | `Samples/CMakeLists.txt:35` | 在 `TINY3D_OS_DESKTOP` 守卫之外 |
 | compute 内核的后端选源 | `ComputeKernel.cpp:77-87` | `T3D_OS_ANDROID` 分支已有，非 Vulkan 一律取 `source.gles` |
 | 图形 shader 的后端选源 | `ParticleSystem.cpp:71-73` | 同上 |
@@ -101,17 +101,17 @@
 | GLES3 能力位 | `T3DGLES3Context.cpp:109-146` | compute / UAV / structuredBuffer / indirectDraw / indirectDispatch / appendConsume 一律跟随 `has31`；`supportsReadback` 无条件 true |
 | GLES3 缓冲回读 | `T3DGLES3Context.cpp:117` 起 | 自检轨全部 `verify()` 依赖的 `map` / `unmap` 是真实现 |
 | 触摸输入 API | `T3DInput.h` | `TouchPhase` / `Touch` / `getTouchCount` / `getTouch` |
-| 手势参考实现 | `PostProcessingApp/TouchCommandSource.cpp` | 单指 tap / 双击 / 拖拽 + 双指的完整状态机，阈值已按屏宽百分比算 |
-| Android 工程模板 | `PostProcessingApp/Android/`（44 个已跟踪文件） | 最近一次落地的模板，§4 整份照抄 |
+| 手势参考实现 | `19-PostProcessingApp/TouchCommandSource.cpp` | 单指 tap / 双击 / 拖拽 + 双指的完整状态机，阈值已按屏宽百分比算 |
+| Android 工程模板 | `19-PostProcessingApp/Android/`（44 个已跟踪文件） | 最近一次落地的模板，§4 整份照抄 |
 
 ### 2.2 缺的
 
 | 项 | 现状 |
 |----|------|
-| Android Gradle 工程 | `ComputeApp/` 下**没有 `Android/` 目录**，整套 gradle / manifest / java 都不存在 |
+| Android Gradle 工程 | `20-ComputeApp/` 下**没有 `Android/` 目录**，整套 gradle / manifest / java 都不存在 |
 | 触摸输入 | `ComputeApp::pollKeys`（`ComputeApp.cpp:71-139`）只读 `T3D_INPUT.getKeyDown` |
 | VS 侧 SSBO 的能力探测 | 见 §0，**这是唯一一条会静默画错的路径** |
-| GLES3 真机验证 | ComputeApp 的落地实测（设计文档 §9.1 的 P1–P10）全部来自 D3D11；GL4 只在提交 `8e47e136` 里修过接口块命名。**GLES3 一次都没跑过** |
+| GLES3 真机验证 | 20-ComputeApp 的落地实测（设计文档 §9.1 的 P1–P10）全部来自 D3D11；GL4 只在提交 `8e47e136` 里修过接口块命名。**GLES3 一次都没跑过** |
 
 ---
 
@@ -121,30 +121,30 @@
 
 1. **shader 变体没有 iOS 分支。** `ComputeKernel.cpp:88-92` 与 `ParticleSystem.cpp:74-78` 的 `#else` 分支直接 `code = nullptr`，iOS 下所有内核创建失败。
 2. **Metal 后端的 compute 是 stub。** `RHI-Compute-UAV-Indirect-Draw-Design-todo.md` §10 的 E3 未开工，`setComputeShader` / `setCS*` 四个方法当前是带断言的 stub。
-3. **工程文件不存在。** `ComputeApp/CMakeLists.txt:152` 引用了 `iOS/Info.plist`，但该文件并未建立。
+3. **工程文件不存在。** `20-ComputeApp/CMakeLists.txt:152` 引用了 `iOS/Info.plist`，但该文件并未建立。
 
 iOS 的前置是 `doc/todo/Metal/Metal-Renderer-Backend-todo.md` 的 E3。
 
 ---
 
-## 4. 工作一：Android Gradle 脚手架（照抄 `PostProcessingApp`）
+## 4. 工作一：Android Gradle 脚手架（照抄 `19-PostProcessingApp`）
 
-> **原则：整份复制 `source/Samples/PostProcessingApp/Android/`，只改必须改的 6 处。不要自己拼工程，不要「顺手优化」。** 全仓 18 个 sample 的 Android 工程是同一套模板，任何自创的偏差以后都会变成只有这一个 sample 有的怪毛病。
+> **原则：整份复制 `source/Samples/19-PostProcessingApp/Android/`，只改必须改的 6 处。不要自己拼工程，不要「顺手优化」。** 全仓 18 个 sample 的 Android 工程是同一套模板，任何自创的偏差以后都会变成只有这一个 sample 有的怪毛病。
 
-### 4.0 为什么是 `PostProcessingApp`
+### 4.0 为什么是 `19-PostProcessingApp`
 
 | 对照项 | 结论 |
 |--------|------|
-| **`CMakeLists.txt` Android 段** | `ComputeApp/CMakeLists.txt:86-124` 与 `PostProcessingApp/CMakeLists.txt` 的对应段**逐行相同**（同样建 libs 目录、拷 SDL2、拷 cfg、拷 `GLES3Renderer`），连 POST_BUILD 的写法都一致 |
+| **`CMakeLists.txt` Android 段** | `20-ComputeApp/CMakeLists.txt:86-124` 与 `19-PostProcessingApp/CMakeLists.txt` 的对应段**逐行相同**（同样建 libs 目录、拷 SDL2、拷 cfg、拷 `GLES3Renderer`），连 POST_BUILD 的写法都一致 |
 | **构建位置** | `Samples/CMakeLists.txt:29` / `:35`，都在 `TINY3D_OS_DESKTOP` 守卫之外 |
-| **模板新鲜度** | `PostProcessingApp/Android/` 是仓库里最近一次落地并在真机上验过的那份（44 个文件，比 `BehaviourApp` 的 42 个多了 `.idea/AndroidProjectSystem.xml` 与 `.idea/caches/deviceStreaming.xml`） |
+| **模板新鲜度** | `19-PostProcessingApp/Android/` 是仓库里最近一次落地并在真机上验过的那份（44 个文件，比 `15-BehaviourApp` 的 42 个多了 `.idea/AndroidProjectSystem.xml` 与 `.idea/caches/deviceStreaming.xml`） |
 | **输入层同构** | 本文工作二要照抄的命令源实现也在这个 sample 里，两处参照同源，减少心智负担 |
 
-唯一的差异是反射：`PostProcessingApp` 有 `TCLASS()` 组件，`ComputeApp` 一个都没有（热键逻辑直接写在 `ComputeApp::pollKeys` 里，不是 Behaviour；`ComputeApp/CMakeLists.txt` 里也没有 `tiny3d_enable_reflection`）。**这不构成改动理由**，见 §4.3 第 1 条。
+唯一的差异是反射：`19-PostProcessingApp` 有 `TCLASS()` 组件，`20-ComputeApp` 一个都没有（热键逻辑直接写在 `ComputeApp::pollKeys` 里，不是 Behaviour；`20-ComputeApp/CMakeLists.txt` 里也没有 `tiny3d_enable_reflection`）。**这不构成改动理由**，见 §4.3 第 1 条。
 
 ### 4.1 要复制的东西
 
-`PostProcessingApp/Android/` 下纳入版本管理的共 44 个文件。整目录复制过来，然后**删掉复制时一起带过来的产物**：`app/build/`、`app/.cxx/`、`app/libs/`、`.gradle/`、`.idea/workspace.xml`、`local.properties`。`.gitignore` 挡得住提交，挡不住文件夹复制。
+`19-PostProcessingApp/Android/` 下纳入版本管理的共 44 个文件。整目录复制过来，然后**删掉复制时一起带过来的产物**：`app/build/`、`app/.cxx/`、`app/libs/`、`.gradle/`、`.idea/workspace.xml`、`local.properties`。`.gitignore` 挡得住提交，挡不住文件夹复制。
 
 | 组 | 内容 |
 |----|------|
@@ -165,7 +165,7 @@ iOS 的前置是 `doc/todo/Metal/Metal-Renderer-Backend-todo.md` 的 E3。
 | 3 | java 文件路径 | 目录改成 `java/com/tiny3d/computeapp/`，文件名改成 `ComputeAppActivity.java` |
 | 4 | java 文件内容 | `package` 行、类名、`System.loadLibrary("ComputeApp")`、`getMainSharedObject()` 返回 `"libComputeApp.so"` |
 | 5 | `AndroidManifest.xml` | `android:name=".PostProcessingAppActivity"` → `".ComputeAppActivity"` |
-| 6 | `res/values/strings.xml` | `app_name` → `ComputeApp` |
+| 6 | `res/values/strings.xml` | `app_name` → `20-ComputeApp` |
 
 改完的 Activity 就是这 28 行，除三处名字外与 `PostProcessingAppActivity.java` 一字不差：
 
@@ -211,19 +211,19 @@ public class ComputeAppActivity extends Tiny3DActivity {
 
 ### 4.3 三条容易被「优化」掉的东西
 
-1. **宿主 `rpp.exe` 的自动构建段不要删。** `app/build.gradle:30` / `:39` 的 `-DTINY3D_HOST_RPP=...` 与 `:62-63` 的 `apply from: tiny3d-build-host-rpp.gradle` 看起来与 ComputeApp 无关 —— 它确实一个 `TCLASS()` 都没有 —— 但 **`T3DCore` 自己依赖反射代码生成**，交叉编译时必须用宿主机的 rpp。删了就是编不过。
+1. **宿主 `rpp.exe` 的自动构建段不要删。** `app/build.gradle:30` / `:39` 的 `-DTINY3D_HOST_RPP=...` 与 `:62-63` 的 `apply from: tiny3d-build-host-rpp.gradle` 看起来与 20-ComputeApp 无关 —— 它确实一个 `TCLASS()` 都没有 —— 但 **`T3DCore` 自己依赖反射代码生成**，交叉编译时必须用宿主机的 rpp。删了就是编不过。
 2. **`app/CMakeLists.txt` 不要删。** 它是 Android Studio 模板残留（`add_library(native-lib ... src/main/cpp/native-lib.cpp)` 引用的文件不存在，实际生效的是 `app/build.gradle:49-53` 指向引擎根 CMake 的 `externalNativeBuild`），但全仓 sample 一个不落全都留着它。删掉就成了唯一的偏差。
 3. **`.idea/` 要一起复制。** 是既有约定，里面的路径都是 `$PROJECT_DIR$` 相对形式，可移植。`.idea/workspace.xml` 被 `.gitignore` 挡着，不会跟进来。
 
 ### 4.4 `assets/Tiny3D.cfg`：跟着提交一份
 
-`ComputeApp/CMakeLists.txt:114-120` 的 POST_BUILD 会自动把 `assets/config/Android/Tiny3D.cfg` 拷进 `Android/app/src/main/assets/`，按说不必提交；但仓库惯例是提交一份（与源文件字节相同）。好处是没跑过 native 构建也能直接开 Android Studio 同步工程。代价是这份副本会随源文件漂移 —— 改了源 cfg 之后记得跑一次构建让 POST_BUILD 覆盖，再一起提交。
+`20-ComputeApp/CMakeLists.txt:114-120` 的 POST_BUILD 会自动把 `assets/config/Android/Tiny3D.cfg` 拷进 `Android/app/src/main/assets/`，按说不必提交；但仓库惯例是提交一份（与源文件字节相同）。好处是没跑过 native 构建也能直接开 Android Studio 同步工程。代价是这份副本会随源文件漂移 —— 改了源 cfg 之后记得跑一次构建让 POST_BUILD 覆盖，再一起提交。
 
-注意 `ComputeApp/CMakeLists.txt:113` 那行注释说明了它与其它 sample 的一处区别：**compute shader 走嵌入式常量，运行时不读磁盘**，所以 assets 里只需要 cfg，不需要 `assets/samples/shaders/`。
+注意 `20-ComputeApp/CMakeLists.txt:113` 那行注释说明了它与其它 sample 的一处区别：**compute shader 走嵌入式常量，运行时不读磁盘**，所以 assets 里只需要 cfg，不需要 `assets/samples/shaders/`。
 
 ### 4.5 CMake 侧零改动
 
-`ComputeApp/CMakeLists.txt` 一行都不用动：
+`20-ComputeApp/CMakeLists.txt` 一行都不用动：
 
 | 行 | 做什么 |
 |----|--------|
@@ -238,7 +238,7 @@ public class ComputeAppActivity extends Tiny3DActivity {
 
 ## 5. 工作二：输入解耦 + 触摸手势
 
-全部改动在 `source/Samples/ComputeApp/` 内，不碰引擎。可以先在 Windows 上验收桌面回归，再上真机。
+全部改动在 `source/Samples/20-ComputeApp/` 内，不碰引擎。可以先在 Windows 上验收桌面回归，再上真机。
 
 ### 5.1 命令层
 
@@ -276,7 +276,7 @@ public:
 
 带 `value` 的只有 `kRetestOne` 一条，而它**只给键盘用**。做了 §5.5.1 的增强后这里会再加两条不带 `value` 的相对命令（`kRetestNext` / `kRetestPrev`）供手势用，分工与 `PostProcessCommand.h` 的 `kSetPreset` vs `kNext` / `kPrev` 完全一致。
 
-### 5.2 `ComputeApp` 的改动
+### 5.2 `20-ComputeApp` 的改动
 
 **只改 `pollKeys`**（`ComputeApp.cpp:71-139`），`requestSelfTest` / `mParticles.setCpuMode` / `setCullEnabled` / `setPaused` 一行不动：
 
@@ -298,16 +298,16 @@ void ComputeApp::pollCommands()
 
 `mKeyFrame` 那套「一帧只响应一个键」的去抖（`ComputeApp.cpp:78-82`、每个分支末尾的 `mKeyFrame = frame`）**可以整体去掉** —— 命令源自带队列，一次 `poll` 一条命令，语义比按帧号去抖清楚得多。
 
-头文件加 `void addCommandSource(IComputeCommandSource *src);` 和 `TArray<IComputeCommandSource*> mSources;`。命令源的生命周期由 `ComputeApp` 持有，在 `applicationWillTerminate()`（`ComputeApp.cpp:60-69`）里与 `mParticles.teardown()` 一起清掉。
+头文件加 `void addCommandSource(IComputeCommandSource *src);` 和 `TArray<IComputeCommandSource*> mSources;`。命令源的生命周期由 `20-ComputeApp` 持有，在 `applicationWillTerminate()`（`ComputeApp.cpp:60-69`）里与 `mParticles.teardown()` 一起清掉。
 
-**与 PostProcessingApp 的一处差异**：那边的宿主 `PostProcessControllerBehaviour` 带 `TCLASS()`，加成员会触发反射重新生成，所以文档专门叮嘱用裸接口指针。`ComputeApp` 不是反射类型，没有这个约束 —— 但**仍然用裸接口指针**，保持两个 sample 的写法一致。
+**与 19-PostProcessingApp 的一处差异**：那边的宿主 `PostProcessControllerBehaviour` 带 `TCLASS()`，加成员会触发反射重新生成，所以文档专门叮嘱用裸接口指针。`20-ComputeApp` 不是反射类型，没有这个约束 —— 但**仍然用裸接口指针**，保持两个 sample 的写法一致。
 
 ### 5.3 两个命令源
 
 | 类 | 文件 | 说明 |
 |----|------|------|
 | `KeyboardCommandSource` | `KeyboardCommandSource.{h,cpp}` | 把现有 `pollKeys` 里那串 `T3D_INPUT.getKeyDown(APP_SCANCODE_R / 1-8 / C / V / P)` 原样搬进来 |
-| `TouchCommandSource` | `TouchCommandSource.{h,cpp}` | 手势状态机，照抄 `PostProcessingApp/TouchCommandSource.cpp` 的骨架，只换命令映射 |
+| `TouchCommandSource` | `TouchCommandSource.{h,cpp}` | 手势状态机，照抄 `19-PostProcessingApp/TouchCommandSource.cpp` 的骨架，只换命令映射 |
 
 **手势映射：**
 
@@ -320,12 +320,12 @@ void ComputeApp::pollCommands()
 
 **基线不映射 `1-8` 单跑用例。** 八个离散目标在触摸上没有自然对应，而这个功能本来就是桌面调试用的（`ComputeApp-Sample-Design-todo.md` §5.3 的键位表里就注明了「调试用」）。**若要做，不要照搬绝对下标 —— 正确形态是「在可跑用例间相对移动」，见 §5.5.1。**
 
-`TouchCommandSource` 照抄时**不要改阈值算法**：`PostProcessingApp` 那份已经把阈值从绝对像素改成了按屏宽百分比（滑动 8%、tap 判定 2%，屏宽从 `T3D_AGENT.getDefaultRenderWindow()->getDescriptor().Width` 取），这是高 DPI 屏上不误判的前提。
+`TouchCommandSource` 照抄时**不要改阈值算法**：`19-PostProcessingApp` 那份已经把阈值从绝对像素改成了按屏宽百分比（滑动 8%、tap 判定 2%，屏宽从 `T3D_AGENT.getDefaultRenderWindow()->getDescriptor().Width` 取），这是高 DPI 屏上不误判的前提。
 
 **不做自动轮播，这条不留增强余地。** 三条理由，从强到弱：
 
 1. **桌面版没有这个功能。** 加了就等于移动端多出一条桌面不存在的行为路径，与 §1.1 目标 5 要维护的两端对等性相冲突。这个 Sample 的价值在于「同一套用例在不同后端上的结果可比」，输入层两端分叉会让「移动端表现不同」多出一个不必要的嫌疑人。
-2. **没有「不操作就什么都看不到」的问题。** PostProcessingApp 需要 `AutoCycleCommandSource` 是因为它的八个预设是纯画面效果、不轮播就看不到全部；ComputeApp 的可视轨默认就在动，自检轨启动即自动跑一遍。
+2. **没有「不操作就什么都看不到」的问题。** 19-PostProcessingApp 需要 `AutoCycleCommandSource` 是因为它的八个预设是纯画面效果、不轮播就看不到全部；20-ComputeApp 的可视轨默认就在动，自检轨启动即自动跑一遍。
 3. **轮播自检用例更是无从谈起。** 自检轨的全部输出都在 logcat 里，屏上什么都不显示（§1.2 不做屏上 UI）。不盯 logcat 的人，轮播等于什么都没发生；而正在盯 logcat 的人，恰好就是能随手触发的人。
 
 所以 `AutoCycleCommandSource` 这个类不需要移植过来，`TouchCommandSource` 也就不需要 `setAutoCycle()` / `notifyUserInteracted()` 那套接线 —— 照抄时把它们一并去掉，`enqueue` 只填 `mPending` 就够。
@@ -348,7 +348,7 @@ APP_LOG_DEBUG("[ComputeApp] keys: R retest, 1-8 single case, C CPU/GPU, V cull+i
 
 #### 5.5.1 纵向滑动：在「可跑用例」之间移动
 
-**手势通道是空着的，不需要发明新手势。** `PostProcessingApp/TouchCommandSource.cpp:192` 的滑动判定是 `absX >= swipeThreshold() && absX > absY` —— 纵向滑动被这个条件整个筛掉了。补一个对称的 `absY >= swipeThreshold() && absY > absX` 分支即可，比三指点击那类既难判定又难记的手势干净得多。
+**手势通道是空着的，不需要发明新手势。** `19-PostProcessingApp/TouchCommandSource.cpp:192` 的滑动判定是 `absX >= swipeThreshold() && absX > absY` —— 纵向滑动被这个条件整个筛掉了。补一个对称的 `absY >= swipeThreshold() && absY > absX` 分支即可，比三指点击那类既难判定又难记的手势干净得多。
 
 **方向对应关系在真机上定，不要按数学直觉猜符号。** `Touch.position` 是屏幕坐标，y 轴向下为正，所以「向下滑」数值上是 `moved.y() > 0`；但在列表语义里「向下滑」通常表示看**前**一项。两种直觉相反，只能上手试。
 
@@ -380,9 +380,9 @@ case ComputeCommandType::kRetestNext:
 
 `findRunnableCase(from, step)` 在 `mStatus` 里按方向找下一个 `runnable && setupOk` 的下标，环绕，**一个都找不到时返回 -1** —— 此时手势应当沉默（并打一条日志），而不是空转或者卡在某个跑不了的用例上。
 
-这个分工不是新发明，是 PostProcessingApp 已经确立的那条：
+这个分工不是新发明，是 19-PostProcessingApp 已经确立的那条：
 
-```34:42:source\Samples\PostProcessingApp\PostProcessCommand.h
+```34:42:source\Samples\19-PostProcessingApp\PostProcessCommand.h
     enum class PresetCommandType
     {
         kNone = 0,
@@ -394,7 +394,7 @@ case ComputeCommandType::kRetestNext:
     };
 ```
 
-带绝对值的 `kSetPreset` 给键盘，不带值的 `kNext` / `kPrev` 给手势。ComputeApp 照此：`kRetestOne(value)` 仍然只给键盘的 `1-8`，新增两条只给手势。
+带绝对值的 `kSetPreset` 给键盘，不带值的 `kNext` / `kPrev` 给手势。20-ComputeApp 照此：`kRetestOne(value)` 仍然只给键盘的 `1-8`，新增两条只给手势。
 
 **一个固有限制**：屏上没有任何反馈（§1.2 不做屏上 UI），当前选中第几个用例只能数 logcat。所以这个手势的适用场景是「手上只有一台机器，想快速扫一遍每个用例的表现」；如果目的是**调试**（某个用例在真机上挂了要反复跑 + 抓帧），把「单跑哪个」做成启动参数或 cfg 字段更可靠 —— 那种场景本来就在插线重装 APK，改一个值比在屏幕上划来划去准确。
 
@@ -414,7 +414,7 @@ case ComputeCommandType::kRetestNext:
 
 `ComputeApp::onRender` 的自检轨循环每轮开头无条件重置状态：
 
-```176:187:source\Samples\ComputeApp\ComputeApp.cpp
+```176:187:source\Samples\20-ComputeApp\ComputeApp.cpp
             CaseStatus &status = mStatus[i];
             status.recordOk = false;
             status.passed = false;
@@ -458,7 +458,7 @@ case ComputeCommandType::kRetestNext:
 
 有一个陷阱要写进验收流程：`reportSelfTest` 的那句总结
 
-```345:348:source\Samples\ComputeApp\ComputeApp.cpp
+```345:348:source\Samples\20-ComputeApp\ComputeApp.cpp
     if (failed == 0)
     {
         APP_LOG_DEBUG("[ComputeApp] K1..K8 all passed");
@@ -489,7 +489,7 @@ case ComputeCommandType::kRetestNext:
 
 写在这里是为了避免真机排查时把时间花在它们身上。
 
-**绑定号对得上。** `ComputeApp` 的 ESSL 里手写了 `layout(std430, binding = N)`，C++ 侧 `uavSlot()` 在 GL 家族下做 `srvCount + uRegister` 偏移，而 GLES3 的 `setCSUnorderedAccessBuffers`（`:2868`）与 `bindStructuredBuffers`（`:4172`）都是 `glBindBufferBase(GL_SHADER_STORAGE_BUFFER, startSlot + i, ...)`。逐个对照：
+**绑定号对得上。** `20-ComputeApp` 的 ESSL 里手写了 `layout(std430, binding = N)`，C++ 侧 `uavSlot()` 在 GL 家族下做 `srvCount + uRegister` 偏移，而 GLES3 的 `setCSUnorderedAccessBuffers`（`:2868`）与 `bindStructuredBuffers`（`:4172`）都是 `glBindBufferBase(GL_SHADER_STORAGE_BUFFER, startSlot + i, ...)`。逐个对照：
 
 | 内核 | ESSL binding | C++ 调用 |
 |------|-------------|---------|
@@ -497,7 +497,7 @@ case ComputeCommandType::kRetestNext:
 | particleCull | SSBO 0 = `gParticles`（只读）、SSBO 1 = `gVisible`、atomic counter 1 | `setCSStructuredBuffers(0, ...)` + `setCSUnorderedAccessBuffers(uavSlot(1, 0) = 1, ...)`，后者同时把 counter 绑到 `GL_ATOMIC_COUNTER_BUFFER` 的同号槽位（`:2870-2884`） |
 | particleDrawVS | SSBO 0 = `gParticles`、SSBO 1 = `gVisible` | `setVSStructuredBuffers(0, {particles, visible})` |
 
-**常量缓冲按名字匹配，不按槽位。** `setCSConstantBuffers` 直接转 `stageConstantBuffers`（`:2477-2480`）并丢弃 `startSlot`，实际绑定发生在 `bindPendingUniformBlocks`（`:3744-3783`）：它枚举 program 的 active uniform block，剥掉 `type_` 前缀后按名字查 `mPendingUBOs`。ComputeApp 的三个 CB 名 `ParticleParams` / `CullParams` / `DrawParams` 与 ESSL 里的 block 名逐字一致，且每个 program 只有一个 block（index 0 → binding point 0），不会互相打架。ESSL 里写的 `layout(std140, binding = 0)` 会被 `glUniformBlockBinding` 覆盖，这不是问题。
+**常量缓冲按名字匹配，不按槽位。** `setCSConstantBuffers` 直接转 `stageConstantBuffers`（`:2477-2480`）并丢弃 `startSlot`，实际绑定发生在 `bindPendingUniformBlocks`（`:3744-3783`）：它枚举 program 的 active uniform block，剥掉 `type_` 前缀后按名字查 `mPendingUBOs`。20-ComputeApp 的三个 CB 名 `ParticleParams` / `CullParams` / `DrawParams` 与 ESSL 里的 block 名逐字一致，且每个 program 只有一个 block（index 0 → binding point 0），不会互相打架。ESSL 里写的 `layout(std140, binding = 0)` 会被 `glUniformBlockBinding` 覆盖，这不是问题。
 
 **回读路径是真实现。** `supportsReadback` 无条件为 true（`:117`），自检轨 `verify()` 用的 buffer 回读走 PBO，不是 stub。GLES3 的回读限制是「纹理只支持 2D 彩色、不支持深度」—— 那条只影响 K5，而 K5 在 GLES3 上本来就跳过。
 
@@ -509,10 +509,10 @@ case ComputeCommandType::kRetestNext:
 
 | 文件 | 归属 |
 |------|------|
-| `source/Samples/ComputeApp/Android/**`（44 个文件） | 工作一，整份照抄 `PostProcessingApp/Android/`，只改 §4.2 那 6 处 |
-| `source/Samples/ComputeApp/ComputeCommand.h` | 工作二 |
-| `source/Samples/ComputeApp/KeyboardCommandSource.{h,cpp}` | 工作二 |
-| `source/Samples/ComputeApp/TouchCommandSource.{h,cpp}` | 工作二 |
+| `source/Samples/20-ComputeApp/Android/**`（44 个文件） | 工作一，整份照抄 `19-PostProcessingApp/Android/`，只改 §4.2 那 6 处 |
+| `source/Samples/20-ComputeApp/ComputeCommand.h` | 工作二 |
+| `source/Samples/20-ComputeApp/KeyboardCommandSource.{h,cpp}` | 工作二 |
+| `source/Samples/20-ComputeApp/TouchCommandSource.{h,cpp}` | 工作二 |
 ### 7.2 修改
 
 | 文件 | 改什么 |
@@ -526,7 +526,7 @@ case ComputeCommandType::kRetestNext:
 
 ### 7.3 明确不改
 
-- `ComputeApp/CMakeLists.txt`、`Samples/CMakeLists.txt`（Android 段与注册都已就绪，§4.5）
+- `20-ComputeApp/CMakeLists.txt`、`Samples/CMakeLists.txt`（Android 段与注册都已就绪，§4.5）
 - `assets/config/Android/Tiny3D.cfg`
 - 各用例的 `backendMask` / `requiredCaps`（§6.1 已经对了）
 - `source/Core/**`、`source/Plugins/Renderer/**`（R2 若成立，单独立项）
@@ -540,7 +540,7 @@ case ComputeCommandType::kRetestNext:
 
 | 步 | 内容 | 依赖 | 可验收点 | 状态 |
 |----|------|------|----------|------|
-| **M0** | 直接构建 `PostProcessingApp/Android` 出 APK | — | 证明 NDK 工具链、宿主 rpp、GLES3 后端三样都好，把工程问题与 ComputeApp 问题隔开 | 跳过，由 M4 直接验证（见下） |
+| **M0** | 直接构建 `19-PostProcessingApp/Android` 出 APK | — | 证明 NDK 工具链、宿主 rpp、GLES3 后端三样都好，把工程问题与 20-ComputeApp 问题隔开 | 跳过，由 M4 直接验证（见下） |
 | **M1** | §0 的三条：VS SSBO 探测 + 返回值检查 + K0 增打上限 | — | **Windows 回归**：D3D11 与 GL4 下行为一字不变 | ✅ 已落地 |
 | **M2** | 命令层 + `KeyboardCommandSource`，`pollKeys` 改成遍历 source | — | **Windows 上 `R` / `1-8` / `C` / `V` / `P` 与改造前完全一致** | ✅ 已落地 |
 | **M3** | `TouchCommandSource` | M2 | Windows 上编过；触摸暂时无法验 | ✅ 已落地 |
@@ -549,7 +549,7 @@ case ComputeCommandType::kRetestNext:
 | **M6**（可选） | 补 K7 / K8 的 ESSL 变体，放开两处 `backendMask` | M5 | 5 passed / 3 skipped | 未开工 |
 | **M7**（可选） | §5.5 的两项：报告假阴性修复 → 纵滑选用例 | M5 | §9.1 的「单跑 K1 不得出现 FAIL」一行 + §9.2 第 11 条 | 未开工 |
 
-**M0 实际上被 M4 吸收了。** 原计划先拿 `PostProcessingApp/Android` 出一次 APK 来隔离工具链问题，实际执行时 M4 的首次构建一次就过（25 分 39 秒，`arm64-v8a` + `x86_64` 双 ABI），工具链、宿主 rpp、GLES3 后端三样同时得到验证，就没有必要再单独跑一遍 M0。**若 M4 当时失败，仍应退回先跑 M0**，这条隔离手段本身没有过时。
+**M0 实际上被 M4 吸收了。** 原计划先拿 `19-PostProcessingApp/Android` 出一次 APK 来隔离工具链问题，实际执行时 M4 的首次构建一次就过（25 分 39 秒，`arm64-v8a` + `x86_64` 双 ABI），工具链、宿主 rpp、GLES3 后端三样同时得到验证，就没有必要再单独跑一遍 M0。**若 M4 当时失败，仍应退回先跑 M0**，这条隔离手段本身没有过时。
 
 M4 的实测产物核对：`app/build/outputs/apk/debug/app-debug.apk`，`aapt dump badging` 显示 `package=com.tiny3d.computeapp`、`application-label=ComputeApp`、`launchable-activity=com.tiny3d.computeapp.ComputeAppActivity`、`native-code='arm64-v8a' 'x86_64'`；APK 内含两个 ABI 的 `libComputeApp.so`、`libSDL2.so`、`libGLES3Renderer.so`、`libT3DCore.so` 与 `assets/Tiny3D.cfg`。`.gitignore` 挡住了 `build/`、`.cxx/`、`.gradle/`、`libs/`、`local.properties`，纳入版本管理的正好是照抄过来的 44 个文件。
 
@@ -557,7 +557,7 @@ M1 与 M2 都有桌面回归风险，各自单独在 Windows 上验收完再上�
 
 **M7 内部的顺序不能换**：先修 §5.5.2 的报告假阴性，再加 §5.5.1 的手势。反过来做的话，手势一上手就会看到假的 FAIL，而那时你还分不清是手势接错了、用例真挂了、还是报告在骗人。
 
-**M0 提到最前面的理由与 PostProcessingApp 那次相同**：真机联调时最不想遇到的就是工具链问题和渲染问题混在一起分不清。`PostProcessingApp/Android` 已经在仓库里、CMake 与 ComputeApp 逐行相同，能出 APK 就说明三样都没问题，同时还顺带验证了 §4 要照抄的那份模板本身是好的。
+**M0 提到最前面的理由与 19-PostProcessingApp 那次相同**：真机联调时最不想遇到的就是工具链问题和渲染问题混在一起分不清。`19-PostProcessingApp/Android` 已经在仓库里、CMake 与 20-ComputeApp 逐行相同，能出 APK 就说明三样都没问题，同时还顺带验证了 §4 要照抄的那份模板本身是好的。
 
 ---
 
@@ -571,14 +571,14 @@ M1 与 M2 都有桌面回归风险，各自单独在 Windows 上验收完再上�
 | D3D11 下 K0 新增字段 | 打出 `vertexStageStructuredBuffer` | ✅ `[K0] vertexStageStructuredBuffer=1`，`[particles] ready=1 cpuFallback=0 cullReady=1` |
 | GL4 下同上 | 自检轨 **5 passed / 3 skipped**（K3 / K5 / K6 是 D3D11 only） | ✅ `5 passed, 0 failed, 3 skipped`，日志零 ERROR；修的是后端的跨线程读句柄，见 §9.1.1 |
 | D3D11 debug layer | 跑完一轮自检 + 30 秒可视轨，零 ERROR / 零 WARNING（设计文档 §8.1 第 1 条） | ✅ 零 ERROR / 零 WARNING |
-| 退出时 `ReportLiveDeviceObjects` | 无新增残留（§0 的改动碰了 `ParticleSystem`，P7 / P10 那两个坑要复核） | ✅ 只剩 `Live ID3D11Device`，与 TextureApp 对照一致 |
+| 退出时 `ReportLiveDeviceObjects` | 无新增残留（§0 的改动碰了 `ParticleSystem`，P7 / P10 那两个坑要复核） | ✅ 只剩 `Live ID3D11Device`，与 06-TextureApp 对照一致 |
 | **D3D11 下按 `1` 单跑 K1**（M7 之后） | 报告为 `1 passed, 0 failed, 0 skipped` + 7 条「本轮未参与」；**不得出现 FAIL** | 未做（M7 未开工），既有误报仍在 |
 
 原表写的「GL4 6 passed / 2 skipped」是笔误：K3 的 `backendMask` 早在 S1b 就按实测收敛成 `kBackendD3D11`（`ComputeCases.cpp:301`），所以 GL4 的正确期望是 **5 passed / 3 skipped**。
 
 #### 9.1.1 GL4 自检轨：主线程读 GL 句柄的竞态（已修）
 
-M1 / M2 的桌面回归做到 GL4 时发现自检轨全线不过。先确认了这不是本次改动引入的：把 `source/Samples/ComputeApp` 的全部改动 `git stash` 掉、重新配置构建、再跑一次 GL4，得到逐条相同的 `0 passed, 5 failed, 3 skipped` 与相同的错误串，所以是 HEAD 上就坏的。
+M1 / M2 的桌面回归做到 GL4 时发现自检轨全线不过。先确认了这不是本次改动引入的：把 `source/Samples/20-ComputeApp` 的全部改动 `git stash` 掉、重新配置构建、再跑一次 GL4，得到逐条相同的 `0 passed, 5 failed, 3 skipped` 与相同的错误串，所以是 HEAD 上就坏的。
 
 现象（NVIDIA / GLSL 4.50）：
 
@@ -637,7 +637,7 @@ ERROR: #version: statement must appear first in es-profile shader; before commen
 ERROR: 0:2: '#version' : must occur first in shader
 ```
 
-**原因**：`ComputeShaderSources.cpp` 的 `gles` 串统一写成 `R"(` 换行再接 `#version 310 es`，于是源码第一个字符是换行、`#version` 落在第 2 行。桌面 GLSL 规范允许 `#version` 前面有空白和注释，**ES profile 不允许**，所以同样的写法 `gl` 串在 GL4 上一路绿灯，`gles` 串上机即死。代码库其余地方（`SampleShaders_gles3.h`）用的是 `"#version 310 es\n"` 拼接、天然顶格，只有 ComputeApp 用了 raw string 才踩到。
+**原因**：`ComputeShaderSources.cpp` 的 `gles` 串统一写成 `R"(` 换行再接 `#version 310 es`，于是源码第一个字符是换行、`#version` 落在第 2 行。桌面 GLSL 规范允许 `#version` 前面有空白和注释，**ES profile 不允许**，所以同样的写法 `gl` 串在 GL4 上一路绿灯，`gles` 串上机即死。代码库其余地方（`SampleShaders_gles3.h`）用的是 `"#version 310 es\n"` 拼接、天然顶格，只有 20-ComputeApp 用了 raw string 才踩到。
 
 **修法**：10 处 `gles` 串一律改成 `R"(#version 310 es` 顶格起头，并在文件头的 `make()` 注释里写明原因，避免后人按 `gl` 串的缩进风格"顺手对齐"回去。`gl` 串保持原样——它们合法且已在 GL4 上验证通过，改了反而要重新回归。
 
@@ -685,8 +685,8 @@ OpenGL ES Version: OpenGL ES 3.1 (4.5.0 NVIDIA 496.76)
 | 手势选用例停在跑不了的用例上 | 命令必须是相对的、游标必须跳过 `!runnable`（§5.5.1）。照搬桌面的绝对下标会让 8 个位置里 5 个变成死档 |
 | **自己拼 Android 工程 / 顺手「优化」模板** | 整份照抄，只改 §4.2 那 6 处。特别是 §4.3 那三条 —— rpp 段别删（`T3DCore` 要）、`app/CMakeLists.txt` 别删、`.idea/` 要带上 |
 | 复制工程时把构建产物一起带过来 | `app/build/`、`app/.cxx/`、`app/libs/`、`.gradle/`、`local.properties` 都要删；`.gitignore` 挡得住提交，挡不住文件夹复制 |
-| 手势阈值用绝对像素 | 照抄 `PostProcessingApp/TouchCommandSource.cpp` 的百分比算法，别改 |
-| 首次 Android 构建卡在 rpp | 既有机制，M0 先用 PostProcessingApp 验一遍 |
+| 手势阈值用绝对像素 | 照抄 `19-PostProcessingApp/TouchCommandSource.cpp` 的百分比算法，别改 |
+| 首次 Android 构建卡在 rpp | 既有机制，M0 先用 19-PostProcessingApp 验一遍 |
 | 真机 GPU 驱动的 compute 质量 | `RHI-Compute-UAV-Indirect-Draw-Design-todo.md` §12.5 预警过「部分驱动 `glMemoryBarrier` 实现不完整」。K4（两级归约 + `uavBarrier`）是对这条最敏感的用例，它过了基本说明驱动可信 |
 
 ---
@@ -699,12 +699,12 @@ OpenGL ES Version: OpenGL ES 3.1 (4.5.0 NVIDIA 496.76)
 | `PostProcessingApp-Android-Design-todo.md` | 方法论来源与 Android 工程的照抄源。其 §6 的照抄纪律（只改 6 处、三条别优化、产物要删）本文 §4 全部沿用 |
 | `RHI-Compute-UAV-Indirect-Draw-Design-todo.md` | §12.5 对移动端 compute 可用性的预警由本文实际检验；真机跑完后，§8.2 的 GLES3 能力表、§11.1 验证矩阵的 GLES3 列应据实回填。§10 的 **E4**（GLES3 ES3.1 分支真实现 + 设备黑名单）与本文 §0 / §6.3 发现的两条（VS SSBO 门槛、program 每帧重建）应合并考虑 |
 | `GLES3-Renderer-Backend-todo.md` | R2 若确认成立，program 缓存记进该文档 |
-| `GPU-Readback-onRender-Design-todo.md` | 自检轨全部 `verify()` 依赖它。ComputeApp 是它在 GLES3 上的第一个真实使用者 |
+| `GPU-Readback-onRender-Design-todo.md` | 自检轨全部 `verify()` 依赖它。20-ComputeApp 是它在 GLES3 上的第一个真实使用者 |
 | `Metal-Renderer-Backend-todo.md` | iOS 的前置，见 §3 |
-| `PostProcessingApp` | 命令源与 Android 工程的双重参照，本身不动 |
+| `19-PostProcessingApp` | 命令源与 Android 工程的双重参照，本身不动 |
 
 ---
 
 ## 12. 一句话
 
-**ComputeApp 上 Android 的构建侧早就准备好了（CMake Android 段、两处 `pickSource` 的 `T3D_OS_ANDROID` 分支、9 份 ESSL、用例的 `backendMask` 全在），真正要做的只有三件事：先把「VS 侧 SSBO 在 ES 3.1 上是可选能力」这条会静默画错的路径改成明确降级，再抄一套 Gradle 脚手架，最后把五个热键换成四个手势 —— 剩下的就是拿真机去看 GLES3 的 compute 是不是真的能算对。**
+**20-ComputeApp 上 Android 的构建侧早就准备好了（CMake Android 段、两处 `pickSource` 的 `T3D_OS_ANDROID` 分支、9 份 ESSL、用例的 `backendMask` 全在），真正要做的只有三件事：先把「VS 侧 SSBO 在 ES 3.1 上是可选能力」这条会静默画错的路径改成明确降级，再抄一套 Gradle 脚手架，最后把五个热键换成四个手势 —— 剩下的就是拿真机去看 GLES3 的 compute 是不是真的能算对。**

@@ -68,7 +68,7 @@ metal_run() (
 - `MetalRHIProbe.app` 是 [01](./01-ARC-Fix-And-Basic-Pipeline.md) **计划新增**的 macOS 窗口测试程序，位于 `source/Plugins/Renderer/Metal/Tests/`。只在样例构建开启时加入；不在 Core 新增接口，不为测试改变 Sample 业务流程。首次实施须同时交付目标、打包、参数解析、比对和退出状态，后续逐篇注册用例。
 - 通过真实插件和活动 RHI 提交工作，输出设备、能力、实际命中数、预期与实测值。`10` 之前可用帧捕获、已知图案或测试私有原生拷贝对照；`10` 起涉及读回的验收须走公开 `map/unmap`。原生观察不能替代被测命令。
 - `source/CMake/Utils/ProjectCMakeModule.cmake` 的 `tiny3d_setup_macos_sample` 在 App 的 POST_BUILD 复制 `assets/config/OSX/Tiny3D.cfg`、插件、依赖和样例资源。只重编插件可能仍加载旧副本，须核对实际加载路径与构建标识，必要时重新链接、打包并签名。不能靠手工改已签名包掩盖部署问题。
-- 样例验证真实场景。缺 MSL 时按 E-5a/b 补源码和选择；若还需要测试逻辑、掩码、资源或打包改动，先按 §4 报批。`HelloApp` 只作启动冒烟，`CameraApp` 只作多视口观察，不作首帧材质证明。未列入主线的 `InputApp`、`BehaviourApp` 等不计覆盖。
+- 样例验证真实场景。缺 MSL 时按 E-5a/b 补源码和选择；若还需要测试逻辑、掩码、资源或打包改动，先按 §4 报批。`01-HelloApp` 只作启动冒烟，`04-CameraApp` 只作多视口观察，不作首帧材质证明。未列入主线的 `18-InputApp`、`15-BehaviourApp` 等不计覆盖。
 
 ### 2.3 每篇的四层通过条件
 
@@ -85,22 +85,22 @@ metal_run() (
 
 | 优先级与子文档 | 最低前置 | 后端必测用例 | 集成复测与限制 |
 |---|---|---|---|
-| [01 首帧、ARC、基础反射、绑定与 PSO](./01-ARC-Fix-And-Basic-Pipeline.md) | 无 | `first-frame` | GeometryApp、SceneApp；先完成 `P0-7a`，不等离线工具 |
-| [02 清屏、裁剪、帧同步与重置](./02-Clear-Scissor-FrameSync-And-Reset.md) | 01 | `clear-switch`、`dynamic-write` | HelloApp；DynamicBatchApp 完整阴影和 HUD 延至 04 及 E-9 就绪 |
-| [03 完整反射与 Console 工具链](./03-MSL-Reflection-And-Console-Toolchain.md) | 02 | `reflection`、独立构建 Console | 纹理、光照、蒙皮；`scc`、ResourceApp、RmlUiApp 分项待批 |
-| [04 阴影、深度保存与 MSAA](./04-Shadow-DepthOnly-And-MSAA.md) | 03 | `depth-msaa` | ShadowApp；ReversedZApp 打包待 E-10 |
-| [05 Blit、纹理与缓冲复制](./05-Blit-CopyTexture-And-CopyBuffer.md) | 04 | `blit-copy` | PostProcessingApp、HDR 图形路径、SRGBApp；ClearColorMRTApp 需 HUD |
-| [06 全维纹理上传与更新](./06-Full-Texture-Upload-And-Update.md) | 05 | `texture-upload` | SkyboxApp、TextureUpdateApp，读回复测见 10 |
-| [07 数组、Cube、子资源与 mip](./07-Array-Cube-Mip-RT-Subresource-And-Mips.md) | 06 | `subresources` | PointLightShadowApp、ReflectionProbeApp；逐面绘制不等于分层渲染 |
-| [08 只读深度模板](./08-ReadOnly-DepthStencil.md) | 07 | `readonly-depth` | SoftParticleApp，核对深度交界与实际绑定 |
+| [01 首帧、ARC、基础反射、绑定与 PSO](./01-ARC-Fix-And-Basic-Pipeline.md) | 无 | `first-frame` | 05-GeometryApp、07-SceneApp；先完成 `P0-7a`，不等离线工具 |
+| [02 清屏、裁剪、帧同步与重置](./02-Clear-Scissor-FrameSync-And-Reset.md) | 01 | `clear-switch`、`dynamic-write` | 01-HelloApp；22-DynamicBatchApp 完整阴影和 HUD 延至 04 及 E-9 就绪 |
+| [03 完整反射与 Console 工具链](./03-MSL-Reflection-And-Console-Toolchain.md) | 02 | `reflection`、独立构建 Console | 纹理、光照、蒙皮；`scc`、14-ResourceApp、21-RmlUiApp 分项待批 |
+| [04 阴影、深度保存与 MSAA](./04-Shadow-DepthOnly-And-MSAA.md) | 03 | `depth-msaa` | 12-ShadowApp；33-ReversedZApp 打包待 E-10 |
+| [05 Blit、纹理与缓冲复制](./05-Blit-CopyTexture-And-CopyBuffer.md) | 04 | `blit-copy` | 19-PostProcessingApp、HDR 图形路径、24-SRGBApp；30-ClearColorMRTApp 需 HUD |
+| [06 全维纹理上传与更新](./06-Full-Texture-Upload-And-Update.md) | 05 | `texture-upload` | 16-SkyboxApp、29-TextureUpdateApp，读回复测见 10 |
+| [07 数组、Cube、子资源与 mip](./07-Array-Cube-Mip-RT-Subresource-And-Mips.md) | 06 | `subresources` | 25-PointLightShadowApp、31-ReflectionProbeApp；逐面绘制不等于分层渲染 |
+| [08 只读深度模板](./08-ReadOnly-DepthStencil.md) | 07 | `readonly-depth` | 27-SoftParticleApp，核对深度交界与实际绑定 |
 | [09 RT 缩放、窗口与编辑器](./09-Resize-Window-DPI-And-Editor.md) | 07 | `resize`、独立构建 Editor 插件 | 检查子资源失效、DPI 和真实 MSAA；TinyEditor 待 E-8 |
 | [10 GPU 读回](./10-GPU-Readback.md) | 07 | `readback` | 复测纹理、反射探针、反向 Z、MRT；HiZ 打包待 E-10 |
-| [11 GPU 查询](./11-GPU-Queries.md) | 05 | `queries` | OcclusionCullingApp 仅回退回归；真实剔除待 E-7 |
-| [12 结构化缓冲、Compute 与 UAV](./12-StructuredBuffer-And-Compute-UAV.md) | 10 | `compute-uav` | HDR Compute Bloom；ComputeApp 掩码待 E-10 |
+| [11 GPU 查询](./11-GPU-Queries.md) | 05 | `queries` | 26-OcclusionCullingApp 仅回退回归；真实剔除待 E-7 |
+| [12 结构化缓冲、Compute 与 UAV](./12-StructuredBuffer-And-Compute-UAV.md) | 10 | `compute-uav` | HDR Compute Bloom；20-ComputeApp 掩码待 E-10 |
 | [13 片元 UAV 与间接绘制](./13-PS-UAV-And-Indirect-Draw.md) | 12 | `ps-uav`、`indirect-draw` | 两种绘制均须命中；引擎 PPLL 待 E-6 |
 | [14 RHIThread 与资源生命周期](./14-RHIThread-Multithreading.md) | 08、09、11、13 | `thread-order` 及跨章节回归 | 线程、回调、窗口与退出；不依赖未批准的宿主接入 |
 | [15 性能、健壮性与可选特性](./15-Performance-Polish-And-Extensions.md) | 14 | `window-blit`、`performance` | Debug 回归与 Release 对照分开；矩形清除及 EDR 可选 |
-| [16 iOS 适配（可选）](./16-iOS-Metal-Adaptation.md) | 07、平台前置另批 | 模拟器与真机分别验证，不用 macOS 探针 | HelloApp、GeometryApp、TextureApp；不阻塞 macOS |
+| [16 iOS 适配（可选）](./16-iOS-Metal-Adaptation.md) | 07、平台前置另批 | 模拟器与真机分别验证，不用 macOS 探针 | 01-HelloApp、05-GeometryApp、06-TextureApp；不阻塞 macOS |
 
 ## 4. 改动边界与审批
 
@@ -109,12 +109,12 @@ metal_run() (
 ### 4.1 Core：默认不改
 
 - **E-1（03，不采用）**：不新增 `RHIRenderer::METAL_CONSOLE`。`T3DRHIRenderer.cpp` 已将 `RHIRenderer::METAL` 映射到 `kMSL`。无头工具与 Runtime 分进程，插件名不同，复用 renderer 标识。
-- **E-6（13，待确认）**：`T3DForwardRenderPipeline.cpp::compileBuiltinOITShader` 的内置着色器仅有 D3D11/GL4 路径。要让引擎链表透明真正执行，需另审内置 MSL 与绑定，并核实单颜色、1× 及原子操作。仅补 `OITApp` 不能解决。
+- **E-6（13，待确认）**：`T3DForwardRenderPipeline.cpp::compileBuiltinOITShader` 的内置着色器仅有 D3D11/GL4 路径。要让引擎链表透明真正执行，需另审内置 MSL 与绑定，并核实单颜色、1× 及原子操作。仅补 `28-OITApp` 不能解决。
 - **E-7（11，待确认）**：`T3DOcclusionCuller.cpp` 同时要求二值查询和 Predication，内置代理缺 MSL。若要在没有 Predication 时做异步可见性判定，须另审延迟结果、安全回退和代理着色器，不得虚报能力或直接放宽公共判断。
 
 ### 4.2 样例与资产
 
-- **E-5a（01～06，限已约定范围）**：`source/Samples/Common/SampleShaders.cpp`、拟新增 `SampleShaders_msl.h` 与对应样例的 macOS 源码选择、声明及长度。`DynamicBatchApp` 需新增分支，不是假定已有占位。按各篇列出的样例推进，不改变其他平台分支。
+- **E-5a（01～06，限已约定范围）**：`source/Samples/Common/SampleShaders.cpp`、拟新增 `SampleShaders_msl.h` 与对应样例的 macOS 源码选择、声明及长度。`22-DynamicBatchApp` 需新增分支，不是假定已有占位。按各篇列出的样例推进，不改变其他平台分支。
 - **E-5b（04～08、10～13，限已约定范围）**：独立样例内嵌着色器的 Metal 选择与 MSL 源码。不能顺带改业务逻辑、测试规则、渲染目标、其他语言源码或跳过条件。
 - **E-5c（03，待批）**：正式 `.tshader` 及其部署。先完成 E-11，确认原语言、反射、UUID、元数据与加载路径无损；`msl_macos` 与 `msl_ios` 同占 `kMSL`，分包验证。
 - **E-9（02～05，待批）**：RmlUi 插件配置、依赖和 UI 资源打包，`T3DRmlUiSystem.cpp::targetHasStencil` 的窗口白名单未含 Metal。不能删除 HUD 规避阻塞。

@@ -1,11 +1,11 @@
-# `OcclusionCullingApp` 卡顿原因分析与性能优化方案
+# `26-OcclusionCullingApp` 卡顿原因分析与性能优化方案
 
 > **登记日期**：2026-12-04
 >
 > **修订记录**：
 > - 2026-12-14：结合代码 review 修订。Stage 0 / Stage 1 已随 `1f21f924` 等提交完成，第 1 节改为迁移前的历史分析并订正其中的错误；新增第 2 节「迁移后现状」（新路径命令构成、帧耗时模型、待复测基线）；Stage 2 补充 `ObjectTracer` 先判开关再加锁、`setVertexBuffers` 拷贝、命令内智能指针、GL4 UBO revision 失效等遗漏项，并写明状态缓存的落点；新增 Stage 3（背面剔除、合批 / 实例化）；验收指标改用新的 GPU 分组名，并要求分线程统计耗时；更新代码行号。
 > - 2026-12-14（续）：完成 `S0-2` 迁移后基线实测（D3D11 / GL4 Debug/Release、默认与 `--check-culling`，并新增 `--no-gpu-profiling` 开关测量 Release 无 Profiling 开销），回填 §2.4 实测表与 Stage 0 状态。
-> - 2026-12-15：完成 **Stage 2（`S2-0` ~ `S2-6`）与 Stage 3（`S3-1`、`S3-2`）** 全部实施与双后端（D3D11 / GL4）Debug / Release、1,080 m `--check-culling` 零穿帮、`T3D_OBJECT_TRACER=1` 0 泄漏及 6 个 Sample + `IntersectionApp` 全量回归，回填实测数据。
+> - 2026-12-15：完成 **Stage 2（`S2-0` ~ `S2-6`）与 Stage 3（`S3-1`、`S3-2`）** 全部实施与双后端（D3D11 / GL4）Debug / Release、1,080 m `--check-culling` 零穿帮、`T3D_OBJECT_TRACER=1` 0 泄漏及 6 个 Sample + `03-IntersectionApp` 全量回归，回填实测数据。
 >
 > **状态**：✅ 已完成（Stage 0、Stage 1、Stage 2 `S2-0` ~ `S2-6`、Stage 3 `S3-1` ~ `S3-2` 全部完成并验收通过）
 >
@@ -13,10 +13,10 @@
 > - **[`FrustumCulling-And-Bound-Sync-Design-todo.md`](FrustumCulling-And-Bound-Sync-Design-todo.md)**（任务 `E-08`、`E-01`：版本号惰性更新、`Bound` 开关统一与标准视锥剔除同步）
 > - **[`Pipeline-OcclusionCulling-Design-todo.md`](Pipeline-OcclusionCulling-Design-todo.md)**（任务 `E-09`、`E-02 ~ E-04`：将三阶段遮挡剔除及 G-13 环形常量缓冲沉淀进 `OcclusionCuller` / `ForwardRenderPipeline`）
 >
-> **定位**：记录 `OcclusionCullingApp` 从 **4.6 ~ 6.0 FPS**（迁移前，D3D11 Debug）出发的根因分析与分阶段优化路径。Sample 迁移到标准场景树与管线三阶段 OC 之后，剩余工作集中在 RHI 提交层（Stage 2）与 GPU / DrawCall 数量（Stage 3）。
+> **定位**：记录 `26-OcclusionCullingApp` 从 **4.6 ~ 6.0 FPS**（迁移前，D3D11 Debug）出发的根因分析与分阶段优化路径。Sample 迁移到标准场景树与管线三阶段 OC 之后，剩余工作集中在 RHI 提交层（Stage 2）与 GPU / DrawCall 数量（Stage 3）。
 >
 > **相关文件**：
-> - Sample：`source/Samples/OcclusionCullingApp/OcclusionCullingApp.cpp`、`OcclusionCullingBehaviour.h/.cpp`、`OcclusionCullingShaders.cpp`
+> - Sample：`source/Samples/26-OcclusionCullingApp/OcclusionCullingApp.cpp`、`OcclusionCullingBehaviour.h/.cpp`、`OcclusionCullingShaders.cpp`
 > - 管线：`source/Core/Source/Render/T3DForwardRenderPipeline.cpp`、`source/Core/Include/Render/T3DOcclusionCuller.h`、`source/Core/Source/Render/T3DOcclusionCuller.cpp`
 > - 引擎核心与 RHI：`source/Core/Source/Kernel/T3DAgent.cpp`、`source/Core/Include/RHI/T3DRHIThread.h`、`source/Core/Source/RHI/T3DRHIThread.cpp`、`source/Core/Include/RHI/T3DRHICommand.h`、`source/Core/Include/RHI/T3DRHIContext.h`、`source/Core/Source/RHI/T3DRHIContext.cpp`
 > - 对象跟踪：`source/System/Include/Object/T3DObjectTracer.h`、`source/System/Source/Object/T3DObject.cpp`
@@ -30,7 +30,7 @@
 
 ### 1.1 迁移前实测基线（D3D11 Debug）
 
-直接运行 `source/bin/Windows/Debug/OcclusionCullingApp.exe`（`Tiny3D.cfg` 配置：`Direct3D11`、1280×720、`MSAA 16` → D3D11 落到 `4× MSAA`、`vsync: false`），2 秒统计周期实测输出如下：
+直接运行 `source/bin/Windows/Debug/26-OcclusionCullingApp.exe`（`Tiny3D.cfg` 配置：`Direct3D11`、1280×720、`MSAA 16` → D3D11 落到 `4× MSAA`、`vsync: false`），2 秒统计周期实测输出如下：
 
 | 指标 | 实测数值 | 说明 |
 |---|---|---|
@@ -204,14 +204,14 @@
 ### Stage 3：GPU 负载与 DrawCall 数量优化（✅ 已完成）
 
 #### S3-1 城市着色器开启背面剔除（✅ 已完成）
-- **目标文件**：`source/Samples/OcclusionCullingApp/OcclusionCullingShaders.cpp`、`source/Samples/OcclusionCullingApp/OcclusionCullingApp.cpp`
+- **目标文件**：`source/Samples/26-OcclusionCullingApp/OcclusionCullingShaders.cpp`、`source/Samples/26-OcclusionCullingApp/OcclusionCullingApp.cpp`
 - **实施结果**：排查绕序后发现 `CityGround` 沥青面与 `addBeam()` 为顺时针正面（Tiny3D 左手系默认 `FrontAnticlockwise == false`），而 `addBox()` 此前按逆时针（CCW）生成三角形，依赖 `CullingMode::kNone` 才得以显示。将 `addBox()` 索引顺序统一为 `{ q.a, q.cc, q.b, q.a, q.d, q.cc }`（CW 朝外）后，把 `OcclusionCullingShaders.cpp:294` 改为 `CullingMode::kBack`，双后端 `--check-culling` 全程验证零异常、零穿帮。
 
 #### S3-2 非索引绘制与共享顶点缓冲合批（✅ 已完成）
-- **目标文件**：`source/Core/Include/Resource/T3DSubMesh.h` / `.cpp`、`source/Core/Include/Component/T3DRenderable.h`、`source/Core/Include/Component/T3DGeometry.h` / `.cpp`、`source/Core/Include/Render/T3DForwardRenderPipeline.h` / `.cpp`、`source/Samples/OcclusionCullingApp/OcclusionCullingApp.cpp`
+- **目标文件**：`source/Core/Include/Resource/T3DSubMesh.h` / `.cpp`、`source/Core/Include/Component/T3DRenderable.h`、`source/Core/Include/Component/T3DGeometry.h` / `.cpp`、`source/Core/Include/Render/T3DForwardRenderPipeline.h` / `.cpp`、`source/Samples/26-OcclusionCullingApp/OcclusionCullingApp.cpp`
 - **实施结果**：
   1. **非索引绘制**：`SubMesh` 支持空索引缓冲（跳过创建 `mIB`）并记录 `mVertexStart` / `mVertexCount`；`Renderable`/`Geometry` 暴露 `getVertexStart()` / `getVertexCount()`，`ForwardRenderPipeline::submitRenderable()` 在 `ib == nullptr` 时直接调用 `ctx->render(vertexCount, startVertex)`。
-  2. **共享单一城市顶点缓冲 + 管线 VB 绑定缓存**：`OcclusionCullingApp` 将 `CityGround` 与 1,521 个城市物件全部打包进单一非索引 `CityAtlas` `Mesh`（1 个 `VertexBuffer`、0 个 `IndexBuffer`），`ForwardRenderPipeline` 新增 `setCachedVertexBuffer()` 过滤相同 VB 切换，单帧命令数再降 ~1,500+ 条（`6,900` → `2,600 ~ 5,370` cmds）。
+  2. **共享单一城市顶点缓冲 + 管线 VB 绑定缓存**：`26-OcclusionCullingApp` 将 `CityGround` 与 1,521 个城市物件全部打包进单一非索引 `CityAtlas` `Mesh`（1 个 `VertexBuffer`、0 个 `IndexBuffer`），`ForwardRenderPipeline` 新增 `setCachedVertexBuffer()` 过滤相同 VB 切换，单帧命令数再降 ~1,500+ 条（`6,900` → `2,600 ~ 5,370` cmds）。
   3. **Pass 1 N/V 类实例化评估**：场景 H 类占比 ~84%（需逐物体谓词）且建筑/车辆尺寸颜色各异，Pass 1 同几何占比极小，若强行改为 CPU `DynamicBatch` 反而增加 CPU 顶点变换开销；GPU 帧耗时已稳定在 `~1.2 ~ 1.7 ms`（远低于 `< 5 ms` 目标），故保留标准 `Tiny3DPerDraw` 路径（后续若拓展同构植被/路灯万级实例再按需引入实例化变体或 Indirect Draw）。
 
 ---
@@ -238,7 +238,7 @@
 | **Release（GPU Profiling ON）** | CPU `1.36 ms`，RHI `0.55 ms`，GPU **`1.21 ~ 1.49 ms`**（`Opaque 1.18`, `OC Proxy 0.67`, `OC Pass3 0.49`），顶层误差 `0.000 ms`，`dropped 0` | CPU `1.62 ms`，RHI `1.37 ms`，GPU **`0.85 ~ 1.70 ms`**（`Opaque 0.71`, `OC Proxy 0.68`），顶层误差 `<= 0.013 ms`，`dropped 0` | ✅ GPU `< 5 ms` |
 | **Release 1,080 m 全程 `--check-culling`** | 绕行 6 个转角回起点，`since start 0 / 100,218+ frames bad`，CPU `0.98~1.77 ms`，GPU `0.10~2.36 ms` | 绕行 6 个转角回起点，`since start 0 / 80,926+ frames bad`，CPU `1.01~2.91 ms`，GPU `0.16~2.17 ms` | ✅ 零穿帮 |
 | **Debug + `T3D_OBJECT_TRACER=1` 泄漏与校验层** | CPU `24.66~25.23 ms`（原 `93.72 ms`），RHI `2.71~3.00 ms`，Debug Layer 无 error/warning，**`Total leak objects 0`** | CPU `24.61~25.73 ms`（原 `86.91 ms`），RHI `3.56~3.91 ms`，GL Debug 无 error/warning，**`Total leak objects 0`** | ✅ 0 泄漏 |
-| **Sample 与单元测试回归** | `DynamicBatchApp`、`ShadowApp`、`SkyboxApp`、`PostProcessingApp`、`SkeletalAnimationApp`（仅用例预期 `NonExistentClip`）、`IntersectionApp`（`E-01`/`E-08` `failures=0`）全通过 | 同左（D3D11 / GL4 双后端全部正常退出，无渲染/状态异常） | ✅ 无回归 |
+| **Sample 与单元测试回归** | `22-DynamicBatchApp`、`12-ShadowApp`、`16-SkyboxApp`、`19-PostProcessingApp`、`13-SkeletalAnimationApp`（仅用例预期 `NonExistentClip`）、`03-IntersectionApp`（`E-01`/`E-08` `failures=0`）全通过 | 同左（D3D11 / GL4 双后端全部正常退出，无渲染/状态异常） | ✅ 无回归 |
 
 ### 4.2 性能与回归验收清单（D3D11 & GL4 双后端）
 

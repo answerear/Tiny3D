@@ -1,4 +1,4 @@
-# PostProcessingApp：相机后处理验证 Sample 设计
+# 19-PostProcessingApp：相机后处理验证 Sample 设计
 
 > 用一个独立 Sample 验收已落地的相机回调与效果链（`Camera-PostProcess-Design-todo.md` B1–B5），并顺带演示「sample 自己写效果」该怎么挂。
 >
@@ -10,7 +10,7 @@
 > - **Android 移植**：`doc/todo/PostProcessingApp-Android-Design-todo.md`（输入抽象、触摸手势、Gradle 脚手架、GLES3 真机核对）
 > - GPU 读回：`doc/todo/GPU-Readback-onRender-Design-todo.md`（像素断言走 `Application::onRender` / `onPostRender` 的 `map` / `unmap`，**不要**写进 `onRenderImage`）
 > - GL4 / GLES3 后端：`doc/todo/GL4-Renderer-Backend-todo.md` A.10.5、`doc/todo/GLES3-Renderer-Backend-todo.md` A.10.5
-> - 现有 Sample 骨架：`source/Samples/BehaviourApp`（场景 / Android 工程模板）、`source/Samples/InputApp`（手势状态机）、`source/Samples/TextureApp`（读回冒烟）
+> - 现有 Sample 骨架：`source/Samples/15-BehaviourApp`（场景 / Android 工程模板）、`source/Samples/18-InputApp`（手势状态机）、`source/Samples/06-TextureApp`（读回冒烟）
 
 ---
 
@@ -28,7 +28,7 @@
 
 **D3D11 上现在就能做的检查：**
 
-1. 跑 `PostProcessingApp`，预设 0 应与普通前向场景一致。
+1. 跑 `19-PostProcessingApp`，预设 0 应与普通前向场景一致。
 2. 热键 2 / 3 / 7：灰度 / 反相 / 染色一眼能看出来；热键 1（Copy）应与预设 0 观感一致。
 3. 不挂任何效果（或全部 `setEnabled(false)`）时，画面、RT 数量应与改造前一致。
 
@@ -56,7 +56,7 @@ GL4 / GLES3 上第 1–3 条现在都可以做（blit 已收口）。Android 真
 - **不实现 B6 订阅式 `RenderCallback`。**
 - **不做 HDR / bloom / tonemapping。** 中间 RT 仍是 `E_PF_B8G8R8A8`。
 - **不改编辑器 Scene 相机。** 本 Sample 是独立 exe，不挂编辑器。
-- **不把 Sample 脚本做成引擎组件。** `LogCameraBehaviour`、`InvertEffectBehaviour`、`TintEffectBehaviour`、`PostProcessControllerBehaviour` **只进 `PostProcessingApp` 工程**，文件落在 `source/Samples/PostProcessingApp/`，由该 target 编译与 `tiny3d_enable_reflection`。禁止放到 `source/Core/Include/Behaviour/`、`source/Core/Source/Behaviour/`，也不要加进 T3DCore / T3DCoreEditor 的 CMake。类名不要加 `T3D` 前缀（与 `RotateBehaviour` 同一套）。
+- **不把 Sample 脚本做成引擎组件。** `LogCameraBehaviour`、`InvertEffectBehaviour`、`TintEffectBehaviour`、`PostProcessControllerBehaviour` **只进 `19-PostProcessingApp` 工程**，文件落在 `source/Samples/19-PostProcessingApp/`，由该 target 编译与 `tiny3d_enable_reflection`。禁止放到 `source/Core/Include/Behaviour/`、`source/Core/Source/Behaviour/`，也不要加进 T3DCore / T3DCoreEditor 的 CMake。类名不要加 `T3D` 前缀（与 `RotateBehaviour` 同一套）。
 - **第一期不强制像素级 CI。** 读回断言标成 P2；P1 靠人眼 + 日志 + D3D11 debug layer。GLES3 `supportsReadback` 已为 true（仅 2D 彩色、不支持深度），本轮仍不建移动端像素断言。
 - **第一期人眼验收仍以 D3D11 Window 为准。** GL4 / GLES3 blit 已收口；Android 工程与触摸输入见 `PostProcessingApp-Android-Design-todo.md`。
 - **不在 `onRenderImage` 里 `map` / `unmap`。**
@@ -65,7 +65,7 @@ GL4 / GLES3 上第 1–3 条现在都可以做（blit 已收口）。Android 真
 
 ## 2. Sample 形态
 
-对齐 BehaviourApp：一个窗口、一台透视相机、几颗彩色立方体 + 地面，让灰度和反相「一眼能看出来」。
+对齐 15-BehaviourApp：一个窗口、一台透视相机、几颗彩色立方体 + 地面，让灰度和反相「一眼能看出来」。
 
 ```
 PostProcessingApp : SampleWindowApp
@@ -83,7 +83,7 @@ PostProcessingApp : SampleWindowApp
 
 立方体用饱和色（红 / 绿 / 蓝 / 黄 / 品红），不要全灰材质，否则灰度预设无法验收。
 
-复用 BehaviourApp 的 mesh / 光照搭建即可，不必再发明一套着色器。`RotateBehaviour` 可以挂一颗立方体，证明效果链跟物体运动同时工作。
+复用 15-BehaviourApp 的 mesh / 光照搭建即可，不必再发明一套着色器。`RotateBehaviour` 可以挂一颗立方体，证明效果链跟物体运动同时工作。
 
 ---
 
@@ -123,16 +123,16 @@ PostProcessingApp : SampleWindowApp
 
 不要在 Sample 里再写一份同名类。
 
-### 4.2 Sample 脚本（只进 PostProcessingApp，不进 Core）
+### 4.2 Sample 脚本（只进 19-PostProcessingApp，不进 Core）
 
-下面四个类是本 Sample 后出现的验证/演示脚本，**全部编进 `PostProcessingApp` 工程**，反射产物进 `Samples/PostProcessingApp/Generated/`。Core 只提供基类 `CameraBehaviour` / `CameraEffectBehaviour` 和内置 `Copy` / `Grayscale`。
+下面四个类是本 Sample 后出现的验证/演示脚本，**全部编进 `19-PostProcessingApp` 工程**，反射产物进 `Samples/19-PostProcessingApp/Generated/`。Core 只提供基类 `CameraBehaviour` / `CameraEffectBehaviour` 和内置 `Copy` / `Grayscale`。
 
-| 类 | 文件（均在 `source/Samples/PostProcessingApp/`） | 作用 | 工程 |
+| 类 | 文件（均在 `source/Samples/19-PostProcessingApp/`） | 作用 | 工程 |
 |----|------|------|------|
-| `LogCameraBehaviour` | `LogCameraBehaviour.h/.cpp` | 继承 `CameraBehaviour`，`onPreRender` / `onPostRender` 打日志 | PostProcessingApp |
-| `InvertEffectBehaviour` | `InvertEffectBehaviour.h/.cpp` | `1 - rgb`，全屏三角形，抄引擎灰度的建材质路径 | PostProcessingApp |
-| `TintEffectBehaviour` | `TintEffectBehaviour.h/.cpp` | `rgb * TintColor`，`TintColor` 做成 `TPROPERTY` | PostProcessingApp |
-| `PostProcessControllerBehaviour` | `PostProcessControllerBehaviour.h/.cpp` | 热键、切预设、改 order | PostProcessingApp |
+| `LogCameraBehaviour` | `LogCameraBehaviour.h/.cpp` | 继承 `CameraBehaviour`，`onPreRender` / `onPostRender` 打日志 | 19-PostProcessingApp |
+| `InvertEffectBehaviour` | `InvertEffectBehaviour.h/.cpp` | `1 - rgb`，全屏三角形，抄引擎灰度的建材质路径 | 19-PostProcessingApp |
+| `TintEffectBehaviour` | `TintEffectBehaviour.h/.cpp` | `rgb * TintColor`，`TintColor` 做成 `TPROPERTY` | 19-PostProcessingApp |
+| `PostProcessControllerBehaviour` | `PostProcessControllerBehaviour.h/.cpp` | 热键、切预设、改 order | 19-PostProcessingApp |
 
 `LogCameraBehaviour` 约定：
 
@@ -189,11 +189,11 @@ return float4(color.rgb * float3(1.2f, 0.9f, 0.6f), color.a);
 | 工程 | 放什么 |
 |------|--------|
 | **T3DCore / T3DCoreEditor**（已有） | `CameraBehaviour`、`CameraEffectBehaviour`、`CopyEffectBehaviour`、`GrayscaleEffectBehaviour` |
-| **PostProcessingApp**（新建） | `LogCameraBehaviour`、`InvertEffectBehaviour`、`TintEffectBehaviour`、`PostProcessControllerBehaviour`，以及 `PostProcessingApp.h/.cpp` |
+| **19-PostProcessingApp**（新建） | `LogCameraBehaviour`、`InvertEffectBehaviour`、`TintEffectBehaviour`、`PostProcessControllerBehaviour`，以及 `PostProcessingApp.h/.cpp` |
 
 ```
-source/Samples/PostProcessingApp/          // 全部编进 PostProcessingApp，不进 Core
-  CMakeLists.txt                          // 从 BehaviourApp 抄，改项目名
+source/Samples/19-PostProcessingApp/          // 全部编进 19-PostProcessingApp，不进 Core
+  CMakeLists.txt                          // 从 15-BehaviourApp 抄，改项目名
   PostProcessingApp.h / .cpp
   LogCameraBehaviour.h / .cpp
   InvertEffectBehaviour.h / .cpp
@@ -203,20 +203,20 @@ source/Samples/PostProcessingApp/          // 全部编进 PostProcessingApp，�
   KeyboardCommandSource.h / .cpp
   TouchCommandSource.h / .cpp
   AutoCycleCommandSource.h / .cpp
-  Android/                                  // 照抄 BehaviourApp/Android，见 Android 设计文档
+  Android/                                  // 照抄 15-BehaviourApp/Android，见 Android 设计文档
 ```
 
-`source/Samples/CMakeLists.txt` 加一行 `add_subdirectory(PostProcessingApp)`。
+`source/Samples/CMakeLists.txt` 加一行 `add_subdirectory(19-PostProcessingApp)`。
 
 **编码：本 Sample 新建的源码文件（`.h` / `.cpp`）必须用 UTF-8 BOM。** 与仓库现有 Sample / Core 源文件一致；无 BOM 的 UTF-8 在 MSVC 下中文注释和字符串会按系统代码页误读。落地时写文件后确认文件头是 `EF BB BF`，不要存成 UTF-8 无签名或 GBK。`CMakeLists.txt` 按仓库惯例即可，不强求 BOM。
 
-CMake 要点（与 BehaviourApp 对齐）：
+CMake 要点（与 15-BehaviourApp 对齐）：
 
 - `tiny3d_enable_reflection`，`SOURCE_DIR` 指向本 Sample，带 `TCLASS` 的脚本才能 `addComponent<T>()`。
 - include：`Behaviour/` 已在 `T3D_CORE_INC_DIR` 下，直接 `#include "Behaviour/T3DGrayscaleEffectBehaviour.h"`。
 - 不需要 BuiltinGenerator，不往 `assets/editor/builtin` 丢 shader。
 
-Windows 优先。Android / 其它桌面可以后挂，骨架按 BehaviourApp 的平台分支留着即可。
+Windows 优先。Android / 其它桌面可以后挂，骨架按 15-BehaviourApp 的平台分支留着即可。
 
 ---
 
@@ -234,7 +234,7 @@ Camera → setRenderTarget(窗口)     // 必须走中间 RT，效果链才跑
 
 `Camera::setRenderTarget(窗口)` 会建中间 `RenderTexture`。效果链只对「源 RT ≠ 最终目标」的相机生效；不要改成直接画到纹理。
 
-默认预设 0：**所有效果 disabled**。这样「启动即回归」——没按键时和 BehaviourApp 观感一致。
+默认预设 0：**所有效果 disabled**。这样「启动即回归」——没按键时和 15-BehaviourApp 观感一致。
 
 ---
 
@@ -242,7 +242,7 @@ Camera → setRenderTarget(窗口)     // 必须走中间 RT，效果链才跑
 
 相机中间 RT 创建时是 `kCPUNone`（`Camera::setupRenderTexture`），不能直接 `map`。不要为了 Sample 去改 Camera。
 
-做法（与 TextureApp 同一条两阶段读回）：
+做法（与 06-TextureApp 同一条两阶段读回）：
 
 1. App 启动时建一张与窗口同尺寸、`kCPURead`、非 MSAA 的 `RenderTexture`（或 `Texture2D`）。
 2. `onRender`：`ctx->blit(camera->getRenderTexture(), mReadbackRT)`，再 `mHandle = mReadbackRT->map(...)`。
@@ -259,7 +259,7 @@ P1 可以不写这些，先留空的 `onRender` / `onPostRender`。
 
 | 步 | 内容 | 验收 |
 |----|------|------|
-| **S0** | CMake + 空 `PostProcessingApp`，场景抄 BehaviourApp（彩色立方体） | 能启动，画面正常，无效果 |
+| **S0** | CMake + 空 `19-PostProcessingApp`，场景抄 15-BehaviourApp（彩色立方体） | 能启动，画面正常，无效果 |
 | **S1** | 相机挂 `GrayscaleEffectBehaviour` 且默认 enabled | D3D11 下整屏灰度；注释掉则恢复 |
 | **S2** | `PostProcessControllerBehaviour` + 预设 0 / 1 / 2 / 6 | 热键切无效果 / 拷贝 / 灰度 / 禁用灰度 |
 | **S3** | `InvertEffectBehaviour` + 预设 3 / 4 / 5 | 反相可见；4 与 5 明暗不同 |
@@ -275,7 +275,7 @@ S0 可单独合。S1 是最小可用验证。S3 才真正测 `getEffectOrder`。
 
 | # | 操作 | 期望 |
 |---|------|------|
-| 1 | 启动，不按键 | 彩色场景，与 BehaviourApp 同类观感 |
+| 1 | 启动，不按键 | 彩色场景，与 15-BehaviourApp 同类观感 |
 | 2 | 按 `1` | 看不出变化（拷贝） |
 | 3 | 按 `2` | 灰度 |
 | 4 | 按 `3` | 反相，原色可辨 |
@@ -302,7 +302,7 @@ S0 可单独合。S1 是最小可用验证。S3 才真正测 `getEffectOrder`。
 | 相机没走中间 RT | `setRenderTarget(窗口)`，不要 `setRenderTarget(纹理)` |
 | 反射没进 Sample | CMake 必须 `tiny3d_enable_reflection`，每个 `TCLASS` 头文件配同名 `.cpp` |
 | Core 新 Behaviour 没进工程 | 先 reconfigure，确认 `T3DGrayscaleEffectBehaviour.cpp` 在 T3DCore 工程里 |
-| 把 Log / Invert / Tint / Controller 写进 Core | 禁止；这四个只属 PostProcessingApp，见 §4.2 / §5 |
+| 把 Log / Invert / Tint / Controller 写进 Core | 禁止；这四个只属 19-PostProcessingApp，见 §4.2 / §5 |
 | 新建 `.h` / `.cpp` 存成 UTF-8 无 BOM | MSVC 误读中文；按 §5 存 UTF-8 BOM（文件头 `EF BB BF`） |
 
 ---
@@ -313,7 +313,7 @@ S0 可单独合。S1 是最小可用验证。S3 才真正测 `getEffectOrder`。
 |------|------|
 | `Camera-PostProcess-Design-todo.md` | 本文是它 §9 / §7.3「后处理验证另开 sample」的落地计划；D3D11 / GL4 / GLES3 blit 已对齐，见该文档 §12 |
 | `PostProcessingApp-Android-Design-todo.md` | 本文的移动端延伸：输入抽象、触摸手势、Android Gradle、GLES3 真机核对 |
-| `D3D11-Renderer-Backend-Validation-Sample-Plan.md` | BlitApp / TextureApp 继续测 blit / 读回；本 Sample 只测相机效果链 |
+| `D3D11-Renderer-Backend-Validation-Sample-Plan.md` | BlitApp / 06-TextureApp 继续测 blit / 读回；本 Sample 只测相机效果链 |
 | `GPU-Readback-onRender-Design-todo.md` | P2 读回复用 A1 钩子；不改 Agent 帧循环。GLES3 `supportsReadback` 已为 true（仅 2D 彩色） |
 | `GL4-Renderer-Backend-todo.md` A.10.5 | GL4 后处理接口完成度 |
 | `GLES3-Renderer-Backend-todo.md` A.10.5 | GLES3 blit 已收口，外加 ESSL 3.1 门槛 |
@@ -330,7 +330,7 @@ S0 可单独合。S1 是最小可用验证。S3 才真正测 `getEffectOrder`。
 | `TouchCommandSource` | Android | 滑切预设、双击回 0、双指点对调 order、长按开关日志 |
 | `AutoCycleCommandSource` | Android | 每 3 秒 `kNext`；用户一碰屏幕就停 |
 
-命令源生命周期由 `PostProcessingApp` 持有，不进 `TCLASS()` / 序列化。Android Gradle 工程照抄 `BehaviourApp/Android/`。完整手势表、脚手架差异和 GLES3 真机核对见 **`doc/todo/PostProcessingApp-Android-Design-todo.md`**。
+命令源生命周期由 `19-PostProcessingApp` 持有，不进 `TCLASS()` / 序列化。Android Gradle 工程照抄 `15-BehaviourApp/Android/`。完整手势表、脚手架差异和 GLES3 真机核对见 **`doc/todo/PostProcessingApp-Android-Design-todo.md`**。
 
 ---
 

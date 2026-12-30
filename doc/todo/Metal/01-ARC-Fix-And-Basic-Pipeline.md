@@ -4,11 +4,11 @@
 >
 > **任务**：`P0-0`、`P0-1`、`P0-4`、`P0-6`、`P0-7a`、`P0-8`、`P1-10a`、`P0-13a`。粗估 **5～7 人天**（含探针与验收，不含待批准项）。
 >
-> **范围**：`source/Plugins/Renderer/Metal/`（下称 `Metal/`）及 E-5a 的 `source/Samples/Common/SampleShaders.cpp`、新建 `SampleShaders_msl.h`、`GeometryApp/GeometryApp.cpp`、`SceneApp/SceneApp.cpp` 的 macOS MSL 接入。不得为测试改 Core；额外样例逻辑或打包变更须先确认 E-10。
+> **范围**：`source/Plugins/Renderer/Metal/`（下称 `Metal/`）及 E-5a 的 `source/Samples/Common/SampleShaders.cpp`、新建 `SampleShaders_msl.h`、`05-GeometryApp/GeometryApp.cpp`、`07-SceneApp/SceneApp.cpp` 的 macOS MSL 接入。不得为测试改 Core；额外样例逻辑或打包变更须先确认 E-10。
 
 ## 1. 目标与依赖
 
-先用内嵌 MSL 跑通 `GeometryApp` 和 `SceneApp` 的材质、矩阵和纹理采样，不依赖离线 `.tshader`。`Material::init(shouldReflect=true)` 在编译后调用反射，`ShaderVariantInstance` 据此分配 CB、纹理与采样器表。当前 Metal 两个反射接口只返回成功，故 `P0-7a` 必须在首帧前完成；[03](./03-MSL-Reflection-And-Console-Toolchain.md) 再扩展反射与 Console。多帧动态写入交给 [02](./02-Clear-Scissor-FrameSync-And-Reset.md)。
+先用内嵌 MSL 跑通 `05-GeometryApp` 和 `07-SceneApp` 的材质、矩阵和纹理采样，不依赖离线 `.tshader`。`Material::init(shouldReflect=true)` 在编译后调用反射，`ShaderVariantInstance` 据此分配 CB、纹理与采样器表。当前 Metal 两个反射接口只返回成功，故 `P0-7a` 必须在首帧前完成；[03](./03-MSL-Reflection-And-Console-Toolchain.md) 再扩展反射与 Console。多帧动态写入交给 [02](./02-Clear-Scissor-FrameSync-And-Reset.md)。
 
 ## 2. 关键实现与错误路径
 
@@ -44,7 +44,7 @@
 
 在 `source/Plugins/Renderer/Metal/Tests/` 新建可选窗口测试目标 `MetalRHIProbe`，产物 `MetalRHIProbe.app`，**当前不存在**。在 `Metal/CMakeLists.txt` 的 `Runtime` 之后，仅 `TINY3D_OS_MACOSX AND TINY3D_BUILD_SAMPLES` 时加入 `Tests`。测试计数、故障注入和观测接口限 Metal 测试配置，不改 Core。
 
-- `Plugins` 的配置早于 `Samples`，不能依赖后者目录内才设置的 `TINY3D_*_INC_DIR`。按 Runtime 的 `*_SOURCE_DIR` 自行列出头目录，显式引用 `${CMAKE_SOURCE_DIR}/Samples/Common` 的 `main.cpp`、`SampleApp.cpp`，加测试自己的 `SampleWindowApp` 子类及唯一全局实例。参照 `GeometryApp` 的 macOS 链接项、`MACOSX_BUNDLE` 和 `tiny3d_setup_macos_sample(MetalRHIProbe)` 打包；直接使用原生 API 的测试 `.mm` 另链 Metal 并核实 ARC。
+- `Plugins` 的配置早于 `Samples`，不能依赖后者目录内才设置的 `TINY3D_*_INC_DIR`。按 Runtime 的 `*_SOURCE_DIR` 自行列出头目录，显式引用 `${CMAKE_SOURCE_DIR}/Samples/Common` 的 `main.cpp`、`SampleApp.cpp`，加测试自己的 `SampleWindowApp` 子类及唯一全局实例。参照 `05-GeometryApp` 的 macOS 链接项、`MACOSX_BUNDLE` 和 `tiny3d_setup_macos_sample(MetalRHIProbe)` 打包；直接使用原生 API 的测试 `.mm` 另链 Metal 并核实 ARC。
 - `main.cpp` 返回 `app->go(...)`，而 `SampleWindowApp::go` 仅返回初始化状态。测试子类覆盖 `go`，调用基类并在退出后合并初始化结果和用例终态，未完成按失败返回。启动回调解析参数，`onRender` 中经 `Agent::getActiveRHIContext()` 录制，`onPostRender` 在 `endRender` 后处理结果；不要嵌套 `beginRender/endRender`。轮询事件时允许正常退出，终态后禁止重复录制。若需验证“未调用 Pass”，分开统计测试命令与引擎自身录制。
 
 统一 `metal_run MetalRHIProbe <用例名>`，本篇注册 `first-frame`，02 增加 `clear-switch`、`dynamic-write`，03～15 继续复用。记录设备、命中次数、预期与实测值，等待 GPU 完成再输出唯一终态 `CASE <用例名> PASS`（退出 0）或 `CASE <用例名> FAIL`（非零）。未知用例、超时、缺证据均失败。10 之前可在测试侧将离屏目标经原生 Metal 复制到共享缓冲并比对像素，不能绕开待测 RHI 绘制或假设已有 RHI 读回。
@@ -61,8 +61,8 @@ metal_run MetalRHIProbe first-frame
 ```
 
 1. **构建**：上述目标全部成功，留存 `.mm` 的语言和 ARC 编译证据，确认 3 个 App 打包本次插件。
-2. **启动**：均记录 Metal 设备、窗口与 drawable，使用 `kMSL`；窗口打开不等于出图。`CameraApp` 仅建多视口并设清屏色，不计为着色器或几何验收。
-3. **功能命中**：`GeometryApp` 的纹理立方体、`SceneApp` 的五个对象须有实际绘制和独立变换。`first-frame` 校验反射表和编译标记、非同号纹理/采样器、CB 与 VB 0/7 共存、预绑定跨 encoder 重放与空解绑、不同 stride 和 R/B 单通道写入；相同键命中、改布局或混合时分离。负例覆盖 VB 8、CB 23、错阶段及 HS/DS/GS 非空请求，逐项核对错误且不发非法 draw。
+2. **启动**：均记录 Metal 设备、窗口与 drawable，使用 `kMSL`；窗口打开不等于出图。`04-CameraApp` 仅建多视口并设清屏色，不计为着色器或几何验收。
+3. **功能命中**：`05-GeometryApp` 的纹理立方体、`07-SceneApp` 的五个对象须有实际绘制和独立变换。`first-frame` 校验反射表和编译标记、非同号纹理/采样器、CB 与 VB 0/7 共存、预绑定跨 encoder 重放与空解绑、不同 stride 和 R/B 单通道写入；相同键命中、改布局或混合时分离。负例覆盖 VB 8、CB 23、错阶段及 HS/DS/GS 非空请求，逐项核对错误且不发非法 draw。
 4. **结果**：保存样例首帧、探针预期像素与实测值、`CASE first-frame PASS` 和退出码。Metal API/Shader Validation 零错误、零断言，无异常退出。任何必测项零执行、回退、`SKIP` 或仅清屏均不得 PASS。
 
 ## 5. 执行清单

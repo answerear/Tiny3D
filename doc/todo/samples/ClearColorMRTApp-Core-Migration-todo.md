@@ -1,4 +1,4 @@
-# `ClearColorMRTApp` 回归引擎接口整改方案
+# `30-ClearColorMRTApp` 回归引擎接口整改方案
 
 > **登记日期**：2026-12-22
 >
@@ -6,11 +6,11 @@
 >
 > **整改优先级**：P1（引擎大部分能力已完备，**已选定方案 A**：在 Core 补充 `Camera::ClearFlags::kColorOnly` 并配合标准多相机编排即可 100% 去 RHI 化）
 >
-> **定位**：`ClearColorMRTApp`（从旧版 `OITApp` 拆分出的 G-16 双附件 MRT WBOIT 清屏对照与 GPU 读回自检 Sample）目前处于「**半去 RHI 化**」状态：`ClearColorMRTApp.cpp` 中的 23 项第 2 帧读回自检已全部通过 Core 门面实现，但主画面渲染本体 `ClearColorMRTBehaviour.cpp` 仍保留着旧版纯 RHI 裸绘实现。对比同一套酒吧场景的 `OITApp`（已在提交 `aeefa8d2` 彻底迁移至纯引擎场景树），本文档给出将 `ClearColorMRTApp` 完全迁回标准引擎渲染管线的方案。
+> **定位**：`30-ClearColorMRTApp`（从旧版 `28-OITApp` 拆分出的 G-16 双附件 MRT WBOIT 清屏对照与 GPU 读回自检 Sample）目前处于「**半去 RHI 化**」状态：`ClearColorMRTApp.cpp` 中的 23 项第 2 帧读回自检已全部通过 Core 门面实现，但主画面渲染本体 `ClearColorMRTBehaviour.cpp` 仍保留着旧版纯 RHI 裸绘实现。对比同一套酒吧场景的 `28-OITApp`（已在提交 `aeefa8d2` 彻底迁移至纯引擎场景树），本文档给出将 `30-ClearColorMRTApp` 完全迁回标准引擎渲染管线的方案。
 >
 > **关联文件**：
-> - Sample：`source/Samples/ClearColorMRTApp/ClearColorMRTApp.h/.cpp`、`ClearColorMRTBehaviour.h/.cpp`、`ClearColorMRTShaders.h/.cpp`、`source/Samples/Common/BarSceneGeometry.h`
-> - 参考范例：`source/Samples/OITApp/OITApp.cpp`、`OITBehaviour.cpp`、`OITShaders.cpp`
+> - Sample：`source/Samples/30-ClearColorMRTApp/ClearColorMRTApp.h/.cpp`、`ClearColorMRTBehaviour.h/.cpp`、`ClearColorMRTShaders.h/.cpp`、`source/Samples/Common/BarSceneGeometry.h`
+> - 参考范例：`source/Samples/28-OITApp/OITApp.cpp`、`OITBehaviour.cpp`、`OITShaders.cpp`
 > - Core：`source/Core/Include/Component/T3DCamera.h`、`source/Core/Include/Render/T3DForwardRenderPipeline.h`、`source/Core/Source/Render/T3DForwardRenderPipeline.cpp`、`source/Core/Include/Render/T3DRenderTarget.h`
 > - 关联文档：[`../ClearColor-Core-And-Sample-Design-todo.md`](../ClearColor-Core-And-Sample-Design-todo.md)、[`../RHI-D3D11-Modern-Engine-Gaps-todo.md`](../RHI-D3D11-Modern-Engine-Gaps-todo.md)（G-16）
 
@@ -31,7 +31,7 @@
 ## 2. Core 引擎层前置能力检查与小幅补齐
 
 ### 2.1 引擎已具备的核心能力
-1. **酒吧场景与特殊混合**：`Material::setBlendConstant(const ColorRGBA &)`、DualSource 混合（`kSrc1Color`）、`ForwardRenderPipeline` 透明队列排序与实例级 `BlendConstant` 缓存下发均已完备（已在 `OITApp` 实机验证）。
+1. **酒吧场景与特殊混合**：`Material::setBlendConstant(const ColorRGBA &)`、DualSource 混合（`kSrc1Color`）、`ForwardRenderPipeline` 透明队列排序与实例级 `BlendConstant` 缓存下发均已完备（已在 `28-OITApp` 实机验证）。
 2. **多附件清屏门面**：
    - `Camera::setAttachmentClearColors(const ColorArray &)` / `clearAttachmentClearColors()` + `ForwardRenderPipeline::renderForward`（`T3DForwardRenderPipeline.cpp:1054-1079`）已原生支持按附件清屏；
    - `RenderTarget::clearColor(const ColorRGBA &)` / `clearColor(index, color)` / `clearColor(ColorArray)` / `clearColorRect(index, color, rect)`（`T3DRenderTarget.h:176-205`）已原生支持在 Pass 外按附件或按矩形清除颜色。
@@ -65,12 +65,12 @@
 
 ### 3.1 场景树与图层掩码（LayerMask）
 
-复用 `source/Samples/Common/BarSceneGeometry.h`（与 `OITApp` 同源，无需重复建模代码）：
+复用 `source/Samples/Common/BarSceneGeometry.h`（与 `28-OITApp` 同源，无需重复建模代码）：
 
 - `kOpaqueLayerMask`：酒吧房间、庭院、吧台、吧凳、吊灯、展柜木底座（`Queue = Geometry`）；
 - `kBottleLayerMask`：51 只彩色玻璃酒瓶（`Material` 为 WBOIT Accum 双 MRT 材质，输出 `SV_Target0` 累积 + `SV_Target1` 透射率，关闭深度写入、`DepthFunc = kLessEqual`，独立混合：`RT0 = (One, One)`、`RT1 = (Zero, OneMinusSrcColor)`）；
 - `kResolveLayerMask`：1 个全屏三角形网格（`Material` 为 WBOIT Resolve 材质，采样 `mWboitAccum` 与 `mWboitReveal`，输出 `float4(avgColor, saturate(1 - reveal))`，无深度测试、混合 `(SrcAlpha, OneMinusSrcAlpha)` 叠加到主颜色缓冲）；
-- `kGlassLayerMask`：彩色玻璃窗（DualSource 材质，无能力时降级）与 5 面展柜玻璃（`Material::setBlendConstant()` 动态淡出，复用 `OITApp` 成熟实现）。
+- `kGlassLayerMask`：彩色玻璃窗（DualSource 材质，无能力时降级）与 5 面展柜玻璃（`Material::setBlendConstant()` 动态淡出，复用 `28-OITApp` 成熟实现）。
 
 ### 3.2 四阶段标准 `Camera` 编排（全部共享同一巡游位姿）
 
@@ -120,7 +120,7 @@
 ## 5. 验收清单
 
 1. **静态检查**：
-   - [x] `source/Samples/ClearColorMRTApp/` 下全局搜索 `T3DRHIContext`、`getActiveRHIContext`、`T3D_RENDER_STATE_MGR`、`T3D_RENDER_BUFFER_MGR`，匹配数均为 `0`。
+   - [x] `source/Samples/30-ClearColorMRTApp/` 下全局搜索 `T3DRHIContext`、`getActiveRHIContext`、`T3D_RENDER_STATE_MGR`、`T3D_RENDER_BUFFER_MGR`，匹配数均为 `0`。
 2. **Core 扩展验收（方案 A）**：
    - [x] `Camera::ClearFlags::kColorOnly` 枚举与 Runtime / Editor RTTR 反射编译通过，已有 `kSkybox` / `kSolidColor` / `kDepthOnly` / `kNothing` 枚举值与行为无回归；
    - [x] 模式 `[1]~[3]` 均经由 `WboitCamera` 的 `kColorOnly` → `ForwardRenderPipeline` 原生清屏热路径执行，且不清除共享深度 `mSceneDepthTex`（酒瓶被吧台与展柜底座正确遮挡）。

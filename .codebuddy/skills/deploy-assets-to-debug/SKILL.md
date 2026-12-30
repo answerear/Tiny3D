@@ -1,6 +1,6 @@
 ---
 name: deploy-assets-to-debug
-description: This skill deploys editor and sample assets to the Debug build output. For samples it first runs bundlebuilder to rebuild assets/samples/bundle from assets/samples/meshes (same as ResourceApp POST_BUILD), then copies assets/editor to source/bin/Windows/Debug/Editor and assets/samples to source/bin/Windows/Debug/Assets/samples. Trigger phrases include "deploy assets", "copy assets to debug", "sync assets to build", "update debug assets", "deploy editor assets", "deploy sample assets", "build samples bundle", "run bundlebuilder then deploy", "copy resources to debug output", or any reference to copying assets into the Debug build directory.
+description: This skill deploys editor and sample assets to the Debug build output. For samples it first runs bundlebuilder to rebuild assets/samples/bundle from assets/samples/meshes (same as 14-ResourceApp POST_BUILD), then copies assets/editor to source/bin/Windows/Debug/Editor and assets/samples to source/bin/Windows/Debug/Assets/samples. Trigger phrases include "deploy assets", "copy assets to debug", "sync assets to build", "update debug assets", "deploy editor assets", "deploy sample assets", "build samples bundle", "run bundlebuilder then deploy", "copy resources to debug output", or any reference to copying assets into the Debug build directory.
 ---
 
 # Deploy Assets to Debug Build Skill
@@ -9,7 +9,7 @@ description: This skill deploys editor and sample assets to the Debug build outp
 
 Deploy project assets to the Debug build output so the running application loads the latest resources.
 
-For **samples**, the flow matches ResourceApp's POST_BUILD:
+For **samples**, the flow matches 14-ResourceApp's POST_BUILD:
 
 1. Run `bundlebuilder` to rebuild `assets/samples/bundle` from `assets/samples/meshes`
 2. Copy `assets/samples/` (including the fresh bundle) to the Debug output
@@ -117,7 +117,7 @@ python .codebuddy/skills/deploy-assets-to-debug/scripts/deploy_assets.py --works
 ## Prerequisites
 
 - `bundlebuilder.exe` must be built (`source/bin/Windows/Debug/bundlebuilder.exe`) when deploying samples without `--skip-bundle`
-- Editor plugins next to the exe must be present (FileSystemArchiveEditor / MetaFSArchiveEditor / NullRendererEditor), same as ResourceApp POST_BUILD
+- Editor plugins next to the exe must be present (FileSystemArchiveEditor / MetaFSArchiveEditor / NullRendererEditor), same as 14-ResourceApp POST_BUILD
 - `assets/samples/meshes/` must exist and contain the assets to pack
 
 ## Notes

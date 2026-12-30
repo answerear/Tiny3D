@@ -809,7 +809,7 @@ cmake --build source/xcode-osx --config Debug --target T3DPlatform HelloApp -- -
 
 ## 4. 执行进度追踪（Checklist）
 
-> **实施与验收日期**：2026-12-22（全部 Phase 1 ～ Phase 3 及实机回归验证 0 失败通过；`T3DPlatform` Debug/Release 及 `HelloApp`、`rpp` 均已编译与运行验证通过）
+> **实施与验收日期**：2026-12-22（全部 Phase 1 ～ Phase 3 及实机回归验证 0 失败通过；`T3DPlatform` Debug/Release 及 `01-HelloApp`、`rpp` 均已编译与运行验证通过）
 
 ### Phase 1（P0）
 - [x] **OP-01**：修复 `FileSystemMonitor::stopMonitor()` UAF 崩溃、`FileSystemMonitor::poll()` 快照遍历防回调内 `stopMonitor()` 触发 `std::map` 迭代器失效、`OSXFSMonitor::poll()` 解锁后回调，以及 `isExcludedFolder()` 逐段路径匹配
@@ -829,4 +829,4 @@ cmake --build source/xcode-osx --config Debug --target T3DPlatform HelloApp -- -
 - [x] **OP-11**：修正 `T3DMacro.h` 非 Windows 平台的 `FORCEINLINE` 定义为 `inline __attribute__((always_inline))`
 - [x] **OP-12**：清理 `source/Platform/CMakeLists.txt` 重复 `Desktop` 收集并显式链接 `CoreServices` 与 `CoreGraphics`，统一 `OSXFactory` 的 `T3D_NEW` 与 `OSXConsole` 的空指针判空/`fflush`
 - [x] **OP-13**：同步更新 `Tiny3D-Capability-Status-todo.md` 与 `Tiny3D-Architecture.md`
-- [x] **最终验收**：完成第 3 节编译（`T3DPlatform` Debug/Release、`HelloApp`、`rpp`）与全部 7 项端到端实机功能回归验证（0 失败、主进程 0 内存泄漏）
+- [x] **最终验收**：完成第 3 节编译（`T3DPlatform` Debug/Release、`01-HelloApp`、`rpp`）与全部 7 项端到端实机功能回归验证（0 失败、主进程 0 内存泄漏）

@@ -370,4 +370,4 @@ DXC 产出的是 Vulkan 语义 SPIR-V（深度 [0,1]、y 向下）。`R3DContext
 3. **补齐新增的图形与读回接口**：
    - `clearStencil(uint32_t stencil)`：只清空 `R3DFramebuffer` 的 stencil 通道，不动 depth（供 `RmlUi` 裁剪掩码使用）；
    - `resizeRenderTexture` / `resizeRenderTarget`：直接重新 `resize` 对应的 `R3DFramebuffer` 内存数组；
-   - `map` / `unmap`：直接从 `R3DBuffer` 或 `R3DFramebuffer` 切出紧凑字节块返回，天然支持全套自动化像素回归测试（如 `TextureApp` / `PostProcessingApp`）。
+   - `map` / `unmap`：直接从 `R3DBuffer` 或 `R3DFramebuffer` 切出紧凑字节块返回，天然支持全套自动化像素回归测试（如 `06-TextureApp` / `19-PostProcessingApp`）。

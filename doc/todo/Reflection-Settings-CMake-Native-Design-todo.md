@@ -589,7 +589,7 @@ cmake --build . --config Debug
 1. **聚合产物撞上 COFF 段数上限**（`C1128: number of sections exceeded object file format limit`）。几十个模板实例的注册挤进一个翻译单元，rttr 的 `type_data` 又给每个类型摊开一大片 COMDAT。聚合之前这些注册分散在各自产物里，所以以前碰不到这条线。解法是给 `Templates.generated.cpp` 单独加 `/bigobj`（见 `tiny3d_declare_generated_sources`）。这是聚合方案的固有代价，Android / Linux 侧不受影响（ELF 无此限制）。
 2. **业务工程目录里的构建残留被当成源文件**。gradle 的 `Android/app/.cxx/**/CMakeCXXCompilerId.cpp` 被 `file(GLOB_RECURSE)` 收进来，跟着产出并编进 Sample。步骤 2 之前 rpp 不给无反射内容的文件出产物，所以撞不上。`_tiny3d_enable_reflection_native()` 里按 `CMakeFiles` / `.cxx` / `.gradle` 过掉。
 
-**顺带确认的既有缺陷（与反射链路无关，未在本阶段修）：** `ResourceApp` 与 `SkyboxApp` 的 POST_BUILD 都会用 bundlebuilder 重打同一份 `assets/samples/bundle` 并拷到同一个运行目录。并行构建（MSBuild `-m`）下两者互相踩，报 `MSB3073`；串行构建正常。
+**顺带确认的既有缺陷（与反射链路无关，未在本阶段修）：** `14-ResourceApp` 与 `16-SkyboxApp` 的 POST_BUILD 都会用 bundlebuilder 重打同一份 `assets/samples/bundle` 并拷到同一个运行目录。并行构建（MSBuild `-m`）下两者互相踩，报 `MSB3073`；串行构建正常。
 
 **关于验收脚本与快照：** `source/Projects/reflect-*.ps1`、`compare-reflection-settings.ps1`、`verify-reflection-output.ps1` 以及它们写出的 `source/ReflectSnapshot/` 都不进版本控制（已在 `source/.gitignore` 里）。脚本是迁移期手工验收工具，不是最终构建入口；快照是 rpp 产物副本。阶段 3 对比 NDK 头解析前后的产物差异仍用这套脚本，前提是**在同一台机器上把方案执行完所有阶段**。全部阶段落地后，换机开发只依赖 CMake native 链路，不依赖这些脚本。`s1slash` 基线用改完的 rpp 复现不出来，重跑 `reflect-compare-baseline.ps1` 得先把 `source/Tools/ReflectionPreprocessor/` 回退到步骤 1 那个提交、重编 rpp、重新打快照；结论已经记在上面两张表里，一般不必重建。
 
@@ -769,7 +769,7 @@ arm64 一致这条同时补上了第 1 项的缺口：`arm_neon.h` 虽然对不�
 
 业务工程定义了新类型再套进 STL 容器（例如成员写 `std::vector<MyNewType>`），这份模板实例的反射注册会缺失。rpp 其实正常产出了对应的 `.generated.cpp`，只是没被编进 target。
 
-实测 InputApp，`Generated` 目录里躺着三个产物，`InputApp.vcxproj` 只编译了一个：
+实测 18-InputApp，`Generated` 目录里躺着三个产物，`InputApp.vcxproj` 只编译了一个：
 
 | 产物 | 是否编译 |
 |---|---|

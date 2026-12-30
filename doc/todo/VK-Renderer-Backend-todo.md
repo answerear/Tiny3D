@@ -1274,7 +1274,7 @@
 
 # 附录 A：T3-2 实现计划 —— Vulkan Compute / UAV / Indirect / MRT 补齐（对应 RHI-Compute 五期 E1）
 
-> **目标**：消除 `VKContext`（`source/Plugins/Renderer/Vulkan/Window/Source/T3DVKContext.cpp`）中剩余的 `T3D_RHI_UNSUPPORTED` 桩与 MRT 空函数，使 Vulkan 后端能力与 D3D11 / GL4 完整对齐，跑通 `ComputeApp` 的 K1–K10 全部用例及 `TextureApp` GPU 读回。
+> **目标**：消除 `VKContext`（`source/Plugins/Renderer/Vulkan/Window/Source/T3DVKContext.cpp`）中剩余的 `T3D_RHI_UNSUPPORTED` 桩与 MRT 空函数，使 Vulkan 后端能力与 D3D11 / GL4 完整对齐，跑通 `20-ComputeApp` 的 K1–K10 全部用例及 `06-TextureApp` GPU 读回。
 
 ## A.1 当前缺口定位（代码行号）
 
@@ -1319,6 +1319,6 @@
 - `copyStructureCount(dst, dstOffset, src)`：录制 `vkCmdCopyBuffer(cmdBuf, src->VkCounterBuf, dstBuf, 1, &region)` 并插入 `TRANSFER_WRITE` → `INDIRECT_COMMAND_READ` 屏障。
 - `renderIndexedIndirect` / `renderIndirect`：调用 `prepareDrawCall(cmdBuf)` 后执行 `vkCmdDrawIndexedIndirect` / `vkCmdDrawIndirect`。
 
-### Step 5：填充 `mCapabilities` 与 `ComputeApp` 验收
+### Step 5：填充 `mCapabilities` 与 `20-ComputeApp` 验收
 - 在 `VKContext::init()` 中查询 `VkPhysicalDeviceLimits`，将 `supportsCompute`、`supportsUnorderedAccess`、`supportsStructuredBuffer`、`supportsIndirectDraw`、`supportsIndirectDispatch`、`supportsAppendConsumeBuffer` 置为 `true`。
-- 切换 `ComputeApp` 到 Vulkan 后端，验证 K1–K4、K7–K10 全部 passed，且 Vulkan Validation Layer 零 Error。
+- 切换 `20-ComputeApp` 到 Vulkan 后端，验证 K1–K4、K7–K10 全部 passed，且 Vulkan Validation Layer 零 Error。

@@ -1488,7 +1488,7 @@ if (TINY3D_OS_ANDROID)
 endif ()
 ```
 
-**方式 B**：统一到 `source/Samples/HelloApp/Android/` 的 Gradle 配置
+**方式 B**：统一到 `source/Samples/01-HelloApp/Android/` 的 Gradle 配置
 
 通过 Gradle 的 `externalNativeBuild` 或 `ndk` 配置自动拉取所有 CMake 产出的 .so。
 
@@ -1591,7 +1591,7 @@ cmake --build build-android-x86_64 --target GLES3Renderer -j$(nproc)
 # 3. 验证产物
 ls build-android-x86_64/lib/Android/x86_64/libGLES3Renderer.so
 
-# 4. Build 完整 Sample（如 HelloApp）
+# 4. Build 完整 Sample（如 01-HelloApp）
 cmake --build build-android-x86_64 --target HelloApp -j$(nproc)
 ```
 
@@ -2513,7 +2513,7 @@ Hull/Domain 属于 GLES 3.2 才有的能力（`GL_TESS_CONTROL_SHADER` / `GL_TES
 | ~~`reflectSamplerBindings`~~ | ✅ **已完成**：走 glslang 反射缓存，不再是空 `T3D_OK` | — |
 | `resizeRenderTexture` / `resizeRenderTarget` | 渲染纹理动态分辨率 | 重建 GLTexture / GLFBO / MSAA RBO / Resolve 附件全套 |
 | TBR 优化推广到 `endPass` | 目前只有 `blit(Tex→RT)` 一处调了 `glInvalidateFramebuffer` | 上文第 18.4 节的计划：在 `endPass` 丢弃不再需要的附件 |
-| Android 真机验证 ESSL 变体选取 | `Shader-MultiBackend-Variant-Design-todo.md` 的端到端验证只覆盖 D3D11 / GL4 / VK，GLES3 侧无记录（见 A.10.4） | 在 Android 上跑 ResourceApp，确认 Bundle 中 `kESSL` 变体被正确选中并编译通过 |
+| Android 真机验证 ESSL 变体选取 | `Shader-MultiBackend-Variant-Design-todo.md` 的端到端验证只覆盖 D3D11 / GL4 / VK，GLES3 侧无记录（见 A.10.4） | 在 Android 上跑 14-ResourceApp，确认 Bundle 中 `kESSL` 变体被正确选中并编译通过 |
 
 ### P2 — 能力补齐
 
@@ -2579,7 +2579,7 @@ GLES3 后端的需求分散在多份设计文档中，本节记录它们与本�
 
 `doc/todo/Shader-MultiBackend-Variant-Design-todo.md` 定义 `OPENGLES3` → `SHADER_LANGUAGE::kESSL`（scc target `essl`），Android 打包用 `--keep-languages essl,spirv`。
 
-**但该文档的端到端验证只覆盖了 D3D11 / GL4 / VK 三个后端**，GLES3 运行时正确选取 `kESSL` 变体这条链路**没有同等的验证记录**。考虑到 GLES3 只能在 Android 上跑，这个验证缺口需要真机才能补。建议列为 A.8 的 P1 补充项：在 Android 上跑一次 ResourceApp，确认 Bundle 中的 ESSL 变体被正确选中并编译通过。
+**但该文档的端到端验证只覆盖了 D3D11 / GL4 / VK 三个后端**，GLES3 运行时正确选取 `kESSL` 变体这条链路**没有同等的验证记录**。考虑到 GLES3 只能在 Android 上跑，这个验证缺口需要真机才能补。建议列为 A.8 的 P1 补充项：在 Android 上跑一次 14-ResourceApp，确认 Bundle 中的 ESSL 变体被正确选中并编译通过。
 
 另外 `doc/todo/ShaderConductor-Replacement-todo.md` §2.3 要求 `convertToESSLVersion` 映射表原样保留，§6.2.2 指出 ESSL 100 需要 `flatten_buffer_block()`——当前 shader 均为 `#pragma target 4.0`，暂不触发，但 GLES 3.0 设备上若出现低版本 ESSL 产出需注意。
 
@@ -2601,7 +2601,7 @@ GLES3 相对 GL4 **仍在的约束**（不是缺口，是平台差异）：
 - 嵌入 shader 是 `#version 310 es`。MSAA 路径用 `glTexStorage2DMultisample`，也是 GLES 3.1+。**整个 sample 的 GLES shader 都是 3.1 地板**，测试机确认 ES 3.1+ 即可。
 - 没有 `glClipControl`。深度停在 [-1,1]。ESSL 全屏 VS 的 UV 与 GLSL 一样是 `y*0.5+0.5`。真机对预设 0 / 1 的上下方向，不要改 shader。
 - 真机只有 Android。Desktop EGL / ANGLE（第 24 章）还没做。
-- `map` / `unmap` 已真实现（A.10.1），但只支持 2D 彩色，深度 / 模板不行。本轮 PostProcessingApp 仍不建像素断言。
+- `map` / `unmap` 已真实现（A.10.1），但只支持 2D 彩色，深度 / 模板不行。本轮 19-PostProcessingApp 仍不建像素断言。
 
 Android 工程与触摸切预设见 `PostProcessingApp-Android-Design-todo.md`。
 

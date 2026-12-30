@@ -17,10 +17,10 @@
 >
 > **前置依赖**：**[`FrustumCulling-And-Bound-Sync-Design-todo.md`](FrustumCulling-And-Bound-Sync-Design-todo.md)**（任务 `E-08`、`E-01`：负责版本号惰性同步、`Bound` 开关统一及零滞后视锥剔除基座；✅ 已完成）
 >
-> **定位**：此前 `OcclusionCullingApp`（G-07/G-08/G-13）是作为 RHI 原语验证 Sample 实现的，核心渲染逻辑写在 `OcclusionCullingBehaviour::onPostRender()` 中，直接手写裸 `RHIContext` 调用并绕开了引擎场景树与 `ForwardRenderPipeline`。本文档旨在将这些本属于引擎的能力正式沉淀回核心渲染管线：
+> **定位**：此前 `26-OcclusionCullingApp`（G-07/G-08/G-13）是作为 RHI 原语验证 Sample 实现的，核心渲染逻辑写在 `OcclusionCullingBehaviour::onPostRender()` 中，直接手写裸 `RHIContext` 调用并绕开了引擎场景树与 `ForwardRenderPipeline`。本文档旨在将这些本属于引擎的能力正式沉淀回核心渲染管线：
 > 1. **独立的 `OcclusionCuller`（三阶段 OC + G-13 环形常量缓冲）**：沉淀状态管理、分类排序、代理查询、校验工具与 `Tiny3DPerDraw` 环形 CB，由 `ForwardRenderPipeline` 率先接入并支持后续延迟渲染管线直接复用（依赖前置文档提供的零滞后世界包围体、视锥剔除与有效 `Bound` 解析规则）；
 > 2. **逐物体常量缓冲整理（`E-09`）**：把 `tiny3d_BoneMatrices` 从 `Tiny3DPerFrame` 移到独立的 `Tiny3DSkinning`，`setupWorldMatrix()` 只更新 `Tiny3DPerDraw`，其余常量缓冲按脏标记上传，支撑逐物体环形 CB 偏移绑定；
-> 3. **Sample 迁移**：`OcclusionCullingApp` 改回使用标准 `GameObject` / `Geometry` / `Material` / `AabbBound` 体系，删除 `onPostRender()` 中的裸绘制循环。
+> 3. **Sample 迁移**：`26-OcclusionCullingApp` 改回使用标准 `GameObject` / `Geometry` / `Material` / `AabbBound` 体系，删除 `onPostRender()` 中的裸绘制循环。
 >
 > **下游依赖文档**：[`OcclusionCullingApp-Performance-Optimization-Plan-todo.md`](OcclusionCullingApp-Performance-Optimization-Plan-todo.md)（卡顿分析与 RHI/提交层性能落地依赖本文的管线化架构）
 >
@@ -30,7 +30,7 @@
 > - 着色器公共变量：`assets/editor/builtin/shaders/Tiny3DShaderVariables.cginc`、`assets/samples/meshes/Tiny3DShaderVariables.cginc`
 > - 材质与可渲染对象：`source/Core/Include/Component/T3DRenderable.h`、`source/Core/Include/Material/T3DMaterial.h`、`source/Core/Source/Material/T3DShaderVariantInstance.cpp`（`updateConstantBuffers()`）
 > - RHI：`source/Core/Include/RHI/T3DRHIContext.h`（`beginQuery` / `endQuery` / `resolveQuery` / `setPredication`）、`source/Core/Include/RHI/T3DRHICapabilities.h`
-> - Sample：`source/Samples/OcclusionCullingApp/*`
+> - Sample：`source/Samples/26-OcclusionCullingApp/*`
 > - 关联文档：`doc/todo/RHI-D3D11-Modern-Engine-Gaps-todo.md`（G-07、G-08、G-09、G-13）、[`Pipeline-OIT-Design-todo.md`](Pipeline-OIT-Design-todo.md)
 
 ---
@@ -43,7 +43,7 @@
 
 | Sample | 当前实现方式 | 存在的问题 |
 |---|---|---|
-| `OcclusionCullingApp` | 1,521 个城市物件全部打包在一个 `mObjectVB` 中，在 `OcclusionCullingBehaviour::onPostRender()` 手写排序、代理查询、条件渲染和环形 CB | 1. 相机未挂 `FrustumBound`，物件未进场景树，引擎内置视锥剔除完全不起作用；<br/>2. 其他正常场景无法使用遮挡剔除（OC）与 G-13 环形常量缓冲；<br/>3. 同帧“画代理紧接着条件渲染本体”产生严重 GPU 串行气泡。 |
+| `26-OcclusionCullingApp` | 1,521 个城市物件全部打包在一个 `mObjectVB` 中，在 `OcclusionCullingBehaviour::onPostRender()` 手写排序、代理查询、条件渲染和环形 CB | 1. 相机未挂 `FrustumBound`，物件未进场景树，引擎内置视锥剔除完全不起作用；<br/>2. 其他正常场景无法使用遮挡剔除（OC）与 G-13 环形常量缓冲；<br/>3. 同帧“画代理紧接着条件渲染本体”产生严重 GPU 串行气泡。 |
 
 本方案的核心目标就是：**让业务层只需通过标准组件（`FrustumBound`、`Geometry`、`AabbBound`）和相机开关，即可直接获得引擎原生支持的视锥剔除与零穿帮遮挡剔除能力。**
 
@@ -65,7 +65,7 @@
 ### 3.1 遮挡剔除原理
 
 #### 3.1.1 为什么视锥剔除之后还需要遮挡剔除
-视锥剔除只能去掉“不在相机视野范围内”的物体。在城市、室内这类深度复杂的场景里，视锥内的大部分物体其实被近处的建筑或墙体完全挡住。以 `OcclusionCullingApp` 实测为例：沿街行驶时视锥内约有 350～550 个物件，但真正能看到的只有约 118 个。被挡住的物体仍然要经过顶点处理、光栅化和深度测试，只是像素最终被深度测试丢弃，CPU 提交成本和 GPU 前端成本都白白付出。
+视锥剔除只能去掉“不在相机视野范围内”的物体。在城市、室内这类深度复杂的场景里，视锥内的大部分物体其实被近处的建筑或墙体完全挡住。以 `26-OcclusionCullingApp` 实测为例：沿街行驶时视锥内约有 350～550 个物件，但真正能看到的只有约 118 个。被挡住的物体仍然要经过顶点处理、光栅化和深度测试，只是像素最终被深度测试丢弃，CPU 提交成本和 GPU 前端成本都白白付出。
 
 遮挡剔除的目标是：在提交绘制之前，判断一个物体是否会被已有的深度完全挡住，挡住就不画。
 
@@ -87,7 +87,7 @@ GPU 提供“遮挡查询”：在 `beginQuery` 与 `endQuery` 之间发出的�
 \[
 d_{corner} = d_{near}\sqrt{1+\tan^2\!\left(\tfrac{fov_y}{2}\right)\left(1+aspect^2\right)}
 \]
-AABB 只要进入以相机为球心、\(d_{corner}\) 为半径的球内就可能被近平面裁掉，因此阈值取 \(k \cdot d_{corner}\)（建议 \(k = 2\)，并且不小于 0.5 m）。作为参考，现有 `OcclusionCullingApp` 的近平面为 0.3，使用的阈值是最近点距离平方大于 1.0（即 1 m）。
+AABB 只要进入以相机为球心、\(d_{corner}\) 为半径的球内就可能被近平面裁掉，因此阈值取 \(k \cdot d_{corner}\)（建议 \(k = 2\)，并且不小于 0.5 m）。作为参考，现有 `26-OcclusionCullingApp` 的近平面为 0.3，使用的阈值是最近点距离平方大于 1.0（即 1 m）。
 
 #### 3.1.3 查询结果怎么用：三种方式及其代价
 | 方式 | 做法 | 问题 |
@@ -96,7 +96,7 @@ AABB 只要进入以相机为球心、\(d_{corner}\) 为半径的球内就可能
 | CPU 非阻塞延迟读回 | 用 `resolveQuery()` 非阻塞读取，结果通常要 1～3 帧后才就绪（开启 RHI 线程时更晚），用旧结果决定本帧是否绘制 | 没有等待，但结果是旧的：物体在这几帧里刚从遮挡后露出来时会被漏画几帧 |
 | GPU 条件渲染（Predication） | `setPredication(query)` 后提交绘制，由 GPU 根据查询结果决定执行还是跳过（本引擎 D3D11 对应 `SetPredication(query, FALSE)`，GL4 对应 `glBeginConditionalRender(..., GL_QUERY_WAIT)`） | CPU 不用等，但 GPU 执行到这条绘制时必须等这条查询完成 |
 
-迁移前的 `OcclusionCullingApp` 用的是第三种，而且是逐物体“发代理查询 → 立刻对它做条件渲染”。GPU 是流水线结构，正常情况下前一个绘制还在光栅化时下一个绘制已经开始处理顶点。但条件渲染的绘制必须等紧挨着的那个代理查询**彻底走完**深度测试才能决定执行与否，流水线被迫排空。1,521 个物体就有 1,521 次排空，这就是 `City Objects` 区段在顶点量很小的情况下仍耗时 26～32 ms 的原因。
+迁移前的 `26-OcclusionCullingApp` 用的是第三种，而且是逐物体“发代理查询 → 立刻对它做条件渲染”。GPU 是流水线结构，正常情况下前一个绘制还在光栅化时下一个绘制已经开始处理顶点。但条件渲染的绘制必须等紧挨着的那个代理查询**彻底走完**深度测试才能决定执行与否，流水线被迫排空。1,521 个物体就有 1,521 次排空，这就是 `City Objects` 区段在顶点量很小的情况下仍耗时 26～32 ms 的原因。
 
 解决排空的关键是**拉开查询与消费之间的距离**：先把一批查询全部发出去，再统一消费。等 GPU 执行到第一个条件绘制时，排在前面的查询早已完成，几乎不用等待。
 
@@ -262,9 +262,9 @@ AABB 只要进入以相机为球心、\(d_{corner}\) 为半径的球内就可能
 
 ---
 
-## 4. `OcclusionCullingApp` Sample 迁移
+## 4. `26-OcclusionCullingApp` Sample 迁移
 
-完成上述核心能力建设后，将 `OcclusionCullingApp` 重构为标准引擎示范工程（保留全部原有验证场景与检查点）：
+完成上述核心能力建设后，将 `26-OcclusionCullingApp` 重构为标准引擎示范工程（保留全部原有验证场景与检查点）：
 - **场景搭建**：`buildCity()` 的楼群、路灯、车辆、电线、指示牌拆分为复用的 `Mesh` / `SubMesh`（或程序化生成后注册到 `MeshManager`），每个物件创建标准 `GameObject` + `Transform3D` + `Geometry` + `AabbBound`（通过 `GameObject::seedBoundFromMesh` 自动生成或显式写入包围盒）。
 - **材质**：使用标准 `.shader` / 材质（将 `gObjectColor` 放入材质参数或顶点流），与 §3.3 的 `Tiny3DPerDraw` 逐物体常量及 `OcclusionCuller` 环形 CB 对接。
 - **相机与脚本**：相机节点挂 `Camera` + `FrustumBound` + `OcclusionCullingBehaviour`，开启 `camera->setOcclusionCullingEnabled(true)`。`OcclusionCullingBehaviour` 只在 `onUpdate()` 中更新巡航路径（遵守前置文档的 `onPreRender` 时序约定），并输出统计日志，**移除 `onPostRender()` 中手写城市绘制循环**。
@@ -275,9 +275,9 @@ AABB 只要进入以相机为球心、\(d_{corner}\) 为半径的球内就可能
 
 ### 5.1 验收标准（D3D11 & GL4 双后端）
 1. **变换、包围体与视锥同步（前置文档 `E-08`、`E-01`）**：
-   - 满足 [`FrustumCulling-And-Bound-Sync-Design-todo.md`](FrustumCulling-And-Bound-Sync-Design-todo.md) §3.1 全部验收标准（零滞后同步、树节点摘除、`Bound` 开关统一与多 `Bound` 回退、`OcclusionCullingApp` 1,521 个静态物件不再每帧空转重算 `AabbBound`）。
+   - 满足 [`FrustumCulling-And-Bound-Sync-Design-todo.md`](FrustumCulling-And-Bound-Sync-Design-todo.md) §3.1 全部验收标准（零滞后同步、树节点摘除、`Bound` 开关统一与多 `Bound` 回退、`26-OcclusionCullingApp` 1,521 个静态物件不再每帧空转重算 `AabbBound`）。
 2. **遮挡剔除（G-07）**：
-   - `OcclusionCullingApp` 完全走 `ForwardRenderPipeline`，`onPostRender()` 不再手画城市；
+   - `26-OcclusionCullingApp` 完全走 `ForwardRenderPipeline`，`onPostRender()` 不再手画城市；
    - 开启 `enableOcclusionCullingValidation(true)` 跑完 1,080 m 全部 6 个街角，`since start` 坏帧为 **0**（由 §3.1.5 的 Pass 3 保证）；
    - GPU 分组 `Opaque`、`OC Proxy Queries`、`OC Pass3 H-Class`（迁移前为 `City Objects`）不再存在逐物体串行气泡，`PipelineStatistics` 随视野正常波动；`GPUProfiler` 顶层之和与整帧 GPU 误差 `< 0.05 ms`；
    - 开启 OC 后阴影与关闭 OC 时一致；多光源场景下 ForwardAdd 叠加亮度与关闭 OC 时一致（无重复叠加）；
@@ -295,7 +295,7 @@ AABB 只要进入以相机为球心、\(d_{corner}\) 为半径的球内就可能
 | **E-09** | ✅ `8d1caf57` | 逐物体常量缓冲整理 | 保留 `Tiny3DPerDraw` 原名；`tiny3d_BoneMatrices` 从 `Tiny3DPerFrame` 移到 `Tiny3DSkinning`；`ShaderVariantInstance` 常量缓冲脏标记，`updateConstantBuffers()` 只传脏块；`setupWorldMatrix()` 只更新 `Tiny3DPerDraw`；两份 `.cginc` 同步并重编受影响的着色器资源，全部 Sample 回归 | `Tiny3DShaderVariables.cginc`（两份）、`T3DShaderVariantInstance.h/.cpp`、`T3DForwardRenderPipeline.cpp`、`SampleShaders_hlsl.h` / `SampleShaders_gl4.h` |
 | **E-02** | ✅ `a337ccb1` + 后续补齐 `kMaxHistoryAge` | `OcclusionCuller` 与状态管理 | `Camera::setOcclusionCullingEnabled` + `RenderPipeline` 校验开关 + 独立 `OcclusionCuller` 类（`mFrameIndex`、跨帧 OC 状态表、非阻塞 `resolveQuery` 收取、cull 阶段先存 `prevFrustumVisibleFrame` 再写 `lastFrustumVisibleFrame`、历史时效 `kMaxHistoryAge = 8` 与相机瞬移判定、`kQueryRing` 与 RHI 线程延迟关联、按帧龄淘汰清理） | `T3DCamera.h/.cpp`、`T3DRenderPipeline.h`、`T3DOcclusionCuller.h/.cpp`、`T3DForwardRenderPipeline.h/.cpp` |
 | **E-03** | ✅ `bb4889ab` | 三阶段 OC、G-13 与管线集成 | `OcclusionCuller` 分类与深度桶排序 + Pass 2 代理资源与先 H 后 U/V 批量查询（全部 `kMaxRenderTarget` 禁写、`Tiny3DPerDraw` 环形 CB 区分 `supportsConstantBufferNoOverwrite`）+ 校验 Pass（样本容限）；`ForwardRenderPipeline` 接入（参与范围判定、合批互斥、Pass 1/2/3 与 ForwardAdd、两条天空盒路径前插入、线框模式关闭 OC、阴影 Pass 不受影响、参与 OC 物体跳过动态合批） | `T3DOcclusionCuller.h/.cpp`、`T3DForwardRenderPipeline.h/.cpp` |
-| **E-04** | ✅ `1f21f924` | `OcclusionCullingApp` 迁移 | 1,521 个城市物件迁回 `GameObject` + `Geometry` + `AabbBound`，相机挂 `FrustumBound` 并开启 OC | `source/Samples/OcclusionCullingApp/*` |
+| **E-04** | ✅ `1f21f924` | `26-OcclusionCullingApp` 迁移 | 1,521 个城市物件迁回 `GameObject` + `Geometry` + `AabbBound`，相机挂 `FrustumBound` 并开启 OC | `source/Samples/26-OcclusionCullingApp/*` |
 
 ---
 
@@ -347,6 +347,6 @@ AABB 只要进入以相机为球心、\(d_{corner}\) 为半径的球内就可能
    - **现象记录**：GL4 Debug 下 `GPUProfiler` 顶层误差（最大 `0.093 ms`、`--check-culling` 下 `0.108 ms`）略高于 `< 0.05 ms` 目标，但 GL4 Release 下已收敛至 `<= 0.025 ms`；此外 GL4 的 `OC Proxy Queries` 耗时（Release `0.355 ~ 2.105 ms`、Debug `0.852 ~ 8.111 ms`）显著高于 D3D11（Release `0.181 ~ 0.331 ms`），与 Stage 2 提到的 GL4 逐次 draw 重复 UBO 全量重绑有关。
    - 相比迁移前（D3D11 Debug CPU `167 ~ 217 ms`、GPU `45 ~ 60 ms`、`City Objects 25.68 ~ 31.88 ms`），已彻底消除同帧代理+谓词串行气泡；其余指标对比见 [`OcclusionCullingApp-Performance-Optimization-Plan-todo.md`](OcclusionCullingApp-Performance-Optimization-Plan-todo.md) §2.4。
 3. **Sample 回归（D3D11 Debug）**：
-   - 重新编译并运行 `SkeletalAnimationApp`（FPS ~950，验证 `E-09` `Tiny3DSkinning` 拆出）、`ShadowApp`（~664 FPS）、`DynamicBatchApp`（~299 FPS）、`LightApp`（~819 FPS）、`PointLightApp`（~1522 FPS）：全部正常启动并渲染退出，均 `Total leak objects 0`（仅 `SkeletalAnimationApp` 存在其测试用例主动触发的 6 条 `NonExistentClip` / `T3D_GPU_SKIN` / 重复播放器既定日志）；`IntersectionApp`（Debug/Release）全部通过 `totalFailures=0`。
+   - 重新编译并运行 `13-SkeletalAnimationApp`（FPS ~950，验证 `E-09` `Tiny3DSkinning` 拆出）、`12-ShadowApp`（~664 FPS）、`22-DynamicBatchApp`（~299 FPS）、`11-LightApp`（~819 FPS）、`09-PointLightApp`（~1522 FPS）：全部正常启动并渲染退出，均 `Total leak objects 0`（仅 `13-SkeletalAnimationApp` 存在其测试用例主动触发的 6 条 `NonExistentClip` / `T3D_GPU_SKIN` / 重复播放器既定日志）；`03-IntersectionApp`（Debug/Release）全部通过 `totalFailures=0`。
 4. **未实测项（需人工或专项脚本补充）**：
    - 自动化运行未对渲染画面做像素级截帧比对：开启/关闭 OC 时的阴影与 ForwardAdd 多光源叠加亮度一致性、以及 `TinyEditor` `kWireframe` / `kShadedWireframe` 线框模式不发查询的目视/RenderDoc 核验尚未执行，留待人工抽检。

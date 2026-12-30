@@ -459,18 +459,18 @@ assets/samples/meshes/Tiny3DStandard.tshader          (+ .meta，编译产物，
 
 ---
 
-## 9. Phase 5：SkyboxApp 与验证
+## 9. Phase 5：16-SkyboxApp 与验证
 
-### 9.1 SkyboxApp 的资源加载方式
+### 9.1 16-SkyboxApp 的资源加载方式
 
 Sample 有两种既有范式，天空盒必须选**走 AssetManager** 的那种：
 
 | 范式 | 代表 | 是否适用 |
 |---|---|---|
-| 代码内嵌 shader + 程序化 mesh，完全不读 `assets/` | `PointLightApp`、`GeometryApp` | ❌ 天空盒要加载 `.tmat` + cubemap `.ttex`，硬编码不现实 |
-| 挂载 bundle，走 `T3D_ASSET_MGR` | `ResourceApp` | ✅ **采用这个** |
+| 代码内嵌 shader + 程序化 mesh，完全不读 `assets/` | `09-PointLightApp`、`05-GeometryApp` | ❌ 天空盒要加载 `.tmat` + cubemap `.ttex`，硬编码不现实 |
+| 挂载 bundle，走 `T3D_ASSET_MGR` | `14-ResourceApp` | ✅ **采用这个** |
 
-因此 **SkyboxApp 照 `ResourceApp` 起手，而不是 `PointLightApp`**。挂载代码（参考 [`ResourceApp.cpp:99-107`](../../source/Samples/ResourceApp/ResourceApp.cpp)）：
+因此 **16-SkyboxApp 照 `14-ResourceApp` 起手，而不是 `09-PointLightApp`**。挂载代码（参考 [`ResourceApp.cpp:99-107`](../../source/Samples/14-ResourceApp/ResourceApp.cpp)）：
 
 ```cpp
 const String bundlePath = Dir::getResourcePath("assets/samples/bundle");
@@ -487,7 +487,7 @@ skybox->setMaterialUUID(skyMat->getUUID());
 
 ### 9.2 CMake：打 bundle + 复制到运行目录
 
-照抄 [`ResourceApp/CMakeLists.txt:95-115`](../../source/Samples/ResourceApp/CMakeLists.txt) 的两条 POST_BUILD：
+照抄 [`14-ResourceApp/CMakeLists.txt:95-115`](../../source/Samples/14-ResourceApp/CMakeLists.txt) 的两条 POST_BUILD：
 
 ```cmake
 add_custom_command(TARGET ${BIN_NAME} POST_BUILD
@@ -505,7 +505,7 @@ add_custom_command(TARGET ${BIN_NAME} POST_BUILD
 
 以及同样的 `add_dependencies(${BIN_NAME} BundleBuilder FileSystemArchiveEditor MetaFSArchiveEditor NullRendererEditor)` —— BundleBuilder 运行时要按 exe 目录加载这几个编辑器插件。
 
-因为天空盒资源已经放进 `assets/samples/meshes/`（§7.3），这里**不需要额外的 `--assets` 根**，与 ResourceApp 的命令行完全一致，两个 sample 共用同一个 bundle。
+因为天空盒资源已经放进 `assets/samples/meshes/`（§7.3），这里**不需要额外的 `--assets` 根**，与 14-ResourceApp 的命令行完全一致，两个 sample 共用同一个 bundle。
 
 ### 9.3 验证点
 
@@ -529,7 +529,7 @@ add_custom_command(TARGET ${BIN_NAME} POST_BUILD
 | **`.tshader` 需重新烘焙** | 新 shader 必须用 `scc ... -t hlsl,glsl,essl,spirv` 出全语言变体，否则切后端时 `Pass::compile()` 会报 "bundle may not be baked for the active renderer" | 生成脚本统一带全语言参数 |
 | **`arraySize` 反序列化丢失** | `.ttex` 不写 `ArraySize`，反序列化后是 1 | `Cubemap::onLoad()` 强制改回 6 |
 | **editor / samples 双份资源漂移** | 天空盒资源在两处各存一份（§7.3），改了一边忘了另一边会导致 Sample 与编辑器表现不一致，且 UUID 一旦不同就彻底断链 | 加 `sync_builtin_to_samples` 的 CMake target 做 `copy_if_different`；改 shader 后必须两边同步 |
-| ~~**透明物体无深度排序**~~ | ~~现有管线的透明队列内没有 back-to-front 排序，天空盒插在透明之前不会加剧这个问题，但相关缺陷仍在~~ | ✅ **T1-1 已完成**：已在 `ForwardRenderPipeline::drawCameraQueue` 中对 `queue >= kBuiltinQueueTransparent` 的透明队列实现 Back-to-Front 距离排序，并在 `SkyboxApp` 中添加 3 个半透明平面验证通过 |
+| ~~**透明物体无深度排序**~~ | ~~现有管线的透明队列内没有 back-to-front 排序，天空盒插在透明之前不会加剧这个问题，但相关缺陷仍在~~ | ✅ **T1-1 已完成**：已在 `ForwardRenderPipeline::drawCameraQueue` 中对 `queue >= kBuiltinQueueTransparent` 的透明队列实现 Back-to-Front 距离排序，并在 `16-SkyboxApp` 中添加 3 个半透明平面验证通过 |
 
 ---
 
@@ -545,7 +545,7 @@ add_custom_command(TARGET ${BIN_NAME} POST_BUILD
 | `assets/editor/builtin/textures/skybox_default.ttex` (+ meta) | 默认渐变 cubemap（编辑器侧） |
 | `assets/samples/meshes/Skybox-Cubemap.{shader,tshader,tmat}` (+ meta) | Sample 侧镜像，**UUID 与 editor 侧一致**，`.tshader` 需入库 |
 | `assets/samples/meshes/skybox_default.ttex` (+ meta) | Sample 侧镜像 |
-| `source/Samples/SkyboxApp/` | 验证示例（照 `ResourceApp` 起手，挂 bundle） |
+| `source/Samples/16-SkyboxApp/` | 验证示例（照 `14-ResourceApp` 起手，挂 bundle） |
 | 各后端 `*PixelBufferCubemap` 类 | D3D11 / GL4 / GLES3 / Vulkan |
 
 ### 修改

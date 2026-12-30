@@ -1,4 +1,4 @@
-# `SoftParticleApp` 回归引擎接口整改方案
+# `27-SoftParticleApp` 回归引擎接口整改方案
 
 > **登记日期**：2026-12-22
 >
@@ -6,10 +6,10 @@
 >
 > **整改优先级**：P2（需在 Core 层补齐「动态顶点网格更新门面」，随后即可通过多相机 + 既有 `RenderTarget::setDepthStencilReadOnly(kReadOnlyDepthStencil)` 彻底去 RHI 化；长期可演进至单相机 `_CameraDepthTexture` 管线阶段）
 >
-> **定位**：`SoftParticleApp`（G-06 只读深度视图软粒子可视化验证 Sample，并在 G-18 中增加了 Reversed-Z 深度线性化兼容）目前完全是 **100% RHI 裸绘**：营地与粒子都不进引擎 `Scene`，全部在 `SoftParticleBehaviour::onPostRender(RHIContext *ctx)` 中手工绑定状态、写动态 VB、绘制并 `ctx->blit`。本文档给出分层次、可立即落地的 Core 补齐与 Sample 迁移方案。
+> **定位**：`27-SoftParticleApp`（G-06 只读深度视图软粒子可视化验证 Sample，并在 G-18 中增加了 Reversed-Z 深度线性化兼容）目前完全是 **100% RHI 裸绘**：营地与粒子都不进引擎 `Scene`，全部在 `SoftParticleBehaviour::onPostRender(RHIContext *ctx)` 中手工绑定状态、写动态 VB、绘制并 `ctx->blit`。本文档给出分层次、可立即落地的 Core 补齐与 Sample 迁移方案。
 >
 > **关联文件**：
-> - Sample：`source/Samples/SoftParticleApp/SoftParticleApp.h/.cpp`、`SoftParticleBehaviour.h/.cpp`、`SoftParticleShaders.h/.cpp`
+> - Sample：`source/Samples/27-SoftParticleApp/SoftParticleApp.h/.cpp`、`SoftParticleBehaviour.h/.cpp`、`SoftParticleShaders.h/.cpp`
 > - Core：`source/Core/Include/Resource/T3DMesh.h`、`source/Core/Source/Resource/T3DMesh.cpp`、`source/Core/Include/Render/T3DRenderTarget.h`、`source/Core/Source/Render/T3DForwardRenderPipeline.cpp`
 > - 关联文档：[`../RHI-D3D11-Modern-Engine-Gaps-todo.md`](../RHI-D3D11-Modern-Engine-Gaps-todo.md)（G-06、G-18、§7.1 第 8 条）
 
@@ -69,7 +69,7 @@
 
 #### 路线 B（长期引擎演进规划，可另立专项 todo）
 - 在 `ForwardRenderPipeline` 的单相机前向渲染内部，于不透明队列之后、透明队列之前，按需将当前相机深度附件切换为 `kReadOnlyDepthStencil` 并自动把深度纹理注入全局内置纹理 `_CameraDepthTexture`，让普通单相机场景中的软粒子/水体/贴花材质开箱即用。
-- 路线 A 在当前就能把 `SoftParticleApp` 100% 去 RHI 化，且未来路线 B 落地后可平滑将 3 台相机收敛为 1 台。
+- 路线 A 在当前就能把 `27-SoftParticleApp` 100% 去 RHI 化，且未来路线 B 落地后可平滑将 3 台相机收敛为 1 台。
 
 ---
 
@@ -117,7 +117,7 @@
 ## 5. 验收清单
 
 1. **静态检查**：
-   - `source/Samples/SoftParticleApp/` 下全局搜索 `T3DRHIContext`、`getActiveRHIContext`、`T3D_RENDER_STATE_MGR`、`T3D_RENDER_BUFFER_MGR`，匹配数均为 `0`。
+   - `source/Samples/27-SoftParticleApp/` 下全局搜索 `T3DRHIContext`、`getActiveRHIContext`、`T3D_RENDER_STATE_MGR`、`T3D_RENDER_BUFFER_MGR`，匹配数均为 `0`。
 2. **视觉与功能验收（D3D11 + GL4 双后端）**：
    - 篝火烟雾与火焰穿插帐篷与地面时呈现平滑软边缘淡出（无硬切交线），绕行到帐篷背后时烟雾仍被帐篷正确深度遮挡；
    - 同时测试 Standard-Z（`setUseReversedZ(false)`）与 Reversed-Z（`setUseReversedZ(true)`）两种模式下软粒子深度线性化均正确；

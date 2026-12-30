@@ -953,7 +953,7 @@ source/Samples/UIApp/                      （分阶段验收用例）
 
 **验收**：
 
-- 所有现有 Sample（尤其 `SkyboxApp`）画面与重构前逐像素一致
+- 所有现有 Sample（尤其 `16-SkyboxApp`）画面与重构前逐像素一致
 - 空场景仍能画出天空盒；只有 Overlay 队列物体的场景天空盒位置正确
 - `Queue = "Geometry+100"` / `"Transparent-1"` / `"2100"` 解析出的队列号正确，且绘制次序符合数值大小
 - 写错队列名（如 `"Transparant"`）时有 warning 而非静默落到 Geometry

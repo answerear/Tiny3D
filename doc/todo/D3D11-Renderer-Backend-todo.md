@@ -1321,8 +1321,8 @@
 | **P1 - RHI 扩展** | GPU 读回 | ✅ `map`（缓冲 / 纹理两个重载）+ `unmap`，内部 staging 池，见 §17.7 |
 | **P1 - RHI 扩展** | 能力查询 | ✅ `fillCapabilities` 按 Feature Level 填 `RHICapabilities` |
 | **P2 - 功能补齐** | `clearStencil` | ✅ 只清模板，见 §4.4 |
-| **P1 - 修复缺陷** | `fillCapabilities` 的 `maxDispatchGroupCount` / `maxComputeSharedMemory` | ✅ 2026-11-19 修复。组数上限原先误用单组线程数常量（1024 / 1024 / 64），`dispatch` 会误拒合法的大组数调用；现为 65535。groupshared 上限改为 32 KB。见 §13.8。ComputeApp `K15 large dispatch`（31250 组 + 超限拒绝）D3D11 下通过 |
-| **P1 - 修复缺陷** | `writeBuffer` 支持 `StructuredBuffer` | ✅ 2026-11-19 修复，改用 `getD3DResource`，原先会断言后空指针 `Map`。见 §17.6。ComputeApp `K16 dynamic structured writeBuffer` D3D11 下通过 |
+| **P1 - 修复缺陷** | `fillCapabilities` 的 `maxDispatchGroupCount` / `maxComputeSharedMemory` | ✅ 2026-11-19 修复。组数上限原先误用单组线程数常量（1024 / 1024 / 64），`dispatch` 会误拒合法的大组数调用；现为 65535。groupshared 上限改为 32 KB。见 §13.8。20-ComputeApp `K15 large dispatch`（31250 组 + 超限拒绝）D3D11 下通过 |
+| **P1 - 修复缺陷** | `writeBuffer` 支持 `StructuredBuffer` | ✅ 2026-11-19 修复，改用 `getD3DResource`，原先会断言后空指针 `Map`。见 §17.6。20-ComputeApp `K16 dynamic structured writeBuffer` D3D11 下通过 |
 | **P2 - 功能补齐** | `copyBuffer` 支持 `StructuredBuffer` | ✅ 2026-11-19 补齐。见 §17.5 |
 
 ### 待办
@@ -1362,4 +1362,4 @@ D3D11 中带 `_SAT` 的是饱和版本（到达上下限后保持不变），不
 ### 验证状态
 
 - `D3D11Renderer`（VS2019，Debug x64）编译通过。
-- 尚未跑运行时用例。建议在 D3D11 下目测 RmlUi 示例的嵌套裁剪，并补一个 ComputeApp 图形用例：分别用 `kInc` / `kIncWrap` 在模板值 255 上绘制、用 `kGreaterEqual` 做深度测试，读回验证结果。
+- 尚未跑运行时用例。建议在 D3D11 下目测 RmlUi 示例的嵌套裁剪，并补一个 20-ComputeApp 图形用例：分别用 `kInc` / `kIncWrap` 在模板值 255 上绘制、用 `kGreaterEqual` 做深度测试，读回验证结果。

@@ -1,14 +1,14 @@
 # T1-1 实现计划：前向渲染管线透明队列从后往前排序（Back-to-Front）
 
 > **所属批次**：T1（引擎渲染管线与动画半成品补齐）  
-> **状态**：✅ **已完成**（`T3DForwardRenderPipeline` + `SkyboxApp` 验收通过）  
+> **状态**：✅ **已完成**（`T3DForwardRenderPipeline` + `16-SkyboxApp` 验收通过）  
 > **预估工作量**：1.5 人日  
 > **关联文档**：`doc/todo/Skybox-Support-Design-todo.md` §10（已登记为已知问题）  
 > **涉及文件**：
 > - `source/Core/Include/Render/T3DForwardRenderPipeline.h`
 > - `source/Core/Source/Render/T3DForwardRenderPipeline.cpp`
-> - `source/Samples/SkyboxApp/SkyboxApp.h`
-> - `source/Samples/SkyboxApp/SkyboxApp.cpp`
+> - `source/Samples/16-SkyboxApp/SkyboxApp.h`
+> - `source/Samples/16-SkyboxApp/SkyboxApp.cpp`
 
 ---
 

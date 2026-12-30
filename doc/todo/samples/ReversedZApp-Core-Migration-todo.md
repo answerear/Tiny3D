@@ -1,4 +1,4 @@
-# `ReversedZApp` 回归引擎接口整改方案
+# `33-ReversedZApp` 回归引擎接口整改方案
 
 > **登记日期**：2026-12-22
 >
@@ -6,10 +6,10 @@
 >
 > **整改优先级**：P0（引擎能力已完备，改动极小、风险最低）
 >
-> **定位**：`ReversedZApp`（G-18 Reversed-Z 对比可视化 Sample）主渲染路径已经通过 `Camera::setUseReversedZ()` + `ForwardRenderPipeline` + `RenderTarget` + `RenderTexture` + `Skybox` + `DirectionalLight` 驱动，但代码审查发现其仍保留了 **2 处 `T3D_AGENT.getActiveRHIContext()` 直调**、**1 处未使用的后端分支死变量**，且 **C06 视锥平面自检绕过了引擎的 `FrustumBound` 组件**。本文档指导将其彻底收敛至纯引擎 Core 接口。
+> **定位**：`33-ReversedZApp`（G-18 Reversed-Z 对比可视化 Sample）主渲染路径已经通过 `Camera::setUseReversedZ()` + `ForwardRenderPipeline` + `RenderTarget` + `RenderTexture` + `Skybox` + `DirectionalLight` 驱动，但代码审查发现其仍保留了 **2 处 `T3D_AGENT.getActiveRHIContext()` 直调**、**1 处未使用的后端分支死变量**，且 **C06 视锥平面自检绕过了引擎的 `FrustumBound` 组件**。本文档指导将其彻底收敛至纯引擎 Core 接口。
 >
 > **关联文件**：
-> - Sample：`source/Samples/ReversedZApp/ReversedZApp.h`、`source/Samples/ReversedZApp/ReversedZApp.cpp`、`source/Samples/ReversedZApp/ReversedZBehaviour.h`
+> - Sample：`source/Samples/33-ReversedZApp/ReversedZApp.h`、`source/Samples/33-ReversedZApp/ReversedZApp.cpp`、`source/Samples/33-ReversedZApp/ReversedZBehaviour.h`
 > - Core（可选只读门面）：`source/Core/Include/RHI/T3DRHICapabilities.h`、`source/Core/Include/Component/T3DCamera.h`、`source/Core/Include/Bound/T3DFrustumBound.h`、`source/Core/Source/Bound/T3DFrustumBound.cpp`
 > - 关联文档：[`../RHI-D3D11-Modern-Engine-Gaps-todo.md`](../RHI-D3D11-Modern-Engine-Gaps-todo.md)（G-18、§7.1）
 
@@ -87,7 +87,7 @@
 ## 4. 验收清单
 
 1. **静态检查**：
-   - 在 `source/Samples/ReversedZApp/` 下全局搜索 `T3DRHIContext`、`getActiveRHIContext`、`T3D_RENDER_STATE_MGR`、`mIsGLBackend`，匹配数均为 `0`。
+   - 在 `source/Samples/33-ReversedZApp/` 下全局搜索 `T3DRHIContext`、`getActiveRHIContext`、`T3D_RENDER_STATE_MGR`、`mIsGLBackend`，匹配数均为 `0`。
 2. **功能与日志验收（D3D11 + GL4 双后端）**：
    - 全部 9 项自检 `C01`～`C09` 均输出 `PASS`（`FAIL=0, SKIP=0`）；
    - 故意破坏 `T3DFrustumBound.cpp` 的 Reversed-Z 近/远平面分支时，`C06_FrustumPlanes_Consistency` 必须能立刻抓出 `FAIL`（证明测试真实覆盖了引擎代码而非自测 lambda）。

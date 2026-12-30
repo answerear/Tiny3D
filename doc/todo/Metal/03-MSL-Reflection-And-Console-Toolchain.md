@@ -32,7 +32,7 @@
 
 ## 3. `P0-13b`：样例与待批工具链
 
-- **E-5a**：`TextureApp`、`DirectionalLightApp`、`PointLightApp`、`SpotLightApp`、`LightApp`、`SkeletalAnimationApp` 补齐 VS/PS、关键字、蒙皮常量与实际绑定。优先复用现有 MSL；需跨编译时用真实 `.vshader`/`.pshader` 或把内嵌 HLSL 及其 pragma、宏和 include 提取到临时输入，走 `-N`。`scc` 不直接解析 `.cpp`。
+- **E-5a**：`06-TextureApp`、`08-DirectionalLightApp`、`09-PointLightApp`、`10-SpotLightApp`、`11-LightApp`、`13-SkeletalAnimationApp` 补齐 VS/PS、关键字、蒙皮常量与实际绑定。优先复用现有 MSL；需跨编译时用真实 `.vshader`/`.pshader` 或把内嵌 HLSL 及其 pragma、宏和 include 提取到临时输入，走 `-N`。`scc` 不直接解析 `.cpp`。
 - **E-3**：`Tools/ShaderCrossCompiler/Source/T3DShaderCrossApp.cpp` 目前预扫 `-t`，MSL 落入 D3D11。单目标 `msl_macos` / `msl_ios` 应只加载 `MetalRendererConsole` + `FileSystemArchiveEditor`，选择 `RHIRenderer::METAL`；拒绝裸 `msl`、歧义混合目标及错误回退。CMake 目标 `ShaderCrossCompiler` 产物为 `scc.app`；现有 POST_BUILD 只显式带上 HLSLCross 与 DXC，还须部署插件、CoreEditor 及传递依赖，核验架构、rpath、签名和实际加载路径。
 - **E-4**：`T3DShaderCompiler.cpp` 现把 `snippet.model` 传入 `tgt.version`，经 `T3DSpirvCrossDriver.cpp` 写入 `mslOpts.msl_version`。`#pragma target 4.0` 的 `40` 不是 MSL 版本。独立选择设备/SDK 支持的 MSL 版本，按 SPIRV-Cross `make_msl_version` 编码（如 2.1 为 `20100`）或明确留空使用已核实的默认值；记录平台、最终版本和入口，非法值失败，不改其他语言。
 - **E-11 → E-5c**：`T3DShaderCross.cpp` 用 `kReadTruncate` 保存新对象，不会增量追加；当前只反射 active 变体并 `copyReflectionParamsFrom` 给其他语言，缺 active 还会跳过。先在全新临时目录单目标生成、反序列化并逐 Pass/阶段/关键字核验 MSL 自身反射；检查打开、保存、退出码及产物，不能只看进程返回。合并须从只读原包构造新副本，保留 UUID、元数据、原语言源码及反射，按键比对后再验加载；同键冲突即停。两个平台同为 `kMSL`，分包。禁止直接写 `assets/`、覆盖已有 `.tshader`、运行原地同步目标或向已签名 App 手工塞库。内置、Editor、`assets/samples/meshes` 与 `assets/samples/ui` 分别确认来源及部署。
@@ -101,4 +101,4 @@ metal_run RmlUiApp
 - [ ] `P3-2`：无头插件独立构建、加载与反射，无 Core 修改。
 - [ ] `P0-13b`：E-5a 六个样例真实绘制并核对输出。
 - [ ] 待批工具链：版本、插件、临时产物回载、变体与原包无损比对通过。
-- [ ] 待批部署：ResourceApp、RmlUiApp 四层复测通过，留存审批与验收证据。
+- [ ] 待批部署：14-ResourceApp、21-RmlUiApp 四层复测通过，留存审批与验收证据。

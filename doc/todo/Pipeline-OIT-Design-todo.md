@@ -6,20 +6,20 @@
 > - 2026-12-07：结合代码 review 修订。修正 OIT 特殊混合子队列前后顺序错误等问题，并补充 OIT 原理章节。
 > - 2026-12-09：将顺序无关透明（OIT）与遮挡剔除（OC）拆分为两份独立文档，OC 部分移至 [`Pipeline-OcclusionCulling-Design-todo.md`](Pipeline-OcclusionCulling-Design-todo.md)。
 > - 2026-12-17：对照最新引擎代码复查修订（共 10 项）：修正 PS UAV 解绑写法（须传含 `nullptr` 定长数组）、解决 `T3D_OIT_PPLL` 变体切换丢参问题（推荐改为独立 `LightMode = "OITBuild"` Pass 或缓存+重同步）、补齐 `BlendConstant` Core 沉淀、限定一期仅单颜色附件（`colorCount == 1`）、补齐与 S2-4 冗余 RHI 状态缓存及编辑器线框模式的交互、补充外挂 MSAA 兜底与多分辨率分桶池、`[3000, 4000)` 队列聚合、`tiny3d_OITParams`/无 `Bound`/双源降级约定、修正过时行号并注明层数截断与 Reversed-Z 排序注记。
-> - 2026-12-18：结合最新仓库代码二次复查修订（共 10 项）：补全 `OITApp` 中已合入的 G-16（2-RT WBOIT 酒瓶/清屏对照/HUD/Readback 自检）现状与处置路径；修正“多 `Technique` 双源自动降级”当前引擎尚未实现的缺口；明确 `BlendConstant` 只能归属 `Material`（严禁放 `RenderState`）、规避动态合批 `getSharedMaterial()` 覆盖并与 `setCachedBlendState` 解耦；补齐 `OITClear`/`OITBuild`/`OITResolve` 关键渲染状态（全屏 `CullMode = kNone`、Clear 关深度、Resolve Alpha 混合 `(Zero, One)`、Build 保留原 `RasterizerState`）；补全 PS UAV 完整能力校验（Structured/Counter/Format/Slot 上限及资源创建失败回退）；补充 `Camera::chooseColorFormat()`/`cloneProperties()`/`TPROPERTY` 与 `RenderTarget` 宽高/MSAA 读取细节；修正展柜与杯具坐标前后关系验收说明；最终定型采用独立 `LightMode = "OITBuild"` Pass（移除关键字变体备选方案），并补充 VS 签名与 `resolveRenderableWorldAabb()` 复用、`transparentOITProcessed` 防重入及公式格式修正。
+> - 2026-12-18：结合最新仓库代码二次复查修订（共 10 项）：补全 `28-OITApp` 中已合入的 G-16（2-RT WBOIT 酒瓶/清屏对照/HUD/Readback 自检）现状与处置路径；修正“多 `Technique` 双源自动降级”当前引擎尚未实现的缺口；明确 `BlendConstant` 只能归属 `Material`（严禁放 `RenderState`）、规避动态合批 `getSharedMaterial()` 覆盖并与 `setCachedBlendState` 解耦；补齐 `OITClear`/`OITBuild`/`OITResolve` 关键渲染状态（全屏 `CullMode = kNone`、Clear 关深度、Resolve Alpha 混合 `(Zero, One)`、Build 保留原 `RasterizerState`）；补全 PS UAV 完整能力校验（Structured/Counter/Format/Slot 上限及资源创建失败回退）；补充 `Camera::chooseColorFormat()`/`cloneProperties()`/`TPROPERTY` 与 `RenderTarget` 宽高/MSAA 读取细节；修正展柜与杯具坐标前后关系验收说明；最终定型采用独立 `LightMode = "OITBuild"` Pass（移除关键字变体备选方案），并补充 VS 签名与 `resolveRenderableWorldAabb()` 复用、`transparentOITProcessed` 防重入及公式格式修正。
 >
-> **状态**：✅ 已完成（E-05 / E-06 / E-07 已全部实施，按 §3 方案 A 拆分 `ClearColorMRTApp` 并重构 `OITApp` 为零 `RHIContext` 直调的标准引擎原生 PPLL OIT 示范工程，并通过 D3D11 + OpenGL 4 双后端编译与运行验证）
+> **状态**：✅ 已完成（E-05 / E-06 / E-07 已全部实施，按 §3 方案 A 拆分 `30-ClearColorMRTApp` 并重构 `28-OITApp` 为零 `RHIContext` 直调的标准引擎原生 PPLL OIT 示范工程，并通过 D3D11 + OpenGL 4 双后端编译与运行验证）
 >
-> **定位**：此前 `OITApp`（G-10/G-11/G-12，后续又叠加了 G-16 2-RT WBOIT 清屏对照与自检）是作为 RHI 原语验证 Sample 实现的，核心渲染逻辑写在 `OITBehaviour::onPostRender()` 中，直接手写裸 `RHIContext` 调用并绕开了引擎场景树与 `ForwardRenderPipeline`。本文档旨在将 PPLL OIT 这类本属于引擎的核心能力正式沉淀回渲染管线：
+> **定位**：此前 `28-OITApp`（G-10/G-11/G-12，后续又叠加了 G-16 2-RT WBOIT 清屏对照与自检）是作为 RHI 原语验证 Sample 实现的，核心渲染逻辑写在 `OITBehaviour::onPostRender()` 中，直接手写裸 `RHIContext` 调用并绕开了引擎场景树与 `ForwardRenderPipeline`。本文档旨在将 PPLL OIT 这类本属于引擎的核心能力正式沉淀回渲染管线：
 > 1. **逐像素链表顺序无关透明（PPLL OIT）**：纳入 `ForwardRenderPipeline`、`Camera` 与 `ShaderLab`；
 > 2. **MSAA 兼容与能力回退**：提供与现有 MSAA 中间 RT 机制兼容的降采样/单采样策略，以及不支持 PS UAV 或不满足约束时的安全回退；
-> 3. **Sample 迁移与 G-16 边界厘清**：`OITApp` 的 PPLL 主场景改回使用标准 `GameObject` / `Geometry` / `Material` 体系并删除手写 PPLL 代码，同时明确既有 G-16（2-RT WBOIT 酒瓶与清屏模式对照/自检）的拆分或兼容保留方案。
+> 3. **Sample 迁移与 G-16 边界厘清**：`28-OITApp` 的 PPLL 主场景改回使用标准 `GameObject` / `Geometry` / `Material` 体系并删除手写 PPLL 代码，同时明确既有 G-16（2-RT WBOIT 酒瓶与清屏模式对照/自检）的拆分或兼容保留方案。
 >
 > **相关文件**：
 > - 管线与相机：`source/Core/Include/Render/T3DForwardRenderPipeline.h`、`source/Core/Source/Render/T3DForwardRenderPipeline.cpp`、`source/Core/Include/Render/T3DRenderConstant.h`、`source/Core/Include/Render/T3DRenderTarget.h`、`source/Core/Source/Render/T3DRenderTarget.cpp`、`source/Core/Include/Render/T3DOcclusionCuller.h`、`source/Core/Source/Render/T3DOcclusionCuller.cpp`、`source/Core/Include/Component/T3DCamera.h`、`source/Core/Source/Component/T3DCamera.cpp`、`source/Core/Include/Kernel/T3DSettings.h`
 > - 材质、状态与几何：`source/Core/Include/Resource/T3DMaterial.h`、`source/Core/Source/Resource/T3DMaterial.cpp`、`source/Core/Include/Material/T3DPass.h`、`source/Core/Source/Material/T3DPass.cpp`、`source/Core/Include/Render/T3DBlendState.h`、`source/Core/Source/Component/T3DGeometry.cpp`
 > - RHI：`source/Core/Include/RHI/T3DRHIContext.h`（`clearUnorderedAccess`、`setPSUnorderedAccessBuffers`、`uavBarrier`、`setBlendConstant`）、`source/Core/Include/RHI/T3DRHICapabilities.h`
-> - Sample：`source/Samples/OITApp/*`
+> - Sample：`source/Samples/28-OITApp/*`
 > - 关联文档：`doc/todo/RHI-D3D11-Modern-Engine-Gaps-todo.md`（G-10、G-11、G-12、G-16）、[`Pipeline-OcclusionCulling-Design-todo.md`](Pipeline-OcclusionCulling-Design-todo.md)
 
 ---
@@ -30,7 +30,7 @@
 
 | Sample | 当前实现方式 | 存在的问题 |
 |---|---|---|
-| `OITApp` | 房间、彩色玻璃窗、展柜玻璃、旋转托盘与杯具全部自建 VB 在 `OITBehaviour::onPostRender()` 中手写绘制，手工维护 `mOITHeads` / `mOITNodes` 与三阶段 Clear/Build/Resolve；此外已合入 **G-16 验证**（吧台与展柜彩色酒瓶 2-RT WBOIT + 4 种 `clearColor`/`clearColorRect` 对比模式 + RmlUI HUD + 第 2 帧 GPU Readback 自检） | 1. 业务场景启用 `ForwardRenderPipeline` 时仍只有距离排序 Alpha 混合，没有内置 OIT 能力；<br/>2. 多采样（MSAA）、UAV 槽位规则与不支持 PS UAV 时的回退逻辑分散在 Sample 中，无法复用；<br/>3. PPLL 主场景与 G-16 2-RT WBOIT MRT 清屏验证耦合在同一个 `onPostRender()` 中，迁移时必须显式规划 G-16 去向以免破坏既有检查点。 |
+| `28-OITApp` | 房间、彩色玻璃窗、展柜玻璃、旋转托盘与杯具全部自建 VB 在 `OITBehaviour::onPostRender()` 中手写绘制，手工维护 `mOITHeads` / `mOITNodes` 与三阶段 Clear/Build/Resolve；此外已合入 **G-16 验证**（吧台与展柜彩色酒瓶 2-RT WBOIT + 4 种 `clearColor`/`clearColorRect` 对比模式 + RmlUI HUD + 第 2 帧 GPU Readback 自检） | 1. 业务场景启用 `ForwardRenderPipeline` 时仍只有距离排序 Alpha 混合，没有内置 OIT 能力；<br/>2. 多采样（MSAA）、UAV 槽位规则与不支持 PS UAV 时的回退逻辑分散在 Sample 中，无法复用；<br/>3. PPLL 主场景与 G-16 2-RT WBOIT MRT 清屏验证耦合在同一个 `onPostRender()` 中，迁移时必须显式规划 G-16 去向以免破坏既有检查点。 |
 
 本方案的核心目标就是：**让业务层只需通过标准场景对象、带 `LightMode = "OITBuild"` Pass 的透明材质与 `Camera` 透明模式开关，即可直接获得引擎原生支持的 PPLL OIT 能力。**
 
@@ -38,7 +38,7 @@
 
 ## 2. 引擎原生顺序无关透明（PPLL OIT）
 
-将 `OITApp` 中的 **逐像素链表顺序无关透明（Per-Pixel Linked List, PPLL）** 沉淀为 `ForwardRenderPipeline` 原生透明渲染模式。
+将 `28-OITApp` 中的 **逐像素链表顺序无关透明（Per-Pixel Linked List, PPLL）** 沉淀为 `ForwardRenderPipeline` 原生透明渲染模式。
 
 ### 2.1 顺序无关透明原理
 
@@ -71,7 +71,7 @@ C = \sum_{i=1}^{n} \alpha_i C_i \prod_{j=i+1}^{n} (1 - \alpha_j) \;+\; C_{bg} \p
 | **逐像素链表（PPLL）** | 单遍把所有透明片元存进每像素链表，再全屏排序合成 | 结果精确（层数上限内），几何只提交一遍 | 需要 PS UAV 与原子操作，显存随片元数增长 |
 | 多层 Alpha 混合（MLAB / k-buffer） | 每像素固定 k 个槽，超出时合并 | 显存固定 | 需要像素着色器有序访问（ROV），超出层数时近似 |
 
-本引擎 D3D11 与 GL4 已具备 PS UAV、结构化缓冲计数器和 UAV 清除能力（G-10～G-12），`OITApp` 也已验证 PPLL，因此选择 PPLL。
+本引擎 D3D11 与 GL4 已具备 PS UAV、结构化缓冲计数器和 UAV 清除能力（G-10～G-12），`28-OITApp` 也已验证 PPLL，因此选择 PPLL。
 
 #### 2.1.4 PPLL 的两个阶段
 **数据结构**：
@@ -89,7 +89,7 @@ C = \sum_{i=1}^{n} \alpha_i C_i \prod_{j=i+1}^{n} (1 - \alpha_j) \;+\; C_{bg} \p
 构建阶段开启深度测试（与不透明深度比较，`kLessEqual`）、关闭深度写入，并在像素着色器上声明 `[earlydepthstencil]`。这样被不透明物体挡住的透明片元在执行像素着色器之前就被丢弃，不会进入链表。
 
 **解析阶段（Resolve）**：绘制一个全屏三角形，每个像素：
-1. 从 `gOITHeads[xy]` 开始沿 `next` 遍历链表，把节点拷进局部数组（最多 `kOITMaxLayers` 层，`OITApp` 中为 16）；
+1. 从 `gOITHeads[xy]` 开始沿 `next` 遍历链表，把节点拷进局部数组（最多 `kOITMaxLayers` 层，`28-OITApp` 中为 16）；
 2. 按深度对局部数组做插入排序（层数小，插入排序最快）；
 3. 从远到近依次做 over 运算，得到累积颜色 \(A\) 与总透射率 \(T\)：
 
@@ -106,7 +106,7 @@ C_{out} = A \cdot 1 + C_{dst} \cdot T
 这正好等于 §2.1.1 中的正确结果：\(A\) 是所有透明层的贡献之和，\(T\) 是背景透过所有层后剩下的比例。
 
 #### 2.1.5 代价与限制
-- **显存**：节点总数按“屏幕像素数 × 平均每像素透明层数”估算。1280×720、每像素 3 层（与 `OITApp` 的 `kOITNodesPerPixel = 3` 一致）时约 44 MB；若取 8 层则约 118 MB。默认取 3～4，并允许配置；
+- **显存**：节点总数按“屏幕像素数 × 平均每像素透明层数”估算。1280×720、每像素 3 层（与 `28-OITApp` 的 `kOITNodesPerPixel = 3` 一致）时约 44 MB；若取 8 层则约 118 MB。默认取 3～4，并允许配置；
 - **溢出**：计数器超出容量的片元直接丢弃。可选地在调试模式下延迟读回计数器值，在日志中提示容量不足；
 - **层数上限**：解析阶段局部数组受寄存器数量限制，超过 `kOITMaxLayers`（16）的层被截断。注：原 `OITShaders.cpp` 为按链表乱序取前 16 个直接截断，若需严格保留最近的 16 层，需在遍历链表时维护当前最远项并替换；此外 Resolve 插入排序（`depths[j] >= d`）假设标准 `[0, 1]` 近小远大深度，未来对接 G-18 Reversed-Z 时须同步翻转比较方向；
 - **硬件要求**：需要 `supportsPixelShaderUnorderedAccess`（像素着色器写 UAV 与原子操作），不支持时回退排序 Alpha 混合；
@@ -196,17 +196,17 @@ C_{out} = A \cdot 1 + C_{dst} \cdot T
 
 ---
 
-## 3. `OITApp` Sample 迁移与 G-16 边界处理
+## 3. `28-OITApp` Sample 迁移与 G-16 边界处理
 
-完成上述核心能力建设后，将 `OITApp` 中的 PPLL 主场景重构为标准引擎示范工程，同时妥善安置已合入的 G-16 验证逻辑，避免破坏既有检查点：
+完成上述核心能力建设后，将 `28-OITApp` 中的 PPLL 主场景重构为标准引擎示范工程，同时妥善安置已合入的 G-16 验证逻辑，避免破坏既有检查点：
 - **PPLL 主场景迁移**：吧台、地板、凳子、托盘（不透明），彩色玻璃窗（`DualSource` 材质，支持 `!supportsDualSourceBlend` 回退材质），展柜玻璃（`BlendConstant` 材质），以及托盘上旋转的 6 只酒杯 + 醒酒瓶（带 `LightMode = "OITBuild"` Pass 的半透明材质），全部建为标准 `GameObject` + `Geometry`。注：原展柜 5 块玻璃依赖手工固定面序写入同一 VB 实现自排序（`Far panes first`），迁移为标准 `Geometry` 时应保留该面序或拆分为独立面。
 - **相机与脚本**：主相机开启 `camera->setTransparentMode(TransparentMode::kOITLinkedList)`。`OITBehaviour` 中 PPLL 主场景仅保留相机 Catmull-Rom 巡游、旋转托盘 `Transform3D` 驱动、展柜玻璃随距离调用 `Material::setBlendConstant(...)`，**彻底移除 `onPostRender()` 中自建 PPLL RT 与手写 PPLL Clear/Build/Resolve 裸绘制代码**。
 - **验证 §2.4 的 A 子队列拆分（注意实际空间坐标）**：
   - 现场景中彩色玻璃窗位于 `z = 4.62`，托盘杯具位于 `(-0.9, 1.14, 1.6)`，而展柜玻璃位于吧台右侧 `(6.3, 1.55, 0.0)`——从巡游起点 `(-6.5, 1.7, -4.5)` 望向 `(-1.0, 1.6, 3.0)` 时，展柜视线投影距离（约 11.2m）反而比杯具（约 8.2m）更远，而在靠近展柜的航点处杯具已出视锥；
   - 因此验收时除确认彩色玻璃窗（`A-后`）在 OIT Build 之前绘制外，应**调整验收航点视角或在杯具前方增设前景 `BlendConstant` 玻璃面板**，使 `A-前`（在 OIT Resolve 之后绘制）路径得到真实、可肉眼核验的覆盖。
 - **既有 G-16（2-RT WBOIT 酒瓶 + 4 种清屏模式 + HUD + Readback 自检）的安置方案（保留原方案对比）**：
-  - **方案 A（已采用）**：将 G-16 的 2-RT WBOIT 彩色玻璃酒瓶、4 种清屏模式快捷键（`[1]/[2]/[3]/[4]/[G]/[P]`）、可选 HUD 与第 2 帧 GPU Readback 自检拆出到 [ClearColorMRTApp](samples/ClearColorMRTApp-Core-Migration-todo.md)。HUD 通过 Core 的 `UISystem` 和 `UICanvas` 接入；`OITApp` 聚焦引擎原生 PPLL OIT，目标是**整个 `OITApp` 零 `RHIContext` 直调**；
-  - **方案 B（保留在同一 Sample）**：若暂不新增 Sample，则将 `OITApp` 明确分为“主场景（纯 `ForwardRenderPipeline` PPLL OIT，零手写 PPLL）”与“G-16 附加 MRT 离屏验证（保留独立 MRT 相机 / `Camera::setAttachmentClearColors()` 或隔离的 G-16 自检模块）”两部分，不再强求整个 `OITApp` 零 `RHIContext` 调用，保证 G-16 所有视觉模式与 Readback 检查点零退化。
+  - **方案 A（已采用）**：将 G-16 的 2-RT WBOIT 彩色玻璃酒瓶、4 种清屏模式快捷键（`[1]/[2]/[3]/[4]/[G]/[P]`）、可选 HUD 与第 2 帧 GPU Readback 自检拆出到 [30-ClearColorMRTApp](samples/ClearColorMRTApp-Core-Migration-todo.md)。HUD 通过 Core 的 `UISystem` 和 `UICanvas` 接入；`28-OITApp` 聚焦引擎原生 PPLL OIT，目标是**整个 `28-OITApp` 零 `RHIContext` 直调**；
+  - **方案 B（保留在同一 Sample）**：若暂不新增 Sample，则将 `28-OITApp` 明确分为“主场景（纯 `ForwardRenderPipeline` PPLL OIT，零手写 PPLL）”与“G-16 附加 MRT 离屏验证（保留独立 MRT 相机 / `Camera::setAttachmentClearColors()` 或隔离的 G-16 自检模块）”两部分，不再强求整个 `28-OITApp` 零 `RHIContext` 调用，保证 G-16 所有视觉模式与 Readback 检查点零退化。
 
 ---
 
@@ -214,7 +214,7 @@ C_{out} = A \cdot 1 + C_{dst} \cdot T
 
 ### 4.1 验收标准（D3D11 & GL4 双后端）
 1. **OIT 管线化（G-10 / G-11 / G-12）**：
-   - `OITApp` PPLL 主场景完全走 `ForwardRenderPipeline`；托盘旋转时酒杯前后关系正确、无拖影，目标 RT 的 Alpha 通道不被 Resolve 覆写破坏；
+   - `28-OITApp` PPLL 主场景完全走 `ForwardRenderPipeline`；托盘旋转时酒杯前后关系正确、无拖影，目标 RT 的 Alpha 通道不被 Resolve 覆写破坏；
    - 彩色玻璃窗（DualSource 及不支持双源时的降级材质）与前景/展柜淡出（`BlendConstant`，开启全局 `enableDynamicBatch` 时仍有效）与 OIT 杯具的 `A-后` / `B` / `A-前` 前后关系正确，并与不透明物体共存正常；
    - Overlay 队列物体不进入 OIT；编辑器线框模式下透明线框正常可见；
    - D3D11 Debug Layer 与 GL Debug Context 无 error / warning（含无 UAV/RTV 槽位冲突、无深度/光栅状态泄漏）；不满足 PS UAV/Counter/Slot/Format/单附件/1× MSAA 任一条件时自动回退 `kSortedAlpha`，画面可见不黑屏；
@@ -229,4 +229,4 @@ C_{out} = A \cdot 1 + C_{dst} \cdot T
 |---|---|---|---|
 | **E-05** | OIT 开关、MSAA 与 `BlendConstant` | `TransparentMode` 枚举、`Camera` 开关（含 `TPROPERTY`、`cloneProperties()` 顺序、1× 中间 RT 与 `chooseColorFormat()` 采样数适配）、`RenderSettings` 可选默认值、`RenderTarget` 宽高与颜色/深度 MSAA 检测及完整能力回退；`Material` 补齐实例 `BlendConstant`（含 `cloneProperties()`）、修正 `addRenderable()` 透明队列避免被 `getSharedMaterial()` 覆盖、`setCachedBlendConstant()` 独立缓存下发；（可选）补齐 `Technique` 能力校验以支持多 `Technique` 自动降级 | `T3DRenderConstant.h`、`T3DCamera.h/.cpp`、`T3DSettings.h`、`T3DRenderTarget.h/.cpp`、`T3DMaterial.h/.cpp`、`T3DGeometry.cpp`、`T3DForwardRenderPipeline.h/.cpp`（可选：`T3DBlendState.h`、`T3DShader.cpp`） |
 | **E-06** | 管线 OIT 实现 | 按 `(width, height)` 分桶缓存 `OITResources`（创建失败回退）、内置 HLSL/GLSL430 `OITClear`/`OITResolve` 着色器、新增 `LightMode = "OITBuild"` Pass、`tiny3d_OITParams`、`beginPass()` 前 `clearUnorderedAccess`、透明队列 `[3000, 4000)` 聚合（含 `transparentOITProcessed` 防重入）与 A-后/B/A-前拆分（复用 `resolveRenderableWorldAabb()` 及无 `Bound` 退回）、补齐 Clear/Build/Resolve 完整光栅/深度/Alpha 混合状态与 `setCached*` 状态缓存及编辑器线框跳过、Resolve 后用 `UnorderedAccessBuffers(2, nullptr)` 解绑 UAV 并 `invalidateRHIStateCache()`、补齐 `FrameStats` 与 `GPUProfiler` 标记 | `T3DForwardRenderPipeline.h/.cpp`、`T3DOcclusionCuller.h/.cpp`、`T3DPass.h/.cpp` |
-| **E-07** | `OITApp` 迁移与 G-16 安置 | 酒吧/玻璃窗（含双源降级）/展柜（`BlendConstant`，保持面序并补齐 `A-前` 验收视角或前景面板）/托盘杯具迁回标准场景对象，删除手写 PPLL 裸绘制；按 §3 方案 A（拆分独立 Sample，达成 `OITApp` 零 `RHIContext` 直调）或方案 B（隔离保留）妥善安置 G-16 2-RT WBOIT 与 Readback 自检 | `source/Samples/OITApp/*`（若采用方案 A 则含新拆出的 G-16 Sample） |
+| **E-07** | `28-OITApp` 迁移与 G-16 安置 | 酒吧/玻璃窗（含双源降级）/展柜（`BlendConstant`，保持面序并补齐 `A-前` 验收视角或前景面板）/托盘杯具迁回标准场景对象，删除手写 PPLL 裸绘制；按 §3 方案 A（拆分独立 Sample，达成 `28-OITApp` 零 `RHIContext` 直调）或方案 B（隔离保留）妥善安置 G-16 2-RT WBOIT 与 Readback 自检 | `source/Samples/28-OITApp/*`（若采用方案 A 则含新拆出的 G-16 Sample） |

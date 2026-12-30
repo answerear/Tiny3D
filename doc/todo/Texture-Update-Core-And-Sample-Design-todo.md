@@ -4,25 +4,25 @@
 >
 > **状态**：✅ 已完成（2026-12-16：Step 1～4 全部落地，D3D11 与 GL4 编译、视觉渲染及读回/契约自检全部通过）
 >
-> **定位**：此前为验证 G-15（CPU 到 GPU 纹理更新与行距处理），在 `source/Samples/TextureApp` 中临时加入了大量直接调用 `RHIContext` 与 `T3D_RENDER_BUFFER_MGR` 的离屏测试代码。按照引擎分层原则（**Sample 只通过引擎 Core 接口驱动，不主动调用 `RHIContext` API**）及 [`RHI-D3D11-Modern-Engine-Gaps-todo.md`](RHI-D3D11-Modern-Engine-Gaps-todo.md) §7.1 的验证原则，本文档给出以下重构与验证方案：
+> **定位**：此前为验证 G-15（CPU 到 GPU 纹理更新与行距处理），在 `source/Samples/06-TextureApp` 中临时加入了大量直接调用 `RHIContext` 与 `T3D_RENDER_BUFFER_MGR` 的离屏测试代码。按照引擎分层原则（**Sample 只通过引擎 Core 接口驱动，不主动调用 `RHIContext` API**）及 [`RHI-D3D11-Modern-Engine-Gaps-todo.md`](RHI-D3D11-Modern-Engine-Gaps-todo.md) §7.1 的验证原则，本文档给出以下重构与验证方案：
 > 1. **Core 能力补全**：补齐 `Texture` / `TextureManager` 对 `Usage` 与 `CPUAccessMode` 的创建透传、修复 `Texture3D` 像素缓冲创建、统一默认采样器、新增 `Texture::blitTo` 与 `Agent::getRenderCapabilities()`，让引擎层完整承接 G-15 全部纹理类型的创建、更新、拷贝与读回；
-> 2. **还原 `TextureApp`**：剥离所有 RHI 测试与读回代码，还原其「加载图片并在立方体上显示纹理」的入门演示职责；
-> 3. **新建 `TextureUpdateApp`**：独立的可视化动态验证 Sample，构建带 6 个动态展台的 3D 展厅场景，通过引擎 `Material` / `Texture` / `Geometry` / `ForwardRenderPipeline` 渲染验证 G-15 的全部功能与正确性；
-> 4. **RHI 契约测试归位**：将 `ctx->writeBuffer` 拒绝纹理等纯 RHI 层契约断言从渲染 Sample 中剥离，归位至 `ComputeApp` 等底层 RHI 自检用例集。
+> 2. **还原 `06-TextureApp`**：剥离所有 RHI 测试与读回代码，还原其「加载图片并在立方体上显示纹理」的入门演示职责；
+> 3. **新建 `29-TextureUpdateApp`**：独立的可视化动态验证 Sample，构建带 6 个动态展台的 3D 展厅场景，通过引擎 `Material` / `Texture` / `Geometry` / `ForwardRenderPipeline` 渲染验证 G-15 的全部功能与正确性；
+> 4. **RHI 契约测试归位**：将 `ctx->writeBuffer` 拒绝纹理等纯 RHI 层契约断言从渲染 Sample 中剥离，归位至 `20-ComputeApp` 等底层 RHI 自检用例集。
 >
-> **刻意不做**：本期 `TextureUpdateApp` **不做 `Texture1D` 可视化**（G-15 RHI 侧已覆盖 1D 更新；后续若需要可再加展台）。
+> **刻意不做**：本期 `29-TextureUpdateApp` **不做 `Texture1D` 可视化**（G-15 RHI 侧已覆盖 1D 更新；后续若需要可再加展台）。
 >
 > **关联文件**：
 > - 资源与纹理：`source/Core/Include/Resource/T3DTexture.h`、`source/Core/Source/Resource/T3DTexture.cpp`、`source/Core/Include/Resource/T3DTextureManager.h`、`source/Core/Source/Resource/T3DTextureManager.cpp`
 > - 引擎入口：`source/Core/Include/Kernel/T3DAgent.h`、`source/Core/Source/Kernel/T3DAgent.cpp`
-> - 现有 Sample：`source/Samples/TextureApp/*`、`source/Samples/ComputeApp/*`、`source/Samples/CMakeLists.txt`
-> - 关联文档：[`RHI-D3D11-Modern-Engine-Gaps-todo.md`](RHI-D3D11-Modern-Engine-Gaps-todo.md)（G-15、§7.1 / §7.2 / §7.3）、[`GPU-Readback-onRender-Design-todo.md`](GPU-Readback-onRender-Design-todo.md)（§0.3 第 5～6 条、§6 TextureApp 冒烟归属）
+> - 现有 Sample：`source/Samples/06-TextureApp/*`、`source/Samples/20-ComputeApp/*`、`source/Samples/CMakeLists.txt`
+> - 关联文档：[`RHI-D3D11-Modern-Engine-Gaps-todo.md`](RHI-D3D11-Modern-Engine-Gaps-todo.md)（G-15、§7.1 / §7.2 / §7.3）、[`GPU-Readback-onRender-Design-todo.md`](GPU-Readback-onRender-Design-todo.md)（§0.3 第 5～6 条、§6 06-TextureApp 冒烟归属）
 
 ---
 
 ## 1. 现状问题与拆解动机
 
-目前在 `source/Samples/TextureApp/TextureApp.cpp` 中验证 G-15 时暴露出两类问题：一类是 Sample 职责混杂，另一类是 Core 层能力尚不完整，迫使 Sample 绕过引擎接口直调 RHI。
+目前在 `source/Samples/06-TextureApp/TextureApp.cpp` 中验证 G-15 时暴露出两类问题：一类是 Sample 职责混杂，另一类是 Core 层能力尚不完整，迫使 Sample 绕过引擎接口直调 RHI。
 
 ### 1.1 Core 层能力缺口
 
@@ -33,13 +33,13 @@
 | C3 | `Texture3D` 未实际创建 GPU `PixelBuffer3D` | `T3DTexture.cpp:580-613` | `Texture3D::onCreate()` 与 `onLoad()` 未调用 `loadPixelBuffer3D`，`mPixelBuffer` 恒为 `nullptr`（而 D3D11/GL4/GLES3/Metal 后端均已实现 `createPixelBuffer3D`） |
 | C4 | 缺少 `Texture` 级的 `blit` 接口 | `T3DTexture.h` | 动态纹理（`kDynamic \| kCPUWrite`）在 D3D11 下不能自带 `kCPURead`，Sample 被迫自建 `PixelBufferTextureWrapper` 并直调 `ctx->blit(...)` |
 | C5 | 缺少 `Agent` 级只读能力查询门面 | `T3DAgent.h` | Sample 为了判断 `supportsReadback` 等特性，必须直接获取 `T3D_AGENT.getActiveRHIContext()->getCapabilities()` |
-| C6 | 普通纹理创建不保证默认采样器 | `Texture2D::onCreate` 仅在 `shaderReadable==true` 时 `ensureDefaultSampler()`；而 `Texture2D::create` 写死 `shaderReadable=false` | 可采样纹理若未显式 `setSamplerDesc`，`ShaderVariantInstance::setTexture` 会绑到空 `SamplerState`（`TextureApp` 靠手写 `setSamplerDesc` 绕过） |
+| C6 | 普通纹理创建不保证默认采样器 | `Texture2D::onCreate` 仅在 `shaderReadable==true` 时 `ensureDefaultSampler()`；而 `Texture2D::create` 写死 `shaderReadable=false` | 可采样纹理若未显式 `setSamplerDesc`，`ShaderVariantInstance::setTexture` 会绑到空 `SamplerState`（`06-TextureApp` 靠手写 `setSamplerDesc` 绕过） |
 
 ### 1.2 Sample 分层与验证形式问题
 
-1. **`TextureApp` 职责被破坏**：原本是一个几十行场景搭建的入门 Sample，现掺杂了 GPU 读回冒烟（`__rb_src__` / `__rb_denied__`）及 6 组离屏 G-15 数据用例（`TextureApp.h/.cpp` 膨胀至 1400+ 行），且全部 G-15 纹理都没有绘制到屏幕上，只能靠日志看 `mismatched=0`。
+1. **`06-TextureApp` 职责被破坏**：原本是一个几十行场景搭建的入门 Sample，现掺杂了 GPU 读回冒烟（`__rb_src__` / `__rb_denied__`）及 6 组离屏 G-15 数据用例（`TextureApp.h/.cpp` 膨胀至 1400+ 行），且全部 G-15 纹理都没有绘制到屏幕上，只能靠日志看 `mismatched=0`。
 2. **不符合「可视化场景验证」原则**：`RHI-D3D11-Modern-Engine-Gaps-todo.md` §7.1 要求用动态的、真实渲染出来的场景验证功能，错误能从画面上直观看出（错行、跳面、颜色串层、块损坏等），数据读回只作为补充验证。
-3. **Sample 不应主动调用 `RHIContext` API**：`ctx->writeBuffer(pixelBuffer, ...)` 被拒绝等纯 RHI 层接口契约检查应当留在 RHI 测试集（如 `ComputeApp`），而不该放在上层可视化 Sample 中。允许只读使用经 `Agent` 暴露的 `RHICapabilities` 类型（见 §4.1）。
+3. **Sample 不应主动调用 `RHIContext` API**：`ctx->writeBuffer(pixelBuffer, ...)` 被拒绝等纯 RHI 层接口契约检查应当留在 RHI 测试集（如 `20-ComputeApp`），而不该放在上层可视化 Sample 中。允许只读使用经 `Agent` 暴露的 `RHICapabilities` 类型（见 §4.1）。
 
 ---
 
@@ -101,8 +101,8 @@
 涉及文件：`source/Core/Include/Resource/T3DTextureManager.h`、`source/Core/Source/Resource/T3DTextureManager.cpp`
 
 **参数顺序约定（全接口统一）**：所有非 `RenderTexture` 的纹理创建接口末尾统一为 `Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone`（按使用频率 `Usage` 在前、`accMode` 在后；仅保留未传 `accMode` 的老调用点无感兼容）。全仓库显式传入 `accMode` 的外部调用点仅 2 处，改动成本极低：
-- `source/Samples/SRGBApp/SRGBTestBehaviour.cpp:261`：同步改为 `..., UUID::INVALID, Usage::kImmutable, cpuAccess`；
-- `source/Samples/TextureApp/TextureApp.cpp:218`：将在 Step 2 随读回冒烟移除。
+- `source/Samples/24-SRGBApp/SRGBTestBehaviour.cpp:261`：同步改为 `..., UUID::INVALID, Usage::kImmutable, cpuAccess`；
+- `source/Samples/06-TextureApp/TextureApp.cpp:218`：将在 Step 2 随读回冒烟移除。
 
 | 接口 | 末尾统一参数（带默认值） |
 |---|---|
@@ -161,16 +161,16 @@
 
 | API | 允许调用时机 | 说明 |
 |---|---|---|
-| `Texture::update(...)` | `Behaviour::onUpdate` / `onLateUpdate`，或 `Application` 任意主线程阶段 | 仅向 RHI 命令队列入队，与现有 `TextureApp` G-15 入队方式一致 |
+| `Texture::update(...)` | `Behaviour::onUpdate` / `onLateUpdate`，或 `Application` 任意主线程阶段 | 仅向 RHI 命令队列入队，与现有 `06-TextureApp` G-15 入队方式一致 |
 | `Texture::blitTo(...)` | 主线程任意阶段可入队；**与 `map` 配对做读回时**放在 `Application::onRender`，且位于同帧 `map` 之前 | 保证 blit 结果对后续读回可见 |
 | `Texture::map` / `unmap` | **必须**在 `Application::onRender` / `onPostRender`（见 `GPU-Readback-onRender-Design-todo.md`） | `Behaviour` 内禁止调用 `map`/`unmap` |
 | `Material::setTexture` / 场景搭建 | 初始化或 `onUpdate` 均可 | 绑定约定见 §4.1 |
 
 ---
 
-## 3. `TextureApp` 还原方案
+## 3. `06-TextureApp` 还原方案
 
-涉及文件：`source/Samples/TextureApp/TextureApp.h`、`source/Samples/TextureApp/TextureApp.cpp`
+涉及文件：`source/Samples/06-TextureApp/TextureApp.h`、`source/Samples/06-TextureApp/TextureApp.cpp`
 
 1. 恢复到引入 GPU Readback 与 G-15 测试前的极简结构（对齐 commit `5202e2e7~1`）：
    - 移除 `onPreRender()`、`onRender()`、`onPostRender()`、`applicationWillTerminate()` 覆写；
@@ -179,18 +179,18 @@
 2. 保留原有的单一职责：
    - 加载 `assets/samples/textures/blocks.png` → 通过 `T3D_TEXTURE_MGR.createTexture2D("textureCube", image)` 创建纹理 → 构造材质与带 UV 的立方体网格 → 交给场景树与 `ForwardRenderPipeline` 正常渲染展示。
    - **不主动调用 `RHIContext` API**。
-3. **读回冒烟归属迁移**：原 TextureApp 的 `__rb_src__` / `__rb_denied__` 冒烟迁至 `TextureUpdateApp` §4.4；落地后同步修改 [`GPU-Readback-onRender-Design-todo.md`](GPU-Readback-onRender-Design-todo.md) §0.3 / §6 / §14，将「TextureApp 冒烟」改为「TextureUpdateApp 引擎层读回自检」。
+3. **读回冒烟归属迁移**：原 06-TextureApp 的 `__rb_src__` / `__rb_denied__` 冒烟迁至 `29-TextureUpdateApp` §4.4；落地后同步修改 [`GPU-Readback-onRender-Design-todo.md`](GPU-Readback-onRender-Design-todo.md) §0.3 / §6 / §14，将「06-TextureApp 冒烟」改为「29-TextureUpdateApp 引擎层读回自检」。
 
 ---
 
-## 4. 独立可视化验证 Sample：`TextureUpdateApp` 设计
+## 4. 独立可视化验证 Sample：`29-TextureUpdateApp` 设计
 
 ### 4.1 定位、命名、工程结构与绑定约定
 
-- **Sample 名称**：`TextureUpdateApp`（遵循 `RHI-D3D11-Modern-Engine-Gaps-todo.md` §7.1 第 10 条「按功能命名 + `App`」）。
+- **Sample 名称**：`29-TextureUpdateApp`（遵循 `RHI-D3D11-Modern-Engine-Gaps-todo.md` §7.1 第 10 条「按功能命名 + `App`」）。
 - **目录与文件**：
   ```
-  source/Samples/TextureUpdateApp/
+  source/Samples/29-TextureUpdateApp/
   ├── CMakeLists.txt
   ├── TextureUpdateApp.h
   ├── TextureUpdateApp.cpp
@@ -199,7 +199,7 @@
   ├── TextureUpdateShaders.h
   └── TextureUpdateShaders.cpp    # 多后端内嵌 shader（HLSL + GLSL；不支持后端安全降级）
   ```
-- **构建接入**：在 `source/Samples/CMakeLists.txt` 中添加 `add_subdirectory(TextureUpdateApp)`（参照 `SRGBApp` / `OITApp` 放置在 `TINY3D_OS_DESKTOP` 分支，后续补齐 SPIR-V/ESSL 后可开放全平台）。
+- **构建接入**：在 `source/Samples/CMakeLists.txt` 中添加 `add_subdirectory(29-TextureUpdateApp)`（参照 `24-SRGBApp` / `28-OITApp` 放置在 `TINY3D_OS_DESKTOP` 分支，后续补齐 SPIR-V/ESSL 后可开放全平台）。
 - **硬性约束**：
   - **禁止主动调用 `RHIContext` API**（含 `getActiveRHIContext()`、`writeBuffer`、`updateTexture`、`blit`、`map`/`unmap` 的 Context 重载等）。
   - **允许**只读使用 `T3D_AGENT.getRenderCapabilities()`（返回类型 `RHICapabilities` 经 Agent 头文件暴露；不因此放行直接拿 Context）。
@@ -249,7 +249,7 @@
 在 `TextureUpdateApp::onRender()` / `onPostRender()` 中（仅在启动第 2 帧、`Behaviour::onUpdate` 已执行一轮后执行一次）：
 
 1. 通过 `T3D_AGENT.getRenderCapabilities().supportsReadback` 判断是否支持读回；不支持则打印 `SKIP` 日志并跳过。
-2. **承接原 TextureApp 读回冒烟**：`kCPURead` 程序化 2D 纹理 `map`/`unmap` 比对像素；`kCPUNone` 对照被拒；consumed handle 再 `unmap` 期望 `T3D_ERR_INVALID_PARAM`。
+2. **承接原 06-TextureApp 读回冒烟**：`kCPURead` 程序化 2D 纹理 `map`/`unmap` 比对像素；`kCPUNone` 对照被拒；consumed handle 再 `unmap` 期望 `T3D_ERR_INVALID_PARAM`。
 3. **全走引擎 `Texture` 接口抽检展台**：
    - 展台 2（`kStatic` 2D）、展台 3（BC3）、展台 4（`Texture2DArray`）、展台 5（`Texture3D`）、展台 6（`Cubemap`）直接调用 `tex->map(region)` / `tex->unmap(handle, dst)` 抽检指定 mip / slice 像素（在 Core 补全 `kCPURead` 创建透传后全部可用；后端不支持则该项 `SKIP`）；
    - 展台 1（`kDynamic | kCPUWrite`）：在 `onRender()` 内先 `dynTex->blitTo(dynReadbackTex.get())`，再对 `dynReadbackTex->map(...)` 读回校验非 32 对齐 `rowPitch` 拷贝结果。
@@ -258,35 +258,35 @@
    - `Usage::kDynamic` 纹理做局部 `TextureBox` / 非 mip0 / 非 slice0 的 `update(...)` → 断言失败（可移植最严约束；与 D3D11 RHI 行为一致，经引擎层即可覆盖）；
    - `TextureBox` 越界 / `mipLevel` 越界 / `arraySlice` 越界 / 非 4×4 对齐 BC3 更新 / `rowPitch` 过小 → 断言返回对应错误码；
    - 对未带 `kCPURead` 的纹理调用 `map(...)` → 断言返回 `ReadbackHandle::invalid()`。
-5. 结果按 `TextureUpdateApp : PASS / FAIL / SKIP` 输出汇总日志。
+5. 结果按 `29-TextureUpdateApp : PASS / FAIL / SKIP` 输出汇总日志。
 
 ---
 
 ## 5. RHI 层契约自检的归位建议
 
-原 `TextureApp` 中与渲染管线无关的 **纯 RHI 层负向测试**（例如直接对 `PixelBuffer` 调用 `RHIContext::writeBuffer(...)` 验证其被拒绝）：
+原 `06-TextureApp` 中与渲染管线无关的 **纯 RHI 层负向测试**（例如直接对 `PixelBuffer` 调用 `RHIContext::writeBuffer(...)` 验证其被拒绝）：
 
-- 迁移至 `source/Samples/ComputeApp`（该 Sample 本身即为 RHI 执行与边界契约测试用例集，统一通过 `PASS / FAIL` 汇总汇报）。
-- **`kDynamic` 局部盒拒绝**：优先由 `TextureUpdateApp` §4.4 经 `Texture::update` 覆盖；ComputeApp 仅在需要直接断言 Context 错误码（如 `T3D_ERR_D3D11_UNSUPPORTED_OPERATION`）时再补一条 RHI 级用例。
+- 迁移至 `source/Samples/20-ComputeApp`（该 Sample 本身即为 RHI 执行与边界契约测试用例集，统一通过 `PASS / FAIL` 汇总汇报）。
+- **`kDynamic` 局部盒拒绝**：优先由 `29-TextureUpdateApp` §4.4 经 `Texture::update` 覆盖；20-ComputeApp 仅在需要直接断言 Context 错误码（如 `T3D_ERR_D3D11_UNSUPPORTED_OPERATION`）时再补一条 RHI 级用例。
 
 职责边界：
 
-- **`TextureApp`**：基础纹理加载与立方体显示入门示例（不主动调 `RHIContext`）；
-- **`TextureUpdateApp`**：G-15 引擎层纹理动态更新的可视化验证 Sample（6 个动态展台 + 引擎级补充读回 / 负向自检）；
-- **`ComputeApp`**：RHI 原语与底层负向契约测试（含 `writeBuffer` 拒绝纹理等）。
+- **`06-TextureApp`**：基础纹理加载与立方体显示入门示例（不主动调 `RHIContext`）；
+- **`29-TextureUpdateApp`**：G-15 引擎层纹理动态更新的可视化验证 Sample（6 个动态展台 + 引擎级补充读回 / 负向自检）；
+- **`20-ComputeApp`**：RHI 原语与底层负向契约测试（含 `writeBuffer` 拒绝纹理等）。
 
 ---
 
 ## 6. 实施分步计划与落地记录
 
 1. **Step 1：Core 层补全** — ✅ 已完成
-   - 修改 `T3DTexture.h/.cpp`、`T3DTextureManager.h/.cpp`、`T3DRenderTexture.cpp`、`T3DAgent.h/.cpp`（含 C6 默认采样器、`blitTo`、`getRenderCapabilities`、空指针修复），并同步调整 `source/Samples/SRGBApp/SRGBTestBehaviour.cpp:261` 的 `createTexture2D` 参序；
-   - 增量编译 `T3DCore`、`T3DCoreEditor`、全部插件（`D3D11Renderer`、`GL4Renderer`、`VKRenderer`、`NullRenderer` 及各 Console 插件）及 `SRGBApp` 验证通过。
-2. **Step 2：还原 `TextureApp`** — ✅ 已完成
+   - 修改 `T3DTexture.h/.cpp`、`T3DTextureManager.h/.cpp`、`T3DRenderTexture.cpp`、`T3DAgent.h/.cpp`（含 C6 默认采样器、`blitTo`、`getRenderCapabilities`、空指针修复），并同步调整 `source/Samples/24-SRGBApp/SRGBTestBehaviour.cpp:261` 的 `createTexture2D` 参序；
+   - 增量编译 `T3DCore`、`T3DCoreEditor`、全部插件（`D3D11Renderer`、`GL4Renderer`、`VKRenderer`、`NullRenderer` 及各 Console 插件）及 `24-SRGBApp` 验证通过。
+2. **Step 2：还原 `06-TextureApp`** — ✅ 已完成
    - 清理 `TextureApp.h/.cpp` 中所有 RHI/读回测试代码，保留 `assets/samples/textures/blocks.ttex` 引擎格式纹理加载；编译并在 Direct3D 11 上实机运行确认无 `ERROR`/`WARNING`。
-3. **Step 3：实现 `TextureUpdateApp`** — ✅ 已完成
-   - 创建 `source/Samples/TextureUpdateApp/*` 并接入 `source/Samples/CMakeLists.txt`（零直调 `RHIContext` API）；
+3. **Step 3：实现 `29-TextureUpdateApp`** — ✅ 已完成
+   - 创建 `source/Samples/29-TextureUpdateApp/*` 并接入 `source/Samples/CMakeLists.txt`（零直调 `RHIContext` API）；
    - 在 **Direct3D 11** 与 **OpenGL 4** 上实机运行并截图核对 6 个动态展台渲染完全一致；启动第 2 帧引擎层补充读回与负向自检全绿（D3D11：`PASS=18, FAIL=0, SKIP=0`；GL4：`PASS=17, FAIL=0, SKIP=0`），staging 池正常回收无泄漏。
 4. **Step 4：RHI 契约用例归位 & 文档收口** — ✅ 已完成
-   - 在 `source/Samples/ComputeApp/ComputeCases.cpp` 新增 `K37 texture update RHI contract`（`writeBuffer` 拒绝纹理、`updateTexture` 拒绝 `kImmutable`/越界/小 `rowPitch`、D3D11 `kDynamic` 局部盒），D3D11 与 GL4 均 `36 passed, 0 failed, 0 skipped`；
+   - 在 `source/Samples/20-ComputeApp/ComputeCases.cpp` 新增 `K37 texture update RHI contract`（`writeBuffer` 拒绝纹理、`updateTexture` 拒绝 `kImmutable`/越界/小 `rowPitch`、D3D11 `kDynamic` 局部盒），D3D11 与 GL4 均 `36 passed, 0 failed, 0 skipped`；
    - 已同步更新 [`RHI-D3D11-Modern-Engine-Gaps-todo.md`](RHI-D3D11-Modern-Engine-Gaps-todo.md)（G-15、§6、§7.2、§7.3、§7.4）与 [`GPU-Readback-onRender-Design-todo.md`](GPU-Readback-onRender-Design-todo.md)（§0.3、§6、§7.1、§7.2、§14），并将本文档状态更新为 ✅ 已完成。

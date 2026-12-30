@@ -4,7 +4,7 @@
 >
 > 结论先行：**帧末的纯 CPU 逻辑用已有的 `onLateUpdate`；消费 GPU 读回结果用下一帧 `onUpdate`；发额外 GPU 命令用订阅式回调或 `Application::onRender`；图像后处理做成挂在相机 GameObject 上的组件，插进管线现有那一行 blit。** 不要在 `Behaviour` 上加遍历式 `onRender`。
 >
-> **第一期（B1–B5）已落地；2026-12-22 门面升级**：新增与 `RenderPipeline` 平行同级的 `Graphics` 单例门面（`T3D_GRAPHICS.blit` / `copyTexture`，直接基于 `RHIContext` 实现，详见 [`Graphics-Blit-And-CameraEffect-Facade-Design-todo.md`](Graphics-Blit-And-CameraEffect-Facade-Design-todo.md)），`CameraEffectBehaviour::onRenderImage` 已移除 `RHIContext *ctx` 参数并去掉 `blitCopy`，Sample 侧彻底不再依赖或强转 `ForwardRenderPipeline`。`CopyEffectBehaviour` / `GrayscaleEffectBehaviour` 以及反相、染色目前在 `PostProcessingApp`（不是 Core 内置组件）。订阅式 `RenderCallback`（B6）仍后做。下文保留设计 Rational；接口以代码为准。D3D11 / GL4 / GLES3 的 blit 契约已对齐，见 §12；Metal 仍待做。
+> **第一期（B1–B5）已落地；2026-12-22 门面升级**：新增与 `RenderPipeline` 平行同级的 `Graphics` 单例门面（`T3D_GRAPHICS.blit` / `copyTexture`，直接基于 `RHIContext` 实现，详见 [`Graphics-Blit-And-CameraEffect-Facade-Design-todo.md`](Graphics-Blit-And-CameraEffect-Facade-Design-todo.md)），`CameraEffectBehaviour::onRenderImage` 已移除 `RHIContext *ctx` 参数并去掉 `blitCopy`，Sample 侧彻底不再依赖或强转 `ForwardRenderPipeline`。`CopyEffectBehaviour` / `GrayscaleEffectBehaviour` 以及反相、染色目前在 `19-PostProcessingApp`（不是 Core 内置组件）。订阅式 `RenderCallback`（B6）仍后做。下文保留设计 Rational；接口以代码为准。D3D11 / GL4 / GLES3 的 blit 契约已对齐，见 §12；Metal 仍待做。
 >
 > 相关文档：
 >
@@ -564,7 +564,7 @@ Application::onPostRender
 
 - HDR / bloom 观感
 - Vulkan 上的效果质量（四个 `blit` 同样未齐，不在第一期验收）
-- GL4 / GLES3 的效果观感（**不是「接口后端无关所以不用测」**，是这两个后端的 blit 契约还没对齐 D3D11，见 §12；补齐后再用 PostProcessingApp 人眼验收）
+- GL4 / GLES3 的效果观感（**不是「接口后端无关所以不用测」**，是这两个后端的 blit 契约还没对齐 D3D11，见 §12；补齐后再用 19-PostProcessingApp 人眼验收）
 - 订阅式回调与效果链抢 RT（B6 单独测生命周期，不测和效果的交互）
 - 在 `onRenderImage` 里做 `map` / `unmap`（明确禁止，见 §4.5）
 
@@ -590,7 +590,7 @@ Application::onPostRender
 |------|------|
 | `GPU-Readback-onRender-Design-todo.md` | **本文是它 §2.5「拒绝 `Behaviour::onRender`」的正面替代。** `Application::onRender` 与 `map` / `unmap` 已落地；本文不改 Agent 帧循环。读回不要塞进效果链 |
 | `Behaviour-Script-Component-Design-todo.md` | 生命周期继续以 `onLateUpdate` 为脚本收尾。本文新增的两个基类是 Behaviour 的派生，不扩展 Behaviour 自身的虚函数表 |
-| `D3D11-Renderer-Backend-Validation-Sample-Plan.md` | BlitApp / TextureApp 继续用应用级 `onRender` 做断言，不改成 `CameraEffectBehaviour`。后处理验证见 `PostProcessingApp-Design-todo.md` |
+| `D3D11-Renderer-Backend-Validation-Sample-Plan.md` | BlitApp / 06-TextureApp 继续用应用级 `onRender` 做断言，不改成 `CameraEffectBehaviour`。后处理验证见 `PostProcessingApp-Design-todo.md` |
 | `Skybox-Support-Design-todo.md` | 天空盒仍在不透明与透明队列之间画（现有 `drawCameraQueue`）。效果链在整台相机 `endPass` 之后，天空盒已经被画进源 RT |
 | `GL4-Renderer-Backend-todo.md` A.10.5 | GL4 Window 对后处理的接口完成度：绘制 / 采样 / GLSL 变体已齐，`blit(Tex→Tex)` 与 `blit(Tex→RT)` 的 `ZERO` 语义未对齐 |
 | `GLES3-Renderer-Backend-todo.md` A.10.5 | GLES3 与 GL4 同一套 blit 缺口；另有 ESSL `#version 310 es` 与 MSAA `glTexStorage2DMultisample` 的 3.1 门槛 |

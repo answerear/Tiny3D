@@ -58,7 +58,7 @@ Shader { UUID, ConstantValues, Samplers, Techniques[] }
 | 离线编译器 (scc) | `source/Tools/ShaderCrossCompiler/Source/T3DShaderCompiler.cpp`、`T3DShaderCross.cpp` |
 | 打包器 | `source/Tools/BundleBuilder/Source/T3DBundleBuilderApp.cpp` |
 | 只读包 | `source/Plugins/Archive/BundleFileSystem/Source/T3DBundleFSArchive.cpp` |
-| 开发期自动编译 | `source/Samples/ResourceApp/ResourceApp.cpp`（`autoCompileShaders`）、编辑器对应处 |
+| 开发期自动编译 | `source/Samples/14-ResourceApp/ResourceApp.cpp`（`autoCompileShaders`）、编辑器对应处 |
 | 材质 | `source/Core/Source/Resource/T3DMaterial.cpp` |
 
 ---
@@ -423,7 +423,7 @@ std::set<SHADER_LANGUAGE> mLanguages;   // 该 tshader 内含哪些后端
 
 ---
 
-## 7. 开发期（编辑器 / ResourceApp）改动
+## 7. 开发期（编辑器 / 14-ResourceApp）改动
 
 `autoCompileShaders` 的语义从「**language 不匹配就覆盖**」改为「**当前 language 不在 tshader 语言集合里就追加编译并 merge 进去**」：
 
@@ -466,7 +466,7 @@ std::set<SHADER_LANGUAGE> mLanguages;   // 该 tshader 内含哪些后端
 | 5. Meta / 打包 ✅ | ~~`MetaShader` 多语言集合~~（**废弃**：meta 不再记录语言，从 `.tshader` 推导，见 §6.2）；`BundleBuilder` `--keep-languages` 语言裁剪（按发行版支持的渲染后端集合，非按 OS 平台）+ 裁剪后覆盖自检 | `T3DBundleBuilderApp.h/.cpp`（`T3DMetaShader.h` 已移除语言字段） |
 | 6. 开发期 | ~~`autoCompileShaders` 改为增量补语言~~ → **已整体移除**（`.tshader` 自带全部语言，开发期无需运行时补编；meta 也不再记录语言） | `ResourceApp.cpp`（已移除 `autoCompileShaders`） |
 | 7. 兼容 ✅ | **决策：不兼容旧格式** → ~~`T3DPass.cpp` 反序列化兼容分支~~ 不做；改为一次性全量重生成 `.tshader` + 重打 bundle（见 §8，已完成） | 无代码改动（数据迁移） |
-| 8. 验证 ✅ | ResourceApp 从 bundle 加载（`LOAD_FROM_BUNDLE=1`），切 D3D11 / GL4 / VK 各跑一遍，三后端均成功加载 bundle 并编译 `Tiny3DStandard`（分别选 HLSL/GLSL/SPIR-V 变体），无错误。**关键依赖**：材质持久化的是 ShaderLab 逻辑 UUID（`7d32…`），bundle 内实为编译后 `.tshader`（ShaderUUID `9ba3…`），靠 BundleBuilder 写入的 `ALIAS 7d32 9ba3` + 运行时 `BundleFSArchive::read(uuid)` 重定向对齐，必须用带 ALIAS 的 builder 重打 bundle 才能跑通 | `ResourceApp.cpp`、`bundle.manifest`(ALIAS) |
+| 8. 验证 ✅ | 14-ResourceApp 从 bundle 加载（`LOAD_FROM_BUNDLE=1`），切 D3D11 / GL4 / VK 各跑一遍，三后端均成功加载 bundle 并编译 `Tiny3DStandard`（分别选 HLSL/GLSL/SPIR-V 变体），无错误。**关键依赖**：材质持久化的是 ShaderLab 逻辑 UUID（`7d32…`），bundle 内实为编译后 `.tshader`（ShaderUUID `9ba3…`），靠 BundleBuilder 写入的 `ALIAS 7d32 9ba3` + 运行时 `BundleFSArchive::read(uuid)` 重定向对齐，必须用带 ALIAS 的 builder 重打 bundle 才能跑通 | `ResourceApp.cpp`、`bundle.manifest`(ALIAS) |
 
 ---
 

@@ -11,7 +11,7 @@ Metal 目前沿用基类 PS UAV 接口，两个间接绘制入口显式不支持
 ## 2. 改动范围
 
 - `source/Plugins/Renderer/Metal/Include/T3DMetalContext.h`、`Source/T3DMetalContext.mm`：补 `setPSUnorderedAccessBuffers`、阶段绑定、屏障、间接绘制与能力探测。仅在 `Metal/Tests/` 给 01 计划新增的 macOS `MetalRHIProbe.app` 加两个独立 RHI 用例 `ps-uav`、`indirect-draw`。
-- E-5b 仅可给 `source/Samples/OITApp/OITShaders.cpp` 补 Metal 选择与 MSL 源码。`kHLSL` 是初始值，`resolveRendererLanguage` 会覆盖语言；真正缺口是只识别 D3D11/GL4，且二选一源码分支不足以选 Metal。Core OIT（E-6）、跨编译规则（E-4）、样例逻辑/打包（E-10）均待确认；本篇不改 Core，也不以这些变更为前提。
+- E-5b 仅可给 `source/Samples/28-OITApp/OITShaders.cpp` 补 Metal 选择与 MSL 源码。`kHLSL` 是初始值，`resolveRendererLanguage` 会覆盖语言；真正缺口是只识别 D3D11/GL4，且二选一源码分支不足以选 Metal。Core OIT（E-6）、跨编译规则（E-4）、样例逻辑/打包（E-10）均待确认；本篇不改 Core，也不以这些变更为前提。
 
 ## 3. 实现与错误处理
 
@@ -63,8 +63,8 @@ metal_run OITApp
 metal_run ComputeApp
 ```
 
-- `T3DForwardRenderPipeline.cpp::compileBuiltinOITShader` 仅有 D3D11/GL4 分支，内置全屏、清除、Resolve 着色器缺 MSL。仅补样例不能打通引擎 PPLL；E-6 未确认时标阻塞。`OITApp` 无自动 GPU 读回，按 `O` 切换或看到请求模式日志不能证明执行。用帧捕获区分真实 Build/Resolve、`kSortedAlpha` 回退及初始化失败，分别记录。
-- `ComputeApp` 受 12 的后端掩码限制；`ComputeCases.cpp` 中 `dispatchIndirect` 或读回计数不证明绘制，`ParticleSystem.cpp` 可选路径仅调用 `renderIndexedIndirect`。粒子画面不能代替两种间接绘制的结果断言。
+- `T3DForwardRenderPipeline.cpp::compileBuiltinOITShader` 仅有 D3D11/GL4 分支，内置全屏、清除、Resolve 着色器缺 MSL。仅补样例不能打通引擎 PPLL；E-6 未确认时标阻塞。`28-OITApp` 无自动 GPU 读回，按 `O` 切换或看到请求模式日志不能证明执行。用帧捕获区分真实 Build/Resolve、`kSortedAlpha` 回退及初始化失败，分别记录。
+- `20-ComputeApp` 受 12 的后端掩码限制；`ComputeCases.cpp` 中 `dispatchIndirect` 或读回计数不证明绘制，`ParticleSystem.cpp` 可选路径仅调用 `renderIndexedIndirect`。粒子画面不能代替两种间接绘制的结果断言。
 
 ## 5. 任务清单
 

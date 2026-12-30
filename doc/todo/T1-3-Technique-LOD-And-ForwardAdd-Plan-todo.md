@@ -1,7 +1,7 @@
 # T1-3 实现计划：Technique LOD 筛选与 ForwardAdd 多光源叠加 Pass
 
 > **所属批次**：T1（引擎渲染管线与动画半成品补齐）  
-> **状态**：✅ **已完成**（`T3DShader` / `T3DMaterial` / `T3DForwardRenderPipeline` / `TinyEditor` + `LightApp` 验收通过）  
+> **状态**：✅ **已完成**（`T3DShader` / `T3DMaterial` / `T3DForwardRenderPipeline` / `TinyEditor` + `11-LightApp` 验收通过）  
 > **预估工作量**：2.5 人日  
 > **涉及文件**：
 > - `source/Core/Include/Material/T3DTechnique.h` / `Source/Material/T3DTechnique.cpp`
@@ -11,7 +11,7 @@
 > - `source/Core/Include/Render/T3DForwardRenderPipeline.h` / `Source/Render/T3DForwardRenderPipeline.cpp`
 > - `source/Core/Include/Kernel/T3DSettings.h`
 > - `source/Editor/TinyEditor/UIMainWindow.cpp`
-> - `source/Samples/LightApp/LightApp.cpp`
+> - `source/Samples/11-LightApp/LightApp.cpp`
 > - `assets/editor/builtin/shaders/Tiny3DStandardForwardFragment.cginc`（及 `assets/samples/meshes/` 同步副本）
 > - `assets/editor/builtin/shaders/Tiny3DStandardForward.cginc`（及 `assets/samples/meshes/` 同步副本）
 > - `assets/editor/builtin/shaders/Tiny3DStandard.shader`（及 `assets/samples/meshes/` 同步副本）
@@ -185,7 +185,7 @@ struct LightBatch
 ## 3. 验收标准
 
 1. **Technique LOD**：编写一个包含两个 SubShader（`LOD 400` 与 `LOD 100`）的测试 Shader，修改 `Shader::setMaxLOD(200)` 时，`Material::getCurrentTechnique()` 自动切到 `LOD 100` 的 SubShader；
-2. **ForwardAdd 向后兼容**：在少于等于 1 盏平行光、4 盏点光源、4 盏聚光灯的现有 Sample（如 `PointLightApp`、`SpotLightApp`、`ShadowApp`）中，`mLightBatches.size() == 1`，不触发 `ForwardAdd` Pass，画面与 DrawCall 数量与改动前完全一致；
-3. **ForwardAdd 多光源叠加**：在 `LightApp` 中放置 6 盏点光源（或 2 盏平行光 + 6 盏点光源）并为材质启用 `ForwardAdd` Pass，确认：
+2. **ForwardAdd 向后兼容**：在少于等于 1 盏平行光、4 盏点光源、4 盏聚光灯的现有 Sample（如 `09-PointLightApp`、`10-SpotLightApp`、`12-ShadowApp`）中，`mLightBatches.size() == 1`，不触发 `ForwardAdd` Pass，画面与 DrawCall 数量与改动前完全一致；
+3. **ForwardAdd 多光源叠加**：在 `11-LightApp` 中放置 6 盏点光源（或 2 盏平行光 + 6 盏点光源）并为材质启用 `ForwardAdd` Pass，确认：
    - 不再打印 `Too many point lights in scene !` 警告；
    - 第 5、6 盏点光源（及第 2 盏平行光）的高光与漫反射通过第 2 个 `LightBatch` 的 `ForwardAdd` Pass 正确叠加在物体表面，且环境光与主光阴影未发生重复累加或过曝。

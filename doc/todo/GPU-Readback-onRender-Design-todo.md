@@ -56,7 +56,7 @@
 3. **staging 池按 Kind 分三类**：STAGING 线性缓冲、STAGING 纹理、DEFAULT 非 MSAA Resolve 中转。Resolve 目标不能是 STAGING，所以多一跳（`T3DD3D11Context.h:1012-1017`）。
 4. **`T3D_RHI_UNSUPPORTED_VALUE` 已补。** stub 的 `map` 用它返回 `ReadbackHandle::invalid()`（`T3DPrerequisites.h:117-123`）。
 5. **全类型纹理创建路径已统一透传 `Usage` 与 `accMode`**（2026-12-16 补齐，见 [`Texture-Update-Core-And-Sample-Design-todo.md`](Texture-Update-Core-And-Sample-Design-todo.md)）：`createTexture1D`、`createTexture2D`（两个重载）、`createTexture2DArray`、`createTexture3D`、`createCubemap`、`createCubemapFromImages`、`createCubemapArray` 全部统一以 `Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone` 结尾，`createRenderTexture` 仍带默认 `kCPUNone` 的 `accMode`。
-6. **读回冒烟已由 `TextureApp` 迁移并扩展至 `TextureUpdateApp`**（2026-12-16 重构：`TextureApp` 还原为最小纹理立方体示例）：`TextureUpdateApp` 在第 2 帧对 61×37 `kCPURead` 程序化纹理执行 `map`/`unmap` 比对、`kCPUNone` 对照被拒、consumed handle 再 `unmap` 返回 `T3D_ERR_INVALID_PARAM`，并同时覆盖 2D 多 mip、BC3、2DArray 多层/多 mip、3D、Cubemap 与 `kDynamic -> blitTo -> map` 全套读回校验。BlitApp **还没**改，仍是验证计划的后续。
+6. **读回冒烟已由 `06-TextureApp` 迁移并扩展至 `29-TextureUpdateApp`**（2026-12-16 重构：`06-TextureApp` 还原为最小纹理立方体示例）：`29-TextureUpdateApp` 在第 2 帧对 61×37 `kCPURead` 程序化纹理执行 `map`/`unmap` 比对、`kCPUNone` 对照被拒、consumed handle 再 `unmap` 返回 `T3D_ERR_INVALID_PARAM`，并同时覆盖 2D 多 mip、BC3、2DArray 多层/多 mip、3D、Cubemap 与 `kDynamic -> blitTo -> map` 全套读回校验。BlitApp **还没**改，仍是验证计划的后续。
 7. **异步 `readData(callback)` 仍只做校验。** TODO 文案改成「请改用 `map` / `unmap`」（`T3DRenderBuffer.cpp:137-138`）。真正接通仍待 §8。
 
 ### 0.2 本期边界（明确不做）
@@ -67,7 +67,7 @@
 - **不在 `Behaviour` 上加 `onRender`。** 那是 Unity `OnRenderObject` 一类「跟相机 pass 走」的回调，会再次和 `setRenderTarget` 抢状态。验证计划 §1.2 已经否过这条路。业务层「渲染后逻辑 / 后处理」的替代路径见 `Camera-PostProcess-Design-todo.md`，本文 §2.5 只记账不展开。
 - **不改编辑器 ImGui 时序。** 现在 `preRender` 在 `beginRender` 前清屏、`postRender` 在 `endRender` 后画，对 Vulkan 同样不合法，但本期只把新钩子放到正确位置，ImGui 迁移另立项。
 - **第一期不做**：压缩格式（BC1–BC7）读回、深度/模板 CPU 解释、异步环形缓冲 + `ID3D11Query`（作为二期，见 §8）、游戏帧里的常规阻塞读回。
-- **BlitApp / 验证计划其它用例仍未升级。** TextureApp 已接冒烟（见 §0.3 / §6）；BlitApp 的 blit / copyBuffer 断言、以及验证计划正文回填，仍是后续任务。
+- **BlitApp / 验证计划其它用例仍未升级。** 06-TextureApp 已接冒烟（见 §0.3 / §6）；BlitApp 的 blit / copyBuffer 断言、以及验证计划正文回填，仍是后续任务。
 
 ---
 
@@ -695,7 +695,7 @@ Vulkan 上同一套 API：`begin*` 录 Copy 进当前 command buffer；`endRende
 
 ## 6. Sample 如何升级
 
-**读回冒烟已迁至 `TextureUpdateApp`**（`TextureUpdateApp.cpp`，原 `TextureApp` 已还原为最小纹理立方体示例）：启动第 2 帧通过 `T3D_AGENT.getRenderCapabilities().supportsReadback` 查询能力，对 `__smoke_rb_src__`（61×37 `kCPURead`）执行 `map` / `unmap` 逐字节比对，对 `__smoke_rb_denied__`（`kCPUNone`）确认被拒，consumed handle 再 `unmap` 期望 `T3D_ERR_INVALID_PARAM`，并同时对 6 座展台（含 2D 多 mip、BC3、2DArray 多层/多 mip、3D、Cubemap 及 `kDynamic -> blitTo -> map`）做读回校验。`supportsReadback == false` 时打日志并跳过，不崩。画面全部走 `ForwardRenderPipeline` + `Material`。
+**读回冒烟已迁至 `29-TextureUpdateApp`**（`TextureUpdateApp.cpp`，原 `06-TextureApp` 已还原为最小纹理立方体示例）：启动第 2 帧通过 `T3D_AGENT.getRenderCapabilities().supportsReadback` 查询能力，对 `__smoke_rb_src__`（61×37 `kCPURead`）执行 `map` / `unmap` 逐字节比对，对 `__smoke_rb_denied__`（`kCPUNone`）确认被拒，consumed handle 再 `unmap` 期望 `T3D_ERR_INVALID_PARAM`，并同时对 6 座展台（含 2D 多 mip、BC3、2DArray 多层/多 mip、3D、Cubemap 及 `kDynamic -> blitTo -> map`）做读回校验。`supportsReadback == false` 时打日志并跳过，不崩。画面全部走 `ForwardRenderPipeline` + `Material`。
 
 BlitApp **还没改**。契约不变：`SampleWindowApp::go()` 继续 `theEngine->run()`，不要再劫持 `runForEditor`。应用覆写两个空虚函数：
 
@@ -748,7 +748,7 @@ void BlitApp::onPostRender()
 | `T3DTexture.h` / `.cpp` | `map` / `unmap` / `update` / `blitTo` 转到 PixelBuffer |
 | `T3DD3D11Context.{h,cpp}` | pending 表、staging 池、三个 override；`init()` 置 `supportsReadback` |
 | 其它后端 Context | 三个接口 stub，见 §5（GL4 Window 已真实现） |
-| `TextureUpdateApp.{h,cpp}` | 承接读回冒烟（61×37 2D、`kCPUNone` 拒绝、consumed handle）及多 mip / BC3 / 2DArray / 3D / Cubemap 读回校验（`TextureApp` 已还原） |
+| `TextureUpdateApp.{h,cpp}` | 承接读回冒烟（61×37 2D、`kCPUNone` 拒绝、consumed handle）及多 mip / BC3 / 2DArray / 3D / Cubemap 读回校验（`06-TextureApp` 已还原） |
 
 ### 7.2 仍未改
 
@@ -792,12 +792,12 @@ A0–A7 **已落地**。顺序当时不能倒：没有 `onRender` 就把 Copy �
 | **A1** | `Application` 三个空虚函数；`EditorRunningData::onRender`；`renderOneFrame` 三参数；`syncRHIThread` | ✅ |
 | **A2** | `RHIContext` 三纯虚 + `ReadbackRegion` / `ReadbackHandle` + `supportsReadback`；所有后端 stub | ✅ |
 | **A3** | D3D11 线性 `map` / `unmap`；无 `kCPURead` 则拒绝 | ✅（和 A4 一起合进 D3D11Context） |
-| **A4** | D3D11 纹理 `map` / `unmap`（2D + mip/slice + 区域）；Texture/RT 可选 `accMode` | ✅ TextureApp 冒烟覆盖 2D 整层 |
+| **A4** | D3D11 纹理 `map` / `unmap`（2D + mip/slice + 区域）；Texture/RT 可选 `accMode` | ✅ 06-TextureApp 冒烟覆盖 2D 整层 |
 | **A5** | mip / array slice / cubemap face；MSAA Resolve | ✅ 代码路径在；sample 尚未用 mip/MSAA 断言 |
 | **A6** | `RenderBuffer` / `Texture` 薄封装；异步 `readData` 改文案 | ✅ |
 | **A7** | 线程同步用 `syncRHIThread`；staging 池析构 Release | ✅ 实现在；反复 1000 帧 + `ReportLiveDeviceObjects` 未单独记验收 |
 
-最小脚手架已经是 TextureApp 自己：64×64 程序化纹理，`accMode = kCPURead`，`onRender` 里 `map`，`onPostRender` 里 `unmap` + 比对；另建 `kCPUNone` 对照。
+最小脚手架已经是 06-TextureApp 自己：64×64 程序化纹理，`accMode = kCPURead`，`onRender` 里 `map`，`onPostRender` 里 `unmap` + 比对；另建 `kCPUNone` 对照。
 
 ---
 
@@ -832,7 +832,7 @@ swapBuffers
 | 源为 `kCPUNone` 的 Immutable 纹理 | 拒绝（默认贴图路径，这是故意的） |
 | 源为 `kImmutable + kCPURead` | 成功，原生仍是 IMMUTABLE、无 CPU_ACCESS_READ，debug layer 不报错 |
 | `kBoth + kCPURead` 先 `readData(void*)` 再 `map` | 镜像是上传副本；读回是 GPU 权威（RT/UAV 写过之后二者应不同） |
-| invalid handle 调 `unmap` | `T3D_ERR_INVALID_PARAM`（TextureApp 已覆盖 consumed handle） |
+| invalid handle 调 `unmap` | `T3D_ERR_INVALID_PARAM`（06-TextureApp 已覆盖 consumed handle） |
 
 ### 10.3 线程与生命周期
 
@@ -900,7 +900,7 @@ endFrame:          若本帧已被 syncRHIThread 等过，不再重复 wait
 | # | 内容 | 说明 |
 |---|------|------|
 | 1 | BlitApp 接 `onRender` / `map` / `unmap` | 验证计划 §1.2 的真正收口；不要再劫持 `runForEditor` |
-| 2 | ~~TextureApp 对其它 mip / slice / MSAA 做断言~~ | ✅ 多 mip / slice / 3D / Cubemap / BC3 已在 `TextureUpdateApp` 覆盖；MSAA 读回已在 `ComputeApp` 覆盖 |
+| 2 | ~~06-TextureApp 对其它 mip / slice / MSAA 做断言~~ | ✅ 多 mip / slice / 3D / Cubemap / BC3 已在 `29-TextureUpdateApp` 覆盖；MSAA 读回已在 `20-ComputeApp` 覆盖 |
 | 3 | ~~`createTexture1D` / `3D` / `Cubemap` / Array 的 `accMode`~~ | ✅ 2026-12-16 已统一补齐 `Usage` + `accMode` 透传 |
 | 4 | 异步 `readData(callback)` + query | §8，和 Compute 文档 §12.3 合并 |
 | 5 | 其它后端真实现 | stub 已齐；Vulkan 按 §5 记账 |

@@ -18,7 +18,7 @@
    - 第 54–69 行计算了居中裁剪 UV 并调用 `ImGui::Image(EDITOR_SCENE.getSceneRT(), region, uv0, uv1);`；
    - **完全没有任何鼠标/键盘事件处理**：无法在 Scene 视口内漫游或旋转编辑器相机，无法点击选中 3D 物体，也没有平移/旋转/缩放 Gizmo 手柄。
 2. **底层数学与相交检测其实已经齐备**：
-   - `T3DMath` 已有 `Ray`、`Plane`、`Aabb`、`Sphere`、`Obb`、`Math::intersects(ray, aabb/sphere/obb)`（`IntersectionApp` 已验证）；
+   - `T3DMath` 已有 `Ray`、`Plane`、`Aabb`、`Sphere`、`Obb`、`Math::intersects(ray, aabb/sphere/obb)`（`03-IntersectionApp` 已验证）；
    - `Bound` 组件（`AabbBound` / `SphereBound` / `ObbBound`）已挂在每个网格 `GameObject` 上；
    - `EDITOR_SCENE.getEditorCamera()` 已持有独立的编辑器相机 `Camera*` 与其所属 `Transform3D*`。
 

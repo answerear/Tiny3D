@@ -1,4 +1,4 @@
-# `SRGBApp` 回归引擎接口整改方案
+# `24-SRGBApp` 回归引擎接口整改方案
 
 > **登记日期**：2026-12-22
 >
@@ -6,10 +6,10 @@
 >
 > **整改优先级**：P0（引擎能力已 100% 完备，仅替换 3 处能力查询并移除 RHI 头文件）
 >
-> **定位**：`SRGBApp`（G-02 sRGB 纹理解码、RT 编码与线性空间过滤可视化验证 Sample）的绘制链路已经完全运行在 `CameraEffectBehaviour::onRenderImage` + `ForwardRenderPipeline::drawFullscreen` + `Material` + `Texture::map/unmap` 之上，但其在创建早于 `Agent::getRenderCapabilities()` 门面引入之时，导致 `SRGBTestBehaviour.cpp` 中仍保留了 **3 处 `T3D_AGENT.getActiveRHIContext()` 直调**及 `#include "RHI/T3DRHIContext.h"`。本文档指导将其清理为纯引擎 Core 门面调用。
+> **定位**：`24-SRGBApp`（G-02 sRGB 纹理解码、RT 编码与线性空间过滤可视化验证 Sample）的绘制链路已经完全运行在 `CameraEffectBehaviour::onRenderImage` + `ForwardRenderPipeline::drawFullscreen` + `Material` + `Texture::map/unmap` 之上，但其在创建早于 `Agent::getRenderCapabilities()` 门面引入之时，导致 `SRGBTestBehaviour.cpp` 中仍保留了 **3 处 `T3D_AGENT.getActiveRHIContext()` 直调**及 `#include "RHI/T3DRHIContext.h"`。本文档指导将其清理为纯引擎 Core 门面调用。
 >
 > **关联文件**：
-> - Sample：`source/Samples/SRGBApp/SRGBTestBehaviour.h`、`source/Samples/SRGBApp/SRGBTestBehaviour.cpp`、`source/Samples/SRGBApp/SRGBApp.cpp`
+> - Sample：`source/Samples/24-SRGBApp/SRGBTestBehaviour.h`、`source/Samples/24-SRGBApp/SRGBTestBehaviour.cpp`、`source/Samples/24-SRGBApp/SRGBApp.cpp`
 > - Core（既有接口）：`source/Core/Include/Kernel/T3DAgent.h`（`getRenderCapabilities()`）、`source/Core/Include/Render/T3DForwardRenderPipeline.h`（`drawFullscreen()`）
 > - 关联文档：[`../RHI-D3D11-Modern-Engine-Gaps-todo.md`](../RHI-D3D11-Modern-Engine-Gaps-todo.md)（G-02、§7.1）
 
@@ -70,7 +70,7 @@
 ## 4. 验收清单
 
 1. **静态检查**：
-   - 在 `source/Samples/SRGBApp/` 下搜索 `T3DRHIContext`、`getActiveRHIContext`、`T3D_RENDER_STATE_MGR`，匹配数均为 `0`。
+   - 在 `source/Samples/24-SRGBApp/` 下搜索 `T3DRHIContext`、`getActiveRHIContext`、`T3D_RENDER_STATE_MGR`，匹配数均为 `0`。
 2. **功能与读回验收（D3D11 + GL4 双后端）**：
    - D3D11：第 3 帧 8 项 sRGB 读回检查全部 `PASS`；
    - GL4：7 项 `PASS`、sRGB UAV 项按能力表正常 `SKIP`，`FAIL = 0`。

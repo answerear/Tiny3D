@@ -51,11 +51,11 @@ metal_run SoftParticleApp
 
 1. 确认构建、Metal 启动、设备/系统和能力值。Probe 写已知深度阶梯和模板标记，依次绑定可写、仅深度只读、仅模板只读、双只读；三种清除入口与原本可写的 DSS 交叉验证。通过后续比较着色核对只读值不变、可写分量确实改变，覆盖默认 DSS、拆 Pass、重置、解绑后下一帧重写。
 2. 双只读时同一 Draw 开深度测试并采样同一深度，预期近端按采样值显色、遮挡区保留背景；捕获对照纹理标识、范围、DSS 与 PS 槽。负测无外挂、非法位、可写附件与重叠 SRV（含视图别名），须在提交违规命令前拒绝。10 前用已知颜色、GPU 捕获或测试私有原生校验，不依赖 RHI 读回。
-3. `SoftParticleApp` 检查 `SoftParticleBehaviour` 实际选择 `kReadOnlyDepthStencil`、粒子 PS 采样 `SPDepth`、交界渐隐且遮挡有效，下一帧不再残留 SRV。保存命中计数和验证结果；Probe 成功输出 `CASE readonly-depth PASS`，失败输出 `CASE readonly-depth FAIL` 并非零退出。必测零执行、硬粒子回退、SKIP、能力关闭或验证错误均不能 PASS。
+3. `27-SoftParticleApp` 检查 `SoftParticleBehaviour` 实际选择 `kReadOnlyDepthStencil`、粒子 PS 采样 `SPDepth`、交界渐隐且遮挡有效，下一帧不再残留 SRV。保存命中计数和验证结果；Probe 成功输出 `CASE readonly-depth PASS`，失败输出 `CASE readonly-depth FAIL` 并非零退出。必测零执行、硬粒子回退、SKIP、能力关闭或验证错误均不能 PASS。
 
 ## 5. 执行勾选清单
 
 - [ ] `P1-6` 目标掩码、清除过滤与跨 Pass 保留。
 - [ ] 默认和自定义 DSS 变体、状态切换及失败传播。
 - [ ] 验证同绑限制与别名冲突，仅对证据充分的设备开能力。
-- [ ] 留存 `readonly-depth` 和 `SoftParticleApp` 软粒子路径证据。
+- [ ] 留存 `readonly-depth` 和 `27-SoftParticleApp` 软粒子路径证据。

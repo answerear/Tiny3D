@@ -1705,7 +1705,7 @@ UAV 侧的 `UnorderedAccessBuffers` 是 `TArray<RenderBufferPtr>`（`T3DTypedef.
 | D3D11 | 只改签名，实现体零改动。补一条 SRV 取不到时的 warning，与 UAV 路径「是不是漏了 `kGPUUnorderedAccess`」的提示对称 | 0.2d |
 | GL4 / GLES3 | `bindStructuredBuffers` 现在是无条件 `static_cast<GL4StructuredBuffer*>`（`T3DGL4Context.cpp:4396-4399`），必须改成先判 `getResourceType()` 再按类型取 GL handle。GL 侧本身无障碍 —— 同一个 buffer object 同时绑 `GL_ARRAY_BUFFER` 与 `GL_SHADER_STORAGE_BUFFER` 是合法的 | 0.5d |
 | VK / Metal / 3 个 Console / Null | 全是 stub，只改签名。但接口是纯虚的，签名一改即全员编译失败，必须同一提交内改完（§6.1.4 的收口约束） | 0.3d |
-| 验证 | ComputeApp 加一个用例：顶点缓冲绑成 `ByteAddressBuffer` 被 CS 读，回读比对 | 0.5d |
+| 验证 | 20-ComputeApp 加一个用例：顶点缓冲绑成 `ByteAddressBuffer` 被 CS 读，回读比对 | 0.5d |
 
 **合计 1.5–2 人日**（改名另计，见 12.8.3）。
 
@@ -1715,7 +1715,7 @@ UAV 侧的 `UnorderedAccessBuffers` 是 `TArray<RenderBufferPtr>`（`T3DTypedef.
 
 类型放宽后 `setXXStructuredBuffers` 这个名字就不准了 —— 它吃的已不只是结构化缓冲。这正是 §12.2 里那个更彻底的方案：改名为 `setXXShaderResources`。
 
-§12.2 当时判断「不划算」的依据是「HS/DS/GS 将来可能也要，届时接口从 3 个涨到 6 个」。现在多了 CS 输入侧这条独立动机，且**时机窗口正好**：这三个接口目前引擎内部几乎没有调用方（`ForwardRenderPipeline` 不用，ComputeApp 尚未开工），改名的边际成本约 0.3d。等 ComputeApp 的用例与可视轨写完、调用点散开之后再改会显著变贵。
+§12.2 当时判断「不划算」的依据是「HS/DS/GS 将来可能也要，届时接口从 3 个涨到 6 个」。现在多了 CS 输入侧这条独立动机，且**时机窗口正好**：这三个接口目前引擎内部几乎没有调用方（`ForwardRenderPipeline` 不用，20-ComputeApp 尚未开工），改名的边际成本约 0.3d。等 20-ComputeApp 的用例与可视轨写完、调用点散开之后再改会显著变贵。
 
 **建议与类型放宽在同一提交内完成**，不要拆成两次。
 
@@ -1742,7 +1742,7 @@ UAV 侧的 `UnorderedAccessBuffers` 是 `TArray<RenderBufferPtr>`（`T3DTypedef.
    - `VKContext`、`MetalContext`、`D3D11ConsoleContext`、`GL4ConsoleContext`、`VKConsoleContext`、`NullContext`：同步将 `set{VS,PS,CS}StructuredBuffers` 签名改为 `const ShaderResourceBuffers &`。
 5. **Step 5：验证标准** ✅
    - 全解决方案编译零错误；
-   - 在 `ComputeApp` 新增自检子项（`K9 vertex buffer SRV`）：创建一个带 `kGPUShaderResource` 的 `VertexBuffer`，绑定到 `setCSStructuredBuffers(0, {vb})` 作为 `ByteAddressBuffer` 读取并写回输出缓冲，`map/unmap` 回读验证数值完全一致（K1..K9 全部通过）。
+   - 在 `20-ComputeApp` 新增自检子项（`K9 vertex buffer SRV`）：创建一个带 `kGPUShaderResource` 的 `VertexBuffer`，绑定到 `setCSStructuredBuffers(0, {vb})` 作为 `ByteAddressBuffer` 读取并写回输出缓冲，`map/unmap` 回读验证数值完全一致（K1..K9 全部通过）。
 
 ---
 

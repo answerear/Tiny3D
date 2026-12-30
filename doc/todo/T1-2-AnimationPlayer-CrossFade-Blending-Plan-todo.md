@@ -1,13 +1,13 @@
 # T1-2 实现计划：AnimationPlayer 双/多片段交叉混合过渡（CrossFade Blending）
 
 > **所属批次**：T1（引擎渲染管线与动画半成品补齐）  
-> **状态**：✅ **已完成**（`T3DAnimationPlayer` + `SkeletalAnimationApp` 验收通过）  
+> **状态**：✅ **已完成**（`T3DAnimationPlayer` + `13-SkeletalAnimationApp` 验收通过）  
 > **前置依赖**：T0-4（`AnimationPlayer` 单 Clip 按名查找与 `mElapsedMS` 时间累积）  
 > **预估工作量**：2.5 人日  
 > **涉及文件**：
 > - `source/Core/Include/Animation/T3DAnimationPlayer.h`
 > - `source/Core/Source/Animation/T3DAnimationPlayer.cpp`
-> - `source/Samples/SkeletalAnimationApp/SkeletalAnimationApp.cpp`
+> - `source/Samples/13-SkeletalAnimationApp/SkeletalAnimationApp.cpp`
 
 ---
 
@@ -161,6 +161,6 @@ struct ClipState
 
 ## 3. 验收标准
 
-1. 在 `SkeletalAnimationApp` 中构造两个关键帧姿态不同的 `AnimationClip`（或同一 Clip 的不同速率/偏移副本）；
+1. 在 `13-SkeletalAnimationApp` 中构造两个关键帧姿态不同的 `AnimationClip`（或同一 Clip 的不同速率/偏移副本）；
 2. 调用 `playClip("ClipA", "ClipB", ...)` 或在播放中调用 `playClip("ClipB", /*isBlending=*/true)`，观察骨骼在过渡期内平滑插值，无瞬间跳变；
 3. 过渡结束后自动稳定在 `ClipB` 循环播放。

@@ -11,7 +11,7 @@ Metal 目前未重写查询创建与录制接口。计划按 `T3DRHIQuery.h`、`
 ## 2. 改动范围
 
 - `source/Plugins/Renderer/Metal/`：新增 `Include/T3DMetalQuery.h`、`Source/T3DMetalQuery.cpp`（`MetalQuery : RHIQuery`，实现 `getNativeObject`），核对 Runtime 源文件收录。`Include/T3DMetalContext.h`、`Source/T3DMetalContext.mm` 接入查询、`fillCapabilities`、`ensureEncoder` 及帧完成处理。
-- 仅在 `Metal/Tests/` 给 01 计划新增的 macOS `MetalRHIProbe.app` 增加独立 RHI 用例 `queries`。E-5b 仅可给 `source/Samples/OcclusionCullingApp/OcclusionCullingShaders.cpp` 补 Metal 选择和 MSL 源码；Core 遮挡改造（E-7）、样例逻辑或打包（E-10）均待确认，不作为实施前提。
+- 仅在 `Metal/Tests/` 给 01 计划新增的 macOS `MetalRHIProbe.app` 增加独立 RHI 用例 `queries`。E-5b 仅可给 `source/Samples/26-OcclusionCullingApp/OcclusionCullingShaders.cpp` 补 Metal 选择和 MSL 源码；Core 遮挡改造（E-7）、样例逻辑或打包（E-10）均待确认，不作为实施前提。
 
 ## 3. 实现与错误处理
 

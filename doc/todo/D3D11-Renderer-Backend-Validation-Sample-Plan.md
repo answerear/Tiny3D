@@ -6,7 +6,7 @@
 > - 接口状态：`doc/todo/D3D11-Renderer-Backend-todo.md`
 > - GPU 读回：`doc/todo/GPU-Readback-onRender-Design-todo.md`（A0–A7 已落地）
 >
-> **状态（2026-09）**：§1.1 / §1.2 / §9.1 / §9.4 描述的是立项前缺口。`Application::onRender` / `onPostRender` 与 D3D11 `RHIContext::map` / `unmap` 已经落地；TextureApp 第一帧已做读回冒烟。BlitApp **还没**改用 `onRender` 做像素断言，所以本方案大部分用例仍靠人眼 + RenderDoc。下文历史分析保留，新工作按 readback 文档 §6 / §14 升级。
+> **状态（2026-09）**：§1.1 / §1.2 / §9.1 / §9.4 描述的是立项前缺口。`Application::onRender` / `onPostRender` 与 D3D11 `RHIContext::map` / `unmap` 已经落地；06-TextureApp 第一帧已做读回冒烟。BlitApp **还没**改用 `onRender` 做像素断言，所以本方案大部分用例仍靠人眼 + RenderDoc。下文历史分析保留，新工作按 readback 文档 §6 / §14 升级。
 >
 > 结论先行（立项时）：本方案**当时**不做逐像素/逐字节的自动断言，因为引擎层没有 GPU 读回。正确性判定靠「程序化生成的可辨识图案 + 屏幕观察 + RenderDoc 抓帧 + D3D11 debug layer」四件套。钩子和读回补上之后，图案生成 / `expectedColor` 仍可直接复用。
 
@@ -49,7 +49,7 @@
 
 **推论（立项时）**：sample 里写不出 `T3D_ASSERT(pixel == expected)` 这种断言。因此像素图案的设计必须让**人眼和 RenderDoc 能一眼判读**，这是 §3 存在的理由。
 
-**现状**：D3D11 Window 已实现 `map` / `unmap`，创建时带 `kCPURead` 即可读回。TextureApp 已用这条路径做第一帧断言。BlitApp 升级后可以把「看屏幕」换成 `T3D_ASSERT`。图案函数仍然有用。
+**现状**：D3D11 Window 已实现 `map` / `unmap`，创建时带 `kCPURead` 即可读回。06-TextureApp 已用这条路径做第一帧断言。BlitApp 升级后可以把「看屏幕」换成 `T3D_ASSERT`。图案函数仍然有用。
 
 ### 1.2 应用层唯一的 RHI 挂钩点是 `runForEditor`（立项时；现已过时）
 
@@ -94,13 +94,13 @@ struct EditorRunningData
 
 | 接口 / 改动 | 承载用例 | 验证手段 | 判读标准 |
 |------------|---------|---------|---------|
-| `createPixelBuffer2D` 逐 mip pitch | TextureApp 用例 1 | 屏幕 + RenderDoc | 指定 mip 采样出的颜色与色表一致 |
-| `createPixelBuffer2D` array slice | TextureApp 用例 2 | 屏幕 + RenderDoc | 各 slice 颜色按编码规则递增 |
-| `createPixelBuffer1D` | TextureApp 用例 3 | 屏幕 + RenderDoc | 横条纹颜色随 mip 变化 |
-| `createPixelBuffer3D` | TextureApp 用例 4 | 屏幕 + RenderDoc | 沿 W 切片颜色正确 |
-| `createPixelBufferCubemap` | TextureApp 用例 5 | 屏幕 + RenderDoc | 六面色序为 +X/-X/+Y/-Y/+Z/-Z |
-| `TEXTURECUBEARRAY` 分支 | TextureApp 用例 6 | RenderDoc | SRV 维度为 TEXTURECUBEARRAY |
-| `TEXTURE1DARRAY` 分支 | TextureApp 用例 3 附带项 | RenderDoc | SRV 维度为 TEXTURE1DARRAY |
+| `createPixelBuffer2D` 逐 mip pitch | 06-TextureApp 用例 1 | 屏幕 + RenderDoc | 指定 mip 采样出的颜色与色表一致 |
+| `createPixelBuffer2D` array slice | 06-TextureApp 用例 2 | 屏幕 + RenderDoc | 各 slice 颜色按编码规则递增 |
+| `createPixelBuffer1D` | 06-TextureApp 用例 3 | 屏幕 + RenderDoc | 横条纹颜色随 mip 变化 |
+| `createPixelBuffer3D` | 06-TextureApp 用例 4 | 屏幕 + RenderDoc | 沿 W 切片颜色正确 |
+| `createPixelBufferCubemap` | 06-TextureApp 用例 5 | 屏幕 + RenderDoc | 六面色序为 +X/-X/+Y/-Y/+Z/-Z |
+| `TEXTURECUBEARRAY` 分支 | 06-TextureApp 用例 6 | RenderDoc | SRV 维度为 TEXTURECUBEARRAY |
+| `TEXTURE1DARRAY` 分支 | 06-TextureApp 用例 3 附带项 | RenderDoc | SRV 维度为 TEXTURE1DARRAY |
 | `blit(Texture→RenderTarget)` | BlitApp 用例 1 | 屏幕 | 右半屏出现源图内容 |
 | `blit(RenderTarget→RenderTarget)` | BlitApp 用例 2 | 屏幕 | 同上 |
 | `blit(RenderTarget→Texture)` | BlitApp 用例 3 | 屏幕 | 同上 |
@@ -188,7 +188,7 @@ mip 通过整体降低亮度体现：`color * (1.0 - mipLevel * 0.15)`。
 
 ### 3.3 生成函数骨架
 
-放在 `source/Samples/Common/` 下新建 `SamplePixelPatterns.h/cpp`，供 TextureApp 与 BlitApp 共用：
+放在 `source/Samples/Common/` 下新建 `SamplePixelPatterns.h/cpp`，供 06-TextureApp 与 BlitApp 共用：
 
 ```cpp
 namespace SamplePattern
@@ -214,15 +214,15 @@ namespace SamplePattern
 
 `expectedColor` 很重要：用例切换时把期望颜色打进日志，看屏幕时不用回头翻代码算。
 
-> 不引入任何新美术资源，全部程序化生成。现有 `assets/samples/textures/blocks.png` 在仓库里的状态不确定（TextureApp 的 CMake 只在 Android 分支拷贝纹理目录），新用例不依赖它。
+> 不引入任何新美术资源，全部程序化生成。现有 `assets/samples/textures/blocks.png` 在仓库里的状态不确定（06-TextureApp 的 CMake 只在 Android 分支拷贝纹理目录），新用例不依赖它。
 
 ---
 
-## 4. 任务一：扩展 TextureApp
+## 4. 任务一：扩展 06-TextureApp
 
 ### 4.1 改造目标
 
-`TextureApp` 现在是「从 blocks.png 加载 2D 纹理 + 手工 24 顶点立方体」（TextureApp.cpp:62-82），只覆盖 `createPixelBuffer2D` 的 mip=1 / array=1 最简单分支。
+`06-TextureApp` 现在是「从 blocks.png 加载 2D 纹理 + 手工 24 顶点立方体」（TextureApp.cpp:62-82），只覆盖 `createPixelBuffer2D` 的 mip=1 / array=1 最简单分支。
 
 改造为按数字键切换纹理类型的验证台，保留立方体作为显示载体（六个面正好能一次看到 cubemap 的三个面）。
 
@@ -269,7 +269,7 @@ desc.gpuAccess = kGPUShaderResource;   // GPUAccessFlags，T3DRenderConstant.h:2
 
 ### 4.4 用例切换
 
-新建 `TextureCaseBehaviour`，挂在立方体的 GameObject 上，模式照抄 `CubeControllerBehaviour::onUpdate`（InputApp/CubeControllerBehaviour.cpp:100-120）：
+新建 `TextureCaseBehaviour`，挂在立方体的 GameObject 上，模式照抄 `CubeControllerBehaviour::onUpdate`（18-InputApp/CubeControllerBehaviour.cpp:100-120）：
 
 ```cpp
 void TextureCaseBehaviour::onUpdate()
@@ -577,13 +577,13 @@ const bool isD3D11 = (T3D_AGENT.getActiveRHIRenderer()->getName() == RHIRenderer
 ### 新增文件
 
 ```
-source/Samples/Common/SamplePixelPatterns.h      # 图案生成，TextureApp 与 BlitApp 共用
+source/Samples/Common/SamplePixelPatterns.h      # 图案生成，06-TextureApp 与 BlitApp 共用
 source/Samples/Common/SamplePixelPatterns.cpp
 source/Samples/BlitApp/BlitApp.h
 source/Samples/BlitApp/BlitApp.cpp
 source/Samples/BlitApp/CMakeLists.txt
-source/Samples/TextureApp/TextureCaseBehaviour.h
-source/Samples/TextureApp/TextureCaseBehaviour.cpp
+source/Samples/06-TextureApp/TextureCaseBehaviour.h
+source/Samples/06-TextureApp/TextureCaseBehaviour.cpp
 ```
 
 `Common/` 下的新文件会被所有 sample 自动编入（各 sample 的 CMakeLists 都有 `set_project_files(common ${CMAKE_CURRENT_SOURCE_DIR}/../Common/ .cpp)`），所以 `SamplePixelPatterns.cpp` 不能引入 sample 专有的依赖。
@@ -595,11 +595,11 @@ source/Samples/TextureApp/TextureCaseBehaviour.cpp
 | `source/Samples/CMakeLists.txt` | 加 `add_subdirectory(BlitApp)` |
 | `source/CMakeLists.txt` | `TINY3D_BUILD_SAMPLES` 块内加 `add_dependencies(BlitApp T3DCore)`（参照现有 `add_dependencies(TextureApp T3DCore)`） |
 | `source/Samples/Common/SampleShaders_hlsl.h` | 加 §6.1 的常量 |
-| `source/Samples/TextureApp/TextureApp.h/cpp` | 改造为多用例 |
+| `source/Samples/06-TextureApp/TextureApp.h/cpp` | 改造为多用例 |
 
-`BlitApp/CMakeLists.txt` 从 `source/Samples/TextureApp/CMakeLists.txt` 复制，改 `set_project_name(BlitApp)`（第 8 行）。两处需要调整：
+`BlitApp/CMakeLists.txt` 从 `source/Samples/06-TextureApp/CMakeLists.txt` 复制，改 `set_project_name(BlitApp)`（第 8 行）。两处需要调整：
 
-- Android 分支的 POST_BUILD 里去掉 `copy_directory .../assets/samples/textures` 那两行（TextureApp/CMakeLists.txt:120-122），BlitApp 不依赖磁盘资源；同一块里的 `Tiny3D.cfg` 与 `GLES3Renderer` 拷贝要保留
+- Android 分支的 POST_BUILD 里去掉 `copy_directory .../assets/samples/textures` 那两行（06-TextureApp/CMakeLists.txt:120-122），BlitApp 不依赖磁盘资源；同一块里的 `Tiny3D.cfg` 与 `GLES3Renderer` 拷贝要保留
 - 第 33-53 行按平台过滤 shader 头文件的整块要原样保留。Windows 下只移除 `SampleShaders_gles3.h`，hlsl / gl4 / vk 三份都在工程里
 
 `set_project_files(common ${CMAKE_CURRENT_SOURCE_DIR}/../Common/ .cpp)`（第 59 行）会自动收进新增的 `SamplePixelPatterns.cpp`，不需要额外登记。
@@ -623,7 +623,7 @@ source/Samples/TextureApp/TextureCaseBehaviour.cpp
 - 单线程模式：`ENQUEUE_UNIQUE_COMMAND` 同步执行，返回真实错误码，CPU 数据指针必然有效，深拷贝缺失和 SmartPtr 漏持有都被掩盖
 - 多线程模式：返回值恒为 `T3D_OK`，lambda 延后执行，`cloneSubresourceData` 如果漏了哪条路径，这里才会崩
 
-纹理创建类用例（TextureApp 全部）在多线程模式下尤其关键，因为 `createPixelBufferXD` 的初始数据全都依赖 `cloneSubresourceData` 的深拷贝。
+纹理创建类用例（06-TextureApp 全部）在多线程模式下尤其关键，因为 `createPixelBufferXD` 的初始数据全都依赖 `cloneSubresourceData` 的深拷贝。
 
 ### 8.2 RenderDoc 核对清单
 
@@ -631,23 +631,23 @@ source/Samples/TextureApp/TextureCaseBehaviour.cpp
 
 | 用例 | 在 RenderDoc 里看什么 |
 |------|---------------------|
-| TextureApp 1-6 | Texture Viewer 逐 mip / 逐 slice 切换，颜色与 §3.2 色表对照 |
-| TextureApp 6 | Pipeline State 里 SRV 维度应为 `TEXTURECUBEARRAY` |
-| TextureApp 3 附带项 | 1D array 的 SRV 维度应为 `TEXTURE1DARRAY` |
+| 06-TextureApp 1-6 | Texture Viewer 逐 mip / 逐 slice 切换，颜色与 §3.2 色表对照 |
+| 06-TextureApp 6 | Pipeline State 里 SRV 维度应为 `TEXTURECUBEARRAY` |
+| 06-TextureApp 3 附带项 | 1D array 的 SRV 维度应为 `TEXTURE1DARRAY` |
 | BlitApp 1-4（整资源） | 事件列表里应是 `CopyResource` |
 | BlitApp 5 | 应是 `CopySubresourceRegion`，检查 `D3D11_BOX` 参数 |
 | BlitApp 6 | 应是 `Draw(4)` 走全屏四边形，检查 VB 里被改写的 UV |
 | BlitApp 7 | 应有 `ResolveSubresource` |
 | BlitApp 9 | Mesh Viewer 看 copy 之后的 VB 内容 |
 
-**RenderDoc 是这套方案里唯一的第三方裁判**。sample 自己生成数据、自己判读的闭环有共同模式失效的风险（§3.1 已提及），只有 RenderDoc 展示的是 D3D11 自己解释出来的子资源布局。TextureApp 的 mip/slice 核对不能只靠屏幕。
+**RenderDoc 是这套方案里唯一的第三方裁判**。sample 自己生成数据、自己判读的闭环有共同模式失效的风险（§3.1 已提及），只有 RenderDoc 展示的是 D3D11 自己解释出来的子资源布局。06-TextureApp 的 mip/slice 核对不能只靠屏幕。
 
 ### 8.3 回归范围
 
-改造 TextureApp 有波及风险，改完要确认这些没坏：
+改造 06-TextureApp 有波及风险，改完要确认这些没坏：
 
-- `TextureApp` 用例 0（blocks.png 基线）
-- 其它复用 `SampleShaders_hlsl.h` 的 sample：`GeometryApp`、`ShadowApp`、`InputApp`、`SkeletalAnimationApp`（只增常量不改现有常量，风险低，但要编译过）
+- `06-TextureApp` 用例 0（blocks.png 基线）
+- 其它复用 `SampleShaders_hlsl.h` 的 sample：`05-GeometryApp`、`12-ShadowApp`、`18-InputApp`、`13-SkeletalAnimationApp`（只增常量不改现有常量，风险低，但要编译过）
 - `Common/` 下新增 cpp 后所有 18 个 sample 都要能编过
 
 ---
@@ -660,7 +660,7 @@ source/Samples/TextureApp/TextureCaseBehaviour.cpp
 
 立项时没有 readback，全部判读靠人。
 
-**现状**：RHI 同步读回已落地，见 `GPU-Readback-onRender-Design-todo.md`。TextureApp 第一帧已断言；BlitApp 及其它用例仍靠人眼。升级时复用 `SamplePattern::expectedColor`，在 `onRender` 里 `map`、`onPostRender` 里 `unmap`。异步 / CI 无人值守仍待 readback 文档 §8。
+**现状**：RHI 同步读回已落地，见 `GPU-Readback-onRender-Design-todo.md`。06-TextureApp 第一帧已断言；BlitApp 及其它用例仍靠人眼。升级时复用 `SamplePattern::expectedColor`，在 `onRender` 里 `map`、`onPostRender` 里 `unmap`。异步 / CI 无人值守仍待 readback 文档 §8。
 
 ### 9.2 Cubemap 的带缩放 blit 本身未实现
 
@@ -686,7 +686,7 @@ source/Samples/TextureApp/TextureCaseBehaviour.cpp
 |------|------|------|
 | `SamplePixelPatterns` 图案生成 | 0.5d | 无 |
 | Shader 常量增补（7 个 HLSL） | 1d | 无 |
-| TextureApp 改造（7 个用例 + Behaviour） | 1.5d | 上面两项 |
+| 06-TextureApp 改造（7 个用例 + Behaviour） | 1.5d | 上面两项 |
 | BlitApp 骨架 + 场景资源准备 | 0.5d | 无 |
 | BlitApp 用例 1-8（blit 家族） | 1d | 骨架 |
 | BlitApp 用例 9-10（copyBuffer） | 0.5d | 骨架 |
@@ -695,4 +695,4 @@ source/Samples/TextureApp/TextureCaseBehaviour.cpp
 | 两种线程模式跑测 + RenderDoc 核对 | 1d | 全部 |
 | 合计 | 约 6.7d | |
 
-建议顺序：`SamplePixelPatterns` -> Shader 常量 -> TextureApp -> BlitApp 骨架 -> BlitApp 各用例。TextureApp 先做是因为它验证的是资源创建，而 BlitApp 的所有用例都建立在「纹理内容是对的」这个前提上；资源创建没验证过就去测 blit，出了问题分不清是谁的锅。
+建议顺序：`SamplePixelPatterns` -> Shader 常量 -> 06-TextureApp -> BlitApp 骨架 -> BlitApp 各用例。06-TextureApp 先做是因为它验证的是资源创建，而 BlitApp 的所有用例都建立在「纹理内容是对的」这个前提上；资源创建没验证过就去测 blit，出了问题分不清是谁的锅。

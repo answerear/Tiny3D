@@ -4,7 +4,7 @@
 >
 > **修订记录**：
 > - 2026-12-14：结合代码核对，`E-08`、`E-01` 已全部落地（`c895baf9`、`46bfad15`、`40d2f67b`、`ab34f3d1`、`a56be071`）。新增第 4 节「实施结果」记录各改造点的代码证据、遗留项与验收情况；第 1 节标注为改造前现状；更新代码行号。
-> - 2026-12-14（续）：补齐 `CameraBehaviour`（`T3DCameraBehaviour.h`）类注释时序约定，跑完 `IntersectionApp`（Debug/Release）与 `OcclusionCullingApp` 静态视锥统计实测，全部验收项闭合。
+> - 2026-12-14（续）：补齐 `CameraBehaviour`（`T3DCameraBehaviour.h`）类注释时序约定，跑完 `03-IntersectionApp`（Debug/Release）与 `26-OcclusionCullingApp` 静态视锥统计实测，全部验收项闭合。
 >
 > **状态**：✅ 已完成（全部代码与实测验收均已完成，见第 4 节）
 >
@@ -37,7 +37,7 @@
 1. **`Transform3D` 是惰性求值，但整个 `Bound` 家族仍是 `onUpdate()` 每帧轮询**：
    - `Transform3D::getLocalToWorldTransform()`（`T3DTransform3D.cpp:119-147`）在 `mIsDirty` 为真时按需计算并缓存 `mWorldTransform`，无论何时修改位置或朝向都能取到最新世界矩阵；
    - 但 `FrustumBound`、`AabbBound`、`SphereBound`、`ObbBound`、`CapsuleBound` 均没有依赖追踪，只在各自的 `onUpdate()` 中重算世界空间几何体。只要任意物体或相机在 **`onLateUpdate()`**、**后更新的其他 `GameObject`**、**父节点移动**或**树外逻辑**（如直接调 `lookAt()` / `setPosition()`）中改变位姿，其世界包围体/视锥体就会**滞后一帧**；
-   - 同时，场景中大量静止不动的物体（如 `OcclusionCullingApp` 的 1,521 个城市物件）每帧也要在 `onUpdate()` 里全部空转重算一次世界包围体。
+   - 同时，场景中大量静止不动的物体（如 `26-OcclusionCullingApp` 的 1,521 个城市物件）每帧也要在 `onUpdate()` 里全部空转重算一次世界包围体。
 2. **`Camera` 依赖的 `Transform3D` 局部 TRS 回调存在语义缺失与实现缺陷**：
    - `Camera::onStart()` 只向同节点 `Transform3D` 注册了局部 `Position` / `Orientation` / `Scaling` 变化回调（`T3DCamera.cpp:514-526`），而 `Transform3D::setDirty(true, true)` 递归子节点时不会触发子节点的这三类回调（祖先变动时子节点局部 TRS 并未改变，无法也无意义传局部 `(old, new)` 值），且 `Transform3D::onDetachParent()` 未调用 `setDirty(true, true)`；
    - 若相机挂载在移动的父节点（如车辆、角色挂点）下且自身局部坐标不变，`Camera::mIsViewDirty` 不会置真，`getViewMatrix()` 会持续返回旧缓存；
@@ -128,7 +128,7 @@
 1. **零滞后同步**：在 `onLateUpdate()`、跨对象更新及父节点移动、挂接、脱离场景下，动态物体 `Bound`、父挂点 `Camera` 视图矩阵与 `FrustumBound` 均做到当帧零滞后同步；同一 `GameObject` 挂载多 `Bound` 互不干扰。
 2. **树节点摘除正确**：`TransformNode::removeChild(const UUID &)` 后，被移除节点的 `getParent()` 为空，父节点的 `mChildrenUUID` 正确。
 3. **开关语义一致**：`Bound` 统一复用 `Component::mEnabled`（默认 `true`、`supportsEnabled()` 返回 `true`）：未显式禁用的相机正常执行视锥剔除，将 `FrustumBound` 设为 `setEnabled(false)` 后跳过 `syncFromCamera()` 与裁剪；物体挂载多个 `Bound` 时禁用第一个会自动回退使用下一个启用的 `Bound`，全部禁用则不剔除。
-4. **静态零空转**：大量静态物件（如 `OcclusionCullingApp` 的 1,521 个城市物件）不再每帧在 `onUpdate()` 重算世界包围体。
+4. **静态零空转**：大量静态物件（如 `26-OcclusionCullingApp` 的 1,521 个城市物件）不再每帧在 `onUpdate()` 重算世界包围体。
 5. **近远平面临界点正确**：LH/RH 透视与正交投影近远平面边界测试通过，无漏剔/误剔。
 
 ### 3.2 任务清单（编号沿用 `E-08` / `E-01` 供下游文档引用）
@@ -159,12 +159,12 @@
 
 ### 4.2 验收实测结果（2026-12-14 实测）
 
-1. **`IntersectionApp` 单元测试（NullRenderer，Debug & Release 双配置）**：
-   - `source/bin/Windows/Debug/IntersectionApp.exe` 与 `source/bin/Windows/Release/IntersectionApp.exe` 均退出码 `0`：
+1. **`03-IntersectionApp` 单元测试（NullRenderer，Debug & Release 双配置）**：
+   - `source/bin/Windows/Debug/03-IntersectionApp.exe` 与 `source/bin/Windows/Release/03-IntersectionApp.exe` 均退出码 `0`：
      - `E-01 Frustum Projection Tests finished, failures=0`（透视 LH/RH 与正交近远平面临界点通过）
      - `E-08 Bound & Frustum Sync Tests finished, failures=0`（`onLateUpdate` / 跨对象 / 父节点移动挂接摘除、`TransformNode::removeChild(UUID)`、`Bound` 开关统一与多 `Bound` 回退、静态版本号不变通过）
      - `=== IntersectionApp Summary: totalFailures=0 ===`
      - Debug 退出确认 `Total leak objects 0`（NullRenderer 卸载阶段存在两条既有的 `T3DResourceManager(578)` / `T3DRenderWindow(191)` 关机日志 ERROR，与本单测无关）。
-2. **`OcclusionCullingApp` 静态零空转与视锥剔除实测（D3D11 & GL4）**：
+2. **`26-OcclusionCullingApp` 静态零空转与视锥剔除实测（D3D11 & GL4）**：
    - 全城 `1,521` 个静态物件仅挂 `AabbBound`（不重写 `onUpdate()` 逐帧重算），`ForwardRenderPipeline::cull()` 视锥裁剪后每帧实际进入 OC 测试的物件数随视野动态变化（`207.2 ~ 926.2` / 全程 `45.0 ~ 926.2`，15 秒默认窗口 `456.8 ~ 748.8`），不再每帧对全部 1,521 个静态物件空转重算包围体；`--check-culling` 全程验证坏帧为 `0`（见 [`Pipeline-OcclusionCulling-Design-todo.md`](Pipeline-OcclusionCulling-Design-todo.md) §6.4）。
 3. **遗留项**：无（`T3DCameraBehaviour.h` 注释补齐与上述验收实测均已完成）。

@@ -5,7 +5,7 @@
 > **涉及文件**：
 > - `source/Core/Include/Animation/T3DAnimationPlayer.h`
 > - `source/Core/Source/Animation/T3DAnimationPlayer.cpp`
-> - `source/Samples/SkeletalAnimationApp/`（验证）
+> - `source/Samples/13-SkeletalAnimationApp/`（验证）
 
 ---
 

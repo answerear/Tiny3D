@@ -1,4 +1,4 @@
-# ComputeApp：Compute Shader / UAV 验证 Sample 设计
+# 20-ComputeApp：Compute Shader / UAV 验证 Sample 设计
 
 > 为已落地的 RHI compute / UAV / indirect 能力补上**第一个真实调用方**。`RHI-Compute-UAV-Indirect-Draw-Design-todo.md` 的 A/B/C/D 四期共 26 项已全部合入，但 §11 的运行期验证一条都没执行过，代码库里也**没有任何一处调用 `dispatch()`**，`assets` 下**没有任何 compute shader 源文件**。本文设计这个缺失的验证 Sample。
 >
@@ -8,7 +8,7 @@
 >
 > - RHI 能力蓝图：`doc/todo/RHI-Compute-UAV-Indirect-Draw-Design-todo.md`（下称 **RHI-Compute 文档**；§6.7 典型调用序列、§9.2 跨编译风险、§11 验证方案由本文承接执行）
 > - GPU 读回与帧钩子：`doc/todo/GPU-Readback-onRender-Design-todo.md`（`map` / `unmap` 的时序约束，本文全部自检用例依赖它）
-> - Sample 骨架参考：`source/Samples/TextureApp`（读回冒烟 + 三个帧钩子）、`source/Samples/PostProcessingApp`（热键切用例、跨后端嵌入 shader、sample 自带 Behaviour）
+> - Sample 骨架参考：`source/Samples/06-TextureApp`（读回冒烟 + 三个帧钩子）、`source/Samples/19-PostProcessingApp`（热键切用例、跨后端嵌入 shader、sample 自带 Behaviour）
 > - Shader 工具链：`source/Tools/ShaderCrossCompiler`、`source/Tools/SampleShaderEmbedder/embed-sample-shaders.ps1`
 
 ---
@@ -51,7 +51,7 @@
 - **不追求粒子系统的物理正确性或美观。** 可视轨的唯一职责是「让人一眼看出 GPU 在算」，不是做粒子引擎。
 - **不用 compute 蒙皮当可视轨。** 评估过拿 Unity 式的 compute skinning（独立蒙皮 pass 把结果写进 GPU 缓冲，各 pass 复用）替换粒子，结论是**暂缓、另行立项**。三条理由：覆盖面上它给不了 groupshared / 原子 / indirect / `copyStructureCount` / 纹理 UAV，K4 / K5 / K7 / K8 一个都省不掉，它能替换的只有 K9 / K10；算错时嫌疑人太多（矩阵行列主序、骨骼矩阵乘序、权重归一化、顶点 stride 解码），与「验证 Sample 必须隔离被测对象」相冲；`AnimationPlayerMgr::update()` 在 CPU tick 上做蒙皮，而 compute 只能在 `onRender` 里录制，Sample 只能并列一条路而非接进引擎。
 
-  立项时可以直接复用的三条结论，记在这里免得重新讨论：① `AnimationPlayer::CPUSkinning()` 是引擎自带的 oracle，可逐顶点对拍，不必另写参考实现；② `SkeletalAnimationApp` 的手臂网格与骨架全部程序化生成，无资产依赖，隔离性比想象中好；③ 分三步放开变量能把隔离性找回来 —— 先让全部骨骼矩阵为单位阵（输出须与输入**逐字节相等**，此步只测绑定号 / stride 解码 / `uavBarrier` / vertex pulling，完全不碰蒙皮数学），再放开单骨骼纯旋转比对手算值，最后才跟 `CPUSkinning()` 对拍完整骨架。另注意它在当前 RHI 下**不是 Unity 的复刻**：输入端顶点缓冲不能当 CS 的 SRV、输出端 GL 不能把顶点缓冲当 UAV 写（§2.2），所以输入输出都得走 StructuredBuffer，VS 侧做 vertex pulling。这两条都是接口类型闸门而非能力缺失，RHI-Compute 文档 §12.8 已给出 1.5–2 人日的解法；若那笔改动先落地，蒙皮立项时就能直接读写网格自己的顶点缓冲，不必复制副本。
+  立项时可以直接复用的三条结论，记在这里免得重新讨论：① `AnimationPlayer::CPUSkinning()` 是引擎自带的 oracle，可逐顶点对拍，不必另写参考实现；② `13-SkeletalAnimationApp` 的手臂网格与骨架全部程序化生成，无资产依赖，隔离性比想象中好；③ 分三步放开变量能把隔离性找回来 —— 先让全部骨骼矩阵为单位阵（输出须与输入**逐字节相等**，此步只测绑定号 / stride 解码 / `uavBarrier` / vertex pulling，完全不碰蒙皮数学），再放开单骨骼纯旋转比对手算值，最后才跟 `CPUSkinning()` 对拍完整骨架。另注意它在当前 RHI 下**不是 Unity 的复刻**：输入端顶点缓冲不能当 CS 的 SRV、输出端 GL 不能把顶点缓冲当 UAV 写（§2.2），所以输入输出都得走 StructuredBuffer，VS 侧做 vertex pulling。这两条都是接口类型闸门而非能力缺失，RHI-Compute 文档 §12.8 已给出 1.5–2 人日的解法；若那笔改动先落地，蒙皮立项时就能直接读写网格自己的顶点缓冲，不必复制副本。
 
 ---
 
@@ -160,7 +160,7 @@ Application::onPostRender 负责：回读比对 + 断言
                 break;
 ```
 
-Sample 侧的封装（建议放 `ComputeKernel.h/.cpp`，只进 ComputeApp 工程）：
+Sample 侧的封装（建议放 `ComputeKernel.h/.cpp`，只进 20-ComputeApp 工程）：
 
 ```cpp
 /// 一个 compute 内核：持有 ShaderVariant、反射出的线程组尺寸，负责换算组数
@@ -183,7 +183,7 @@ private:
 
 `dispatchThreads` 用反射出来的 `numthreads` 做换算，而不是让调用点硬编码 `(N + 63) / 64`。这样 shader 改了 `numthreads` 不用同步改 C++，同时顺带验证了 C7（线程组尺寸反射）。
 
-`ShaderSourceSet` 是个按后端选源码的小结构，沿用 `PostProcessingApp` 已有的写法（`rendererName == RHIRenderer::OPENGL4` 之类的分支），不发明新机制。
+`ShaderSourceSet` 是个按后端选源码的小结构，沿用 `19-PostProcessingApp` 已有的写法（`rendererName == RHIRenderer::OPENGL4` 之类的分支），不发明新机制。
 
 ### 3.3 结构化缓冲怎么建
 
@@ -205,7 +205,7 @@ mOutBuffer = T3D_RENDER_RES_MGR.loadStructuredBuffer(
 
 ### 3.4 用例调度：一个 `ComputeCase` 表
 
-对齐 `PostProcessingApp` 的预设机制，但用例元数据里多两个字段：
+对齐 `19-PostProcessingApp` 的预设机制，但用例元数据里多两个字段：
 
 ```cpp
 struct ComputeCase
@@ -384,7 +384,7 @@ ctx->renderIndexedIndirect(drawArgsBuf, 0);
 
 ### 5.3 交互
 
-Desktop 键位，沿用 `PostProcessingApp` 的输入解耦写法（命令源 poll，不在 `Behaviour::onRender` 里做事）：
+Desktop 键位，沿用 `19-PostProcessingApp` 的输入解耦写法（命令源 poll，不在 `Behaviour::onRender` 里做事）：
 
 | 键 | 行为 |
 |---|------|
@@ -403,14 +403,14 @@ Desktop 键位，沿用 `PostProcessingApp` 的输入解耦写法（命令源 po
 ### 6.1 新增
 
 ```
-source/Samples/ComputeApp/
+source/Samples/20-ComputeApp/
 ├── ComputeApp.h / .cpp              # SampleWindowApp 派生，三个帧钩子 + 用例表
 ├── ComputeKernel.h / .cpp           # §3.2 的内核封装
 ├── ComputeCases.h / .cpp            # K0–K8 的 record / verify 实现
 ├── ParticleSystem.h / .cpp          # K9 / K10 可视轨
 ├── ComputeShaderSources.h / .cpp    # 按后端选源码（仿 PostProcessShaderSources.cpp）
 ├── ComputeControllerBehaviour.h/.cpp# 热键，需要 tiny3d_enable_reflection
-└── CMakeLists.txt                   # 复制 PostProcessingApp 的，改 set_project_name
+└── CMakeLists.txt                   # 复制 19-PostProcessingApp 的，改 set_project_name
 
 assets/samples/shaders/Compute*.cshader   # §4.1 的 10 个
 assets/samples/shaders/ParticleDraw.{vshader,pshader}
@@ -420,13 +420,13 @@ assets/samples/shaders/ParticleDraw.{vshader,pshader}
 
 | 文件 | 改动 |
 |------|------|
-| `source/Samples/CMakeLists.txt` | `add_subdirectory(ComputeApp)` |
+| `source/Samples/CMakeLists.txt` | `add_subdirectory(20-ComputeApp)` |
 | `source/CMakeLists.txt` | `TINY3D_BUILD_SAMPLES` 块内 `add_dependencies(ComputeApp T3DCore)` |
 | `source/Samples/Common/SampleShaders.h` | 声明 `COMPUTE_*` / `COMPUTE_*_GL` / `COMPUTE_*_GLES` / `COMPUTE_*_VK` 常量 |
 | `source/Samples/Common/SampleShaders_{hlsl,gl4,gles3,vk}.h` | 嵌入产物（脚本生成，不手改） |
 | `source/Tools/SampleShaderEmbedder/embed-sample-shaders.ps1` | 扩 `$jobs`（§4.3） |
 
-**不修改**：任何 `source/Core`、`source/Plugins/Renderer` 下的文件。ComputeApp 自带的 Behaviour 与 PostProcessingApp 同一套规矩 —— 只进本 target，类名不加 `T3D` 前缀，不进 T3DCore 的 CMake。
+**不修改**：任何 `source/Core`、`source/Plugins/Renderer` 下的文件。20-ComputeApp 自带的 Behaviour 与 19-PostProcessingApp 同一套规矩 —— 只进本 target，类名不加 `T3D` 前缀，不进 T3DCore 的 CMake。
 
 ---
 
@@ -436,7 +436,7 @@ assets/samples/shaders/ParticleDraw.{vshader,pshader}
 
 | 期 | 内容 | 预估 | 依赖 | 交付判定 |
 |----|------|------|------|---------|
-| **S0** | 脚手架：目录、CMake 两处注册、空 `ComputeApp` 能起窗口、K0 打印能力位 | 0.5d | 无 | 窗口起来，日志打出 `supportsCompute=1` |
+| **S0** | 脚手架：目录、CMake 两处注册、空 `20-ComputeApp` 能起窗口、K0 打印能力位 | 0.5d | 无 | 窗口起来，日志打出 `supportsCompute=1` |
 | **S1a** | **绑定号验证**：只做 K1，只跑 D3D11，跑通后立刻看 GL / ESSL 产物的 binding 号（§4.4） | 1d | S0 | D3D11 下 K1 passed；GL binding 号规律写进本文 |
 | **S1b** | K2 / K3 / K4 + 三后端跑通（K3 按实测定 `backendMask`） | 1.5d | S1a | 三后端 `K1..K4 all passed`，GL 若有不过的记账 |
 | **S2** | 可视轨 K9：粒子积分 + 手工 `renderInstanced` + CPU 对照模式 | 2d | S1b、O1 已确认 | 粒子在动；按 `C` 切 CPU 画面无差异 |
@@ -460,7 +460,7 @@ assets/samples/shaders/ParticleDraw.{vshader,pshader}
 
 1. **D3D11 debug layer 必开**（`T3D_DEBUG` 下 `init()` 已加 `D3D11_CREATE_DEVICE_DEBUG`）。跑完一轮自检 + 30 秒可视轨，output 窗口不得有任何 D3D11 ERROR / WARNING。UAV 与 SRV 同时绑同一资源、忘记 `uavBarrier` 都会在这里以 HAZARD 的形式暴露。
 2. **RenderDoc 抓帧核对**（项目已配好 RenderDoc MCP）。要看的：`Dispatch` 事件的 CS 阶段 u0/u1 槽有正确绑定；`DrawIndexedIndirect` 事件里 RenderDoc 解析出的参数缓冲内容与预期一致；粒子 draw 的 `InstanceCount` 是 65536。
-3. **退出时 `ReportLiveDeviceObjects`**，确认没有 UAV 视图残留。判定时别只看 UAV：拿一个不做手工绘制的 Sample（如 TextureApp）做对照，它退出时只剩 `Live ID3D11Device` 一条，多出来的每一条都要有解释。P10 就是这么发现的。
+3. **退出时 `ReportLiveDeviceObjects`**，确认没有 UAV 视图残留。判定时别只看 UAV：拿一个不做手工绘制的 Sample（如 06-TextureApp）做对照，它退出时只剩 `Live ID3D11Device` 一条，多出来的每一条都要有解释。P10 就是这么发现的。
 
 ### 8.2 两种 RHI 线程模式都要过
 
@@ -504,7 +504,7 @@ RHI-Compute 文档 §11.3 点名的：单线程模式下 `ENQUEUE_UNIQUE_COMMAND
 | P8 | 每帧稳定刷 `CSSETUNORDEREDACCESSVIEWS_HAZARD` + 强制把 VS / CS 的 SRV 置 NULL | P5 只解了「本帧 dispatch 完再绑 SRV」，没管跨帧：上一帧绘制留下的 VS SRV（粒子 / 可见列表）、剔除内核留下的 CS SRV（粒子）都还占着槽位，下一帧把同一块缓冲当 UAV 绑回去就撞 hazard | 谁绑谁收：绘制结束清 VS SRV 槽 0~1，剔除 dispatch 结束清 CS SRV 槽 0。**UAV 和 SRV 的解绑要对称到帧边界，不能只在一帧内自洽** |
 | P9 | 剔除 + 间接绘制模式下 `DrawIndexedInstancedIndirect` 报 `DEVICE_SHADER_LINKAGE_REGISTERINDEX`，说 `SV_VertexID` 的硬件寄存器在 IA 与 VS 之间对不上，整个 draw 被丢弃 | P4 的「不设 VertexDeclaration」意味着 IA 上留着**别人**的 input layout（管线 blit 的，或 CPU 对照路径的）。D3D11 的 input layout 是拿建它时那个 VS 的字节码定的，运行时把它的签名当作 IA 的输出签名来校验，换个 VS 就对不上 —— 而 `setVertexDeclaration` 不收 nullptr，没法解绑 | 按 `mDrawVS` 建一个只有一个占位 POSITION 属性的 VertexDeclaration（多余元素 D3D11 允许，少了才报错），绘制前设上，并绑个 dummy VB 免得再挨「顶点缓冲没绑」的警告 |
 
-| P10 | 退出时 `ReportLiveDeviceObjects` 报 13 个残留对象，refcount 约等于跑过的帧数（TextureApp 对照只剩 device 自己） | `setRenderTarget` 内部会 `backupRenderState()`，把当时绑着的整套状态 AddRef 一份，这份引用只有 `reset()` 会还 —— `T3DApplication.h:121` 的 `onRender` 注释写了「自己绑定的状态用完请 `ctx->reset()`」，手工绘制路径漏了这一步 | `record()` 在 `endPass()` 之后补 `ctx->reset()`。残留对象列表和手工绘制碰到的对象一一对应，是很好的定位线索 |
+| P10 | 退出时 `ReportLiveDeviceObjects` 报 13 个残留对象，refcount 约等于跑过的帧数（06-TextureApp 对照只剩 device 自己） | `setRenderTarget` 内部会 `backupRenderState()`，把当时绑着的整套状态 AddRef 一份，这份引用只有 `reset()` 会还 —— `T3DApplication.h:121` 的 `onRender` 注释写了「自己绑定的状态用完请 `ctx->reset()`」，手工绘制路径漏了这一步 | `record()` 在 `endPass()` 之后补 `ctx->reset()`。残留对象列表和手工绘制碰到的对象一一对应，是很好的定位线索 |
 
 P9 那个「不报错的兄弟」也值得记：同一个 VS、同一个野 input layout，`DrawInstanced` 一声不吭，只有走索引的 `DrawIndexedInstancedIndirect` 才校验并报错。所以**「非索引绘制没警告」不能推出 input layout 是干净的**。真正的解法是 RHI 支持 `setVertexDeclaration(nullptr)` → `IASetInputLayout(nullptr)`，本 Sample 受「不改 RHI」约束才用占位 layout 绕过去，这一条可以作为 RHI 的待办。
 
@@ -517,7 +517,7 @@ P6 的定位方式值得记一笔：颜色 clear 能上屏说明命令流没问�
 | 文档 | 关系 |
 |------|------|
 | `RHI-Compute-UAV-Indirect-Draw-Design-todo.md` | 本文是它 §11「验证方案」的执行载体。每个用例跑完后，§11.1 表格里对应行的状态、§8.2 各后端能力表的实测修正、§9.2 跨编译结论，都要回填过去。它的 §12.8（SRV 输入侧不能绑顶点缓冲）由本文 §1.2 的选题评估触发并回填，核查后确认是纯接口类型问题、1.5–2 人日可解；那笔改动**不在本 Sample 范围内**，但若先于 S1 落地，可给自检轨加一个「顶点缓冲当 `ByteAddressBuffer` 读」的用例 |
-| `GPU-Readback-onRender-Design-todo.md` | 本文全部自检用例依赖它的 `map` / `unmap` 与三个帧钩子。§6「Sample 如何升级」里点名的 BlitApp 尚未改造，本 Sample 是第二个真实使用者，用法要与 TextureApp 保持一致 |
+| `GPU-Readback-onRender-Design-todo.md` | 本文全部自检用例依赖它的 `map` / `unmap` 与三个帧钩子。§6「Sample 如何升级」里点名的 BlitApp 尚未改造，本 Sample 是第二个真实使用者，用法要与 06-TextureApp 保持一致 |
 | `PostProcessingApp-Design-todo.md` | 提供了「热键切用例 + 跨后端嵌入 shader + sample 自带 Behaviour」的完整先例，本文的交互层与工程结构照抄 |
 | `Shader-MultiBackend-Variant-Design-todo.md` | compute 是它未覆盖的第五个阶段，§4.4 的绑定号结论应回填 |
 | `ComputeApp-Android-Design-todo.md` | **本文 §7 S5 期的施工蓝图。** 用例矩阵、可视轨设计、`backendMask` 语义全部沿用，只替换输入层（热键 → 触摸手势）并增加 Android 平台。它同时记下了 GLES3 侧对应于本文 §9.1 P1–P10 的那批实测风险，其中「VS 侧 SSBO 在 ES 3.1 上是可选能力、`ParticleSystem::record` 没检查 `setVSStructuredBuffers` 返回值」一条会静默画错，须在上机前修掉 |

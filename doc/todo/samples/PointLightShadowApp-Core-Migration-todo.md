@@ -1,16 +1,16 @@
-# `PointLightShadowApp` 回归引擎接口整改方案
+# `25-PointLightShadowApp` 回归引擎接口整改方案
 
 > **登记日期**：2026-12-22
 >
 > **状态**：✅ 已完成（2026-12-22 D3D11 + OpenGL 4 双后端验收通过）
 >
-> **整改优先级**：P1（引擎能力已 100% 完备，且 `ReflectionProbeApp` 已跑通 6 台 `Camera` 渲染 Cubemap + `generateMips()` 的成熟范例）
+> **整改优先级**：P1（引擎能力已 100% 完备，且 `31-ReflectionProbeApp` 已跑通 6 台 `Camera` 渲染 Cubemap + `generateMips()` 的成熟范例）
 >
-> **定位**：`PointLightShadowApp`（G-03 Cubemap 按面渲染 + G-04 `generateMips()` VSM 点光源软阴影可视化验证 Sample）目前是**纯 RHI 裸绘实现**——场景几何不进引擎 `Scene`，`PointLightShadowBehaviour::onPostRender(RHIContext *ctx)` 手工完成 6 面阴影绘制与主房间绘制。本文档参考 `ReflectionProbeApp` 的成功架构，指导将 `PointLightShadowApp` 完整迁移至标准 `Scene` + `Mesh` + `Geometry` + `Material` + 多 `Camera` + `ForwardRenderPipeline`，彻底消除全部 `RHIContext` 与 `T3D_RENDER_STATE_MGR` 直调。
+> **定位**：`25-PointLightShadowApp`（G-03 Cubemap 按面渲染 + G-04 `generateMips()` VSM 点光源软阴影可视化验证 Sample）目前是**纯 RHI 裸绘实现**——场景几何不进引擎 `Scene`，`PointLightShadowBehaviour::onPostRender(RHIContext *ctx)` 手工完成 6 面阴影绘制与主房间绘制。本文档参考 `31-ReflectionProbeApp` 的成功架构，指导将 `25-PointLightShadowApp` 完整迁移至标准 `Scene` + `Mesh` + `Geometry` + `Material` + 多 `Camera` + `ForwardRenderPipeline`，彻底消除全部 `RHIContext` 与 `T3D_RENDER_STATE_MGR` 直调。
 >
 > **关联文件**：
-> - Sample：`source/Samples/PointLightShadowApp/PointLightShadowApp.h/.cpp`、`PointLightShadowBehaviour.h/.cpp`、`PointLightShadowShaders.h/.cpp`
-> - 参考范例：`source/Samples/ReflectionProbeApp/ReflectionProbeApp.cpp`、`ReflectionProbeBehaviour.cpp`、`ReflectionProbeShaders.cpp`
+> - Sample：`source/Samples/25-PointLightShadowApp/PointLightShadowApp.h/.cpp`、`PointLightShadowBehaviour.h/.cpp`、`PointLightShadowShaders.h/.cpp`
+> - 参考范例：`source/Samples/31-ReflectionProbeApp/ReflectionProbeApp.cpp`、`ReflectionProbeBehaviour.cpp`、`ReflectionProbeShaders.cpp`
 > - 关联文档：[`../RHI-D3D11-Modern-Engine-Gaps-todo.md`](../RHI-D3D11-Modern-Engine-Gaps-todo.md)（G-03、G-04、§7.1 第 8 条）
 
 ---
@@ -31,7 +31,7 @@
 ## 2. Core 引擎层前置检查
 
 - **Core 改动需求**：**无**。
-- 所有所需能力已在引擎中就绪并经 `ReflectionProbeApp` / `HiZOcclusionApp` 验证通过：
+- 所有所需能力已在引擎中就绪并经 `31-ReflectionProbeApp` / `32-HiZOcclusionApp` 验证通过：
   1. `T3D_TEXTURE_MGR.createRenderTexture(..., TEXTURE_TYPE::TT_CUBE, ..., kGPUGenerateMips)`；
   2. `RenderTarget::create(mDistanceCube, TextureSubresource::slice(face), mDepthCube, TextureSubresource::slice(face))`；
   3. 多 `Camera` 按 `order` 顺序依次渲染（`order = -10..-5` 渲染 6 个 Cubemap 阴影面，`order = 0` 渲染主场景）；
@@ -50,7 +50,7 @@ SceneRoot (cameraMask = kShadowLayerMask | kSceneLayerMask)
 ├── RoomRoot (cameraMask = kShadowLayerMask | kSceneLayerMask)
 │   ├── RoomVisGO       (cameraMask = kSceneLayerMask)  -> Mesh(SubMesh "#scene",  RoomSceneMaterial)
 │   └── RoomShadowGO    (cameraMask = kShadowLayerMask) -> Mesh(SubMesh "#shadow", RoomShadowMaterial)
-│   (共用同一个 Mesh 的 VB，或按 HiZOcclusionApp 双 SubMesh 拆分，避免任何重复顶点缓冲)
+│   (共用同一个 Mesh 的 VB，或按 32-HiZOcclusionApp 双 SubMesh 拆分，避免任何重复顶点缓冲)
 ├── PointLightRig (Transform3D 每帧由 Behaviour 设为 mLightPos)
 │   ├── LightMarkerGO   (cameraMask = kSceneLayerMask)  -> Sphere Mesh + EmissiveMarkerMaterial（随父节点移动，不再每帧改写 VB）
 │   ├── ShadowCam_+X    (order = -10, cullingMask = kShadowLayerMask, RT = mFaceTargets[0])
@@ -104,10 +104,10 @@ SceneRoot (cameraMask = kShadowLayerMask | kSceneLayerMask)
 ## 5. 验收清单
 
 1. **静态检查**：
-   - `source/Samples/PointLightShadowApp/` 下全局搜索 `T3DRHIContext`、`getActiveRHIContext`、`T3D_RENDER_STATE_MGR`、`T3D_RENDER_BUFFER_MGR`，匹配数均为 `0`。
+   - `source/Samples/25-PointLightShadowApp/` 下全局搜索 `T3DRHIContext`、`getActiveRHIContext`、`T3D_RENDER_STATE_MGR`、`T3D_RENDER_BUFFER_MGR`，匹配数均为 `0`。
 2. **视觉与功能验收（D3D11 + GL4 双后端）**：
    - 点光源小球沿椭圆轨道上下浮动，柱子、箱子、悬空搁板的 VSM 软阴影从光源向外实时投射，6 个 Cube 面拼接无缝、无面翻转/错位；
    - 阴影柔和度（`SampleLevel(..., mip = 1.5)` 依赖 `generateMips()`）与原版一致；
    - 在支持/不支持自定义 Shader 的后端均不崩溃、无黑屏，日志无 `ERROR` / 意外 `WARNING`。
 3. **可选补充校验**：
-   - 可参考 `ReflectionProbeApp` 在第 2 帧对 `mDistanceCube` mip 0 与 mip 2 做一次只读 `map/unmap` 校验，确认 `generateMips()` 产出了有效非零距离与方差数据。
+   - 可参考 `31-ReflectionProbeApp` 在第 2 帧对 `mDistanceCube` mip 0 与 mip 2 做一次只读 `map/unmap` 校验，确认 `generateMips()` 产出了有效非零距离与方差数据。

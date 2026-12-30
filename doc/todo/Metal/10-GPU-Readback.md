@@ -11,7 +11,7 @@
 ## 2. 改动范围
 
 - `source/Plugins/Renderer/Metal/Source/T3DMetalContext.mm`：`Impl`、`fillCapabilities`、帧提交/销毁、读回接口。仅在 `Metal/Tests/` 扩展 01 计划新增的 macOS `MetalRHIProbe.app`，新增独立 RHI 用例 `readback`。
-- E-5b 只允许在 `source/Samples/HiZOcclusionApp/HiZOcclusionShaders.cpp` 补 Metal 选择与 MSL 源码。该 App 虽有 `MACOSX_BUNDLE` 目标，仍缺 macOS 运行时打包；补打包或改样例逻辑属 E-10，待确认。不改 Core、其他后端或工具链。
+- E-5b 只允许在 `source/Samples/32-HiZOcclusionApp/HiZOcclusionShaders.cpp` 补 Metal 选择与 MSL 源码。该 App 虽有 `MACOSX_BUNDLE` 目标，仍缺 macOS 运行时打包；补打包或改样例逻辑属 E-10，待确认。不改 Core、其他后端或工具链。
 
 ## 3. 实现与错误处理
 

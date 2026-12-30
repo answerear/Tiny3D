@@ -4,7 +4,7 @@
 >
 > **任务**：`P0-10`、`P0-11`、`P0-12`、`P1-9`、`P1-10b`。粗估 **4～6 人天**（含探针用例与验收，不含待批准项）。
 >
-> **范围**：`source/Plugins/Renderer/Metal/`（下称 `Metal/`）的上下文、缓冲包装、格式映射与 `Tests/`。E-5a 仅补 `source/Samples/DynamicBatchApp/DynamicBatchApp.cpp` 和 `Common/SampleShaders_msl.h` 的 macOS MSL。不得为测试改 Core；RmlUi 接入 E-9、额外样例逻辑或打包 E-10 必须先确认。
+> **范围**：`source/Plugins/Renderer/Metal/`（下称 `Metal/`）的上下文、缓冲包装、格式映射与 `Tests/`。E-5a 仅补 `source/Samples/22-DynamicBatchApp/DynamicBatchApp.cpp` 和 `Common/SampleShaders_msl.h` 的 macOS MSL。不得为测试改 Core；RmlUi 接入 E-9、额外样例逻辑或打包 E-10 必须先确认。
 
 ## 1. 目标与依赖
 
@@ -44,11 +44,11 @@
 ### 2.5 重置与样例边界（`P1-9`、E-5a）
 
 - `reset()` 先按 §2.1 落实旧目标清屏，再解除目标、附件、格式和采样状态；清空 VS/PS Pending 及 dirty mask、VB/IB、顶点声明、shader 和管线状态引用，恢复图元、视口、裁剪及 pending 标志。按 `RHIContext::setBlendConstant` 契约保留 `blendConstant`，新 encoder 重发；不提前释放在途数据，不在 reset 提交整帧。
-- `DynamicBatchApp.cpp` 的 `buildShadowPass` 和 `buildForwardPass` 目前缺少 macOS 分支，新增 Shadow VS、Forward VS/PS 的声明与 MSL 源码、长度。仅 VS 的 ShadowCaster 留到 [04](./04-Shadow-DepthOnly-And-MSAA.md) 复测。HUD 经 Core `UICanvas` 接入，可独立于阴影验证。专用样例 `RmlUiApp` 留到 [03](./03-MSL-Reflection-And-Console-Toolchain.md) 资源就绪且 E-9 获批后；两者均非本篇验收依赖，不删 HUD、不绕过阴影来换取通过。
+- `DynamicBatchApp.cpp` 的 `buildShadowPass` 和 `buildForwardPass` 目前缺少 macOS 分支，新增 Shadow VS、Forward VS/PS 的声明与 MSL 源码、长度。仅 VS 的 ShadowCaster 留到 [04](./04-Shadow-DepthOnly-And-MSAA.md) 复测。HUD 经 Core `UICanvas` 接入，可独立于阴影验证。专用样例 `21-RmlUiApp` 留到 [03](./03-MSL-Reflection-And-Console-Toolchain.md) 资源就绪且 E-9 获批后；两者均非本篇验收依赖，不删 HUD、不绕过阴影来换取通过。
 
 ## 3. 四层验收
 
-实施后，在仓库根目录沿用总纲 §2 同一 Bash 会话及验证环境。`HelloApp` 的启动回调只写日志，确认启动后正常退出。
+实施后，在仓库根目录沿用总纲 §2 同一 Bash 会话及验证环境。`01-HelloApp` 的启动回调只写日志，确认启动后正常退出。
 
 ```bash
 metal_build MetalRenderer HelloApp MetalRHIProbe
@@ -58,7 +58,7 @@ metal_run MetalRHIProbe dynamic-write
 ```
 
 1. **构建**：目标全部成功，两个 App 均含本次 Metal 插件，探针已注册两个用例。
-2. **启动**：确认 Metal 设备、窗口与 drawable。`HelloApp` 只作启动冒烟；即使窗口有颜色，也不能证明执行过清屏。
+2. **启动**：确认 Metal 设备、窗口与 drawable。`01-HelloApp` 只作启动冒烟；即使窗口有颜色，也不能证明执行过清屏。
 3. **功能命中**：探针经真实 RHI 录制，使用 01 的测试侧观测与 GPU 完成后像素比对，分项记录次数。
    - `clear-switch`：单独一帧显式绑窗口、清屏、直接 `endRender`，断言未调 `beginPass`、Draw 数为 0、清屏 Pass 数大于 0；在 present 前采集 drawable 像素并核对指定颜色。另测离屏 A 清红 → 切 B 清绿 → `resetRenderTarget`，再测清屏后直接 `reset()`，逐目标核对颜色。跨 Pass 分别验证深度和模板保留、窗口模板测试、负原点/极大范围/空交集/禁用裁剪和 reset 后无残留但混合常量保留；非法附件和未知格式必须拒绝。
    - `dynamic-write`：连续运行至少 60 秒且跨多轮三帧槽，动态 VB/IB/CB 分别在同帧执行“discard 写 A → Draw → discard 写 B → Draw → 局部改 C → Draw”，比对三个区域的几何与颜色、未改区和跨帧复用值。另测权限、偏移、越界拒绝；在 Metal 测试配置中注入取 drawable、建命令缓冲、建 encoder 失败及完成回调错误分支，核对每次获票和归还，排空后 3 槽可用，无死锁或重复释放。
@@ -71,4 +71,4 @@ metal_run MetalRHIProbe dynamic-write
 - [ ] `P0-10`：帧票与在途引用成对回收，同帧多次 discard、局部写和跨帧复用正确。
 - [ ] `P1-9`：reset 清状态并保留混合常量。
 - [ ] E-5a：补齐 DynamicBatch 的三段 macOS MSL，登记后续联测条件。
-- [ ] 留存 `HelloApp` 启动和两个探针用例的四层验收证据。
+- [ ] 留存 `01-HelloApp` 启动和两个探针用例的四层验收证据。

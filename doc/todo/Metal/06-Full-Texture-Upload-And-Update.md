@@ -45,9 +45,9 @@ metal_run SkyboxApp &&
 metal_run TextureUpdateApp
 ```
 
-1. 确认构建、各进程启动及实际 Metal 设备。`TextureUpdateApp` **未覆盖 1D**：Probe 用 `PixelBuffer1DDesc` 经 `loadPixelBuffer1D` 建可更新 1D/1DArray，MSL 采样已知色条；整段及非零 x 局部更新，核对目标层和未修改边界。再测 2D/数组、3D 非零 z、Cube/CubeArray 分面分 mip、带填充行距和层距、BC3 块及尾 mip。
+1. 确认构建、各进程启动及实际 Metal 设备。`29-TextureUpdateApp` **未覆盖 1D**：Probe 用 `PixelBuffer1DDesc` 经 `loadPixelBuffer1D` 建可更新 1D/1DArray，MSL 采样已知色条；整段及非零 x 局部更新，核对目标层和未修改边界。再测 2D/数组、3D 非零 z、Cube/CubeArray 分面分 mip、带填充行距和层距、BC3 块及尾 mip。
 2. 用可写 Private 颜色纹理测帧外上传后首帧采样、帧内 Draw A → 更新 → Draw B，两区分别保持旧色/新色。负测短初值、非法 pitch、未对齐块、越界、不可变目标及测试私有失败注入。用越过远面的几何比较 Clip/Clamp，越界 UV 检查三种边界色和 alpha。
-3. `SkyboxApp` 对照 `+X, -X, +Y, -Y, +Z, -Z` 及接缝；`TextureUpdateApp` 核对动态展台、BC3、数组、体积和反射球无占位。10 前用已知颜色、GPU 捕获或测试私有原生校验，不依赖 RHI 读回。记录路径计数和结果；Probe 全部命中、结果一致、Metal 验证无错误才输出 `CASE texture-upload PASS`，否则 `CASE texture-upload FAIL` 并非零退出。必测零执行、回退或 SKIP 均不能 PASS。
+3. `16-SkyboxApp` 对照 `+X, -X, +Y, -Y, +Z, -Z` 及接缝；`29-TextureUpdateApp` 核对动态展台、BC3、数组、体积和反射球无占位。10 前用已知颜色、GPU 捕获或测试私有原生校验，不依赖 RHI 读回。记录路径计数和结果；Probe 全部命中、结果一致、Metal 验证无错误才输出 `CASE texture-upload PASS`，否则 `CASE texture-upload FAIL` 并非零退出。必测零执行、回退或 SKIP 均不能 PASS。
 
 ## 5. 执行勾选清单
 

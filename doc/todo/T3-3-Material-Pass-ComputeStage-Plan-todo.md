@@ -31,7 +31,7 @@
    - `source/Core/Include/Material/T3DPassInstance.h:287-297` 只有 `mCurrentVS/PS/GS/HS/DS`，没有 `mCurrentCS`；
    - `PassInstance::setFloat` / `setVector` / `setMatrix` / `setTexture` 等模板转发以及 `PassInstance::bind(RHIContext *ctx, Material *material)` 均未处理 Compute 阶段。
 
-这导致在 `ComputeApp` 中无法通过 `.tshader` / `Material` 管理 Compute Shader，被迫在业务层手造 dummy `Shader` / `Technique` / `Pass` 绕过 `Pass::addShaderVariant`（见 `ComputeApp-Sample-Design-todo.md §9.1 P2`）。
+这导致在 `20-ComputeApp` 中无法通过 `.tshader` / `Material` 管理 Compute Shader，被迫在业务层手造 dummy `Shader` / `Technique` / `Pass` 绕过 `Pass::addShaderVariant`（见 `ComputeApp-Sample-Design-todo.md §9.1 P2`）。
 
 ---
 
