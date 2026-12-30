@@ -105,7 +105,7 @@ build-vs2019-x64-debug.bat
 
 该脚本会完成 configure 并执行 `cmake --build . --config Debug` 编译全部引擎库、编辑器、工具与 Samples，完成后打开工程。
 
-> **为什么构建脚本未开启 MSBuild 多项目并行（`-m`）**：`ResourceApp` 与 `SkyboxApp` 的 `POST_BUILD` 都会调用 `BundleBuilder` 打包并拷贝同一份 `assets/samples/bundle`，多项目并行构建时可能相互冲突报 `MSB3073`。在 VS IDE 内单独编译或运行某个 Sample / `TinyEditor` 无此影响。
+> **为什么构建脚本未开启 MSBuild 多项目并行（`-m`）**：`14-ResourceApp` 与 `16-SkyboxApp` 的 `POST_BUILD` 都会调用 `BundleBuilder` 打包并拷贝同一份 `assets/samples/bundle`，多项目并行构建时可能相互冲突报 `MSB3073`。在 VS IDE 内单独编译或运行某个 Sample / `TinyEditor` 无此影响。
 
 #### 方式 C：仅刷新已有工程（不清空构建目录）
 
@@ -116,7 +116,7 @@ build-vs2019-x64-debug.bat
 - 构建产物默认输出至：`source\bin\Windows\Debug\`（或 `Release\`）。
 - 在 Visual Studio 中将任一目标设为**启动项目**并按 `F5` 运行，例如：
   - 编辑器：`TinyEditor` / `TinyLauncher`
-  - 示例程序：`HelloApp`、`GeometryApp`、`LightApp`、`ShadowApp`、`ComputeApp`、`RmlUiApp` 等
+  - 示例程序：`01-HelloApp`、`05-GeometryApp`、`11-LightApp`、`12-ShadowApp`、`20-ComputeApp`、`21-RmlUiApp` 等
 
 ---
 
@@ -140,7 +140,7 @@ Android 端使用 Android Studio + Gradle + NDK CMake 构建，默认启用 **Op
 ### 3.2 构建与运行
 
 1. 使用 Android Studio 直接打开对应目录（无需手动跑 CMake）：
-   - 运行样例：`source/Samples/<AppName>/Android`（如 `source/Samples/HelloApp/Android`、`source/Samples/ComputeApp/Android`）
+   - 运行样例：`source/Samples/<AppName>/Android`（如 `source/Samples/01-HelloApp/Android`、`source/Samples/20-ComputeApp/Android`）
    - 仅编引擎库：`source/Platform/Android`
 2. 首次 Gradle Sync / Build 时，`source/Platform/Android/tiny3d-build-host-rpp.gradle` 会自动先在 Windows 宿主机构建 `source/bin/Windows/<Config>/rpp.exe`，随后触发 NDK CMake 完成交叉编译并打包 APK。
 3. 连接真机或启动模拟器直接 Run 即可。
@@ -196,7 +196,7 @@ Android 端使用 Android Studio + Gradle + NDK CMake 构建，默认启用 **Op
 | `TINY3D_BUILD_SAMPLES` | `ON`（桌面端） | 是否构建 `source/Samples/` 下的示例程序 |
 | `TINY3D_BUILD_EDITOR` | `ON`（桌面端） | 是否构建 `TinyEditor`、`TinyLauncher` 与 `TinyPlayer` |
 | `TINY3D_BUILD_TOOLS` | `ON`（桌面端） | 是否构建 `rpp`、`ShaderCrossCompiler`、`MeshConverter` 等工具 |
-| `TINY3D_BUILD_RMLUI` | `ON` | 是否构建 RmlUi 运行时 UI 插件与 `RmlUiApp` |
+| `TINY3D_BUILD_RMLUI` | `ON` | 是否构建 RmlUi 运行时 UI 插件与 `21-RmlUiApp` |
 | `TINY3D_COPY_RESOURCE` | `OFF`（脚本默认传 `ON`） | 是否拷贝编辑器资源并生成多语言头文件 `Language.h` |
 | `TINY3D_INCREMENTAL_RTTR` | `ON` | 是否在构建期运行 `rpp` 增量生成反射代码 |
 
