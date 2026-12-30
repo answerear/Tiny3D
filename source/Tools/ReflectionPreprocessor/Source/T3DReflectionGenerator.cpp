@@ -484,7 +484,9 @@ namespace Tiny3D
             String str = arg;
             if (StringUtil::match(str, "-I*", true))
             {
-                StringUtil::replaceAll(str, "-I", "");
+                // 只剥离参数前缀 "-I"，不能用 replaceAll，否则路径中包含 "-I"
+                //（如 ".../Samples/18-InputApp"）会被误删导致头文件被当作工程外文件跳过。
+                str.erase(0, 2);
                 mIncludePathes.push_back(str);
             }
         }
