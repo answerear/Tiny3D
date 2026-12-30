@@ -2,7 +2,7 @@
 # This file is part of Tiny3D (Tiny 3D Graphic Rendering Engine)
 #-------------------------------------------------------------------------------
 
-set_project_name(HiZOcclusionApp)
+set_project_name(ReversedZApp)
 
 if (MSVC)
     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} /ENTRY:mainCRTStartup ")
@@ -91,6 +91,13 @@ elseif (TINY3D_OS_MACOSX)
         T3DCore
         rttr_core
         )
+
+    set_target_properties(${BIN_NAME}
+        PROPERTIES
+        XCODE_ATTRIBUTE_LD_RUNPATH_SEARCH_PATHS "@executable_path"
+        )
+
+    tiny3d_setup_macos_sample(${BIN_NAME})
 endif ()
 
 set_property(TARGET ${BIN_NAME} PROPERTY FOLDER "Samples")
@@ -98,7 +105,7 @@ tiny3d_deploy_sample(${BIN_NAME})
 
 tiny3d_enable_reflection(${BIN_NAME}
     SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}
-    GENERATED_DIR ${TINY3D_GENERATED_BASE_DIR}/Samples/HiZOcclusionApp/Generated
+    GENERATED_DIR ${TINY3D_GENERATED_BASE_DIR}/Samples/33-ReversedZApp/Generated
     SETTINGS_DIR ${CMAKE_CURRENT_BINARY_DIR}/Reflect
     BASE_SETTINGS ${CMAKE_SOURCE_DIR}/nmake/Core/Runtime/ReflectionSettings.json
     EXTRA_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}

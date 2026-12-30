@@ -2,8 +2,7 @@
 # This file is part of Tiny3D (Tiny 3D Graphic Rendering Engine)
 #-------------------------------------------------------------------------------
 
-set_project_name(TextureUpdateApp)
-
+set_project_name(HiZOcclusionApp)
 
 if (MSVC)
     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} /ENTRY:mainCRTStartup ")
@@ -74,15 +73,10 @@ elseif (TINY3D_OS_LINUX)
         T3DCore
         rttr_core
         )
-
-    install(TARGETS ${BIN_NAME}
-        RUNTIME DESTINATION bin/debug CONFIGURATIONS Debug
-        LIBRARY DESTINATION bin/debug CONFIGURATIONS Debug
-        ARCHIVE DESTINATION lib/debug CONFIGURATIONS Debug
-        )
 elseif (TINY3D_OS_MACOSX)
     add_executable(
-        ${BIN_NAME} MACOSX_BUNDLE
+        ${BIN_NAME}
+        MACOSX_BUNDLE
         ${SOURCE_FILES}
         )
 
@@ -97,17 +91,14 @@ elseif (TINY3D_OS_MACOSX)
         T3DCore
         rttr_core
         )
-
-    tiny3d_setup_macos_sample(${BIN_NAME})
 endif ()
 
-# Setup project folder
 set_property(TARGET ${BIN_NAME} PROPERTY FOLDER "Samples")
 tiny3d_deploy_sample(${BIN_NAME})
 
 tiny3d_enable_reflection(${BIN_NAME}
     SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}
-    GENERATED_DIR ${TINY3D_GENERATED_BASE_DIR}/Samples/TextureUpdateApp/Generated
+    GENERATED_DIR ${TINY3D_GENERATED_BASE_DIR}/Samples/32-HiZOcclusionApp/Generated
     SETTINGS_DIR ${CMAKE_CURRENT_BINARY_DIR}/Reflect
     BASE_SETTINGS ${CMAKE_SOURCE_DIR}/nmake/Core/Runtime/ReflectionSettings.json
     EXTRA_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}

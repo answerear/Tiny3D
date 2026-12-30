@@ -58,7 +58,7 @@
     {
       "id": "ReadbackApp",
       "sample": "ReadbackApp",
-      "outputDir": "source/Samples/ReadbackApp/Generated",
+      "outputDir": "source/Samples/35-ReadbackApp/Generated",
       "filePrefix": "ReadbackShaders",
       "linkage": "internal",
       "namespace": "Tiny3D::ReadbackGenerated",
@@ -67,7 +67,7 @@
     {
       "id": "ResizeWindowApp",
       "sample": "ResizeWindowApp",
-      "outputDir": "source/Samples/ResizeWindowApp/Generated",
+      "outputDir": "source/Samples/34-ResizeWindowApp/Generated",
       "filePrefix": "ResizeWindowShaders",
       "linkage": "internal",
       "namespace": "Tiny3D::ResizeWindowGenerated",
@@ -76,7 +76,7 @@
     {
       "id": "GPUQueryApp",
       "sample": "GPUQueryApp",
-      "outputDir": "source/Samples/GPUQueryApp/Generated",
+      "outputDir": "source/Samples/36-GPUQueryApp/Generated",
       "filePrefix": "GPUQueryShaders",
       "linkage": "internal",
       "namespace": "Tiny3D::GPUQueryGenerated",
@@ -85,7 +85,7 @@
     {
       "id": "OcclusionCullingApp",
       "sample": "OcclusionCullingApp",
-      "outputDir": "source/Samples/OcclusionCullingApp/Generated",
+      "outputDir": "source/Samples/26-OcclusionCullingApp/Generated",
       "filePrefix": "OcclusionCullingShaders",
       "linkage": "internal",
       "namespace": "Tiny3D::OcclusionCullingGenerated",
@@ -94,7 +94,7 @@
     {
       "id": "PointLightShadowApp",
       "sample": "PointLightShadowApp",
-      "outputDir": "source/Samples/PointLightShadowApp/Generated",
+      "outputDir": "source/Samples/25-PointLightShadowApp/Generated",
       "filePrefix": "PointLightShadowShaders",
       "linkage": "internal",
       "namespace": "Tiny3D::PointLightShadowGenerated",
@@ -103,7 +103,7 @@
     {
       "id": "TextureUpdateApp",
       "sample": "TextureUpdateApp",
-      "outputDir": "source/Samples/TextureUpdateApp/Generated",
+      "outputDir": "source/Samples/29-TextureUpdateApp/Generated",
       "filePrefix": "TextureUpdateShaders",
       "linkage": "internal",
       "namespace": "Tiny3D::TextureUpdateGenerated",
@@ -112,7 +112,7 @@
     {
       "id": "ReflectionProbeApp",
       "sample": "ReflectionProbeApp",
-      "outputDir": "source/Samples/ReflectionProbeApp/Generated",
+      "outputDir": "source/Samples/31-ReflectionProbeApp/Generated",
       "filePrefix": "ReflectionProbeShaders",
       "linkage": "internal",
       "namespace": "Tiny3D::ReflectionProbeGenerated",
@@ -121,7 +121,7 @@
     {
       "id": "SoftParticleApp",
       "sample": "SoftParticleApp",
-      "outputDir": "source/Samples/SoftParticleApp/Generated",
+      "outputDir": "source/Samples/27-SoftParticleApp/Generated",
       "filePrefix": "SoftParticleShaders",
       "linkage": "internal",
       "namespace": "Tiny3D::SoftParticleGenerated",
@@ -130,7 +130,7 @@
     {
       "id": "ReversedZApp",
       "sample": "ReversedZApp",
-      "outputDir": "source/Samples/ReversedZApp/Generated",
+      "outputDir": "source/Samples/33-ReversedZApp/Generated",
       "filePrefix": "ReversedZShaders",
       "linkage": "internal",
       "namespace": "Tiny3D::ReversedZGenerated",
@@ -139,7 +139,7 @@
     {
       "id": "HiZOcclusionApp",
       "sample": "HiZOcclusionApp",
-      "outputDir": "source/Samples/HiZOcclusionApp/Generated",
+      "outputDir": "source/Samples/32-HiZOcclusionApp/Generated",
       "filePrefix": "HiZOcclusionShaders",
       "linkage": "internal",
       "namespace": "Tiny3D::HiZOcclusionGenerated",
@@ -148,7 +148,7 @@
     {
       "id": "ClearColorMRTApp",
       "sample": "ClearColorMRTApp",
-      "outputDir": "source/Samples/ClearColorMRTApp/Generated",
+      "outputDir": "source/Samples/30-ClearColorMRTApp/Generated",
       "filePrefix": "ClearColorMRTShaders",
       "linkage": "internal",
       "namespace": "Tiny3D::ClearColorMRTGenerated",
@@ -157,7 +157,7 @@
     {
       "id": "OITApp",
       "sample": "OITApp",
-      "outputDir": "source/Samples/OITApp/Generated",
+      "outputDir": "source/Samples/28-OITApp/Generated",
       "filePrefix": "OITShaders",
       "linkage": "internal",
       "namespace": "Tiny3D::OITGenerated",
@@ -166,7 +166,7 @@
     {
       "id": "ComputeApp",
       "sample": "ComputeApp",
-      "outputDir": "source/Samples/ComputeApp/Generated",
+      "outputDir": "source/Samples/20-ComputeApp/Generated",
       "filePrefix": "ComputeShaders",
       "linkage": "internal",
       "namespace": "Tiny3D::ComputeGenerated",
@@ -175,7 +175,7 @@
     {
       "id": "HDRApp",
       "sample": "HDRApp",
-      "outputDir": "source/Samples/HDRApp/Generated",
+      "outputDir": "source/Samples/23-HDRApp/Generated",
       "filePrefix": "HDRBloomComputeShaders",
       "linkage": "internal",
       "namespace": "Tiny3D::HDRBloomComputeGenerated",
@@ -2165,7 +2165,7 @@
       "symbol": "COMPUTE_TWO_SAMPLERS_PS",
       "targets": ["hlsl"],
       "exceptions": {
-        "glsl": { "status": "unsupported", "reason": "Registered test fixture: K25 GL path intentionally feeds legacy SPIRV_Cross_Combined naming without register numbers (source/Samples/ComputeApp/ComputeLegacyTestShaders.h) to cover GL4ContextBase::parseCombinedSamplerName fallback." },
+        "glsl": { "status": "unsupported", "reason": "Registered test fixture: K25 GL path intentionally feeds legacy SPIRV_Cross_Combined naming without register numbers (source/Samples/20-ComputeApp/ComputeLegacyTestShaders.h) to cover GL4ContextBase::parseCombinedSamplerName fallback." },
         "essl": { "status": "unsupported", "reason": "K25 two samplers case backendMask is D3D11 | GL4." },
         "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute/SSBO support (compute=0); dummy kDummyVK placeholder removed." },
         "msl_macos": { "status": "unsupported", "reason": "Metal path not enabled in ComputeApp and Metal compute UAV reflection not yet implemented." },

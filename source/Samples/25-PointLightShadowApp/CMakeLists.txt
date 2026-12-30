@@ -5,7 +5,7 @@
 # Feel free to make use of it in any way you like.
 #-------------------------------------------------------------------------------
 
-set_project_name(SoftParticleApp)
+set_project_name(PointLightShadowApp)
 
 
 if (MSVC)
@@ -226,7 +226,7 @@ tiny3d_deploy_sample(${BIN_NAME})
 
 tiny3d_enable_reflection(${BIN_NAME}
     SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}
-    GENERATED_DIR ${TINY3D_GENERATED_BASE_DIR}/Samples/SoftParticleApp/Generated
+    GENERATED_DIR ${TINY3D_GENERATED_BASE_DIR}/Samples/25-PointLightShadowApp/Generated
     SETTINGS_DIR ${CMAKE_CURRENT_BINARY_DIR}/Reflect
     BASE_SETTINGS ${CMAKE_SOURCE_DIR}/nmake/Core/Runtime/ReflectionSettings.json
     EXTRA_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}

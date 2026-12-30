@@ -23,7 +23,7 @@
 @rem
 @rem SAFETY: a few directories that .gitignore lists are in fact tracked, so they
 @rem hold committed files despite being "ignored":
-@rem   Samples/InputApp/Android/.gradle      gradle cache, committed by accident
+@rem   Samples/18-InputApp/Android/.gradle   gradle cache, committed by accident
 @rem   Samples/PlatformApp/Android/app/libs  prebuilt .so for armeabi / x86
 @rem Deleting those would destroy repository content, so every candidate is checked
 @rem against `git ls-files` first and anything git knows about is skipped and

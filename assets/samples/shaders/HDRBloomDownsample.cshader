@@ -3,7 +3,7 @@
 
 // HDRApp Bloom 下采样：SRV 选 mip N-1，UAV 写 mip N（G-05 子资源绑定）。
 // SRV 只露出一级 mip，所以着色器里的 mip 0 就是被选中的那一级。
-// 权威 HLSL 源，由 SampleShaderEmbedder 离线跨编译并内嵌至 source/Samples/HDRApp/Generated/HDRBloomComputeShaders_*.h。
+// 权威 HLSL 源，由 SampleShaderEmbedder 离线跨编译并内嵌至 source/Samples/23-HDRApp/Generated/HDRBloomComputeShaders_*.h。
 
 Texture2D<float4> _MainTex : register(t0);
 #if defined(HDR_BLOOM_FMT_RGBA32F)

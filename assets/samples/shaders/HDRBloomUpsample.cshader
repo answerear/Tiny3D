@@ -2,7 +2,7 @@
 #pragma target 5.0
 
 // HDRApp Bloom 上采样：t0 为下采样链 mip N，t1 为更粗一级（mip N+1），UAV 写上采样链 mip N（G-05 子资源绑定）。
-// 权威 HLSL 源，由 SampleShaderEmbedder 离线跨编译并内嵌至 source/Samples/HDRApp/Generated/HDRBloomComputeShaders_*.h。
+// 权威 HLSL 源，由 SampleShaderEmbedder 离线跨编译并内嵌至 source/Samples/23-HDRApp/Generated/HDRBloomComputeShaders_*.h。
 
 Texture2D<float4> _MainTex : register(t0);
 Texture2D<float4> _BloomTex : register(t1);

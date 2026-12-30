@@ -31,7 +31,7 @@
 	@goto end
 )
 
-@rem Omit -m: both ResourceApp and SkyboxApp POST_BUILD steps run
+@rem Omit -m: both 14-ResourceApp and 16-SkyboxApp POST_BUILD steps run
 @rem bundlebuilder against the same assets/samples/bundle and copy to the
 @rem same output directory; parallel builds race and fail with MSB3073.
 @cmake --build . --config Debug

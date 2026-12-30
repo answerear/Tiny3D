@@ -109,7 +109,7 @@ tiny3d_deploy_sample(${BIN_NAME})
 
 tiny3d_enable_reflection(${BIN_NAME}
     SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}
-    GENERATED_DIR ${TINY3D_GENERATED_BASE_DIR}/Samples/OITApp/Generated
+    GENERATED_DIR ${TINY3D_GENERATED_BASE_DIR}/Samples/28-OITApp/Generated
     SETTINGS_DIR ${CMAKE_CURRENT_BINARY_DIR}/Reflect
     BASE_SETTINGS ${CMAKE_SOURCE_DIR}/nmake/Core/Runtime/ReflectionSettings.json
     EXTRA_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}

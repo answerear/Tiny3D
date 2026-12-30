@@ -1,11 +1,8 @@
 #-------------------------------------------------------------------------------
-# This file is part of the CMake build system for Tiny3D
-#
-# The contents of this file are placed in the public domain.
-# Feel free to make use of it in any way you like.
+# This file is part of Tiny3D (Tiny 3D Graphic Rendering Engine)
 #-------------------------------------------------------------------------------
 
-set_project_name(ClearColorMRTApp)
+set_project_name(TextureUpdateApp)
 
 
 if (MSVC)
@@ -104,12 +101,13 @@ elseif (TINY3D_OS_MACOSX)
     tiny3d_setup_macos_sample(${BIN_NAME})
 endif ()
 
+# Setup project folder
 set_property(TARGET ${BIN_NAME} PROPERTY FOLDER "Samples")
 tiny3d_deploy_sample(${BIN_NAME})
 
 tiny3d_enable_reflection(${BIN_NAME}
     SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}
-    GENERATED_DIR ${TINY3D_GENERATED_BASE_DIR}/Samples/ClearColorMRTApp/Generated
+    GENERATED_DIR ${TINY3D_GENERATED_BASE_DIR}/Samples/29-TextureUpdateApp/Generated
     SETTINGS_DIR ${CMAKE_CURRENT_BINARY_DIR}/Reflect
     BASE_SETTINGS ${CMAKE_SOURCE_DIR}/nmake/Core/Runtime/ReflectionSettings.json
     EXTRA_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}
