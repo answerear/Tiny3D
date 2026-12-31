@@ -137,6 +137,11 @@ namespace Tiny3D
         void rebuildRuntimeMapFromSerializedUUIDs();
 
         /**
+         * \brief 可检查地按序列化 UUID 数组重建运行时映射：校验等长、模板键唯一、实例归属与目标完整性；先构造候选表再交换，失败保留原表
+         */
+        TResult rebuildRuntimeMapFromSerializedUUIDsChecked();
+
+        /**
          * \brief 用模板 UUID 在运行时映射中查找实例对象
          * \param [in] templateUUID : 模板对象 UUID
          * \return 命中返回对应 Object；映射中没有该键时返回 nullptr

@@ -27,6 +27,7 @@
 #include "Kernel/T3DArchive.h"
 #include "Resource/T3DMaterial.h"
 #include "Resource/T3DMaterialManager.h"
+#include "T3DErrorDef.h"
 
 
 namespace Tiny3D
@@ -139,6 +140,40 @@ namespace Tiny3D
 
         Component::onDestroy();
     }
+
+#if defined(T3D_EDITOR)
+    //--------------------------------------------------------------------------
+
+    TResult Skybox::prepareMaterial(const UUID &materialUUID, Archive *archive)
+    {
+        if (materialUUID == UUID::INVALID)
+        {
+            setMaterial(nullptr);
+            return T3D_OK;
+        }
+
+        Resource *res = T3D_MATERIAL_MGR.getResource(materialUUID);
+        MaterialPtr loadedHold;
+        Material *mat = nullptr;
+        if (res != nullptr && res->getType() == Resource::Type::kMaterial)
+        {
+            mat = static_cast<Material*>(res);
+        }
+        else if (archive != nullptr)
+        {
+            loadedHold = T3D_MATERIAL_MGR.loadMaterial(archive, materialUUID);
+            mat = loadedHold.get();
+        }
+
+        if (mat == nullptr)
+        {
+            return T3D_ERR_RES_LOAD_FAILED;
+        }
+
+        setMaterial(mat);
+        return T3D_OK;
+    }
+#endif
 
     //--------------------------------------------------------------------------
 }

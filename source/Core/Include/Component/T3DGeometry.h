@@ -156,6 +156,18 @@ namespace Tiny3D
         /// 返回是否直接复用共享材质
         bool isUseSharedMaterial() const { return mUseSharedMaterial; }
 
+#if defined(T3D_EDITOR)
+        /**
+         * \brief 严格校验 Mesh、指定 SubMesh 名称与对应材质后再替换当前绑定（不退回首个 SubMesh，失败保留旧绑定）
+         */
+        TResult prepareMeshObject(Mesh *mesh, const String &subMeshName, Archive *archive = nullptr);
+
+        /**
+         * \brief 按 Mesh UUID 与精确 SubMesh 名称准备并切换网格资源（失败保留旧绑定）
+         */
+        TResult prepareMeshByUUID(const UUID &meshUUID, const String &subMeshName, Archive *archive = nullptr);
+#endif
+
     protected:
         /// 默认构造
         Geometry() = default;

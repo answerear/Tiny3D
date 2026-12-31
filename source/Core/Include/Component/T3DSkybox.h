@@ -85,6 +85,13 @@ namespace Tiny3D
          */
         void setMaterial(Material *material);
 
+#if defined(T3D_EDITOR)
+        /**
+         * \brief 可检查地准备并切换天空盒材质；失败返回错误码且保留原材质不变
+         */
+        TResult prepareMaterial(const UUID &materialUUID, Archive *archive = nullptr);
+#endif
+
     protected:
         /// 默认构造
         Skybox() = default;

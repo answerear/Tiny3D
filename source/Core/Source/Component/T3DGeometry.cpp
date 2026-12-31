@@ -32,6 +32,7 @@
 #include "Resource/T3DSubMesh.h"
 #include "Resource/T3DMeshManager.h"
 #include "Resource/T3DMaterial.h"
+#include "T3DErrorDef.h"
 
 
 namespace Tiny3D
@@ -431,6 +432,102 @@ namespace Tiny3D
             mMaterial = T3D_MATERIAL_MGR.clone(material);
         }
     }
+
+#if defined(T3D_EDITOR)
+    //--------------------------------------------------------------------------
+
+    TResult Geometry::prepareMeshObject(Mesh *mesh, const String &subMeshName, Archive *archive)
+    {
+        if (mesh == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        if (subMeshName.empty())
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        // 精确恢复：绝不自动退回首个 SubMesh
+        SubMesh *submesh = mesh->getSubMesh(subMeshName);
+        if (submesh == nullptr)
+        {
+            return T3D_ERR_NOT_FOUND;
+        }
+
+        const UUID &matUUID = submesh->getMaterialUUID();
+        if (matUUID == UUID::INVALID)
+        {
+            return T3D_ERR_RES_LOAD_FAILED;
+        }
+
+        Material *sharedMat = static_cast<Material*>(T3D_MATERIAL_MGR.getResource(matUUID));
+        MaterialPtr loadedHold;
+        if (sharedMat == nullptr && archive != nullptr)
+        {
+            loadedHold = T3D_MATERIAL_MGR.loadMaterial(archive, matUUID);
+            sharedMat = loadedHold.get();
+        }
+        if (sharedMat == nullptr || sharedMat->getType() != Resource::Type::kMaterial)
+        {
+            return T3D_ERR_RES_LOAD_FAILED;
+        }
+
+        // 先构建目标实例材质，确保失败时不破坏原绑定与原材质
+        MaterialPtr nextMaterial;
+        if (mUseSharedMaterial)
+        {
+            nextMaterial = sharedMat;
+        }
+        else
+        {
+            nextMaterial = smart_pointer_cast<Material>(T3D_MATERIAL_MGR.clone(sharedMat));
+        }
+        if (nextMaterial == nullptr)
+        {
+            return T3D_ERR_RES_CLONE;
+        }
+
+        // 全部就绪后再释放旧克隆材质并原子切换字段
+        if (!mIsDynamicBatch && !mUseSharedMaterial && mMaterial != nullptr && mMaterial != mSharedMaterial)
+        {
+            T3D_MATERIAL_MGR.unload(mMaterial);
+        }
+
+        mMesh = mesh;
+        mSubMesh = submesh;
+        mMeshUUID = mesh->getUUID();
+        mSubMeshName = submesh->getName();
+        mSharedMaterial = sharedMat;
+        mMaterial = nextMaterial;
+        mIsDynamicBatch = false;
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Geometry::prepareMeshByUUID(const UUID &meshUUID, const String &subMeshName, Archive *archive)
+    {
+        if (meshUUID == UUID::INVALID)
+        {
+            return T3D_ERR_INVALID_ID;
+        }
+
+        Mesh *mesh = static_cast<Mesh*>(T3D_MESH_MGR.getResource(meshUUID));
+        MeshPtr loadedHold;
+        if (mesh == nullptr && archive != nullptr)
+        {
+            loadedHold = T3D_MESH_MGR.loadMesh(archive, meshUUID);
+            mesh = loadedHold.get();
+        }
+        if (mesh == nullptr || (mesh->getType() != Resource::Type::kMesh && mesh->getType() != Resource::Type::kSkinnedMesh))
+        {
+            return T3D_ERR_RES_LOAD_FAILED;
+        }
+
+        return prepareMeshObject(mesh, subMeshName, archive);
+    }
+#endif
 
     //--------------------------------------------------------------------------
 }

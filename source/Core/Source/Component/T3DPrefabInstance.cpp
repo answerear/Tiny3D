@@ -183,6 +183,88 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    TResult PrefabInstance::rebuildRuntimeMapFromSerializedUUIDsChecked()
+    {
+        if (mGameObject == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        if (mMappedTemplateUUIDs.size() != mMappedInstanceUUIDs.size())
+        {
+            return T3D_ERR_INVALID_SIZE;
+        }
+
+        GameObjects objs;
+        GameObject::collectHierarchy(mGameObject, objs);
+
+        // 先建立实例 UUID 到层级内对象的唯一索引
+        TUnorderedMap<UUID, Object*, UUIDHash, UUIDEqual> hierarchyByUUID;
+        for (const auto &item : objs)
+        {
+            GameObject *go = item.second.get();
+            if (go == nullptr || go->getUUID() == UUID::INVALID)
+            {
+                return T3D_ERR_FAIL;
+            }
+            if (!hierarchyByUUID.emplace(go->getUUID(), go).second)
+            {
+                return T3D_ERR_DUPLICATED_ITEM;
+            }
+
+            for (const auto &citem : go->getAllComponents())
+            {
+                Component *comp = citem.second.get();
+                if (comp == nullptr || comp->getGameObject() != go)
+                {
+                    return T3D_ERR_FAIL;
+                }
+                if (comp->getUUID() == UUID::INVALID)
+                {
+                    continue;
+                }
+                if (!hierarchyByUUID.emplace(comp->getUUID(), comp).second)
+                {
+                    return T3D_ERR_DUPLICATED_ITEM;
+                }
+            }
+        }
+
+        TemplateToInstanceMap candidate;
+        candidate.reserve(mMappedTemplateUUIDs.size());
+
+        const size_t count = mMappedTemplateUUIDs.size();
+        for (size_t i = 0; i < count; ++i)
+        {
+            const UUID &templateUUID = mMappedTemplateUUIDs[i];
+            const UUID &instanceUUID = mMappedInstanceUUIDs[i];
+
+            if (templateUUID == UUID::INVALID || instanceUUID == UUID::INVALID)
+            {
+                return T3D_ERR_INVALID_ID;
+            }
+
+            if (candidate.find(templateUUID) != candidate.end())
+            {
+                return T3D_ERR_DUPLICATED_ITEM;
+            }
+
+            auto instIt = hierarchyByUUID.find(instanceUUID);
+            if (instIt == hierarchyByUUID.end() || instIt->second == nullptr)
+            {
+                return T3D_ERR_NOT_FOUND;
+            }
+
+            candidate.emplace(templateUUID, instIt->second);
+        }
+
+        // 全部校验通过后才原子交换，失败保留原表不变
+        mTemplateToInstance.swap(candidate);
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
     void PrefabInstance::recordOverride(const PropertyModification &mod)
     {
         clearOverride(mod.getTargetObjectUUID(), mod.getPropertyPath());
