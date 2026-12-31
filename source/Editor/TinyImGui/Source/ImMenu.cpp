@@ -584,8 +584,8 @@ namespace Tiny3D
 #else
     //--------------------------------------------------------------------------
 
-    ImMenuItemData::ImMenuItemData(ImMenuItemType _type, uint32_t _menuID, const String &_title, const String &_shortcut, const ImMenuItemQueryCallback &_queryEnable, const ImMenuItemQueryCallback &_queryCheck, const ImMenuItemClickedCallback &_clicked, const String &iconName, ImCommandID _commandID)
-        : type(_type), menuID(_menuID), commandID(_commandID), title(_title), shortcut(_shortcut), queryEnable(_queryEnable), queryCheck(_queryCheck), clicked(_clicked)
+    ImMenuItemData::ImMenuItemData(ImMenuItemType _type, uint32_t _menuID, const String &_title, const String &_shortcut, const ImMenuItemQueryCallback &_queryEnable, const ImMenuItemQueryCallback &_queryCheck, const ImMenuItemClickedCallback &_clicked, const String &iconName, ImCommandID _commandID, const ImMenuItemTitleCallback &_queryTitle)
+        : type(_type), menuID(_menuID), commandID(_commandID), title(_title), shortcut(_shortcut), queryEnable(_queryEnable), queryCheck(_queryCheck), clicked(_clicked), queryTitle(_queryTitle)
     {
         if (!iconName.empty())
         {
@@ -610,7 +610,7 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
     
-    void ImMenuItem::addToPool(ImMenuItemType type, uint32_t menuID, const String &title, const String &shortcut, const ImMenuItemQueryCallback &queryEnable, const ImMenuItemQueryCallback &queryCheck, const ImMenuItemClickedCallback &clicked, const String &iconName, ImCommandID commandID)
+    void ImMenuItem::addToPool(ImMenuItemType type, uint32_t menuID, const String &title, const String &shortcut, const ImMenuItemQueryCallback &queryEnable, const ImMenuItemQueryCallback &queryCheck, const ImMenuItemClickedCallback &clicked, const String &iconName, ImCommandID commandID, const ImMenuItemTitleCallback &queryTitle)
     {
         const auto itr = msMenuItemsPool.find(menuID);
         if (itr != msMenuItemsPool.end())
@@ -626,12 +626,12 @@ namespace Tiny3D
             return;
         }
 
-        msMenuItemsPool.emplace(menuID, ImMenuItemData(type, menuID, title, shortcut, queryEnable, queryCheck, clicked, iconName, commandID));
+        msMenuItemsPool.emplace(menuID, ImMenuItemData(type, menuID, title, shortcut, queryEnable, queryCheck, clicked, iconName, commandID, queryTitle));
     }
 
     //--------------------------------------------------------------------------
 
-    void ImMenuItem::addCommandToPool(ImMenuItemType type, uint32_t menuID, ImCommandID commandID, const String &title, const ImMenuItemQueryCallback &queryCheck, const String &iconName)
+    void ImMenuItem::addCommandToPool(ImMenuItemType type, uint32_t menuID, ImCommandID commandID, const String &title, const ImMenuItemQueryCallback &queryCheck, const String &iconName, const ImMenuItemTitleCallback &queryTitle)
     {
         if (commandID == ImCommandID::kNone)
         {
@@ -640,7 +640,7 @@ namespace Tiny3D
             return;
         }
 
-        addToPool(type, menuID, title, "", nullptr, queryCheck, nullptr, iconName, commandID);
+        addToPool(type, menuID, title, "", nullptr, queryCheck, nullptr, iconName, commandID, queryTitle);
     }
 
     //--------------------------------------------------------------------------
@@ -698,6 +698,17 @@ namespace Tiny3D
             ImGui::SameLine();
         }
 
+        String dynamicTitle;
+        const char *titleCStr = data.title.c_str();
+        if (data.queryTitle != nullptr)
+        {
+            dynamicTitle = data.queryTitle(this);
+            if (!dynamicTitle.empty())
+            {
+                titleCStr = dynamicTitle.c_str();
+            }
+        }
+
         if (data.commandID != ImCommandID::kNone)
         {
             // 已关联命令：唯一路径，启用、展示文案与执行全部经 ImShortcutManager
@@ -713,7 +724,7 @@ namespace Tiny3D
                 }
             }
 
-            if (ImGui::MenuItem(data.title.c_str(), shortcutCStr, false, enable))
+            if (ImGui::MenuItem(titleCStr, shortcutCStr, false, enable))
             {
                 if (hasMgr)
                 {
@@ -726,7 +737,7 @@ namespace Tiny3D
         // 未迁移旧项：保留原启用、快捷键文案与点击路径
         bool enable = data.queryEnable ? data.queryEnable(this) : true;
 
-        if (ImGui::MenuItem(data.title.c_str(), data.shortcut.empty() ? nullptr : data.shortcut.c_str(), false, enable))
+        if (ImGui::MenuItem(titleCStr, data.shortcut.empty() ? nullptr : data.shortcut.c_str(), false, enable))
         {
             if (data.clicked != nullptr)
             {
