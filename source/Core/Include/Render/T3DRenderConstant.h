@@ -352,7 +352,7 @@ namespace Tiny3D
         /// 可作为 indirect draw / dispatch 的参数缓冲
         kGPUIndirectArgs    = (1 << 2),
         /// 允许 RHIContext::generateMips 在 GPU 上生成 mip 链；仅对 mipmaps > 1 的颜色渲染纹理生效，
-        /// 格式须同时支持渲染目标与线性过滤（D3D11 据此加上 MISC_GENERATE_MIPS）
+        /// 格式须同时支持渲染目标、线性过滤与 kFormatSupportGenerateMips（D3D11 据此加上 MISC_GENERATE_MIPS）
         kGPUGenerateMips    = (1 << 3),
     };
 

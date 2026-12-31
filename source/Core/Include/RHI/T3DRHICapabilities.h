@@ -112,7 +112,7 @@ namespace Tiny3D
 
     /**
      * \brief 像素格式用途位，按位或后写入 RHICapabilities::formatSupport
-     * \remarks 各位独立。logFormatSupport 按 T、F、R、B、M、D、U、Y 的顺序打印这 8 位，未置位的打印 '-'。
+         * \remarks 各位独立。logFormatSupport 按 T、F、R、B、M、D、U、Y、G 的顺序打印这 9 位，未置位的打印 '-'。
      *          GL 在没有 ARB_internalformat_query2 的回退路径上，整数颜色格式有渲染目标位，没有线性过滤和混合位。
      */
     enum PixelFormatSupportFlags : uint32_t
@@ -135,6 +135,9 @@ namespace Tiny3D
         kFormatSupportUnorderedAccess   = (1 << 6),
         /// 可作为 StructuredBufferKind::kTyped 的元素格式。后端只在 supportsStructuredBuffer 为 true 时置位
         kFormatSupportTypedBuffer       = (1 << 7),
+        /// 可作为渲染纹理并由 GPU 自动生成 mip。D3D11 对应 MIP_AUTOGEN；GL4 / Vulkan / Metal 在可过滤颜色 RT 上置位。
+        /// GLES3 当前不支持多级渲染纹理，不置这一位
+        kFormatSupportGenerateMips      = (1 << 8),
     };
 
     /**
@@ -354,7 +357,8 @@ namespace Tiny3D
          * \param [in] gpuAccess : 含 kGPUGenerateMips 时额外检查格式
          * \return Cube 的层数不是 6 的倍数或宽高不相等、采样数大于 1 但层数大于 1 或是 Cube 或 mip 数大于 1、
          *         mip 数超过 TextureSubresource::getFullMipCount(width, height)、
-         *         或带 kGPUGenerateMips 却是深度格式、或该格式不同时具备渲染目标与线性过滤时，返回 false。
+         *         或带 kGPUGenerateMips 却是深度格式、该格式不同时具备渲染目标与线性过滤、
+         *         或没有 kFormatSupportGenerateMips 时，返回 false。
          *         其余情况返回 true
          */
         bool checkRenderTextureLayout(const char *tag, const char *func, const PixelBuffer2DDesc &desc,
@@ -366,7 +370,7 @@ namespace Tiny3D
          * \param [in] func : 写入日志的调用方函数名
          * \param [in] buffer : 目标像素缓冲。nullptr，或 getRHIResource() 为 nullptr 时失败
          * \return buffer 为空、没有 RHI 资源、不是带 isRenderTexture() 的 PixelBuffer2D、
-         *         或创建时没有 kGPUGenerateMips 时打错误日志并返回 false。
+         *         或创建时没有 kGPUGenerateMips、或格式没有 kFormatSupportGenerateMips 时打错误日志并返回 false。
          *         mipmaps 不大于 1 时打警告日志并返回 false。其余情况返回 true
          */
         bool checkGenerateMips(const char *tag, const char *func, PixelBuffer *buffer) const;
@@ -640,6 +644,9 @@ namespace Tiny3D
          * \param [out] outEffectiveDstSub : 可选，校验通过时输出在提交时刻固化的目标子资源
          * \return 合法返回 T3D_OK；空指针返回 T3D_ERR_INVALID_POINTER；越界返回 T3D_ERR_OUT_OF_BOUND；
          *         其余非法或不兼容参数返回 T3D_ERR_INVALID_PARAM
+         * \remarks 展开后的 mipCount 须一致。mipCount 大于 1 时只允许整层、无缩放拷贝，并逐级执行。
+         *          深度 / 模板只允许完整子资源。压缩格式局部 blit 须块对齐。
+         *          整数格式禁止缩放或跨格式 blit（不能走线性采样路径）。
          */
         static TResult checkBlitSubresources(const char *tag, const char *func,
             const Texture *srcTex, const RenderTarget *srcRT,
