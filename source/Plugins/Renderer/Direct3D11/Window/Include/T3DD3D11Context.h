@@ -1184,8 +1184,10 @@ namespace Tiny3D
             ID3D11Resource     *Staging {nullptr};
             /// 源子资源下标
             uint32_t            Subresource {0};
-            /// 每像素字节数，压缩格式为每块字节数，线性缓冲恒为 1
+            /// 每像素字节数，压缩格式为每块字节数，线性缓冲恒为 1。RGB24 读回时这是 GPU 侧 4 字节
             uint32_t            BytesPerPixel {0};
+            /// 引擎侧像素格式。RGB24 在 unmap 时把 4 字节 GPU 数据收成 3 字节
+            PixelFormat         EngineFormat {PixelFormat::E_PF_UNKNOWN};
             /// 紧凑行距：每行像素数（压缩格式为每行块数）* BytesPerPixel
             uint32_t            TightRowPitch {0};
             /// 紧凑层距 = TightRowPitch * CopyRows

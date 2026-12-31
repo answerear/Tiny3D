@@ -462,10 +462,15 @@ namespace Tiny3D
         {
             result |= kFormatSupportRenderTarget;
         }
-        if ((support & D3D11_FORMAT_SUPPORT_BLENDABLE) != 0)
-        {
-            result |= kFormatSupportBlend;
-        }
+            if ((support & D3D11_FORMAT_SUPPORT_BLENDABLE) != 0)
+            {
+                result |= kFormatSupportBlend;
+            }
+            // GenerateMips 要求格式带 MIP_AUTOGEN；没有这一位时不能只凭调用无返回值判成功
+            if ((support & D3D11_FORMAT_SUPPORT_MIP_AUTOGEN) != 0)
+            {
+                result |= kFormatSupportGenerateMips;
+            }
         // 渲染纹理开 MSAA 后要 ResolveSubresource 才能被采样，两者缺一不可
         if ((support & D3D11_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET) != 0
             && (support & D3D11_FORMAT_SUPPORT_MULTISAMPLE_RESOLVE) != 0)
@@ -3960,6 +3965,54 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    /**
+     * \brief 复制初始像素；RGB24 扩成 D3D11 实际使用的 4 字节布局
+     */
+    static void ownInitialTextureData(const Buffer &src, PixelFormat format,
+        uint32_t width, uint32_t height, uint32_t depth, uint32_t mipLevels, uint32_t arraySize,
+        TArray<D3D11_SUBRESOURCE_DATA> &subresources, Buffer &owned)
+    {
+        if (subresources.empty() || src.Data == nullptr || src.DataSize == 0)
+        {
+            return;
+        }
+
+        if (!PixelFormatUtil::isPacked24Bit(format))
+        {
+            cloneSubresourceData(src, subresources, owned);
+            return;
+        }
+
+        if (!PixelFormatUtil::expandPacked24BitMipChain(format, src.Data, src.DataSize,
+                width, height, depth, mipLevels, arraySize, owned))
+        {
+            T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "ownInitialTextureData : failed to expand packed 24-bit format [%s] !",
+                PixelFormatUtil::getName(format));
+            subresources.clear();
+            return;
+        }
+
+        uint8_t *cursor = owned.Data;
+        mipLevels = std::max<uint32_t>(1, mipLevels);
+        arraySize = std::max<uint32_t>(1, arraySize);
+        for (uint32_t slice = 0; slice < arraySize; ++slice)
+        {
+            for (uint32_t level = 0; level < mipLevels; ++level)
+            {
+                const uint32_t mipW = std::max<uint32_t>(1, width >> level);
+                const uint32_t mipH = std::max<uint32_t>(1, height >> level);
+                const uint32_t mipD = std::max<uint32_t>(1, depth >> level);
+                D3D11_SUBRESOURCE_DATA &sub = subresources[static_cast<size_t>(slice) * mipLevels + level];
+                sub.pSysMem = cursor;
+                sub.SysMemPitch = mipW * 4u;
+                sub.SysMemSlicePitch = mipW * 4u * mipH;
+                cursor += static_cast<size_t>(sub.SysMemSlicePitch) * mipD;
+            }
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
     RHIPixelBuffer1DPtr D3D11Context::createPixelBuffer1D(PixelBuffer1D *buffer)
     {
         const auto &desc = buffer->getDescriptor();
@@ -3995,7 +4048,12 @@ namespace Tiny3D
         }
 
         Buffer ownedBuffer;
-        cloneSubresourceData(desc.buffer, subresources, ownedBuffer);
+        ownInitialTextureData(desc.buffer, desc.format, desc.width, 1, 1, mipLevels, arraySize, subresources, ownedBuffer);
+        if (desc.buffer.Data != nullptr && desc.buffer.DataSize > 0 && subresources.empty())
+        {
+            ownedBuffer.release();
+            return nullptr;
+        }
 
         const uint32_t gpuAccess = buffer->getGPUAccess();
         if ((gpuAccess & kGPUUnorderedAccess) != 0 && d3dUsage != D3D11_USAGE_DEFAULT)
@@ -4162,7 +4220,12 @@ namespace Tiny3D
         }
 
         Buffer ownedBuffer;
-        cloneSubresourceData(desc.buffer, subresources, ownedBuffer);
+        ownInitialTextureData(desc.buffer, desc.format, desc.width, desc.height, 1, mipLevels, arraySize, subresources, ownedBuffer);
+        if (desc.buffer.Data != nullptr && desc.buffer.DataSize > 0 && subresources.empty())
+        {
+            ownedBuffer.release();
+            return nullptr;
+        }
 
         const uint32_t gpuAccess = buffer->getGPUAccess();
         if ((gpuAccess & kGPUUnorderedAccess) != 0 && d3dUsage != D3D11_USAGE_DEFAULT)
@@ -4332,7 +4395,12 @@ namespace Tiny3D
         }
 
         Buffer ownedBuffer;
-        cloneSubresourceData(desc.buffer, subresources, ownedBuffer);
+        ownInitialTextureData(desc.buffer, desc.format, desc.width, desc.height, desc.depth, mipLevels, 1, subresources, ownedBuffer);
+        if (desc.buffer.Data != nullptr && desc.buffer.DataSize > 0 && subresources.empty())
+        {
+            ownedBuffer.release();
+            return nullptr;
+        }
 
         const uint32_t gpuAccess = buffer->getGPUAccess();
         if ((gpuAccess & kGPUUnorderedAccess) != 0 && d3dUsage != D3D11_USAGE_DEFAULT)
@@ -4472,7 +4540,12 @@ namespace Tiny3D
         }
 
         Buffer ownedBuffer;
-        cloneSubresourceData(desc.buffer, subresources, ownedBuffer);
+        ownInitialTextureData(desc.buffer, desc.format, desc.width, desc.height, 1, mipLevels, faceCount, subresources, ownedBuffer);
+        if (desc.buffer.Data != nullptr && desc.buffer.DataSize > 0 && subresources.empty())
+        {
+            ownedBuffer.release();
+            return nullptr;
+        }
 
         D3D11_TEXTURE2D_DESC d3dDesc;
         memset(&d3dDesc, 0, sizeof(d3dDesc));
@@ -7004,6 +7077,23 @@ namespace Tiny3D
             request->Staging = staging;
             request->Subresource = srcSubresource;
             request->BytesPerPixel = bpp;
+            request->EngineFormat = PixelFormat::E_PF_UNKNOWN;
+            if (src->getType() == RenderResource::Type::kPixelBuffer1D)
+            {
+                request->EngineFormat = static_cast<PixelBuffer1D *>(src.get())->getDescriptor().format;
+            }
+            else if (src->getType() == RenderResource::Type::kPixelBuffer2D)
+            {
+                request->EngineFormat = static_cast<PixelBuffer2D *>(src.get())->getDescriptor().format;
+            }
+            else if (src->getType() == RenderResource::Type::kPixelBuffer3D)
+            {
+                request->EngineFormat = static_cast<PixelBuffer3D *>(src.get())->getDescriptor().format;
+            }
+            else if (src->getType() == RenderResource::Type::kPixelBufferCubemap)
+            {
+                request->EngineFormat = static_cast<PixelBufferCubemap *>(src.get())->getDescriptor().format;
+            }
             request->CopyWidth = copyWidth;
             request->CopyHeight = copyHeight;
             request->CopyDepth = copyDepth;
@@ -7113,6 +7203,19 @@ namespace Tiny3D
                                 in + z * mapped.DepthPitch + y * mapped.RowPitch,
                                 request->TightRowPitch);
                         }
+                    }
+
+                    if (PixelFormatUtil::isPacked24Bit(request->EngineFormat))
+                    {
+                        const size_t packedBytes = static_cast<size_t>(request->CopyWidth) * 3u
+                            * request->CopyHeight * request->CopyDepth;
+                        uint8_t *packed = T3D_POD_NEW_ARRAY(uint8_t, packedBytes);
+                        PixelFormatUtil::packPacked24Bit(out, request->TightRowPitch,
+                            request->CopyWidth, request->CopyHeight, request->CopyDepth,
+                            packed, request->CopyWidth * 3u, request->CopyWidth * 3u * request->CopyHeight);
+                        T3D_POD_SAFE_DELETE_ARRAY(dst->Data);
+                        dst->Data = packed;
+                        dst->DataSize = packedBytes;
                     }
                 }
                 else
@@ -7250,6 +7353,22 @@ namespace Tiny3D
 
         Buffer ownedBuffer;
         RHICapabilities::packTextureUpdateData(info, data, ownedBuffer);
+        if (PixelFormatUtil::isPacked24Bit(info.format))
+        {
+            Buffer expanded;
+            const uint32_t dstRowPitch = info.copyWidth * 4u;
+            const uint32_t dstSlicePitch = dstRowPitch * info.copyHeight;
+            expanded.DataSize = static_cast<size_t>(dstSlicePitch) * info.copyDepth;
+            expanded.Data = T3D_POD_NEW_ARRAY(uint8_t, expanded.DataSize);
+            PixelFormatUtil::expandPacked24Bit(ownedBuffer.Data, info.tightRowPitch,
+                info.copyWidth, info.copyHeight, info.copyDepth,
+                expanded.Data, dstRowPitch, dstSlicePitch);
+            ownedBuffer.release();
+            ownedBuffer = expanded;
+            info.tightRowPitch = dstRowPitch;
+            info.tightSlicePitch = dstSlicePitch;
+            info.tightTotalBytes = expanded.DataSize;
+        }
 
         auto lambda = [this](const PixelBufferPtr &pixelBuffer, Buffer ownedBuffer,
             uint32_t mipLevel, uint32_t arraySlice, TextureUpdateInfo info) -> TResult
@@ -8202,36 +8321,73 @@ namespace Tiny3D
             return T3D_OK;
         }
 
-        // 2) 同格式、非 MSAA、非缩放：逐层 CopySubresourceRegion（支持单面/整张 Cube、任意 mip 及同资源不同子资源）
+        // 2) 同格式、非 MSAA、非缩放：逐 mip / 逐层 CopySubresourceRegion
+        //    深度与完整子资源必须传空源盒和零目标偏移；压缩局部盒按块对齐
         if (!isScaled && isDirectCopyCompatible(src, dst, true))
         {
-            const UINT front = static_cast<UINT>(srcOffset.z());
-            const UINT depthCount = isFullCopy
-                ? std::max<UINT>(1u, srcMipD - std::min<UINT>(front, srcMipD))
-                : std::max<UINT>(1u, static_cast<UINT>(size.z()));
-            const UINT dstZ = static_cast<UINT>(dstOffset.z());
-            if (front + depthCount > srcMipD || dstZ + depthCount > dstMipD)
+            for (uint32_t m = 0; m < resolvedSrc.mipCount; ++m)
             {
-                T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "doBlit : 3D depth box out of bounds !");
-                return T3D_ERR_OUT_OF_BOUND;
-            }
+                const uint32_t srcMip = resolvedSrc.mipLevel + m;
+                const uint32_t dstMip = resolvedDst.mipLevel + m;
+                const uint32_t mipSrcW = TextureSubresource::getMipSize(src.Width, srcMip);
+                const uint32_t mipSrcH = TextureSubresource::getMipSize(src.Height, srcMip);
+                const uint32_t mipSrcD = TextureSubresource::getMipSize(src.Depth, srcMip);
+                const uint32_t mipDstW = TextureSubresource::getMipSize(dst.Width, dstMip);
+                const uint32_t mipDstH = TextureSubresource::getMipSize(dst.Height, dstMip);
+                const uint32_t mipDstD = TextureSubresource::getMipSize(dst.Depth, dstMip);
 
-            D3D11_BOX box;
-            box.left = static_cast<UINT>(srcOffset.x());
-            box.top = static_cast<UINT>(srcOffset.y());
-            box.front = front;
-            box.right = static_cast<UINT>(srcOffset.x() + srcRectW);
-            box.bottom = static_cast<UINT>(srcOffset.y() + srcRectH);
-            box.back = front + depthCount;
+                const bool fullMipCopy = isFullCopy
+                    && srcOffset.x() == 0.0f && srcOffset.y() == 0.0f && srcOffset.z() == 0.0f
+                    && dstOffset.x() == 0.0f && dstOffset.y() == 0.0f && dstOffset.z() == 0.0f
+                    && mipSrcW == mipDstW && mipSrcH == mipDstH && mipSrcD == mipDstD;
 
-            for (uint32_t i = 0; i < sliceCount; ++i)
-            {
-                const UINT srcSubIdx = D3D11CalcSubresource(resolvedSrc.mipLevel, resolvedSrc.firstSlice + i, src.MipLevels);
-                const UINT dstSubIdx = D3D11CalcSubresource(resolvedDst.mipLevel, resolvedDst.firstSlice + i, dst.MipLevels);
-                mD3DDeviceContext->CopySubresourceRegion(
-                    dst.Resource, dstSubIdx,
-                    static_cast<UINT>(dstOffset.x()), static_cast<UINT>(dstOffset.y()), dstZ,
-                    src.Resource, srcSubIdx, &box);
+                const UINT front = fullMipCopy ? 0u : static_cast<UINT>(srcOffset.z());
+                const UINT depthCount = fullMipCopy
+                    ? std::max<UINT>(1u, mipSrcD)
+                    : (isFullCopy
+                        ? std::max<UINT>(1u, mipSrcD - std::min<UINT>(front, mipSrcD))
+                        : std::max<UINT>(1u, static_cast<UINT>(size.z())));
+                const UINT dstZ = fullMipCopy ? 0u : static_cast<UINT>(dstOffset.z());
+                if (front + depthCount > mipSrcD || dstZ + depthCount > mipDstD)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_D3D11RENDERER, "doBlit : 3D depth box out of bounds !");
+                    return T3D_ERR_OUT_OF_BOUND;
+                }
+
+                D3D11_BOX box {};
+                const D3D11_BOX *pBox = nullptr;
+                if (!fullMipCopy)
+                {
+                    UINT left = static_cast<UINT>(srcOffset.x());
+                    UINT top = static_cast<UINT>(srcOffset.y());
+                    UINT right = isFullCopy ? mipSrcW : static_cast<UINT>(srcOffset.x() + srcRectW);
+                    UINT bottom = isFullCopy ? mipSrcH : static_cast<UINT>(srcOffset.y() + srcRectH);
+                    if (D3D11Mapping::getBytesPerBlock(src.Format) != 0)
+                    {
+                        const UINT blockSize = 4u;
+                        right = ((right + blockSize - 1u) / blockSize) * blockSize;
+                        bottom = ((bottom + blockSize - 1u) / blockSize) * blockSize;
+                    }
+                    box.left = left;
+                    box.top = top;
+                    box.front = front;
+                    box.right = right;
+                    box.bottom = bottom;
+                    box.back = front + depthCount;
+                    pBox = &box;
+                }
+
+                for (uint32_t i = 0; i < sliceCount; ++i)
+                {
+                    const UINT srcSubIdx = D3D11CalcSubresource(srcMip, resolvedSrc.firstSlice + i, src.MipLevels);
+                    const UINT dstSubIdx = D3D11CalcSubresource(dstMip, resolvedDst.firstSlice + i, dst.MipLevels);
+                    mD3DDeviceContext->CopySubresourceRegion(
+                        dst.Resource, dstSubIdx,
+                        fullMipCopy ? 0u : static_cast<UINT>(dstOffset.x()),
+                        fullMipCopy ? 0u : static_cast<UINT>(dstOffset.y()),
+                        dstZ,
+                        src.Resource, srcSubIdx, pBox);
+                }
             }
             return T3D_OK;
         }
