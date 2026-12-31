@@ -161,6 +161,10 @@ TResult MetalRHIProbeApp::go(int32_t argc, char *argv[])
     {
         mCase = createQueriesProbeCase();
     }
+    else if (mCaseName == "compute-uav")
+    {
+        mCase = createComputeUAVProbeCase();
+    }
     else
     {
         fprintf(stderr, "MetalRHIProbe: unknown case '%s'\n", mCaseName.c_str());

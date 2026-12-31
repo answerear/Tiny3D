@@ -486,6 +486,8 @@ namespace Tiny3D
         TResult dispatchIndirect(RenderBuffer *argsBuffer, size_t argsOffset = 0) override;
         TResult uavBarrier(const UnorderedAccessBuffers &buffers) override;
         TResult copyStructureCount(RenderBuffer *dstBuffer, size_t dstOffset, RenderBuffer *srcBuffer) override;
+        TResult clearUnorderedAccess(RenderBuffer *buffer, const uint32_t value[4]) override;
+        TResult clearUnorderedAccess(RenderBuffer *buffer, const float value[4]) override;
 
         /**
          * \brief 编译着色器
@@ -686,6 +688,10 @@ namespace Tiny3D
             const Vector3 &srcOffset, const Vector3 &size, const Vector3 &dstOffset,
             const TextureSubresource &srcSubresource, const TextureSubresource &dstSubresource);
         TResult flushGraphicsBindings();
+        TResult ensureComputeEncoder();
+        TResult flushComputeBindings();
+        void endComputeEncoder();
+        TResult clearUnorderedAccessImpl(RenderBuffer *buffer, const uint32_t *uvalue, const float *fvalue, bool asFloat);
         bool hasValidCandidateTarget() const;
         TResult validateDrawPreconditions(bool indexed) const;
         TResult resolveActiveDepthStencilState(void *&outNativeDSS, uint32_t &outStencilRef);

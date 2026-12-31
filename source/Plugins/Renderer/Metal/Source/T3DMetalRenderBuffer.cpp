@@ -162,6 +162,34 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    MetalStructuredBufferPtr MetalStructuredBuffer::create()
+    {
+        return T3D_NEW MetalStructuredBuffer();
+    }
+
+    MetalStructuredBuffer::~MetalStructuredBuffer()
+    {
+        MetalRelease(mCounterNative);
+        mCounterNative = nullptr;
+    }
+
+    void *MetalStructuredBuffer::getNativeObject() const
+    {
+        return mVersionState.getNativeObject();
+    }
+
+    void MetalStructuredBuffer::setNativeObject(void *buffer)
+    {
+        mVersionState.switchVersion(buffer, 0, nullptr, nullptr);
+    }
+
+    void MetalStructuredBuffer::setCounterNative(void *buffer)
+    {
+        MetalAssign(mCounterNative, buffer);
+    }
+
+    //--------------------------------------------------------------------------
+
     MetalConstantBufferPtr MetalConstantBuffer::create()
     {
         return T3D_NEW MetalConstantBuffer();

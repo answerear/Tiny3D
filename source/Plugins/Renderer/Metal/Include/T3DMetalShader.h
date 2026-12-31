@@ -42,6 +42,34 @@ namespace Tiny3D
         bool         is1DArray {false};
     };
 
+    /// 单个逻辑槽到 Metal 真实绑定点的映射
+    struct MetalLogicalBinding
+    {
+        bool     bound {false};
+        bool     isTexture {false};
+        bool     writable {false};
+        bool     hasCounter {false};
+        uint32_t metalIndex {0};
+        uint32_t counterMetalIndex {0};
+        uint32_t arrayLength {1};
+    };
+
+    /// 单阶段逻辑 b/t/s/u 与 [[buffer/texture/sampler(N)]] 的完整映射
+    struct MetalStageBindingMap
+    {
+        MetalLogicalBinding cb[kMetalMaxConstantBufferSlots] {};
+        MetalLogicalBinding srvBuffer[kMetalMaxStructuredBufferSlots] {};
+        MetalLogicalBinding srvTexture[kMetalMaxTextureSlots] {};
+        MetalLogicalBinding sampler[kMetalMaxSamplerSlots] {};
+        MetalLogicalBinding uav[kMetalMaxUnorderedAccessSlots] {};
+        uint32_t            threadgroupMemoryLength {0};
+
+        void clear()
+        {
+            *this = MetalStageBindingMap{};
+        }
+    };
+
     class MetalShader : public RHIShader
     {
     public:
@@ -97,6 +125,9 @@ namespace Tiny3D
             return (slot < kMetalMaxTextureSlots) ? mTextureSlots[slot] : kEmpty;
         }
 
+        MetalStageBindingMap &getBindingMap() { return mBindingMap; }
+        const MetalStageBindingMap &getBindingMap() const { return mBindingMap; }
+
     protected:
         MetalShader() = default;
 
@@ -107,6 +138,7 @@ namespace Tiny3D
         String                      mSourceCode;
         SHADER_STAGE                mStage {SHADER_STAGE::kUnknown};
         MetalShaderTextureSlotInfo  mTextureSlots[kMetalMaxTextureSlots] {};
+        MetalStageBindingMap        mBindingMap {};
     };
 
     class MetalVertexShader : public MetalShader
@@ -159,8 +191,38 @@ namespace Tiny3D
     public:
         static MetalComputeShaderPtr create();
 
+        ~MetalComputeShader() override;
+
+        void *getPipelineState() const { return mPipelineState; }
+        void setPipelineState(void *pso);
+
+        void getThreadGroupSize(uint32_t &x, uint32_t &y, uint32_t &z) const
+        {
+            x = mThreadGroupSize[0];
+            y = mThreadGroupSize[1];
+            z = mThreadGroupSize[2];
+        }
+
+        void setThreadGroupSize(uint32_t x, uint32_t y, uint32_t z)
+        {
+            mThreadGroupSize[0] = x;
+            mThreadGroupSize[1] = y;
+            mThreadGroupSize[2] = z;
+        }
+
+        uint32_t getMaxTotalThreadsPerThreadgroup() const { return mMaxTotalThreadsPerThreadgroup; }
+        void setMaxTotalThreadsPerThreadgroup(uint32_t value) { mMaxTotalThreadsPerThreadgroup = value; }
+
+        uint32_t getStaticThreadgroupMemory() const { return mStaticThreadgroupMemory; }
+        void setStaticThreadgroupMemory(uint32_t value) { mStaticThreadgroupMemory = value; }
+
     protected:
         MetalComputeShader() = default;
+
+        void                *mPipelineState {nullptr};
+        uint32_t             mThreadGroupSize[3] {0, 0, 0};
+        uint32_t             mMaxTotalThreadsPerThreadgroup {0};
+        uint32_t             mStaticThreadgroupMemory {0};
     };
 }
 

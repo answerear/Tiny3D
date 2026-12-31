@@ -52,6 +52,8 @@ namespace Tiny3D
     static constexpr uint32_t kMetalMaxConstantBufferSlots  = kMetalVertexBufferIndexBase;
     static constexpr uint32_t kMetalMaxTextureSlots         = 31;
     static constexpr uint32_t kMetalMaxSamplerSlots         = 16;
+    static constexpr uint32_t kMetalMaxStructuredBufferSlots = kMetalVertexBufferIndexBase;
+    static constexpr uint32_t kMetalMaxUnorderedAccessSlots = kMetalVertexBufferIndexBase;
     static constexpr uint32_t kMetalMaxVertexAttributes     = 31;
     static constexpr uint32_t kMetalMaxFramesInFlight       = 3;
     static constexpr size_t   kMetalBufferAllocationAlign   = 256;

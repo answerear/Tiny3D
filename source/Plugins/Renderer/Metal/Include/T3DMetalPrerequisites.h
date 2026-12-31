@@ -155,6 +155,21 @@ namespace Tiny3D
         uint64_t queryPublishedDisjoint        {0};
         uint64_t queryStaleFiltered            {0};
         uint64_t queryResolveCalls             {0};
+        uint64_t computeShaderCreations        {0};
+        uint64_t computePsoCreations           {0};
+        uint64_t computeDispatches             {0};
+        uint64_t computeIndirectDispatches     {0};
+        uint64_t computeRejectedCalls          {0};
+        uint64_t structuredBufferCreations     {0};
+        uint64_t structuredBufferRejectedCalls {0};
+        uint64_t uavBinds                      {0};
+        uint64_t uavRejectedCalls              {0};
+        uint64_t uavBarriers                   {0};
+        uint64_t uavClears                     {0};
+        uint64_t uavClearRejectedCalls         {0};
+        uint64_t structureCountCopies          {0};
+        uint64_t structureCountRejectedCalls   {0};
+        uint64_t computeEncoderCreations       {0};
         bool     timestampSupportsStageBoundary    {false};
         bool     timestampSupportsDrawBoundary     {false};
         bool     timestampSupportsBlitBoundary     {false};
@@ -225,6 +240,7 @@ namespace Tiny3D
     class MetalGeometryShader;
     class MetalPixelShader;
     class MetalComputeShader;
+    class MetalStructuredBuffer;
     class MetalQuery;
 
     T3D_DECLARE_SMART_PTR(MetalRenderer);
@@ -248,6 +264,7 @@ namespace Tiny3D
     T3D_DECLARE_SMART_PTR(MetalGeometryShader);
     T3D_DECLARE_SMART_PTR(MetalPixelShader);
     T3D_DECLARE_SMART_PTR(MetalComputeShader);
+    T3D_DECLARE_SMART_PTR(MetalStructuredBuffer);
     T3D_DECLARE_SMART_PTR(MetalQuery);
 }
 
