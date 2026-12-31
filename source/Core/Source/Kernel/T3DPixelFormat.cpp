@@ -24,6 +24,8 @@
 
 #include "Kernel/T3DPixelFormat.h"
 
+#include <cstring>
+
 
 namespace Tiny3D
 {
@@ -204,6 +206,134 @@ namespace Tiny3D
             total += getSliceSize(format, mipW, mipH) * mipD;
         }
         return total;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void PixelFormatUtil::expandPacked24Bit(const void *src, uint32_t srcRowPitch,
+        uint32_t width, uint32_t height, uint32_t depth,
+        void *dst, uint32_t dstRowPitch, uint32_t dstSlicePitch)
+    {
+        if (src == nullptr || dst == nullptr || width == 0 || height == 0)
+        {
+            return;
+        }
+
+        const uint32_t copyDepth = std::max<uint32_t>(1, depth);
+        const uint32_t srcPitch = (srcRowPitch == 0) ? (width * 3u) : srcRowPitch;
+        const uint32_t dstPitch = (dstRowPitch == 0) ? (width * 4u) : dstRowPitch;
+        const uint32_t srcSlice = srcPitch * height;
+        const uint32_t dstSlice = (dstSlicePitch == 0) ? (dstPitch * height) : dstSlicePitch;
+        const uint8_t *srcBytes = static_cast<const uint8_t *>(src);
+        uint8_t *dstBytes = static_cast<uint8_t *>(dst);
+
+        for (uint32_t z = 0; z < copyDepth; ++z)
+        {
+            for (uint32_t y = 0; y < height; ++y)
+            {
+                const uint8_t *s = srcBytes + static_cast<size_t>(z) * srcSlice + static_cast<size_t>(y) * srcPitch;
+                uint8_t *d = dstBytes + static_cast<size_t>(z) * dstSlice + static_cast<size_t>(y) * dstPitch;
+                for (uint32_t x = 0; x < width; ++x)
+                {
+                    d[0] = s[0];
+                    d[1] = s[1];
+                    d[2] = s[2];
+                    d[3] = 255;
+                    s += 3;
+                    d += 4;
+                }
+            }
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void PixelFormatUtil::packPacked24Bit(const void *src, uint32_t srcRowPitch,
+        uint32_t width, uint32_t height, uint32_t depth,
+        void *dst, uint32_t dstRowPitch, uint32_t dstSlicePitch)
+    {
+        if (src == nullptr || dst == nullptr || width == 0 || height == 0)
+        {
+            return;
+        }
+
+        const uint32_t copyDepth = std::max<uint32_t>(1, depth);
+        const uint32_t srcPitch = (srcRowPitch == 0) ? (width * 4u) : srcRowPitch;
+        const uint32_t dstPitch = (dstRowPitch == 0) ? (width * 3u) : dstRowPitch;
+        const uint32_t srcSlice = srcPitch * height;
+        const uint32_t dstSlice = (dstSlicePitch == 0) ? (dstPitch * height) : dstSlicePitch;
+        const uint8_t *srcBytes = static_cast<const uint8_t *>(src);
+        uint8_t *dstBytes = static_cast<uint8_t *>(dst);
+
+        for (uint32_t z = 0; z < copyDepth; ++z)
+        {
+            for (uint32_t y = 0; y < height; ++y)
+            {
+                const uint8_t *s = srcBytes + static_cast<size_t>(z) * srcSlice + static_cast<size_t>(y) * srcPitch;
+                uint8_t *d = dstBytes + static_cast<size_t>(z) * dstSlice + static_cast<size_t>(y) * dstPitch;
+                for (uint32_t x = 0; x < width; ++x)
+                {
+                    d[0] = s[0];
+                    d[1] = s[1];
+                    d[2] = s[2];
+                    s += 4;
+                    d += 3;
+                }
+            }
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool PixelFormatUtil::expandPacked24BitMipChain(PixelFormat format, const void *src, size_t srcSize,
+        uint32_t width, uint32_t height, uint32_t depth, uint32_t mipLevels, uint32_t arraySize,
+        Buffer &dst)
+    {
+        dst.release();
+        if (!isPacked24Bit(format) || src == nullptr)
+        {
+            return false;
+        }
+
+        mipLevels = std::max<uint32_t>(1, mipLevels);
+        arraySize = std::max<uint32_t>(1, arraySize);
+        const size_t required = getMipChainSize(format, width, height, depth, mipLevels) * arraySize;
+        if (required > srcSize)
+        {
+            return false;
+        }
+
+        size_t expandedBytes = 0;
+        for (uint32_t slice = 0; slice < arraySize; ++slice)
+        {
+            for (uint32_t level = 0; level < mipLevels; ++level)
+            {
+                const uint32_t mipW = std::max<uint32_t>(1, width >> level);
+                const uint32_t mipH = std::max<uint32_t>(1, height >> level);
+                const uint32_t mipD = std::max<uint32_t>(1, depth >> level);
+                expandedBytes += static_cast<size_t>(mipW) * 4u * mipH * mipD;
+            }
+        }
+
+        dst.DataSize = expandedBytes;
+        dst.Data = T3D_POD_NEW_ARRAY(uint8_t, dst.DataSize);
+
+        const uint8_t *srcCursor = static_cast<const uint8_t *>(src);
+        uint8_t *dstCursor = dst.Data;
+        for (uint32_t slice = 0; slice < arraySize; ++slice)
+        {
+            for (uint32_t level = 0; level < mipLevels; ++level)
+            {
+                const uint32_t mipW = std::max<uint32_t>(1, width >> level);
+                const uint32_t mipH = std::max<uint32_t>(1, height >> level);
+                const uint32_t mipD = std::max<uint32_t>(1, depth >> level);
+                expandPacked24Bit(srcCursor, mipW * 3u, mipW, mipH, mipD, dstCursor, mipW * 4u, mipW * 4u * mipH);
+                srcCursor += getSliceSize(format, mipW, mipH) * mipD;
+                dstCursor += static_cast<size_t>(mipW) * 4u * mipH * mipD;
+            }
+        }
+
+        return true;
     }
 
     //--------------------------------------------------------------------------
