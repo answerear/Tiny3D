@@ -49,15 +49,29 @@ if (TINY3D_OS_WINDOWS OR TINY3D_OS_ANDROID)
     endforeach ()
 endif ()
 
+# Xcode 生成器不支持 PROJECT_LABEL，Target 与 Scheme 名称直接取自 CMake 目标名；
+# 在 Xcode 下将 Sample 逻辑目标名设为带编号的目录名（如 01-HelloApp），
+# 其余平台（Visual Studio / Android / Linux）继续保留原逻辑目标名。
+if (CMAKE_GENERATOR STREQUAL "Xcode")
+    set(_TINY3D_USE_SAMPLE_DIR_AS_TARGET_NAME TRUE)
+endif ()
+
 function(tiny3d_deploy_sample target)
     get_target_property(_sample_source_dir ${target} SOURCE_DIR)
     get_target_property(_sample_binary_dir ${target} BINARY_DIR)
     get_filename_component(_sample_name "${_sample_source_dir}" NAME)
+    string(REGEX REPLACE "^[0-9]+-" "" _sample_base_name "${_sample_name}")
+    set_property(GLOBAL PROPERTY "TINY3D_SAMPLE_TARGET_${_sample_base_name}" "${target}")
+
     if (CMAKE_GENERATOR MATCHES "Visual Studio")
         set_property(TARGET ${target} PROPERTY PROJECT_LABEL "${_sample_name}")
     endif ()
-    if (TINY3D_OS_WINDOWS)
+    if (NOT TINY3D_OS_ANDROID)
         set_property(TARGET ${target} PROPERTY OUTPUT_NAME "${_sample_name}")
+        get_target_property(_is_bundle ${target} MACOSX_BUNDLE)
+        if (_is_bundle)
+            set_property(TARGET ${target} PROPERTY MACOSX_BUNDLE_BUNDLE_NAME "${_sample_name}")
+        endif ()
     endif ()
 
     # 为每个示例生成独立头文件提供带编号的示例名，供窗口标题栏显示（不污染 COMPILE_DEFINITIONS）。
@@ -69,7 +83,7 @@ function(tiny3d_deploy_sample target)
 
     if (TARGET Tiny3DSampleRuntime)
         add_dependencies(${target} Tiny3DSampleRuntime)
-    elseif (TINY3D_BUILD_RMLUI AND target MATCHES "^(DynamicBatchApp|ClearColorMRTApp|RmlUiApp)$")
+    elseif (TINY3D_BUILD_RMLUI AND _sample_base_name MATCHES "^(DynamicBatchApp|ClearColorMRTApp|RmlUiApp)$")
         add_dependencies(${target} T3DRmlUi)
     endif ()
 endfunction()

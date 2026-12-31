@@ -10,8 +10,15 @@
 # project_name : name of project
 # Usage : SET_PROJECT_NAME(ProjectName)
 macro(SET_PROJECT_NAME project_name)
-	set(LIB_NAME ${project_name})
-	set(BIN_NAME ${project_name})
+	if (_TINY3D_USE_SAMPLE_DIR_AS_TARGET_NAME)
+		get_filename_component(_t3d_sample_dir_name "${CMAKE_CURRENT_SOURCE_DIR}" NAME)
+		set(LIB_NAME ${_t3d_sample_dir_name})
+		set(BIN_NAME ${_t3d_sample_dir_name})
+		unset(_t3d_sample_dir_name)
+	else ()
+		set(LIB_NAME ${project_name})
+		set(BIN_NAME ${project_name})
+	endif ()
 	string(TOUPPER ${LIB_NAME} LIB_NAME_TOUPPER)
 endmacro(SET_PROJECT_NAME)
 
