@@ -40,6 +40,8 @@ namespace Tiny3D
     TCLASS()
     class T3D_ENGINE_API Scene : public Resource
     {
+        friend class GameObject;
+
         TRTTI_ENABLE(Resource)
         TRTTI_FRIEND
 
@@ -51,8 +53,8 @@ namespace Tiny3D
          */
         static ScenePtr create(const String &name);
         
-        /// 默认析构
-        ~Scene() override = default;
+        /// 析构时清理已登记对象与相机的非拥有场景归属指针
+        ~Scene() override;
 
         /**
          * \brief 返回资源类型
@@ -117,10 +119,18 @@ namespace Tiny3D
 
         /**
          * \brief 按相机所在 GameObject 的名称从 mCameras 删除首个匹配项
-         * \param [in] name : 与 getGameObject()->getName() 比较；实现未判空 getGameObject()
+         * \param [in] name : 与 getGameObject()->getName() 比较；空宿主会跳过
          * \return 找到并删除返回 T3D_OK，否则返回 T3D_ERR_NOT_FOUND
          */
         virtual TResult removeCamera(const String &name);
+
+        /**
+         * \brief 迁移已登记相机的渲染排序键；失败保留旧 order 和原登记
+         */
+        virtual TResult updateCameraOrder(Camera *camera, uint32_t oldOrder, uint32_t newOrder);
+
+        /// 返回当前待 Start 队列长度（只读诊断）
+        size_t getPendingStartCount() const { return mPendingStart.size(); }
 
         /// 返回 mCameras 的常量引用（按 order 排序的 multimap）
         virtual const CameraList &getCameras() const { return mCameras; }
@@ -184,6 +194,49 @@ namespace Tiny3D
         virtual String printSceneHierarchy(bool verbose = false);
 
 #if defined(T3D_EDITOR)
+        /**
+         * \brief 编辑器子树暂摘句柄（move-only、不透明、仅限当前安全点内使用）
+         */
+        class T3D_ENGINE_API SubtreeRemovalHandle
+        {
+            friend class Scene;
+        public:
+            SubtreeRemovalHandle() = default;
+            ~SubtreeRemovalHandle();
+            SubtreeRemovalHandle(SubtreeRemovalHandle &&other) noexcept;
+            SubtreeRemovalHandle &operator=(SubtreeRemovalHandle &&other) noexcept;
+            SubtreeRemovalHandle(const SubtreeRemovalHandle &) = delete;
+            SubtreeRemovalHandle &operator=(const SubtreeRemovalHandle &) = delete;
+
+            /// 句柄是否持有尚未消费的子树摘除状态
+            bool isValid() const { return mImpl != nullptr; }
+
+        private:
+            struct Impl;
+            Impl *mImpl {nullptr};
+        };
+
+        /// 查询指定 GameObject UUID 在本场景中的登记状态（可用 / 已登记 / 待销毁）
+        ObjectRegistrationState getGameObjectRegistrationState(const UUID &uuid) const;
+
+        /// 指定最终 UUID 创建尚未登记到本场景的游离 GameObject
+        TResult createDetachedNode(const String &name, const UUID &uuid, GameObjectPtr &out) const;
+
+        /// 批量登记并受控启动一组游离节点及其延迟挂接的组件（校验全通过才提交，失败原子回滚）
+        TResult finishAttachment(const TArray<GameObject*> &nodes, bool *outNeedsCameraRebind = nullptr);
+
+        /// 放弃一组未提交的游离节点及其延迟挂接的组件，不污染场景与全局表
+        TResult discardAttachment(const TArray<GameObject*> &nodes);
+
+        /// 受控摘除子树（暂不销毁，可复挂或最终确认）；拒绝根节点及错归属节点
+        TResult detachSubtree(GameObject *root, SubtreeRemovalHandle &out);
+
+        /// 将暂摘子树原位复挂（恢复父子、登记、相机与待 Start，不重跑 Awake）
+        TResult restoreDetachedSubtree(SubtreeRemovalHandle &handle);
+
+        /// 最终确认子树删除：按子节点优先、组件先于节点派发 Disable 并入延迟销毁队列
+        TResult finalizeSubtreeRemoval(SubtreeRemovalHandle &handle);
+
         /// 基类返回 nullptr
         virtual Camera *getEditorCamera() const { return nullptr; }
 
@@ -261,6 +314,15 @@ namespace Tiny3D
          * \param [in] component : 实现未判空，直接 get_type()；其他类型忽略
          */
         void onAddComponentForLoadingResource(Component *component) override;
+
+        /// 按实例从待 Start 队列撤下并可选输出原下标（供 GameObject 摘除与销毁复用）
+        bool removePendingStart(Behaviour *b, size_t *outIndex = nullptr);
+
+        /// 按原下标将 Behaviour 插回待 Start 队列（供编辑器复挂使用）
+        void insertPendingStartAt(Behaviour *b, size_t index);
+
+        /// 清除本场景所持有 GameObject 与相机的非拥有场景归属指针
+        void detachOwnershipPointers();
 
     private:
         using GameObjects = TUnorderedMap<UUID, GameObjectPtr, UUIDHash, UUIDEqual>;

@@ -25,6 +25,7 @@
 
 #include "Component/T3DComponent.h"
 #include "Kernel/T3DGameObject.h"
+#include "T3DErrorDef.h"
 
 
 namespace Tiny3D
@@ -32,35 +33,179 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
     Component::Components Component::msComponents;
-    
+
+#if defined(T3D_EDITOR)
+    namespace
+    {
+        thread_local const UUID *gDeferredComponentUUID = nullptr;
+    }
+
     //--------------------------------------------------------------------------
 
-    // void Component::addComponent(Component *component)
-    // {
-    //     msComponents.emplace(component->getUUID(), component);
-    // }
-    //
-    // //--------------------------------------------------------------------------
-    //
-    // void Component::removeComponent(Component *component)
-    // {
-    //     msComponents.erase(component->getUUID());
-    // }
-    //
-    // //--------------------------------------------------------------------------
-    //
-    // Component *Component::getComponentByUUID(const UUID &uuid)
-    // {
-    //     auto it = msComponents.find(uuid);
-    //     return it != msComponents.end() ? it->second : nullptr;
-    // }
+    Component::DeferredRegistrationScope::DeferredRegistrationScope(const UUID &expectedUUID)
+        : mExpectedUUID(expectedUUID)
+        , mPrevExpected(gDeferredComponentUUID)
+    {
+        gDeferredComponentUUID = &mExpectedUUID;
+    }
+
+    //--------------------------------------------------------------------------
+
+    Component::DeferredRegistrationScope::~DeferredRegistrationScope()
+    {
+        gDeferredComponentUUID = mPrevExpected;
+    }
+
+    //--------------------------------------------------------------------------
+
+    ObjectRegistrationState Component::getRegistrationState(const UUID &uuid)
+    {
+        if (uuid == UUID::INVALID)
+        {
+            return ObjectRegistrationState::kAvailable;
+        }
+
+        if (GameObject::isComponentUUIDWaitingDestroy(uuid))
+        {
+            return ObjectRegistrationState::kWaitingDestroy;
+        }
+
+        if (msComponents.find(uuid) != msComponents.end())
+        {
+            return ObjectRegistrationState::kRegistered;
+        }
+
+        return ObjectRegistrationState::kAvailable;
+    }
+
+    //--------------------------------------------------------------------------
+
+    size_t Component::getRegisteredCount()
+    {
+        return msComponents.size();
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Component::commitDeferredRegistration()
+    {
+        if (!mDeferredRegistration)
+        {
+            return isRegisteredInstance() ? T3D_OK : registerComponent();
+        }
+
+        if (mUUID == UUID::INVALID)
+        {
+            return T3D_ERR_INVALID_ID;
+        }
+
+        if (GameObject::isComponentUUIDWaitingDestroy(mUUID))
+        {
+            return T3D_ERR_OBJ_WAITING_DESTROY;
+        }
+
+        auto it = msComponents.find(mUUID);
+        if (it != msComponents.end())
+        {
+            if (it->second.get() == this)
+            {
+                mDeferredRegistration = false;
+                mRegistrationConflict = false;
+                return T3D_OK;
+            }
+            mRegistrationConflict = true;
+            return T3D_ERR_DUPLICATED_ITEM;
+        }
+
+        auto inserted = msComponents.emplace(mUUID, this);
+        if (!inserted.second)
+        {
+            mRegistrationConflict = true;
+            return T3D_ERR_DUPLICATED_ITEM;
+        }
+
+        mDeferredRegistration = false;
+        mRegistrationConflict = false;
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void Component::rollbackDeferredRegistration()
+    {
+        auto it = msComponents.find(mUUID);
+        if (it != msComponents.end() && it->second.get() == this)
+        {
+            msComponents.erase(it);
+        }
+        mDeferredRegistration = true;
+    }
+#endif
 
     //--------------------------------------------------------------------------
 
     Component::Component(const UUID &uuid)
     {
         mUUID = uuid;
-        msComponents.emplace(mUUID, this);
+#if defined(T3D_EDITOR)
+        if (gDeferredComponentUUID != nullptr && *gDeferredComponentUUID == mUUID)
+        {
+            mDeferredRegistration = true;
+            mRegistrationConflict = false;
+            return;
+        }
+#endif
+        registerComponent();
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool Component::isRegisteredInstance() const
+    {
+        if (mUUID == UUID::INVALID)
+        {
+            return false;
+        }
+
+        auto it = msComponents.find(mUUID);
+        return it != msComponents.end() && it->second.get() == this;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Component::registerComponent()
+    {
+        if (mUUID == UUID::INVALID)
+        {
+            mRegistrationConflict = false;
+            return T3D_ERR_INVALID_ID;
+        }
+
+        auto it = msComponents.find(mUUID);
+        if (it != msComponents.end())
+        {
+            if (it->second.get() == this)
+            {
+                mRegistrationConflict = false;
+                return T3D_OK;
+            }
+
+            mRegistrationConflict = true;
+            T3D_LOG_ERROR(LOG_TAG_COMPONENT,
+                "Component UUID conflict detected (%s) !",
+                mUUID.toString().c_str());
+            return T3D_ERR_DUPLICATED_ITEM;
+        }
+
+        auto rval = msComponents.emplace(mUUID, this);
+        if (!rval.second)
+        {
+            mRegistrationConflict = true;
+            return T3D_ERR_DUPLICATED_ITEM;
+        }
+
+        mRegistrationConflict = false;
+        return T3D_OK;
     }
 
     //--------------------------------------------------------------------------
@@ -101,7 +246,11 @@ namespace Tiny3D
     void Component::unregister()
     {
         mGameObject = nullptr;
-        msComponents.erase(mUUID);
+        auto it = msComponents.find(mUUID);
+        if (it != msComponents.end() && it->second.get() == this)
+        {
+            msComponents.erase(it);
+        }
     }
 
     //--------------------------------------------------------------------------
@@ -122,7 +271,15 @@ namespace Tiny3D
 
     void Component::onPostLoad()
     {
-        msComponents.emplace(mUUID, this);
+#if defined(T3D_EDITOR)
+        if (mDeferredRegistration
+            || (gDeferredComponentUUID != nullptr && *gDeferredComponentUUID == mUUID))
+        {
+            mDeferredRegistration = true;
+            return;
+        }
+#endif
+        registerComponent();
     }
 
     //--------------------------------------------------------------------------

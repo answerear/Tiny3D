@@ -48,6 +48,9 @@ namespace Tiny3D
     TCLASS()
     class T3D_ENGINE_API Camera : public Component
     {
+        friend class Scene;
+        friend class GameObject;
+
         TRTTI_ENABLE(Component)
         TRTTI_FRIEND
         
@@ -183,6 +186,14 @@ namespace Tiny3D
          */
         TPROPERTY(RTTRFuncName="Order", RTTRFuncType="setter")
         void setOrder(uint32_t order) { updateOrder(order); }
+
+        /**
+         * \brief 可检查地修改渲染排序：未登记时仅改值，已登记时通过所属 Scene 迁移键；失败保留旧值与原登记
+         */
+        TResult trySetOrder(uint32_t order);
+
+        /// 返回当前登记所属的场景（非拥有，摘除或卸载时清空）
+        Scene *getRegisteredScene() const { return mRegisteredScene; }
 
         // 反射注册按属性名的字母序排列，Viewport 排在最后，因此这里的分组标题只会
         // 覆盖它自己。分组标题只能在字母序上划边界，无法像 Unity 那样任意归组。
@@ -522,8 +533,16 @@ namespace Tiny3D
         /// 近裁剪面距离
         Real    mNear {REAL_ZERO};
 
+        /// 缓存宿主 Transform3D 并在指定场景中登记相机（供受控启动与 onStart 共用）
+        TResult startInScene(Scene *scene, bool *outNeedsRenderTargetRebind = nullptr);
+
+        /// 仅由 Scene 维护非拥有归属指针
+        void setRegisteredScene(Scene *scene) { mRegisteredScene = scene; }
+
         /// 宿主 Transform3D 指针（onStart 缓存）
         Transform3D *mXformNode {nullptr};
+        /// 当前登记所属的 Scene（非拥有，由 Scene::addCamera / removeCamera / onUnload 维护）
+        Scene       *mRegisteredScene {nullptr};
     };
 }
 

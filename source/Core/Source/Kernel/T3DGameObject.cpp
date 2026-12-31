@@ -47,6 +47,8 @@
 #include "Resource/T3DScene.h"
 #include "Resource/T3DSceneManager.h"
 #include "bound/T3DBound.h"
+#include "T3DErrorDef.h"
+#include <algorithm>
 
 
 namespace Tiny3D
@@ -97,12 +99,91 @@ namespace Tiny3D
     GameObject::WaitingDestroyComponents GameObject::msWaitingDestroyComponents;
     GameObject::WaitingDestroyGameObjects GameObject::msWaitingDestroyGameObjects;
     int32_t GameObject::sSuppressActiveSync = 0;
+#if defined(T3D_EDITOR)
+    uint64_t GameObject::msSafepointEpoch = 1;
+    uint64_t GameObject::msNextHandleToken = 0;
+#endif
     // GameObject::GameObjects GameObject::msGameObjects;
+
+    //--------------------------------------------------------------------------
+
+    struct GameObject::ComponentEntryPair
+    {
+        RTTRType type {RTTRType::get_by_name("")};
+        Components::iterator byType;
+        ComponentsSet::iterator byName;
+    };
+
+    //--------------------------------------------------------------------------
+
+    bool GameObject::isComponentWaitingDestroy(const Component *component)
+    {
+        if (component == nullptr)
+        {
+            return false;
+        }
+        return std::find(msWaitingDestroyComponents.begin(),
+            msWaitingDestroyComponents.end(), component) != msWaitingDestroyComponents.end();
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool GameObject::isComponentUUIDWaitingDestroy(const UUID &uuid)
+    {
+        if (uuid == UUID::INVALID)
+        {
+            return false;
+        }
+        for (const auto &comp : msWaitingDestroyComponents)
+        {
+            if (comp != nullptr && comp->getUUID() == uuid)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool GameObject::isGameObjectUUIDWaitingDestroy(const UUID &uuid)
+    {
+        if (uuid == UUID::INVALID)
+        {
+            return false;
+        }
+        for (const auto &go : msWaitingDestroyGameObjects)
+        {
+            if (go != nullptr && go->getUUID() == uuid)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    //--------------------------------------------------------------------------
+
+    size_t GameObject::getWaitingDestroyComponentCount()
+    {
+        return msWaitingDestroyComponents.size();
+    }
+
+    //--------------------------------------------------------------------------
+
+    size_t GameObject::getWaitingDestroyGameObjectCount()
+    {
+        return msWaitingDestroyGameObjects.size();
+    }
     
     //--------------------------------------------------------------------------
 
     void GameObject::destroyComponent(Component *component)
     {
+        if (component == nullptr)
+        {
+            return;
+        }
         auto itr = std::find(msWaitingDestroyComponents.begin(), msWaitingDestroyComponents.end(), component);
         if (itr == msWaitingDestroyComponents.end())
         {
@@ -130,6 +211,10 @@ namespace Tiny3D
             component->setGameObject(nullptr);
             msWaitingDestroyComponents.pop_front();
         }
+#if defined(T3D_EDITOR)
+        // 每经过一次帧末安全点，推进代次，自动拒绝跨帧复用的暂摘句柄
+        ++msSafepointEpoch;
+#endif
     }
 
     //--------------------------------------------------------------------------
@@ -202,10 +287,12 @@ namespace Tiny3D
         }
 
         // 遍历源 GameObject 上挂载的所有 Component，逐一克隆并挂载到新 GameObject
-        for (const auto &item : mComponents)
+        auto cloneOne = [&](const RTTRType &type, const ComponentPtr &comp)
         {
-            const RTTRType &type = item.first;
-            ComponentPtr comp = item.second;
+            if (comp == nullptr)
+            {
+                return;
+            }
 
             // 对所有 Component（包括 TransformNode 派生类）统一调用 clone()
             ComponentPtr newComp = comp->clone();
@@ -216,13 +303,22 @@ namespace Tiny3D
                     (*outMap)[comp->getUUID()] = newComp.get();
                 }
 
+                bool isTransform = type.is_derived_from<TransformNode>();
+                if (isTransform && newGO->mTransformNode != nullptr)
+                {
+                    return;
+                }
+
                 newComp->setGameObject(newGO);
                 newGO->mComponents.emplace(type, newComp);
                 newGO->mComponentObjects.emplace(type.get_name(), newComp);
+#if defined(T3D_EDITOR)
+                newGO->mComponentOrder.push_back(newComp.get());
+#endif
                 newGO->putUpdatingQueue(type, newComp);
 
                 // 若是 TransformNode 派生类，赋值 mTransformNode，与 addComponent 路径保持一致
-                if (type.is_derived_from<TransformNode>())
+                if (isTransform)
                 {
                     newGO->mTransformNode = static_cast<TransformNode*>(newComp.get());
                 }
@@ -233,11 +329,34 @@ namespace Tiny3D
                     newComp->onStart();
                 }
             }
+        };
+
+#if defined(T3D_EDITOR)
+        if (!mComponentOrder.empty())
+        {
+            for (Component *ordered : mComponentOrder)
+            {
+                if (ordered != nullptr)
+                {
+                    cloneOne(ordered->get_type(), ordered);
+                }
+            }
+        }
+        else
+#endif
+        {
+            for (const auto &item : mComponents)
+            {
+                cloneOne(item.first, item.second);
+            }
         }
 
         // 所有组件就位后，对本对象上的 Behaviour 统一 Awake + OnEnable + 投递 Start，
         // 使脚本 onAwake 时可可靠访问兄弟组件（对齐实例化语义，见设计文档 §10-5）
-        newGO->awakeBehaviours(T3D_SCENE_MGR.getCurrentScene());
+        Scene *targetScene = (newGO->mScene != nullptr)
+            ? newGO->mScene
+            : T3D_SCENE_MGR.getCurrentScene().get();
+        newGO->awakeBehaviours(targetScene);
 
         return newGO;
     }
@@ -420,16 +539,24 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    GameObject::GameObject(const String &name, bool managed)
-        : mName(name)
+    void GameObject::initUpdateSlots()
     {
-        mUUID = UUID::generate();
+        mUpdateComponents.clear();
         const ComponentSettings &settings = T3D_AGENT.getSettings().componentSettins;
         int32_t i = 0;
         for (auto it = settings.updateOrders.begin(); it != settings.updateOrders.end(); ++it, ++i)
         {
             mUpdateComponents.emplace(i, ComponentList());
         }
+    }
+
+    //--------------------------------------------------------------------------
+
+    GameObject::GameObject(const String &name, bool managed)
+        : mName(name)
+    {
+        mUUID = UUID::generate();
+        initUpdateSlots();
 
         if (managed && T3D_SCENE_MGR.getCurrentScene() != nullptr)
         {
@@ -437,6 +564,22 @@ namespace Tiny3D
             T3D_SCENE_MGR.getCurrentScene()->addGameObject(this);
         }
     }
+
+#if defined(T3D_EDITOR)
+    //--------------------------------------------------------------------------
+
+    GameObject::GameObject(const String &name, const UUID &uuid, bool managed)
+        : mUUID(uuid)
+        , mName(name)
+    {
+        initUpdateSlots();
+
+        if (managed && T3D_SCENE_MGR.getCurrentScene() != nullptr)
+        {
+            T3D_SCENE_MGR.getCurrentScene()->addGameObject(this);
+        }
+    }
+#endif
 
     //--------------------------------------------------------------------------
 
@@ -571,12 +714,20 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void GameObject::tryAwakeBehaviour(Behaviour *b)
+    void GameObject::tryAwakeBehaviour(Behaviour *b, Scene *targetScene)
     {
         if (b == nullptr || !shouldInvokeBehaviourLifecycle(b))
         {
             return;
         }
+
+#if defined(T3D_EDITOR)
+        if (b->isRegistrationDeferred()
+            || std::find(mDeferredComponents.begin(), mDeferredComponents.end(), b) != mDeferredComponents.end())
+        {
+            return;
+        }
+#endif
 
         if (!isActiveInHierarchy())
         {
@@ -586,7 +737,9 @@ namespace Tiny3D
         b->invokeAwake();
         b->refreshActiveState();
 
-        Scene *scene = T3D_SCENE_MGR.getCurrentScene();
+        Scene *scene = (targetScene != nullptr)
+            ? targetScene
+            : ((mScene != nullptr) ? mScene : T3D_SCENE_MGR.getCurrentScene().get());
         if (scene != nullptr)
         {
             scene->enqueuePendingStart(b);
@@ -610,6 +763,13 @@ namespace Tiny3D
         for (const auto &item : mComponents)
         {
             Behaviour *b = item.second->asBehaviour();
+#if defined(T3D_EDITOR)
+            if (b != nullptr && (b->isRegistrationDeferred()
+                || std::find(mDeferredComponents.begin(), mDeferredComponents.end(), b) != mDeferredComponents.end()))
+            {
+                continue;
+            }
+#endif
             if (b != nullptr && shouldInvokeBehaviourLifecycle(b))
             {
                 b->invokeAwake();
@@ -620,6 +780,13 @@ namespace Tiny3D
         for (const auto &item : mComponents)
         {
             Behaviour *b = item.second->asBehaviour();
+#if defined(T3D_EDITOR)
+            if (b != nullptr && (b->isRegistrationDeferred()
+                || std::find(mDeferredComponents.begin(), mDeferredComponents.end(), b) != mDeferredComponents.end()))
+            {
+                continue;
+            }
+#endif
             if (b != nullptr && shouldInvokeBehaviourLifecycle(b))
             {
                 b->refreshActiveState();
@@ -707,6 +874,13 @@ namespace Tiny3D
                 Behaviour *b = item.second->asBehaviour();
                 if (b != nullptr)
                 {
+#if defined(T3D_EDITOR)
+                    if (b->isRegistrationDeferred()
+                        || std::find(mDeferredComponents.begin(), mDeferredComponents.end(), b) != mDeferredComponents.end())
+                    {
+                        continue;
+                    }
+#endif
                     b->refreshActiveState();
                 }
             }
@@ -828,33 +1002,57 @@ namespace Tiny3D
 
     void GameObject::destroy(GameObject *gameObject)
     {
+        if (gameObject == nullptr)
+        {
+            return;
+        }
+        destroy(gameObject, gameObject->mScene);
+    }
+
+    //--------------------------------------------------------------------------
+
+    void GameObject::destroy(GameObject *gameObject, Scene *scene)
+    {
+        if (gameObject == nullptr)
+        {
+            return;
+        }
+
         ActiveSyncScope suppress;
 
         TransformNodePtr node = gameObject->getComponent<TransformNode>();
         if (node != nullptr)
         {
-            node->reverseVisitAll([](int32_t depth, TransformNode *node)
+            node->reverseVisitAll([scene](int32_t depth, TransformNode *n)
             {
-                node->getGameObject()->removeAllComponents();
-                destroyGameObject(node->getGameObject());
+                GameObject *go = n->getGameObject();
+                if (go != nullptr)
+                {
+                    go->removeAllComponents();
+                    destroyGameObject(go, scene != nullptr ? scene : go->mScene);
+                }
             });
         }
     }
 
     //--------------------------------------------------------------------------
 
-    void GameObject::destroyGameObject(GameObject *gameObject)
+    void GameObject::destroyGameObject(GameObject *gameObject, Scene *scene)
     {
+        if (gameObject == nullptr)
+        {
+            return;
+        }
+
         auto itr = std::find(msWaitingDestroyGameObjects.begin(), msWaitingDestroyGameObjects.end(), gameObject);
         if (itr == msWaitingDestroyGameObjects.end())
         {
             msWaitingDestroyGameObjects.emplace_back(gameObject);
-            // msGameObjects.erase(gameObject->getUUID());
-            // Prefab 资产里的对象不属于任何场景，引擎关闭时当前场景也可能已卸载
-            Scene *scene = T3D_SCENE_MGR.getCurrentScene();
-            if (scene != nullptr)
+            // 仅从对象实际所属 Scene 移除；无所属场景的模板对象不触碰当前活动场景
+            Scene *targetScene = (scene != nullptr) ? scene : gameObject->mScene;
+            if (targetScene != nullptr)
             {
-                scene->removeGameObject(gameObject);
+                targetScene->removeGameObject(gameObject);
             }
         }
     }
@@ -877,11 +1075,11 @@ namespace Tiny3D
     
     //--------------------------------------------------------------------------
 
-    void GameObject::putUpdatingQueue(const RTTRType &type, Component *component)
+    bool GameObject::resolveUpdateSlotRule(const RTTRType &type, int32_t &outPresetSlot, String &outFallbackKey) const
     {
         const ComponentSettings &settings = T3D_AGENT.getSettings().componentSettins;
+        const String typeName = type.get_name().to_string();
 
-        // 1) 先按精确类名匹配预设更新顺序；同时记录 "Behaviour" 段位下标
         int32_t i = 0;
         int32_t behaviourSlot = -1;
         for (auto it = settings.updateOrders.begin(); it != settings.updateOrders.end(); ++it, ++i)
@@ -891,55 +1089,77 @@ namespace Tiny3D
                 behaviourSlot = i;
             }
 
-            if (*it == type.get_name())
+            if (*it == typeName)
             {
-                auto itUpdate = mUpdateComponents.find(i);
-                T3D_ASSERT(itUpdate != mUpdateComponents.end());
+                outPresetSlot = i;
+                outFallbackKey.clear();
+                return true;
+            }
+        }
+
+        if (behaviourSlot >= 0 && type.is_derived_from<Behaviour>())
+        {
+            outPresetSlot = behaviourSlot;
+            outFallbackKey.clear();
+            return true;
+        }
+
+        outPresetSlot = -1;
+        outFallbackKey = typeName;
+        return false;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void GameObject::putUpdatingQueue(const RTTRType &type, Component *component)
+    {
+        int32_t presetSlot = -1;
+        String fallbackKey;
+        if (resolveUpdateSlotRule(type, presetSlot, fallbackKey))
+        {
+            auto itUpdate = mUpdateComponents.find(presetSlot);
+            T3D_ASSERT(itUpdate != mUpdateComponents.end());
+            if (itUpdate != mUpdateComponents.end())
+            {
                 itUpdate->second.emplace_back(component);
                 return;
             }
         }
 
-        // 2) 脚本组件（Behaviour 派生）统一落入 "Behaviour" 段位，获得确定更新次序，
-        //    而不是落入无序队列（见设计文档 §4.4）
-        if (behaviourSlot >= 0 && type.is_derived_from<Behaviour>())
-        {
-            auto itUpdate = mUpdateComponents.find(behaviourSlot);
-            T3D_ASSERT(itUpdate != mUpdateComponents.end());
-            itUpdate->second.emplace_back(component);
-            return;
-        }
-
-        // 3) 其它不在预设序列里的组件，放入无序更新队列
-        mUpdateComponents2.emplace(type.get_name(), component);
+        // 不在预设序列里的组件，放入按类名排序的回退更新队列
+        mUpdateComponents2.emplace(type.get_name().to_string(), component);
     }
 
     //--------------------------------------------------------------------------
 
     void GameObject::eraseUpdatingQueue(Component *component)
     {
-        // 这里按指针在两个队列里查找，而不是照 putUpdatingQueue 的规则反推当初的
-        // 落位。组件的落位依赖 settings.updateOrders，两处各推一遍一旦不一致就会
-        // 残留野指针，按指针找则不受落位规则影响
+        // 按指针在两处队列中扫描并清除全部匹配项，确保彻底无残留
         for (auto &item : mUpdateComponents)
         {
             ComponentList &components = item.second;
-            auto itr = std::find(components.begin(), components.end(), component);
-
-            if (itr != components.end())
+            for (auto itr = components.begin(); itr != components.end(); )
             {
-                components.erase(itr);
-                return;
+                if (*itr == component)
+                {
+                    itr = components.erase(itr);
+                }
+                else
+                {
+                    ++itr;
+                }
             }
         }
 
-        for (auto itr = mUpdateComponents2.begin();
-            itr != mUpdateComponents2.end(); ++itr)
+        for (auto itr = mUpdateComponents2.begin(); itr != mUpdateComponents2.end(); )
         {
             if (itr->second == component)
             {
-                mUpdateComponents2.erase(itr);
-                return;
+                itr = mUpdateComponents2.erase(itr);
+            }
+            else
+            {
+                ++itr;
             }
         }
     }
@@ -948,15 +1168,79 @@ namespace Tiny3D
 
     void GameObject::unlinkComponentReferences(Component *component)
     {
-        // Renderable 用裸指针记着视锥剔除包围体（由 seedBoundFromMesh 播种），
-        // 移除 Bound 组件时必须同步清空，否则剔除时会踩到野指针。
-        // 清空后 frustumCulling 会自动回退到「取任一 Bound 组件」的分支
-        Renderable *renderable = getComponent<Renderable>();
+        unlinkComponentReferences(component, nullptr);
+    }
 
-        if (renderable != nullptr && renderable->getRenderBound() == component)
+    //--------------------------------------------------------------------------
+
+    void GameObject::unlinkComponentReferences(Component *component, TArray<Renderable*> *outUnlinked)
+    {
+        // 遍历同宿主上全部 Renderable，断开所有指向该 Bound 的裸指针引用，避免残留野指针
+        for (const auto &item : mComponents)
         {
-            renderable->setRenderBound(nullptr);
+            Component *sibling = item.second.get();
+            if (sibling == nullptr || sibling == component)
+            {
+                continue;
+            }
+
+            if (Renderable *renderable = dynamic_cast<Renderable*>(sibling))
+            {
+                if (renderable->getRenderBound() == component)
+                {
+                    if (outUnlinked != nullptr)
+                    {
+                        outUnlinked->push_back(renderable);
+                    }
+                    renderable->setRenderBound(nullptr);
+                }
+            }
         }
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool GameObject::findComponentEntries(const Component *target, ComponentEntryPair &out)
+    {
+        if (target == nullptr)
+        {
+            return false;
+        }
+
+        const RTTRType type = target->get_type();
+        const String typeName = type.get_name().to_string();
+
+        auto findUnique = [target](auto &table, const auto &key)
+        {
+            auto range = table.equal_range(key);
+            auto hit = table.end();
+            for (auto it = range.first; it != range.second; ++it)
+            {
+                if (it->second.get() != target)
+                {
+                    continue;
+                }
+                if (hit != table.end())
+                {
+                    // 同一实例重复登记
+                    return table.end();
+                }
+                hit = it;
+            }
+            return hit;
+        };
+
+        auto byType = findUnique(mComponents, type);
+        auto byName = findUnique(mComponentObjects, typeName);
+        if (byType == mComponents.end() || byName == mComponentObjects.end())
+        {
+            return false;
+        }
+
+        out.type = type;
+        out.byType = byType;
+        out.byName = byName;
+        return true;
     }
 
     //--------------------------------------------------------------------------
@@ -970,22 +1254,68 @@ namespace Tiny3D
         // 时资源）。序列化输出只依赖 mComponentObjects，与这些运行时接线无关。
         const bool wire = T3D_SERIALIZER_MGR.isInvokeLifecycleCallbacks();
 
+        mComponents.clear();
+        for (auto &slot : mUpdateComponents)
+        {
+            slot.second.clear();
+        }
+        mUpdateComponents2.clear();
+#if defined(T3D_EDITOR)
+        mComponentOrder.clear();
+        mDeferredComponents.clear();
+#endif
+
+        // 按稳定类型名和 UUID 建立确定性顺序（旧磁盘数据不带显式顺序）
+        struct OrderedEntry
+        {
+            String typeName;
+            String uuidStr;
+            RTTRType type {RTTRType::get_by_name("")};
+            ComponentPtr comp;
+        };
+        TArray<OrderedEntry> ordered;
+        ordered.reserve(mComponentObjects.size());
         for (const auto &item : mComponentObjects)
         {
-            RTTRType type = RTTRType::get_by_name(item.first);
-            mComponents.emplace(type, item.second);
+            if (item.second == nullptr)
+            {
+                continue;
+            }
+            OrderedEntry e;
+            e.typeName = item.first;
+            e.uuidStr = item.second->getUUID().toString();
+            e.type = RTTRType::get_by_name(item.first);
+            e.comp = item.second;
+            ordered.push_back(std::move(e));
+        }
+
+        std::sort(ordered.begin(), ordered.end(), [](const OrderedEntry &a, const OrderedEntry &b)
+        {
+            if (a.typeName != b.typeName)
+            {
+                return a.typeName < b.typeName;
+            }
+            return a.uuidStr < b.uuidStr;
+        });
+
+        for (const auto &entry : ordered)
+        {
+            mComponents.emplace(entry.type, entry.comp);
+#if defined(T3D_EDITOR)
+            mComponentOrder.push_back(entry.comp.get());
+#endif
             if (wire)
             {
-                item.second->setGameObject(this);
+                entry.comp->setGameObject(this);
             }
-            putUpdatingQueue(type, item.second);
+            putUpdatingQueue(entry.type, entry.comp);
 
             // 内置组件保持原「就位即 onStart」行为；Behaviour 的 Awake/Start
             // 改由 Scene::onPostLoad 在整树 setupHierarchy 之后统一触发，
             // 保证 Awake 时兄弟组件 + 父子层级都已就位（见设计文档 §4.2 / §10-3）。
-            if (wire && item.second->asBehaviour() == nullptr)
+            if (wire && entry.comp->asBehaviour() == nullptr)
             {
-                item.second->onStart();
+                entry.comp->onStart();
             }
         }
     }
@@ -1035,8 +1365,14 @@ namespace Tiny3D
             rttr::variant var = type.create(args);
             bool ok = false;
             Component *comp = var.convert<Component*>(&ok);
-            if (!ok)
+            if (!ok || comp == nullptr)
             {
+                break;
+            }
+
+            if (comp->hasRegistrationConflict())
+            {
+                delete comp;
                 break;
             }
 
@@ -1046,6 +1382,9 @@ namespace Tiny3D
             // 放入组件对象表里
             mComponents.emplace(type, component);
             mComponentObjects.emplace(type.get_name(), component);
+#if defined(T3D_EDITOR)
+            mComponentOrder.push_back(component.get());
+#endif
 
             if (isDerivedFromTransformNode)
             {
@@ -1076,19 +1415,32 @@ namespace Tiny3D
 
     void GameObject::removeAllComponents()
     {
+        Scene *ownerScene = (mScene != nullptr) ? mScene : T3D_SCENE_MGR.getCurrentScene().get();
+
         for (auto itr = mComponents.begin(); itr != mComponents.end(); ++itr)
         {
             // 销毁前对已 Awake 且处于运行态的 Behaviour 补发 onDisable（配对 onEnable）
             Behaviour *b = itr->second->asBehaviour();
-            if (b != nullptr && b->wasAwaked())
+            if (b != nullptr)
             {
-                b->invokeDisable();
+                if (ownerScene != nullptr)
+                {
+                    ownerScene->removePendingStart(b);
+                }
+                if (b->wasAwaked())
+                {
+                    b->invokeDisable();
+                }
             }
             destroyComponent(itr->second);
         }
 
         mComponents.clear();
         mComponentObjects.clear();
+#if defined(T3D_EDITOR)
+        mComponentOrder.clear();
+        mDeferredComponents.clear();
+#endif
         mUpdateComponents.clear();
         mUpdateComponents2.clear();
 
@@ -1097,87 +1449,107 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult GameObject::removeComponent(const RTTRType &type)
+    TResult GameObject::removeComponent(Component *instance)
     {
-        TResult ret = T3D_OK;
-
-        do
+        if (instance == nullptr)
         {
-            auto itr = mComponents.find(type);
-            if (itr == mComponents.end())
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        if (instance->getGameObject() != this)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (instance == mTransformNode)
+        {
+            // 单删入口拒绝移除必需的 TransformNode；整对象销毁路径走 removeAllComponents
+            return T3D_ERR_NOT_SUPPORT;
+        }
+
+        ComponentEntryPair entries;
+        if (!findComponentEntries(instance, entries))
+        {
+            return T3D_ERR_NOT_FOUND;
+        }
+
+        ComponentPtr holder = entries.byType->second;
+
+        Behaviour *b = holder->asBehaviour();
+        if (b != nullptr)
+        {
+            Scene *ownerScene = (mScene != nullptr) ? mScene : T3D_SCENE_MGR.getCurrentScene().get();
+            if (ownerScene != nullptr)
             {
-                // 没找到
-                ret = T3D_ERR_NOT_FOUND;
-                break;
+                ownerScene->removePendingStart(b);
             }
-
-            auto it = mComponentObjects.find(type.get_name().data());
-            T3D_ASSERT(it != mComponentObjects.end());
-
-            if (itr->second == mTransformNode)
-            {
-                mTransformNode = nullptr;
-            }
-
-            Behaviour *b = itr->second->asBehaviour();
-            if (b != nullptr && b->wasAwaked())
+            if (b->wasAwaked())
             {
                 b->invokeDisable();
             }
+        }
 
-            // 更新队列与兄弟组件都用裸指针引用它，销毁前必须先断开，
-            // 否则组件被释放后下一帧就会踩到野指针
-            eraseUpdatingQueue(itr->second);
-            unlinkComponentReferences(itr->second);
+        // 更新队列与兄弟组件都用裸指针引用它，销毁前必须先断开，
+        // 否则组件被释放后下一帧就会踩到野指针
+        eraseUpdatingQueue(holder.get());
+        unlinkComponentReferences(holder.get());
 
-            destroyComponent(itr->second);
-            mComponents.erase(itr);
-            mComponentObjects.erase(it);
-        } while (false);
-        
-        return ret;
+        destroyComponent(holder.get());
+        mComponents.erase(entries.byType);
+        mComponentObjects.erase(entries.byName);
+
+#if defined(T3D_EDITOR)
+        mComponentOrder.erase(
+            std::remove(mComponentOrder.begin(), mComponentOrder.end(), holder.get()),
+            mComponentOrder.end());
+        mDeferredComponents.erase(
+            std::remove(mDeferredComponents.begin(), mDeferredComponents.end(), holder.get()),
+            mDeferredComponents.end());
+#endif
+
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GameObject::removeComponent(const RTTRType &type)
+    {
+        auto itr = mComponents.find(type);
+        if (itr == mComponents.end())
+        {
+            return T3D_ERR_NOT_FOUND;
+        }
+
+        return removeComponent(itr->second.get());
     }
 
     //--------------------------------------------------------------------------
 
     TResult GameObject::removeComponents(const RTTRType &type)
     {
-        TResult ret = T3D_OK;
-
-        do
+        auto range = mComponents.equal_range(type);
+        if (range.first == range.second)
         {
-            auto range = mComponents.equal_range(type);
-            if (range.first == range.second)
+            return T3D_ERR_NOT_FOUND;
+        }
+
+        // 先收集目标实例再逐个通过精确实例移除，避免迭代失效和双表错删
+        TArray<ComponentPtr> targets;
+        for (auto itr = range.first; itr != range.second; ++itr)
+        {
+            targets.push_back(itr->second);
+        }
+
+        for (const ComponentPtr &comp : targets)
+        {
+            TResult ret = removeComponent(comp.get());
+            if (T3D_FAILED(ret))
             {
-                ret = T3D_ERR_NOT_FOUND;
-                break;
+                return ret;
             }
-            
-            for (auto itr = range.first; itr != range.second; )
-            {
-                if (itr->second == mTransformNode)
-                {
-                    mTransformNode = nullptr;
-                }
+        }
 
-                Behaviour *b = itr->second->asBehaviour();
-                if (b != nullptr && b->wasAwaked())
-                {
-                    b->invokeDisable();
-                }
-
-                eraseUpdatingQueue(itr->second);
-                unlinkComponentReferences(itr->second);
-                destroyComponent(itr->second);
-
-                // erase 会让当前迭代器失效，必须用它的返回值继续遍历
-                itr = mComponents.erase(itr);
-            }
-
-            mComponentObjects.erase(type.get_name().data());
-        } while (false);
-        
-        return ret;
+        return T3D_OK;
     }
 
     //--------------------------------------------------------------------------
@@ -1234,6 +1606,995 @@ namespace Tiny3D
     //
     //     return components;
     // }
+
+    //--------------------------------------------------------------------------
+
+#if defined(T3D_EDITOR)
+    //--------------------------------------------------------------------------
+
+    struct GameObject::RemovalHandle::Impl
+    {
+        GameObject *owner {nullptr};
+        uint64_t token {0};
+        uint64_t safepointEpoch {0};
+
+        ComponentPtr component {nullptr};
+        RTTRType type {RTTRType::get_by_name("")};
+        String typeName {};
+        size_t componentIndex {0};
+
+        UpdateSlotKind slotKind {UpdateSlotKind::kPresetSlot};
+        int32_t presetSlotKey {-1};
+        String fallbackSlotKey {};
+        size_t indexInSlot {0};
+
+        TArray<Renderable*> unlinkedRenderables {};
+
+        bool hadPendingStart {false};
+        Scene *pendingStartScene {nullptr};
+        size_t pendingStartIndex {0};
+
+        bool wasDeferred {false};
+        Scene *cameraRegisteredScene {nullptr};
+    };
+
+    //--------------------------------------------------------------------------
+
+    // 句柄未能复挂时，若组件已不在宿主上，按确认删除路径释放暂存，避免登记表残留
+    void GameObject::abandonDetachedRemoval(GameObject::RemovalHandle::Impl *impl)
+    {
+        if (impl == nullptr)
+        {
+            return;
+        }
+
+        Component *comp = impl->component.get();
+        if (comp != nullptr)
+        {
+            bool stillAttached = false;
+            if (impl->owner != nullptr)
+            {
+                const auto &all = impl->owner->getAllComponents();
+                for (auto it = all.begin(); it != all.end(); ++it)
+                {
+                    if (it->second.get() == comp)
+                    {
+                        stillAttached = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!stillAttached)
+            {
+                if (Behaviour *b = comp->asBehaviour())
+                {
+                    if (b->wasAwaked())
+                    {
+                        b->invokeDisable();
+                    }
+                }
+                GameObject::destroyComponent(comp);
+            }
+        }
+
+        delete impl;
+    }
+
+    //--------------------------------------------------------------------------
+
+    GameObject::RemovalHandle::~RemovalHandle()
+    {
+        if (mImpl != nullptr)
+        {
+            if (mImpl->owner != nullptr)
+            {
+                TResult ret = mImpl->owner->restoreDetached(*this);
+                if (T3D_FAILED(ret))
+                {
+                    T3D_LOG_ERROR(LOG_TAG_ENGINE,
+                        "GameObject::RemovalHandle destroyed without finalize/restore and auto-restore failed (err=%d) !",
+                        static_cast<int32_t>(ret));
+                    GameObject::abandonDetachedRemoval(mImpl);
+                    mImpl = nullptr;
+                }
+            }
+            else
+            {
+                GameObject::abandonDetachedRemoval(mImpl);
+                mImpl = nullptr;
+            }
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    GameObject::RemovalHandle::RemovalHandle(RemovalHandle &&other) noexcept
+        : mImpl(other.mImpl)
+    {
+        other.mImpl = nullptr;
+    }
+
+    //--------------------------------------------------------------------------
+
+    GameObject::RemovalHandle &GameObject::RemovalHandle::operator=(RemovalHandle &&other) noexcept
+    {
+        if (this != &other)
+        {
+            if (mImpl != nullptr)
+            {
+                if (mImpl->owner != nullptr)
+                {
+                    TResult ret = mImpl->owner->restoreDetached(*this);
+                    if (T3D_FAILED(ret))
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_ENGINE,
+                            "GameObject::RemovalHandle overwritten without finalize/restore and auto-restore failed (err=%d) !",
+                            static_cast<int32_t>(ret));
+                        GameObject::abandonDetachedRemoval(mImpl);
+                        mImpl = nullptr;
+                    }
+                }
+                else
+                {
+                    GameObject::abandonDetachedRemoval(mImpl);
+                    mImpl = nullptr;
+                }
+            }
+            mImpl = other.mImpl;
+            other.mImpl = nullptr;
+        }
+        return *this;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GameObject::readComponentLayout(TArray<ComponentLayoutEntry> &out) const
+    {
+        out.clear();
+        out.reserve(mComponentOrder.size());
+
+        for (size_t i = 0; i < mComponentOrder.size(); ++i)
+        {
+            Component *comp = mComponentOrder[i];
+            if (comp == nullptr)
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            ComponentLayoutEntry entry;
+            entry.componentId = comp->getUUID();
+            entry.componentIndex = i;
+
+            bool foundInQueue = false;
+            for (const auto &slot : mUpdateComponents)
+            {
+                size_t idx = 0;
+                for (Component *c : slot.second)
+                {
+                    if (c == comp)
+                    {
+                        entry.slotKind = UpdateSlotKind::kPresetSlot;
+                        entry.presetSlotKey = slot.first;
+                        entry.indexInSlot = idx;
+                        foundInQueue = true;
+                        break;
+                    }
+                    ++idx;
+                }
+                if (foundInQueue)
+                {
+                    break;
+                }
+            }
+
+            if (!foundInQueue)
+            {
+                const String typeName = comp->get_type().get_name().to_string();
+                auto range = mUpdateComponents2.equal_range(typeName);
+                size_t idx = 0;
+                for (auto it = range.first; it != range.second; ++it, ++idx)
+                {
+                    if (it->second == comp)
+                    {
+                        entry.slotKind = UpdateSlotKind::kFallbackMultimap;
+                        entry.fallbackSlotKey = typeName;
+                        entry.indexInSlot = idx;
+                        foundInQueue = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!foundInQueue)
+            {
+                return T3D_ERR_NOT_FOUND;
+            }
+
+            out.push_back(std::move(entry));
+        }
+
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GameObject::resolveComponent(const UUID &id, Component *&out) const
+    {
+        out = nullptr;
+
+        if (id == UUID::INVALID)
+        {
+            return T3D_ERR_INVALID_ID;
+        }
+
+        if (isComponentUUIDWaitingDestroy(id))
+        {
+            return T3D_ERR_OBJ_WAITING_DESTROY;
+        }
+
+        Component *matched = nullptr;
+        for (const auto &item : mComponents)
+        {
+            if (item.second != nullptr && item.second->getUUID() == id)
+            {
+                if (matched != nullptr)
+                {
+                    return T3D_ERR_DUPLICATED_ITEM;
+                }
+                matched = item.second.get();
+            }
+        }
+
+        if (matched == nullptr)
+        {
+            return T3D_ERR_NOT_FOUND;
+        }
+
+        if (matched->getGameObject() != this)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        // 校验另一张序列化组件表也存在唯一匹配项
+        const String typeName = matched->get_type().get_name().to_string();
+        auto range = mComponentObjects.equal_range(typeName);
+        size_t nameHits = 0;
+        for (auto it = range.first; it != range.second; ++it)
+        {
+            if (it->second.get() == matched)
+            {
+                ++nameHits;
+            }
+        }
+        if (nameHits != 1)
+        {
+            return T3D_ERR_FAIL;
+        }
+
+        if (!matched->isRegistrationDeferred() && !matched->isRegisteredInstance())
+        {
+            return T3D_ERR_FAIL;
+        }
+
+        out = matched;
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GameObject::detachComponent(Component *instance, RemovalHandle &out)
+    {
+        if (out.isValid())
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (instance == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        if (instance->getGameObject() != this)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (instance == mTransformNode)
+        {
+            return T3D_ERR_NOT_SUPPORT;
+        }
+
+        ComponentEntryPair entries;
+        if (!findComponentEntries(instance, entries))
+        {
+            return T3D_ERR_NOT_FOUND;
+        }
+
+        // 查找组件显示顺序位置
+        auto orderIt = std::find(mComponentOrder.begin(), mComponentOrder.end(), instance);
+        if (orderIt == mComponentOrder.end())
+        {
+            return T3D_ERR_NOT_FOUND;
+        }
+        const size_t componentIndex = static_cast<size_t>(std::distance(mComponentOrder.begin(), orderIt));
+
+        // 查找并校验更新槽唯一位置
+        bool foundInQueue = false;
+        UpdateSlotKind slotKind = UpdateSlotKind::kPresetSlot;
+        int32_t presetSlotKey = -1;
+        String fallbackSlotKey;
+        size_t indexInSlot = 0;
+
+        for (const auto &slot : mUpdateComponents)
+        {
+            size_t idx = 0;
+            for (Component *c : slot.second)
+            {
+                if (c == instance)
+                {
+                    if (foundInQueue)
+                    {
+                        return T3D_ERR_DUPLICATED_ITEM;
+                    }
+                    foundInQueue = true;
+                    slotKind = UpdateSlotKind::kPresetSlot;
+                    presetSlotKey = slot.first;
+                    indexInSlot = idx;
+                }
+                ++idx;
+            }
+        }
+
+        const String typeName = entries.type.get_name().to_string();
+        auto fbRange = mUpdateComponents2.equal_range(typeName);
+        size_t fbIdx = 0;
+        for (auto it = fbRange.first; it != fbRange.second; ++it, ++fbIdx)
+        {
+            if (it->second == instance)
+            {
+                if (foundInQueue)
+                {
+                    return T3D_ERR_DUPLICATED_ITEM;
+                }
+                foundInQueue = true;
+                slotKind = UpdateSlotKind::kFallbackMultimap;
+                fallbackSlotKey = typeName;
+                indexInSlot = fbIdx;
+            }
+        }
+
+        if (!foundInQueue)
+        {
+            return T3D_ERR_NOT_FOUND;
+        }
+
+        RemovalHandle::Impl *impl = new RemovalHandle::Impl();
+        impl->owner = this;
+        impl->token = ++msNextHandleToken;
+        impl->safepointEpoch = msSafepointEpoch;
+        impl->component = entries.byType->second;
+        impl->type = entries.type;
+        impl->typeName = typeName;
+        impl->componentIndex = componentIndex;
+        impl->slotKind = slotKind;
+        impl->presetSlotKey = presetSlotKey;
+        impl->fallbackSlotKey = fallbackSlotKey;
+        impl->indexInSlot = indexInSlot;
+
+        // 暂摘：不派发 invokeDisable / onDestroy / unregister
+        eraseUpdatingQueue(instance);
+        unlinkComponentReferences(instance, &impl->unlinkedRenderables);
+
+        if (Behaviour *b = instance->asBehaviour())
+        {
+            Scene *ownerScene = (mScene != nullptr) ? mScene : T3D_SCENE_MGR.getCurrentScene().get();
+            if (ownerScene != nullptr)
+            {
+                size_t pIdx = 0;
+                if (ownerScene->removePendingStart(b, &pIdx))
+                {
+                    impl->hadPendingStart = true;
+                    impl->pendingStartScene = ownerScene;
+                    impl->pendingStartIndex = pIdx;
+                }
+            }
+        }
+
+        if (Camera *cam = dynamic_cast<Camera*>(instance))
+        {
+            Scene *regScene = cam->getRegisteredScene();
+            if (regScene != nullptr && T3D_SUCCEEDED(regScene->removeCamera(cam)))
+            {
+                impl->cameraRegisteredScene = regScene;
+            }
+        }
+
+        auto defIt = std::find(mDeferredComponents.begin(), mDeferredComponents.end(), instance);
+        if (defIt != mDeferredComponents.end())
+        {
+            impl->wasDeferred = true;
+            mDeferredComponents.erase(defIt);
+        }
+
+        mComponents.erase(entries.byType);
+        mComponentObjects.erase(entries.byName);
+        mComponentOrder.erase(orderIt);
+
+        out.mImpl = impl;
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GameObject::restoreDetached(RemovalHandle &handle)
+    {
+        if (handle.mImpl == nullptr)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        RemovalHandle::Impl *impl = handle.mImpl;
+        if (impl->owner != this || impl->safepointEpoch != msSafepointEpoch || impl->component == nullptr)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        Component *comp = impl->component.get();
+
+        // 确认原组件尚未被重新挂载，且槽位仍然兼容
+        for (const auto &item : mComponents)
+        {
+            if (item.second.get() == comp)
+            {
+                return T3D_ERR_DUPLICATED_ITEM;
+            }
+        }
+
+        if (impl->type.is_derived_from<TransformNode>() && mTransformNode != nullptr)
+        {
+            return T3D_ERR_DUPLICATED_ITEM;
+        }
+
+        if (impl->slotKind == UpdateSlotKind::kPresetSlot)
+        {
+            if (mUpdateComponents.find(impl->presetSlotKey) == mUpdateComponents.end())
+            {
+                return T3D_ERR_OBJ_RECOVERY_FAILED;
+            }
+        }
+
+        // 复挂到双表与显示顺序表
+        mComponents.emplace(impl->type, impl->component);
+        mComponentObjects.emplace(impl->typeName, impl->component);
+
+        const size_t insertOrderIdx = (impl->componentIndex <= mComponentOrder.size())
+            ? impl->componentIndex : mComponentOrder.size();
+        mComponentOrder.insert(mComponentOrder.begin() + static_cast<ptrdiff_t>(insertOrderIdx), comp);
+
+        // 复挂到原更新槽原位
+        if (impl->slotKind == UpdateSlotKind::kPresetSlot)
+        {
+            ComponentList &list = mUpdateComponents.at(impl->presetSlotKey);
+            auto pos = list.begin();
+            const size_t clamped = (impl->indexInSlot <= list.size()) ? impl->indexInSlot : list.size();
+            std::advance(pos, clamped);
+            list.insert(pos, comp);
+        }
+        else
+        {
+            // 按 key 收集当前同类型表项，精确插入到 indexInSlot 后重建该 key 范围
+            TArray<Component*> sameKey;
+            auto range = mUpdateComponents2.equal_range(impl->fallbackSlotKey);
+            for (auto it = range.first; it != range.second; ++it)
+            {
+                sameKey.push_back(it->second);
+            }
+            mUpdateComponents2.erase(range.first, range.second);
+            const size_t clamped = (impl->indexInSlot <= sameKey.size()) ? impl->indexInSlot : sameKey.size();
+            sameKey.insert(sameKey.begin() + static_cast<ptrdiff_t>(clamped), comp);
+            for (Component *c : sameKey)
+            {
+                mUpdateComponents2.emplace(impl->fallbackSlotKey, c);
+            }
+        }
+
+        // 恢复原 Bound 连接
+        if (Bound *bound = dynamic_cast<Bound*>(comp))
+        {
+            for (Renderable *renderable : impl->unlinkedRenderables)
+            {
+                if (renderable != nullptr && renderable->getGameObject() == this)
+                {
+                    renderable->setRenderBound(bound);
+                }
+            }
+        }
+
+        // 恢复待 Start（不重跑 Awake）
+        if (impl->hadPendingStart && impl->pendingStartScene != nullptr)
+        {
+            if (Behaviour *b = comp->asBehaviour())
+            {
+                impl->pendingStartScene->insertPendingStartAt(b, impl->pendingStartIndex);
+            }
+        }
+
+        // 恢复 Camera 场景登记
+        if (impl->cameraRegisteredScene != nullptr)
+        {
+            if (Camera *cam = dynamic_cast<Camera*>(comp))
+            {
+                impl->cameraRegisteredScene->addCamera(cam);
+            }
+        }
+
+        if (impl->wasDeferred)
+        {
+            mDeferredComponents.push_back(comp);
+        }
+
+        delete impl;
+        handle.mImpl = nullptr;
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GameObject::finalizeRemoval(RemovalHandle &handle)
+    {
+        if (handle.mImpl == nullptr)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        RemovalHandle::Impl *impl = handle.mImpl;
+        if (impl->owner != this || impl->safepointEpoch != msSafepointEpoch || impl->component == nullptr)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        ComponentPtr comp = impl->component;
+
+        if (Behaviour *b = comp->asBehaviour())
+        {
+            if (b->wasAwaked())
+            {
+                b->invokeDisable();
+            }
+        }
+
+        destroyComponent(comp.get());
+
+        delete impl;
+        handle.mImpl = nullptr;
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GameObject::createDetachedComponent(const RTTRType &type, const UUID &uuid, ComponentPtr &out) const
+    {
+        out = nullptr;
+
+        if (!type.is_valid() || !type.is_derived_from<Component>())
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (uuid == UUID::INVALID)
+        {
+            return T3D_ERR_INVALID_ID;
+        }
+
+        const ObjectRegistrationState state = Component::getRegistrationState(uuid);
+        if (state == ObjectRegistrationState::kWaitingDestroy)
+        {
+            return T3D_ERR_OBJ_WAITING_DESTROY;
+        }
+        if (state == ObjectRegistrationState::kRegistered)
+        {
+            return T3D_ERR_DUPLICATED_ITEM;
+        }
+
+        // 在本次构造期间延迟登记 msComponents，防止未提交对象污染全局表
+        Component::DeferredRegistrationScope deferredScope(uuid);
+
+        TArray<rttr::argument> args;
+        args.push_back(uuid);
+        rttr::variant var = type.create(args);
+        if (!var.is_valid())
+        {
+            return T3D_ERR_NOT_SUPPORT;
+        }
+
+        bool ok = false;
+        Component *comp = var.convert<Component*>(&ok);
+        if (!ok || comp == nullptr)
+        {
+            return T3D_ERR_NOT_SUPPORT;
+        }
+
+        if (comp->getUUID() != uuid || comp->hasRegistrationConflict())
+        {
+            comp->unregister();
+            delete comp;
+            return T3D_ERR_FAIL;
+        }
+
+        out = comp;
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GameObject::attachComponent(Component *component, const ComponentAttachSpec *spec, bool deferLifecycle)
+    {
+        if (component == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        if (component->getGameObject() != nullptr)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const UUID &uuid = component->getUUID();
+        if (uuid == UUID::INVALID)
+        {
+            return T3D_ERR_INVALID_ID;
+        }
+
+        if (isComponentUUIDWaitingDestroy(uuid))
+        {
+            return T3D_ERR_OBJ_WAITING_DESTROY;
+        }
+
+        // 检查本对象内部是否已有同 UUID 组件
+        for (const auto &item : mComponents)
+        {
+            if (item.second != nullptr && item.second->getUUID() == uuid)
+            {
+                return T3D_ERR_DUPLICATED_ITEM;
+            }
+        }
+
+        // 若当前尚未登记，确保全局表也不被异实例占用
+        if (component->isRegistrationDeferred())
+        {
+            if (Component::getRegistrationState(uuid) != ObjectRegistrationState::kAvailable)
+            {
+                return T3D_ERR_DUPLICATED_ITEM;
+            }
+        }
+
+        const RTTRType type = component->get_type();
+        if (!type.is_valid() || !type.is_derived_from<Component>())
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const bool isTransform = type.is_derived_from<TransformNode>();
+        if (isTransform && mTransformNode != nullptr)
+        {
+            return T3D_ERR_DUPLICATED_ITEM;
+        }
+
+        // 校验组件顺序下标（允许 kAppendIndex 或 [0, size]）
+        size_t targetOrderIndex = mComponentOrder.size();
+        if (spec != nullptr && spec->componentIndex != ComponentAttachSpec::kAppendIndex)
+        {
+            if (spec->componentIndex > mComponentOrder.size())
+            {
+                return T3D_ERR_OUT_OF_BOUND;
+            }
+            targetOrderIndex = spec->componentIndex;
+        }
+
+        // 校验更新槽规则与可选槽提示的兼容性
+        int32_t presetSlot = -1;
+        String fallbackKey;
+        const bool usesPreset = resolveUpdateSlotRule(type, presetSlot, fallbackKey);
+
+        if (usesPreset && mUpdateComponents.find(presetSlot) == mUpdateComponents.end())
+        {
+            return T3D_ERR_NOT_SUPPORT;
+        }
+
+        size_t targetSlotIndex = ComponentAttachSpec::kAppendIndex;
+        if (spec != nullptr && spec->hasSlotHint)
+        {
+            if (usesPreset)
+            {
+                if (spec->slotKind != UpdateSlotKind::kPresetSlot || spec->presetSlotKey != presetSlot)
+                {
+                    return T3D_ERR_NOT_SUPPORT;
+                }
+                const size_t slotSize = mUpdateComponents.at(presetSlot).size();
+                if (spec->indexInSlot != ComponentAttachSpec::kAppendIndex && spec->indexInSlot > slotSize)
+                {
+                    return T3D_ERR_OUT_OF_BOUND;
+                }
+                targetSlotIndex = spec->indexInSlot;
+            }
+            else
+            {
+                if (spec->slotKind != UpdateSlotKind::kFallbackMultimap || spec->fallbackSlotKey != fallbackKey)
+                {
+                    return T3D_ERR_NOT_SUPPORT;
+                }
+                auto range = mUpdateComponents2.equal_range(fallbackKey);
+                const size_t rangeSize = static_cast<size_t>(std::distance(range.first, range.second));
+                if (spec->indexInSlot != ComponentAttachSpec::kAppendIndex && spec->indexInSlot > rangeSize)
+                {
+                    return T3D_ERR_OUT_OF_BOUND;
+                }
+                targetSlotIndex = spec->indexInSlot;
+            }
+        }
+
+        // 全部预检通过后再写入容器
+        ComponentPtr holder(component);
+        component->setGameObject(this);
+        mComponents.emplace(type, holder);
+        mComponentObjects.emplace(type.get_name().to_string(), holder);
+        mComponentOrder.insert(mComponentOrder.begin() + static_cast<ptrdiff_t>(targetOrderIndex), component);
+
+        if (isTransform)
+        {
+            mTransformNode = static_cast<TransformNode*>(component);
+        }
+
+        if (usesPreset)
+        {
+            ComponentList &list = mUpdateComponents.at(presetSlot);
+            if (targetSlotIndex == ComponentAttachSpec::kAppendIndex || targetSlotIndex >= list.size())
+            {
+                list.emplace_back(component);
+            }
+            else
+            {
+                auto pos = list.begin();
+                std::advance(pos, targetSlotIndex);
+                list.insert(pos, component);
+            }
+        }
+        else
+        {
+            if (targetSlotIndex == ComponentAttachSpec::kAppendIndex)
+            {
+                mUpdateComponents2.emplace(fallbackKey, component);
+            }
+            else
+            {
+                TArray<Component*> sameKey;
+                auto range = mUpdateComponents2.equal_range(fallbackKey);
+                for (auto it = range.first; it != range.second; ++it)
+                {
+                    sameKey.push_back(it->second);
+                }
+                mUpdateComponents2.erase(range.first, range.second);
+                sameKey.insert(sameKey.begin() + static_cast<ptrdiff_t>(targetSlotIndex), component);
+                for (Component *c : sameKey)
+                {
+                    mUpdateComponents2.emplace(fallbackKey, c);
+                }
+            }
+        }
+
+        mDeferredComponents.push_back(component);
+
+        if (!deferLifecycle)
+        {
+            TResult finishRet = finishAttachment(mScene);
+            if (T3D_FAILED(finishRet))
+            {
+                discardAttachment(component);
+                return finishRet;
+            }
+        }
+
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GameObject::finishAttachment(Scene *scene, bool *outNeedsCameraRebind)
+    {
+        TArray<GameObject*> single;
+        single.push_back(this);
+        return finishAttachmentBatch(single, scene != nullptr ? scene : mScene, outNeedsCameraRebind);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GameObject::finishAttachmentBatch(const TArray<GameObject*> &nodes, Scene *scene, bool *outNeedsCameraRebind)
+    {
+        if (outNeedsCameraRebind != nullptr)
+        {
+            *outNeedsCameraRebind = false;
+        }
+
+        // 第一阶段：收集所有待提交的延迟组件并校验批内与全局 UUID 无冲突
+        TArray<std::pair<GameObject*, Component*>> pending;
+        TUnorderedMap<UUID, Component*, UUIDHash, UUIDEqual> batchCompIds;
+
+        for (GameObject *go : nodes)
+        {
+            if (go == nullptr)
+            {
+                return T3D_ERR_INVALID_POINTER;
+            }
+            for (Component *comp : go->mDeferredComponents)
+            {
+                if (comp == nullptr)
+                {
+                    continue;
+                }
+                const UUID &uuid = comp->getUUID();
+                if (uuid == UUID::INVALID)
+                {
+                    return T3D_ERR_INVALID_ID;
+                }
+                if (!batchCompIds.emplace(uuid, comp).second)
+                {
+                    return T3D_ERR_DUPLICATED_ITEM;
+                }
+                if (isComponentUUIDWaitingDestroy(uuid))
+                {
+                    return T3D_ERR_OBJ_WAITING_DESTROY;
+                }
+                if (comp->isRegistrationDeferred())
+                {
+                    if (Component::getRegistrationState(uuid) != ObjectRegistrationState::kAvailable)
+                    {
+                        return T3D_ERR_DUPLICATED_ITEM;
+                    }
+                }
+                pending.emplace_back(go, comp);
+            }
+        }
+
+        // 第二阶段：统一登记到 msComponents（任一失败则全量回滚）
+        TArray<Component*> newlyRegistered;
+        newlyRegistered.reserve(pending.size());
+        for (const auto &pair : pending)
+        {
+            Component *comp = pair.second;
+            if (comp->isRegistrationDeferred())
+            {
+                TResult regRet = comp->commitDeferredRegistration();
+                if (T3D_FAILED(regRet))
+                {
+                    for (auto it = newlyRegistered.rbegin(); it != newlyRegistered.rend(); ++it)
+                    {
+                        (*it)->rollbackDeferredRegistration();
+                    }
+                    return regRet;
+                }
+                newlyRegistered.push_back(comp);
+            }
+        }
+
+        // 第三阶段：标记已提交并启动所有非 Behaviour 内置组件（Camera 精确登记到目标 Scene）
+        for (GameObject *go : nodes)
+        {
+            go->mDeferredComponents.clear();
+        }
+
+        for (const auto &pair : pending)
+        {
+            GameObject *go = pair.first;
+            Component *comp = pair.second;
+            if (comp->asBehaviour() != nullptr)
+            {
+                continue;
+            }
+
+            Scene *targetScene = (scene != nullptr) ? scene : go->mScene;
+            if (Camera *cam = dynamic_cast<Camera*>(comp))
+            {
+                bool needsRebind = false;
+                cam->startInScene(targetScene, &needsRebind);
+                if (needsRebind && outNeedsCameraRebind != nullptr)
+                {
+                    *outNeedsCameraRebind = true;
+                }
+            }
+            else
+            {
+                comp->onStart();
+            }
+        }
+
+        // 第四阶段：全部节点、层级、登记与内置组件均已就位，再对 Behaviour 统一 Awake → Enable → 投递 Start
+        // 保证互引对象在首个回调里即可解析全部依赖
+        for (const auto &pair : pending)
+        {
+            GameObject *go = pair.first;
+            Behaviour *b = pair.second->asBehaviour();
+            if (b != nullptr && go->isActiveInHierarchy() && shouldInvokeBehaviourLifecycle(b))
+            {
+                b->invokeAwake();
+            }
+        }
+
+        for (const auto &pair : pending)
+        {
+            GameObject *go = pair.first;
+            Behaviour *b = pair.second->asBehaviour();
+            if (b != nullptr && go->isActiveInHierarchy() && shouldInvokeBehaviourLifecycle(b))
+            {
+                b->refreshActiveState();
+                Scene *targetScene = (scene != nullptr) ? scene : go->mScene;
+                if (targetScene != nullptr)
+                {
+                    targetScene->enqueuePendingStart(b);
+                }
+                else
+                {
+                    b->invokeStart();
+                }
+            }
+        }
+
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult GameObject::discardAttachment(Component *component)
+    {
+        if (component == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        auto defIt = std::find(mDeferredComponents.begin(), mDeferredComponents.end(), component);
+        if (defIt == mDeferredComponents.end())
+        {
+            return T3D_ERR_NOT_FOUND;
+        }
+
+        ComponentEntryPair entries;
+        if (!findComponentEntries(component, entries))
+        {
+            return T3D_ERR_NOT_FOUND;
+        }
+
+        ComponentPtr holder = entries.byType->second;
+        if (holder.get() == mTransformNode)
+        {
+            mTransformNode = nullptr;
+        }
+
+        eraseUpdatingQueue(holder.get());
+        unlinkComponentReferences(holder.get());
+
+        mComponents.erase(entries.byType);
+        mComponentObjects.erase(entries.byName);
+        mComponentOrder.erase(
+            std::remove(mComponentOrder.begin(), mComponentOrder.end(), holder.get()),
+            mComponentOrder.end());
+        mDeferredComponents.erase(defIt);
+
+        holder->setGameObject(nullptr);
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void GameObject::discardAllDetachedAttachments()
+    {
+        TArray<Component*> copy = mDeferredComponents;
+        for (auto it = copy.rbegin(); it != copy.rend(); ++it)
+        {
+            discardAttachment(*it);
+        }
+        mDeferredComponents.clear();
+    }
+#endif
 
     //--------------------------------------------------------------------------
 }

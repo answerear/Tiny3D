@@ -388,6 +388,31 @@ namespace Tiny3D
          */
         void removeAllChildren() override;
 
+#if defined(T3D_EDITOR)
+        /// 按指定下标插入未挂载的子节点（index 范围 [0, getChildrenCount()]），同步 mChildrenUUID
+        TResult insertChildAt(TransformNode *node, size_t index);
+
+        /// 同父重排直接子节点到目标下标（不拆挂无关兄弟，同步移动 mChildrenUUID）
+        TResult reorderChild(TransformNode *node, size_t targetIndex);
+
+        /// 跨父移动或重排节点，并在失败时完整恢复旧父级、旧下标和局部 TRS
+        static TResult reparentChild(TransformNode *node, TransformNode *newParent, size_t targetIndex,
+            const Vector3 *newLocalPos = nullptr, const Quaternion *newLocalRot = nullptr,
+            const Vector3 *newLocalScale = nullptr);
+
+        /// 受控恢复子节点层级（使用已解析子实例，校验派生类型、无环、不重复并同步 mChildrenUUID）
+        TResult setupHierarchyChecked(const TArray<TransformNode*> &children);
+
+        /// 判断本节点是否为 target 的祖先（含自身）
+        bool isAncestorOf(const TransformNode *target) const;
+
+        /// 查找直接子节点的下标，不存在返回 -1
+        int32_t indexOfChild(const TransformNode *node) const;
+
+        /// 只读访问序列化的子节点 Transform UUID 列表
+        const TList<UUID> &getChildrenUUIDList() const { return mChildrenUUID; }
+#endif
+
         /**
          * \brief 父节点非空时调用父节点的 removeChild(this)；否则什么也不做
          */

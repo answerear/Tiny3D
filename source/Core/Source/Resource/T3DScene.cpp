@@ -29,6 +29,8 @@
 #include "Component/T3DTransform3D.h"
 #include "Component/T3DGeometry.h"
 #include "Component/T3DSkybox.h"
+#include "T3DErrorDef.h"
+#include <algorithm>
 
 
 namespace Tiny3D
@@ -50,11 +52,49 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    Scene::~Scene()
+    {
+        mPendingStart.clear();
+        detachOwnershipPointers();
+    }
+
+    //--------------------------------------------------------------------------
+
+    void Scene::detachOwnershipPointers()
+    {
+        for (auto &item : mCameras)
+        {
+            if (item.second != nullptr && item.second->getRegisteredScene() == this)
+            {
+                item.second->setRegisteredScene(nullptr);
+            }
+        }
+
+        for (auto &item : mGameObjects)
+        {
+            if (item.second != nullptr && item.second->getScene() == this)
+            {
+                item.second->setScene(nullptr);
+            }
+        }
+
+        if (mRootGameObject != nullptr && mRootGameObject->getScene() == this)
+        {
+            mRootGameObject->setScene(nullptr);
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
     TResult Scene::init()
     {
-        mRootGameObject = GameObject::create("SceneRoot");
-        mRootTransform = mRootGameObject->addComponent<Transform3D>();
-        mRootGameObjectUUID = mRootGameObject->getUUID();
+        mRootGameObject = GameObject::create("SceneRoot", false);
+        if (mRootGameObject != nullptr)
+        {
+            mRootGameObject->setScene(this);
+            mRootTransform = mRootGameObject->addComponent<Transform3D>();
+            mRootGameObjectUUID = mRootGameObject->getUUID();
+        }
         return T3D_OK;
     }
 
@@ -121,10 +161,62 @@ namespace Tiny3D
 
     void Scene::enqueuePendingStart(Behaviour *b)
     {
-        if (b != nullptr)
+        if (b == nullptr || b->wasStarted())
+        {
+            return;
+        }
+
+        auto itr = std::find(mPendingStart.begin(), mPendingStart.end(), b);
+        if (itr == mPendingStart.end())
         {
             mPendingStart.emplace_back(b);
         }
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool Scene::removePendingStart(Behaviour *b, size_t *outIndex)
+    {
+        if (b == nullptr)
+        {
+            return false;
+        }
+
+        size_t idx = 0;
+        for (auto itr = mPendingStart.begin(); itr != mPendingStart.end(); ++itr, ++idx)
+        {
+            if (itr->get() == b)
+            {
+                if (outIndex != nullptr)
+                {
+                    *outIndex = idx;
+                }
+                mPendingStart.erase(itr);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void Scene::insertPendingStartAt(Behaviour *b, size_t index)
+    {
+        if (b == nullptr || b->wasStarted())
+        {
+            return;
+        }
+
+        if (std::find(mPendingStart.begin(), mPendingStart.end(), b) != mPendingStart.end())
+        {
+            return;
+        }
+
+        auto pos = mPendingStart.begin();
+        const size_t clamped = (index < mPendingStart.size()) ? index : mPendingStart.size();
+        std::advance(pos, clamped);
+        mPendingStart.insert(pos, b);
     }
 
     //--------------------------------------------------------------------------
@@ -142,7 +234,39 @@ namespace Tiny3D
 
         for (auto &b : batch)
         {
-            if (b->wasStarted())
+            if (b == nullptr || b->wasStarted())
+            {
+                continue;
+            }
+
+            if (GameObject::isComponentWaitingDestroy(b.get()))
+            {
+                continue;
+            }
+
+            GameObject *go = b->getGameObject();
+            if (go == nullptr)
+            {
+                continue;
+            }
+
+            if (go->getScene() != nullptr && go->getScene() != this)
+            {
+                continue;
+            }
+
+            // 确认该组件仍挂载在宿主对象上
+            bool stillAttached = false;
+            const auto &allComps = go->getAllComponents();
+            for (const auto &item : allComps)
+            {
+                if (item.second.get() == b.get())
+                {
+                    stillAttached = true;
+                    break;
+                }
+            }
+            if (!stillAttached)
             {
                 continue;
             }
@@ -151,10 +275,10 @@ namespace Tiny3D
             {
                 b->invokeStart();
             }
-            else if (b->getGameObject() != nullptr)
+            else
             {
-                // 尚未进入运行态且未被销毁：保留到后续帧，待其激活时再 Start
-                mPendingStart.emplace_back(b);
+                // 尚未进入运行态且仍有效挂载：保留到后续帧，待其激活时再 Start
+                enqueuePendingStart(b.get());
             }
         }
     }
@@ -186,46 +310,62 @@ namespace Tiny3D
 
     TResult Scene::addCamera(Camera *camera)
     {
-        TResult ret = T3D_OK;
-
-        do
+        if (camera == nullptr)
         {
-            for (auto itr = mCameras.begin(); itr != mCameras.end(); ++itr)
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        for (auto itr = mCameras.begin(); itr != mCameras.end(); ++itr)
+        {
+            if (itr->second == camera)
             {
-                if (camera->getUUID() == itr->second->getUUID())
+                // 同实例重复登记：同 order 幂等，异 order 拒绝以免形成双键
+                if (itr->first == camera->getOrder())
                 {
-                    ret = T3D_ERR_DUPLICATED_ITEM;
-                    break;
+                    camera->setRegisteredScene(this);
+                    return T3D_OK;
                 }
+                return T3D_ERR_DUPLICATED_ITEM;
             }
 
-            if (T3D_FAILED(ret))
+            if (camera->getUUID() != UUID::INVALID && itr->second != nullptr
+                && itr->second->getUUID() == camera->getUUID())
             {
-                break;
+                // 异实例 UUID 冲突
+                return T3D_ERR_DUPLICATED_ITEM;
             }
+        }
 
-            mCameras.emplace(camera->getOrder(), camera);
-        } while (false);
-        
-        return ret;
+        mCameras.emplace(camera->getOrder(), camera);
+        camera->setRegisteredScene(this);
+        return T3D_OK;
     }
 
     //--------------------------------------------------------------------------
 
     TResult Scene::removeCamera(Camera *camera)
     {
-        TResult ret = T3D_OK;
-
-        do
+        if (camera == nullptr)
         {
-            auto n = mCameras.erase(camera->getOrder());
-            if (n == 0)
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        auto range = mCameras.equal_range(camera->getOrder());
+        for (auto it = range.first; it != range.second; ++it)
+        {
+            if (it->second != camera)
             {
-                ret = T3D_ERR_NOT_FOUND;
+                continue;
             }
-        } while (false);
-        
-        return ret;
+            mCameras.erase(it);
+            if (camera->getRegisteredScene() == this)
+            {
+                camera->setRegisteredScene(nullptr);
+            }
+            return T3D_OK;
+        }
+
+        return T3D_ERR_NOT_FOUND;
     }
 
     //--------------------------------------------------------------------------
@@ -234,9 +374,14 @@ namespace Tiny3D
     {
         for (auto itr = mCameras.begin(); itr != mCameras.end(); ++itr)
         {
-            if (itr->second->getUUID() == uuid)
+            if (itr->second != nullptr && itr->second->getUUID() == uuid)
             {
+                Camera *cam = itr->second;
                 mCameras.erase(itr);
+                if (cam->getRegisteredScene() == this)
+                {
+                    cam->setRegisteredScene(nullptr);
+                }
                 return T3D_OK;
             }
         }
@@ -250,14 +395,55 @@ namespace Tiny3D
     {
         for (auto itr = mCameras.begin(); itr != mCameras.end(); ++itr)
         {
-            if (itr->second->getGameObject()->getName() == name)
+            if (itr->second != nullptr && itr->second->getGameObject() != nullptr
+                && itr->second->getGameObject()->getName() == name)
             {
+                Camera *cam = itr->second;
                 mCameras.erase(itr);
+                if (cam->getRegisteredScene() == this)
+                {
+                    cam->setRegisteredScene(nullptr);
+                }
                 return T3D_OK;
             }
         }
         
         return T3D_ERR_NOT_FOUND;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Scene::updateCameraOrder(Camera *camera, uint32_t oldOrder, uint32_t newOrder)
+    {
+        if (camera == nullptr)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        auto range = mCameras.equal_range(oldOrder);
+        auto hit = mCameras.end();
+        for (auto it = range.first; it != range.second; ++it)
+        {
+            if (it->second == camera)
+            {
+                hit = it;
+                break;
+            }
+        }
+
+        if (hit == mCameras.end())
+        {
+            return T3D_ERR_NOT_FOUND;
+        }
+
+        if (oldOrder == newOrder)
+        {
+            return T3D_OK;
+        }
+
+        mCameras.emplace(newOrder, camera);
+        mCameras.erase(hit);
+        return T3D_OK;
     }
 
     //--------------------------------------------------------------------------
@@ -271,13 +457,17 @@ namespace Tiny3D
     
     TResult Scene::onUnload()
     {
+        // 先释放残留待启动强引用，避免场景卸载后仍强引用脚本
+        mPendingStart.clear();
+
         if (mRootGameObject != nullptr)
         {
-            GameObject::destroy(mRootGameObject);
+            GameObject::destroy(mRootGameObject, this);
             mRootGameObject = nullptr;
             mRootTransform = nullptr;
         }
 
+        detachOwnershipPointers();
         mGameObjects.clear();
         mCameras.clear();
         
@@ -288,6 +478,14 @@ namespace Tiny3D
 
     void Scene::onPostLoad()
     {
+        for (const auto &item : mGameObjects)
+        {
+            if (item.second != nullptr)
+            {
+                item.second->setScene(this);
+            }
+        }
+
         // 设置根节点
         if (mRootGameObjectUUID != UUID::INVALID)
         {
@@ -295,6 +493,7 @@ namespace Tiny3D
             if (it != mGameObjects.end())
             {
                 mRootGameObject = it->second;
+                mRootGameObject->setScene(this);
                 // mRootTransform = mRootGameObject->getComponent<Transform3D>();
                 mRootTransform = static_cast<Transform3D *>(mRootGameObject->getTransformNode());
             }
@@ -336,28 +535,59 @@ namespace Tiny3D
 
     TResult Scene::addGameObject(GameObject *go)
     {
-        TResult ret = T3D_OK;
-
-        do
+        if (go == nullptr)
         {
-            if (go == nullptr)
+            T3D_LOG_ERROR(LOG_TAG_RESOURCE, "Game Object is nullptr !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const UUID &uuid = go->getUUID();
+        if (uuid == UUID::INVALID)
+        {
+            return T3D_ERR_INVALID_ID;
+        }
+
+        auto existing = mGameObjects.find(uuid);
+        if (existing != mGameObjects.end())
+        {
+            if (existing->second.get() == go)
             {
-                T3D_LOG_ERROR(LOG_TAG_RESOURCE, "Game Object is nullptr !");
-                ret = T3D_ERR_INVALID_PARAM;
-                break;
+                go->setScene(this);
+                return T3D_OK;
             }
+            return T3D_ERR_DUPLICATED_ITEM;
+        }
 
-            mGameObjects.emplace(go->getUUID(), go);
-        } while (false);
+        auto rval = mGameObjects.emplace(uuid, go);
+        if (!rval.second)
+        {
+            return T3D_ERR_DUPLICATED_ITEM;
+        }
 
-        return ret;
+        go->setScene(this);
+        return T3D_OK;
     }
 
     //--------------------------------------------------------------------------
 
     TResult Scene::removeGameObject(GameObject *go)
     {
-        mGameObjects.erase(go->getUUID());
+        if (go == nullptr)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        auto it = mGameObjects.find(go->getUUID());
+        if (it == mGameObjects.end() || it->second.get() != go)
+        {
+            return T3D_ERR_NOT_FOUND;
+        }
+
+        if (go->getScene() == this)
+        {
+            go->setScene(nullptr);
+        }
+        mGameObjects.erase(it);
         return T3D_OK;
     }
     
@@ -365,7 +595,15 @@ namespace Tiny3D
 
     TResult Scene::removeGameObject(const UUID &uuid)
     {
-        mGameObjects.erase(uuid);
+        auto it = mGameObjects.find(uuid);
+        if (it != mGameObjects.end())
+        {
+            if (it->second != nullptr && it->second->getScene() == this)
+            {
+                it->second->setScene(nullptr);
+            }
+            mGameObjects.erase(it);
+        }
         return T3D_OK;
     }
     
@@ -385,6 +623,528 @@ namespace Tiny3D
     //--------------------------------------------------------------------------
 
 #if defined (T3D_EDITOR)
+    //--------------------------------------------------------------------------
+
+    struct Scene::SubtreeRemovalHandle::Impl
+    {
+        Scene *scene {nullptr};
+        uint64_t token {0};
+        uint64_t safepointEpoch {0};
+
+        GameObjectPtr root {nullptr};
+        TransformNode *originalParent {nullptr};
+        size_t originalChildIndex {0};
+
+        TArray<GameObjectPtr> postOrderNodes {};
+        TArray<GameObjectPtr> registeredNodes {};
+        TArray<Camera*> detachedCameras {};
+
+        struct PendingStartEntry
+        {
+            BehaviourPtr behaviour {nullptr};
+            size_t index {0};
+        };
+        TArray<PendingStartEntry> detachedPendingStarts {};
+    };
+
+    //--------------------------------------------------------------------------
+
+    Scene::SubtreeRemovalHandle::~SubtreeRemovalHandle()
+    {
+        if (mImpl != nullptr)
+        {
+            if (mImpl->scene != nullptr)
+            {
+                TResult ret = mImpl->scene->restoreDetachedSubtree(*this);
+                if (T3D_FAILED(ret))
+                {
+                    T3D_LOG_ERROR(LOG_TAG_RESOURCE,
+                        "SubtreeRemovalHandle destroyed without finalize/restore and auto-restore failed (err=%d) !",
+                        static_cast<int32_t>(ret));
+                    delete mImpl;
+                    mImpl = nullptr;
+                }
+            }
+            else
+            {
+                delete mImpl;
+                mImpl = nullptr;
+            }
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    Scene::SubtreeRemovalHandle::SubtreeRemovalHandle(SubtreeRemovalHandle &&other) noexcept
+        : mImpl(other.mImpl)
+    {
+        other.mImpl = nullptr;
+    }
+
+    //--------------------------------------------------------------------------
+
+    Scene::SubtreeRemovalHandle &Scene::SubtreeRemovalHandle::operator=(SubtreeRemovalHandle &&other) noexcept
+    {
+        if (this != &other)
+        {
+            if (mImpl != nullptr)
+            {
+                if (mImpl->scene != nullptr)
+                {
+                    TResult ret = mImpl->scene->restoreDetachedSubtree(*this);
+                    if (T3D_FAILED(ret))
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_RESOURCE,
+                            "SubtreeRemovalHandle overwritten without finalize/restore and auto-restore failed (err=%d) !",
+                            static_cast<int32_t>(ret));
+                        delete mImpl;
+                        mImpl = nullptr;
+                    }
+                }
+                else
+                {
+                    delete mImpl;
+                    mImpl = nullptr;
+                }
+            }
+            mImpl = other.mImpl;
+            other.mImpl = nullptr;
+        }
+        return *this;
+    }
+
+    //--------------------------------------------------------------------------
+
+    ObjectRegistrationState Scene::getGameObjectRegistrationState(const UUID &uuid) const
+    {
+        if (uuid == UUID::INVALID)
+        {
+            return ObjectRegistrationState::kAvailable;
+        }
+
+        if (GameObject::isGameObjectUUIDWaitingDestroy(uuid))
+        {
+            return ObjectRegistrationState::kWaitingDestroy;
+        }
+
+        if (mGameObjects.find(uuid) != mGameObjects.end())
+        {
+            return ObjectRegistrationState::kRegistered;
+        }
+
+        return ObjectRegistrationState::kAvailable;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Scene::createDetachedNode(const String &name, const UUID &uuid, GameObjectPtr &out) const
+    {
+        out = nullptr;
+
+        if (uuid == UUID::INVALID)
+        {
+            return T3D_ERR_INVALID_ID;
+        }
+
+        const ObjectRegistrationState state = getGameObjectRegistrationState(uuid);
+        if (state == ObjectRegistrationState::kWaitingDestroy)
+        {
+            return T3D_ERR_OBJ_WAITING_DESTROY;
+        }
+        if (state == ObjectRegistrationState::kRegistered)
+        {
+            return T3D_ERR_DUPLICATED_ITEM;
+        }
+
+        out = T3D_NEW GameObject(name, uuid, false);
+        return (out != nullptr) ? T3D_OK : T3D_ERR_FAIL;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Scene::finishAttachment(const TArray<GameObject*> &nodes, bool *outNeedsCameraRebind)
+    {
+        if (outNeedsCameraRebind != nullptr)
+        {
+            *outNeedsCameraRebind = false;
+        }
+
+        if (nodes.empty())
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        TUnorderedMap<UUID, GameObject*, UUIDHash, UUIDEqual> batchIds;
+        TArray<GameObject*> toRegister;
+
+        for (GameObject *go : nodes)
+        {
+            if (go == nullptr)
+            {
+                return T3D_ERR_INVALID_POINTER;
+            }
+
+            const UUID &uuid = go->getUUID();
+            if (uuid == UUID::INVALID)
+            {
+                return T3D_ERR_INVALID_ID;
+            }
+
+            auto dup = batchIds.emplace(uuid, go);
+            if (!dup.second)
+            {
+                return T3D_ERR_DUPLICATED_ITEM;
+            }
+
+            if (GameObject::isGameObjectUUIDWaitingDestroy(uuid))
+            {
+                return T3D_ERR_OBJ_WAITING_DESTROY;
+            }
+
+            auto existing = mGameObjects.find(uuid);
+            if (existing != mGameObjects.end())
+            {
+                if (existing->second.get() != go)
+                {
+                    return T3D_ERR_DUPLICATED_ITEM;
+                }
+            }
+            else
+            {
+                if (go->getScene() != nullptr && go->getScene() != this)
+                {
+                    return T3D_ERR_INVALID_PARAM;
+                }
+                toRegister.push_back(go);
+            }
+        }
+
+        // 先登记本批次新增的节点（记录列表以便失败回滚）
+        TArray<GameObject*> newlyRegistered;
+        newlyRegistered.reserve(toRegister.size());
+        for (GameObject *go : toRegister)
+        {
+            TResult regRet = addGameObject(go);
+            if (T3D_FAILED(regRet))
+            {
+                for (auto it = newlyRegistered.rbegin(); it != newlyRegistered.rend(); ++it)
+                {
+                    removeGameObject(*it);
+                }
+                return regRet;
+            }
+            newlyRegistered.push_back(go);
+        }
+
+        // 批量完成组件登记与受控启动
+        TResult compRet = GameObject::finishAttachmentBatch(nodes, this, outNeedsCameraRebind);
+        if (T3D_FAILED(compRet))
+        {
+            for (auto it = newlyRegistered.rbegin(); it != newlyRegistered.rend(); ++it)
+            {
+                removeGameObject(*it);
+            }
+            return compRet;
+        }
+
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Scene::discardAttachment(const TArray<GameObject*> &nodes)
+    {
+        GameObject::ActiveSyncScope suppress;
+
+        for (GameObject *go : nodes)
+        {
+            if (go == nullptr)
+            {
+                continue;
+            }
+
+            TransformNode *tn = go->getTransformNode();
+            if (tn != nullptr)
+            {
+                if (tn->getParent() != nullptr)
+                {
+                    tn->removeFromParent();
+                }
+                tn->removeAllChildren();
+            }
+
+            go->discardAllDetachedAttachments();
+
+            if (go->getScene() == this && mGameObjects.find(go->getUUID()) == mGameObjects.end())
+            {
+                go->setScene(nullptr);
+            }
+        }
+
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Scene::detachSubtree(GameObject *root, SubtreeRemovalHandle &out)
+    {
+        if (out.isValid())
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (root == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+
+        if (root == mRootGameObject.get())
+        {
+            return T3D_ERR_NOT_SUPPORT;
+        }
+
+        if (root->getScene() != this)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        TransformNode *rootNode = root->getTransformNode();
+        if (rootNode == nullptr)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (rootNode == mRootTransform.get())
+        {
+            return T3D_ERR_NOT_SUPPORT;
+        }
+
+        TransformNode *parentNode = rootNode->getParent();
+        int32_t childIndex = -1;
+        if (parentNode != nullptr)
+        {
+            childIndex = parentNode->indexOfChild(rootNode);
+            if (childIndex < 0)
+            {
+                return T3D_ERR_NOT_FOUND;
+            }
+        }
+
+        // 后序收集整棵子树（子节点优先），并验证节点归属
+        TArray<GameObjectPtr> postOrder;
+        bool allValid = true;
+        rootNode->reverseVisitAll([this, &postOrder, &allValid](int32_t depth, TransformNode *n)
+        {
+            GameObject *go = (n != nullptr) ? n->getGameObject() : nullptr;
+            if (go == nullptr || go == mRootGameObject.get()
+                || (go->getScene() != nullptr && go->getScene() != this))
+            {
+                allValid = false;
+                return;
+            }
+            postOrder.emplace_back(go);
+        });
+
+        if (!allValid || postOrder.empty())
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        SubtreeRemovalHandle::Impl *impl = new SubtreeRemovalHandle::Impl();
+        impl->scene = this;
+        impl->token = ++GameObject::msNextHandleToken;
+        impl->safepointEpoch = GameObject::msSafepointEpoch;
+        impl->root = root;
+        impl->originalParent = parentNode;
+        impl->originalChildIndex = (childIndex >= 0) ? static_cast<size_t>(childIndex) : 0;
+        impl->postOrderNodes = std::move(postOrder);
+
+        {
+            GameObject::ActiveSyncScope suppress;
+
+            if (parentNode != nullptr)
+            {
+                if (!parentNode->removeChild(rootNode))
+                {
+                    delete impl;
+                    return T3D_ERR_FAIL;
+                }
+            }
+
+            // 摘除场景节点表、相机表和待 Start 队列（暂不销毁，不调 invokeDisable / unregister）
+            for (const GameObjectPtr &go : impl->postOrderNodes)
+            {
+                const auto &allComps = go->getAllComponents();
+                for (const auto &citem : allComps)
+                {
+                    Component *comp = citem.second.get();
+                    if (comp == nullptr)
+                    {
+                        continue;
+                    }
+
+                    if (Behaviour *b = comp->asBehaviour())
+                    {
+                        size_t pendingIdx = 0;
+                        if (removePendingStart(b, &pendingIdx))
+                        {
+                            impl->detachedPendingStarts.push_back({b, pendingIdx});
+                        }
+                    }
+
+                    if (Camera *cam = dynamic_cast<Camera*>(comp))
+                    {
+                        if (cam->getRegisteredScene() == this && T3D_SUCCEEDED(removeCamera(cam)))
+                        {
+                            impl->detachedCameras.push_back(cam);
+                        }
+                    }
+                }
+
+                auto git = mGameObjects.find(go->getUUID());
+                if (git != mGameObjects.end() && git->second.get() == go.get())
+                {
+                    impl->registeredNodes.push_back(go);
+                    removeGameObject(go.get());
+                }
+                else if (go->getScene() == this)
+                {
+                    go->setScene(nullptr);
+                }
+            }
+        }
+
+        out.mImpl = impl;
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Scene::restoreDetachedSubtree(SubtreeRemovalHandle &handle)
+    {
+        if (handle.mImpl == nullptr)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        SubtreeRemovalHandle::Impl *impl = handle.mImpl;
+        if (impl->scene != this || impl->safepointEpoch != GameObject::msSafepointEpoch)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        // 先全量校验：所有节点 UUID 无冲突、未在待销毁，原父节点仍有效
+        for (const GameObjectPtr &go : impl->registeredNodes)
+        {
+            const ObjectRegistrationState state = getGameObjectRegistrationState(go->getUUID());
+            if (state == ObjectRegistrationState::kWaitingDestroy)
+            {
+                return T3D_ERR_OBJ_WAITING_DESTROY;
+            }
+            if (state == ObjectRegistrationState::kRegistered)
+            {
+                return T3D_ERR_DUPLICATED_ITEM;
+            }
+        }
+
+        if (impl->originalParent != nullptr)
+        {
+            if (impl->originalChildIndex > impl->originalParent->getChildrenCount())
+            {
+                return T3D_ERR_OBJ_RECOVERY_FAILED;
+            }
+        }
+
+        {
+            GameObject::ActiveSyncScope suppress;
+
+            TArray<GameObject*> restoredNodes;
+            for (const GameObjectPtr &go : impl->registeredNodes)
+            {
+                TResult ret = addGameObject(go.get());
+                if (T3D_FAILED(ret))
+                {
+                    for (auto it = restoredNodes.rbegin(); it != restoredNodes.rend(); ++it)
+                    {
+                        removeGameObject(*it);
+                    }
+                    return T3D_ERR_OBJ_RECOVERY_FAILED;
+                }
+                restoredNodes.push_back(go.get());
+            }
+
+            for (const GameObjectPtr &go : impl->postOrderNodes)
+            {
+                if (go->getScene() == nullptr)
+                {
+                    go->setScene(this);
+                }
+            }
+
+            if (impl->originalParent != nullptr)
+            {
+                TransformNode *rootNode = impl->root->getTransformNode();
+                TResult insRet = impl->originalParent->insertChildAt(rootNode, impl->originalChildIndex);
+                if (T3D_FAILED(insRet))
+                {
+                    for (auto it = restoredNodes.rbegin(); it != restoredNodes.rend(); ++it)
+                    {
+                        removeGameObject(*it);
+                    }
+                    return T3D_ERR_OBJ_RECOVERY_FAILED;
+                }
+            }
+
+            for (Camera *cam : impl->detachedCameras)
+            {
+                addCamera(cam);
+            }
+
+            // 逆序恢复待 Start 原位，保持相对顺序
+            for (auto it = impl->detachedPendingStarts.rbegin(); it != impl->detachedPendingStarts.rend(); ++it)
+            {
+                insertPendingStartAt(it->behaviour.get(), it->index);
+            }
+        }
+
+        delete impl;
+        handle.mImpl = nullptr;
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Scene::finalizeSubtreeRemoval(SubtreeRemovalHandle &handle)
+    {
+        if (handle.mImpl == nullptr)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        SubtreeRemovalHandle::Impl *impl = handle.mImpl;
+        if (impl->scene != this || impl->safepointEpoch != GameObject::msSafepointEpoch)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        {
+            GameObject::ActiveSyncScope suppress;
+            // 子节点优先、组件先于节点进入延迟销毁队列
+            for (const GameObjectPtr &go : impl->postOrderNodes)
+            {
+                if (go != nullptr)
+                {
+                    go->removeAllComponents();
+                    GameObject::destroyGameObject(go.get(), this);
+                }
+            }
+        }
+
+        delete impl;
+        handle.mImpl = nullptr;
+        return T3D_OK;
+    }
+
     T3D_INSTANTIATE_SINGLETON(EditorScene)
 #endif
 }

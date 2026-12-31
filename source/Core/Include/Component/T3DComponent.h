@@ -34,6 +34,21 @@
 
 namespace Tiny3D
 {
+#if defined(T3D_EDITOR)
+    /**
+     * \brief 对象 UUID 在引擎登记表中的只读状态（仅编辑器构建）
+     */
+    enum class ObjectRegistrationState : uint8_t
+    {
+        /// 未登记且不在待销毁队列，可用于指定身份创建或恢复
+        kAvailable = 0,
+        /// 已被活动实例登记占用
+        kRegistered,
+        /// 仍处于帧末延迟销毁队列，须等当前销毁完成后再复用该 UUID
+        kWaitingDestroy,
+    };
+#endif
+
     /**
      * \brief 挂在 GameObject 上的组件基类，保存 UUID 与 enabled，并提供生命周期与克隆入口
      * \remarks 带 UUID 的构造函数把 this 插入 msComponents；默认构造不插入。
@@ -44,16 +59,38 @@ namespace Tiny3D
     class T3D_ENGINE_API Component : public Object, public Noncopyable
     {
         friend class GameObject;
+        friend class Scene;
         
         TRTTI_ENABLE(Object)
         TRTTI_FRIEND
      
     public:
-        // static void addComponent(Component *component);
-        //
-        // static void removeComponent(Component *component);
-        //
-        // static Component *getComponentByUUID(const UUID &uuid);
+#if defined(T3D_EDITOR)
+        /**
+         * \brief 查询指定组件 UUID 的登记状态（可用 / 已登记 / 待销毁）
+         */
+        static ObjectRegistrationState getRegistrationState(const UUID &uuid);
+
+        /**
+         * \brief 返回当前全局组件登记表中的条目数（只读诊断用）
+         */
+        static size_t getRegisteredCount();
+
+        /**
+         * \brief 本组件是否处于延迟登记暂存态（尚未进入 msComponents）
+         */
+        bool isRegistrationDeferred() const { return mDeferredRegistration; }
+#endif
+
+        /**
+         * \brief 本组件是否以当前 UUID 精确登记在 msComponents 中
+         */
+        bool isRegisteredInstance() const;
+
+        /**
+         * \brief 最近一次登记尝试是否遇到同键异实例冲突
+         */
+        bool hasRegistrationConflict() const { return mRegistrationConflict; }
         
         /**
          * \brief 克隆本组件
@@ -146,23 +183,59 @@ namespace Tiny3D
         virtual void onDestroy();
 
         /**
-         * \brief 断开宿主，并按 mUUID 从 msComponents 移除
-         * \remarks 将 mGameObject 置为 nullptr 后 erase。GameObject::destroyComponents
-         *          在 onDestroy 之后总会再调一次；未 Awake 的 Behaviour 会跳过 onDestroy，仍靠这里注销
+         * \brief 将本组件按当前 mUUID 登记到 msComponents，检查同键异实例冲突
+         * \return 成功或同实例幂等返回 T3D_OK；无效 UUID 返回 T3D_ERR_INVALID_ID；同键异实例返回 T3D_ERR_DUPLICATED_ITEM
+         */
+        TResult registerComponent();
+
+        /**
+         * \brief 断开宿主，并按 mUUID 与实例指针校验后从 msComponents 移除
+         * \remarks 将 mGameObject 置为 nullptr 后，仅当表项指向 this 才 erase。
+         *          GameObject::destroyComponents 在 onDestroy 之后总会再调一次；未 Awake 的 Behaviour 会跳过 onDestroy，仍靠这里注销
          */
         void unregister();
 
         /**
          * \brief 反序列化完成后按当前 mUUID 把 this 插入 msComponents
-         * \note 键已存在时 emplace 不覆盖原条目
+         * \note 键已被其它实例占用时不覆盖，并标记冲突；处于延迟登记暂存态时跳过登记
          */
         void onPostLoad() override;
+
+#if defined(T3D_EDITOR)
+        /**
+         * \brief 仅限本次工厂构造调用的延迟登记守卫（按目标 UUID 匹配，退出自动恢复）
+         */
+        class DeferredRegistrationScope
+        {
+        public:
+            explicit DeferredRegistrationScope(const UUID &expectedUUID);
+            ~DeferredRegistrationScope();
+            DeferredRegistrationScope(const DeferredRegistrationScope &) = delete;
+            DeferredRegistrationScope &operator=(const DeferredRegistrationScope &) = delete;
+
+        private:
+            UUID mExpectedUUID {UUID::INVALID};
+            const UUID *mPrevExpected {nullptr};
+        };
+
+        /// 将暂存未登记的组件正式登记到 msComponents
+        TResult commitDeferredRegistration();
+
+        /// 批量提交失败时回滚本次刚登记的表项并恢复暂存态
+        void rollbackDeferredRegistration();
+#endif
 
     protected:
         /// 唯一 ID
         UUID    mUUID {UUID::INVALID};
         /// 组件级开关，通过 Enabled getter/setter 暴露给 RTTR / 序列化
         bool    mEnabled {true};
+        /// 最近一次登记尝试是否检测到同键异实例冲突
+        bool    mRegistrationConflict {false};
+#if defined(T3D_EDITOR)
+        /// 是否处于延迟登记暂存态
+        bool    mDeferredRegistration {false};
+#endif
         /// 宿主 GameObject；unregister 时置为 nullptr
         GameObjectPtr   mGameObject {nullptr};
 

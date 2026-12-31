@@ -228,9 +228,132 @@ namespace Tiny3D
 
         /**
          * \brief 先进入 ActiveSyncScope，再对 Transform 子树做后序遍历：每个节点 removeAllComponents，然后 destroyGameObject
-         * \param [in] gameObject : 根对象。实现未判空。没有 TransformNode 时不做任何事，该对象不会入队
+         * \param [in] gameObject : 根对象。为空或没有 TransformNode 时不做任何事
          */
         static void destroy(GameObject *gameObject);
+
+        /**
+         * \brief 携带显式所属场景销毁子树（避免因切换宿主删到其它场景）
+         */
+        static void destroy(GameObject *gameObject, Scene *scene);
+
+        /// 返回当前所属的场景（非拥有；游离/模板对象为 nullptr）
+        Scene *getScene() const { return mScene; }
+
+        /// 指定组件实例是否已处于待销毁队列
+        static bool isComponentWaitingDestroy(const Component *component);
+
+        /// 指定组件 UUID 是否已处于待销毁队列
+        static bool isComponentUUIDWaitingDestroy(const UUID &uuid);
+
+        /// 指定 GameObject UUID 是否已处于待销毁队列
+        static bool isGameObjectUUIDWaitingDestroy(const UUID &uuid);
+
+        /// 返回当前待销毁组件队列条目数（只读诊断）
+        static size_t getWaitingDestroyComponentCount();
+
+        /// 返回当前待销毁对象队列条目数（只读诊断）
+        static size_t getWaitingDestroyGameObjectCount();
+
+        /**
+         * \brief 按精确组件实例指针移除单个组件（校验宿主、双表唯一及非必需 Transform）
+         */
+        TResult removeComponent(Component *instance);
+
+#if defined(T3D_EDITOR)
+        /**
+         * \brief 更新队列槽位种类
+         */
+        enum class UpdateSlotKind : uint8_t
+        {
+            /// 预设有序槽（mUpdateComponents）
+            kPresetSlot = 0,
+            /// 按类名排序的回退多重映射（mUpdateComponents2）
+            kFallbackMultimap
+        };
+
+        /**
+         * \brief 单个组件的只读布局信息（顺序与更新槽位置）
+         */
+        struct ComponentLayoutEntry
+        {
+            UUID componentId {UUID::INVALID};
+            size_t componentIndex {0};
+            UpdateSlotKind slotKind {UpdateSlotKind::kPresetSlot};
+            int32_t presetSlotKey {-1};
+            String fallbackSlotKey {};
+            size_t indexInSlot {0};
+        };
+
+        /**
+         * \brief 受控挂载组件时的目标顺序与更新槽提示
+         */
+        struct ComponentAttachSpec
+        {
+            static constexpr size_t kAppendIndex = static_cast<size_t>(-1);
+            size_t componentIndex {kAppendIndex};
+            bool hasSlotHint {false};
+            UpdateSlotKind slotKind {UpdateSlotKind::kPresetSlot};
+            int32_t presetSlotKey {-1};
+            String fallbackSlotKey {};
+            size_t indexInSlot {kAppendIndex};
+        };
+
+        /**
+         * \brief 编辑器组件暂摘句柄（move-only、不透明、仅限当前安全点内使用）
+         */
+        class T3D_ENGINE_API RemovalHandle
+        {
+            friend class GameObject;
+        public:
+            RemovalHandle() = default;
+            ~RemovalHandle();
+            RemovalHandle(RemovalHandle &&other) noexcept;
+            RemovalHandle &operator=(RemovalHandle &&other) noexcept;
+            RemovalHandle(const RemovalHandle &) = delete;
+            RemovalHandle &operator=(const RemovalHandle &) = delete;
+
+            /// 句柄是否持有尚未消费的摘除状态
+            bool isValid() const { return mImpl != nullptr; }
+
+        private:
+            struct Impl;
+            Impl *mImpl {nullptr};
+        };
+
+        /// 按组件显示顺序读取本对象上全部组件的布局与更新槽位置
+        TResult readComponentLayout(TArray<ComponentLayoutEntry> &out) const;
+
+        /// 按组件 UUID 在本对象上精确解析并校验组件实例
+        TResult resolveComponent(const UUID &id, Component *&out) const;
+
+        /// 受控摘除单个组件并暂存于局部句柄（不派发 Disable / Destroy / Unregister）
+        TResult detachComponent(Component *instance, RemovalHandle &out);
+
+        /// 将暂摘组件按原位置、原更新槽和原引用连接复挂（不重跑 Awake）
+        TResult restoreDetached(RemovalHandle &handle);
+
+        /// 最终确认组件删除：派发 Disable 并入延迟销毁队列
+        TResult finalizeRemoval(RemovalHandle &handle);
+
+        /// 指定最终 UUID 延迟构造未登记、未挂载的组件实例
+        TResult createDetachedComponent(const RTTRType &type, const UUID &uuid, ComponentPtr &out) const;
+
+        /// 将未挂载组件按指定顺序/槽位受控挂载到本对象
+        TResult attachComponent(Component *component, const ComponentAttachSpec *spec = nullptr, bool deferLifecycle = true);
+
+        /// 完成本对象延迟挂载组件的登记与生命周期启动
+        TResult finishAttachment(Scene *scene = nullptr, bool *outNeedsCameraRebind = nullptr);
+
+        /// 放弃单个尚未提交的延迟挂载组件
+        TResult discardAttachment(Component *component);
+
+        /// 放弃本对象上全部尚未提交的延迟挂载组件
+        void discardAllDetachedAttachments();
+
+        /// 批量完成一组互引对象的延迟挂载提交（先全量校验登记，再内置组件启动，最后 Behaviour Awake）
+        static TResult finishAttachmentBatch(const TArray<GameObject*> &nodes, Scene *scene = nullptr, bool *outNeedsCameraRebind = nullptr);
+#endif
 
         /**
          * \brief 按类名添加组件
@@ -369,6 +492,19 @@ namespace Tiny3D
          */
         GameObject(const String &name, bool managed = true);
 
+#if defined(T3D_EDITOR)
+        /**
+         * \brief 使用指定最终 UUID 构造对象（不写入任何 Scene，供受控延迟创建复用）
+         */
+        GameObject(const String &name, const UUID &uuid, bool managed);
+#endif
+
+        /// 按 Settings::componentSettins.updateOrders 预建更新槽
+        void initUpdateSlots();
+
+        /// 仅由 Scene 维护非拥有归属指针
+        void setScene(Scene *scene) { mScene = scene; }
+
         /**
          * \brief 设置对象名称
          * \param [in] name : 新名称
@@ -485,10 +621,11 @@ namespace Tiny3D
         static void destroyComponent(Component *component);
 
         /**
-         * \brief 将对象加入待销毁队列，并从当前 Scene 移除（已在队列则跳过）
+         * \brief 将对象加入待销毁队列，并从所属 Scene 移除（已在队列则跳过）
          * \param [in] gameObject : 待销毁对象
+         * \param [in] scene : 显式指定的目标场景，为空时取 gameObject->getScene()
          */
-        static void destroyGameObject(GameObject *gameObject);
+        static void destroyGameObject(GameObject *gameObject, Scene *scene = nullptr);
 
     private:
         /**
@@ -528,6 +665,16 @@ namespace Tiny3D
          */
         void setupTransformNode();
 
+        /// 收集所有 mRenderBound 指向 component 的 Renderable 并清空其指针
+        void unlinkComponentReferences(Component *component, TArray<Renderable*> *outUnlinked);
+
+        /// 校验组件指针是否在双表中均唯一存在，并返回两处迭代器
+        struct ComponentEntryPair;
+        bool findComponentEntries(const Component *target, ComponentEntryPair &out);
+
+        /// 计算给定类型的更新槽规则
+        bool resolveUpdateSlotRule(const RTTRType &type, int32_t &outPresetSlot, String &outFallbackKey) const;
+
         ComponentsSet mComponentObjects {};
 
     protected:
@@ -536,11 +683,23 @@ namespace Tiny3D
         bool mIsActive {true};                      ///< 自身激活标志，影响子树更新与渲染遍历
         uint32_t mCameraMask {0x1};                 ///< 相机可见掩码
 
+        Scene         *mScene {nullptr};            ///< 所属场景（非拥有，由 Scene 维护；模板对象为空）
         TransformNode *mTransformNode {nullptr};    ///< 缓存的 TransformNode，便于快速访问
 
         using Components = TUnorderedMultimap<RTTRType, ComponentPtr, RTTRTypeHash, RTTRTypeEqual>;
 
         Components  mComponents {};                 ///< 类型 → 组件表
+
+#if defined(T3D_EDITOR)
+        TArray<Component*> mComponentOrder {};      ///< 编辑器显示顺序表（与双表同步）
+        TArray<Component*> mDeferredComponents {};  ///< 已延迟挂载但尚未 finishAttachment 的组件
+
+        static uint64_t msSafepointEpoch;           ///< 安全点代次，destroyComponents 时递增以拒绝跨帧句柄
+        static uint64_t msNextHandleToken;          ///< 摘除句柄操作令牌计数器
+
+        /// 句柄复挂失败时释放仍处于暂摘态的组件，并销毁句柄实现
+        static void abandonDetachedRemoval(RemovalHandle::Impl *impl);
+#endif
 
         using ComponentList = TList<Component*>;
         using ComponentQueue = TMap<int32_t, ComponentList>;
@@ -549,7 +708,7 @@ namespace Tiny3D
 
         using ComponentQueue2 = TMultimap<String, Component*>;
 
-        ComponentQueue2 mUpdateComponents2 {};      ///< 未列入 updateOrders 的无序更新队列
+        ComponentQueue2 mUpdateComponents2 {};      ///< 未列入 updateOrders 的回退更新队列（按类名排序的多重映射）
 
         using WaitingDestroyComponents = TList<ComponentPtr>;
 
@@ -560,11 +719,12 @@ namespace Tiny3D
         static WaitingDestroyGameObjects msWaitingDestroyGameObjects; ///< 待销毁对象队列
 
         /**
-         * \brief 播放态或 executeInEditMode，且 isActiveInHierarchy 为真时：invokeAwake、refreshActiveState；当前场景非空则 enqueuePendingStart，否则 invokeStart
+         * \brief 播放态或 executeInEditMode，且 isActiveInHierarchy 为真时：invokeAwake、refreshActiveState；目标场景非空则 enqueuePendingStart，否则 invokeStart
          * \param [in] b : 为空，或不满足播放态 / executeInEditMode，或未 activeInHierarchy 时直接返回
+         * \param [in] targetScene : 可选目标场景，为空时取 mScene，再回退到当前场景
          * \note 不读 Behaviour::isEnabled
          */
-        void tryAwakeBehaviour(Behaviour *b);
+        void tryAwakeBehaviour(Behaviour *b, Scene *targetScene = nullptr);
 
         /// 只刷本对象上的 Behaviour，不遍历子树
         void syncBehavioursActiveState();

@@ -597,26 +597,37 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void Camera::updateOrder(uint32_t newOrder)
+    TResult Camera::trySetOrder(uint32_t newOrder)
     {
-        if (newOrder != mOrder)
+        if (newOrder == mOrder)
         {
-            if (T3D_SCENE_MGR.getCurrentScene() != nullptr)
-            {
-                T3D_SCENE_MGR.getCurrentScene()->removeCamera(this);
-                mOrder = newOrder;
-                T3D_SCENE_MGR.getCurrentScene()->addCamera(this);
-            }
-            else
-            {
-                mOrder = newOrder;
-            }
+            return T3D_OK;
         }
+
+        if (mRegisteredScene == nullptr)
+        {
+            mOrder = newOrder;
+            return T3D_OK;
+        }
+
+        TResult ret = mRegisteredScene->updateCameraOrder(this, mOrder, newOrder);
+        if (T3D_SUCCEEDED(ret))
+        {
+            mOrder = newOrder;
+        }
+        return ret;
     }
 
     //--------------------------------------------------------------------------
 
-    void Camera::onStart()
+    void Camera::updateOrder(uint32_t newOrder)
+    {
+        trySetOrder(newOrder);
+    }
+
+    //--------------------------------------------------------------------------
+
+    TResult Camera::startInScene(Scene *scene, bool *outNeedsRenderTargetRebind)
     {
         GameObject *go = getGameObject();
         if (go != nullptr)
@@ -626,13 +637,29 @@ namespace Tiny3D
             mCachedViewXformVersion = 0;
         }
 
-        // 反序列化时当前场景可能还没 setCurrentScene（TinyPlayer 加载就是这样）。
-        // 相机归属由 Scene::onPostLoad 登记到正在加载的那份 Scene 上。
-        Scene *scene = T3D_SCENE_MGR.getCurrentScene();
+        if (outNeedsRenderTargetRebind != nullptr)
+        {
+            *outNeedsRenderTargetRebind = (mRenderTarget == nullptr);
+        }
+
         if (scene != nullptr)
         {
-            scene->addCamera(this);
+            return scene->addCamera(this);
         }
+
+        return T3D_OK;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void Camera::onStart()
+    {
+        // 优先使用宿主所属 Scene；离线/反序列化时回退到当前场景，若仍为空则由 Scene::onPostLoad 补登记
+        GameObject *go = getGameObject();
+        Scene *scene = (go != nullptr && go->getScene() != nullptr)
+            ? go->getScene()
+            : T3D_SCENE_MGR.getCurrentScene().get();
+        startInScene(scene);
     }
 
     //--------------------------------------------------------------------------
@@ -641,10 +668,14 @@ namespace Tiny3D
     {
         mXformNode = nullptr;
 
-        Scene *scene = T3D_SCENE_MGR.getCurrentScene();
-        if (scene != nullptr)
+        if (mRegisteredScene != nullptr)
         {
+            Scene *scene = mRegisteredScene;
             scene->removeCamera(this);
+        }
+        else if (GameObject *go = getGameObject(); go != nullptr && go->getScene() != nullptr)
+        {
+            go->getScene()->removeCamera(this);
         }
         
         Component::onDestroy();
