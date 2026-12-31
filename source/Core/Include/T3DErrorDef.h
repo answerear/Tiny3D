@@ -207,6 +207,16 @@ namespace Tiny3D
          * \remarks JsonArchiveReader::readHeader 扫描顶层键时没有遇到 object 键则返回。
          */
         T3D_ERR_MISSING_OBJECT,
+
+        /**
+         * \brief 目标 UUID 仍处于待销毁队列，暂不可复用
+         * \remarks 编辑器指定身份创建或保 ID 恢复命中待销毁对象时返回。值为 T3D_ERR_CORE + 0x0500。
+         */
+        T3D_ERR_OBJ_WAITING_DESTROY     = T3D_ERR_CORE + 0x0500,
+        /**
+         * \brief 局部操作失败后的状态恢复校验未通过（严重错误）
+         */
+        T3D_ERR_OBJ_RECOVERY_FAILED,
     };
 }
 
