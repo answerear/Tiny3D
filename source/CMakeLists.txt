@@ -423,6 +423,10 @@ if (NOT TINY3D_BUILD_RTTR_TOOL)
         add_dependencies(TinyLauncher ${PROTOBUF_LIBRARY} T3DCoreEditor)
         add_dependencies(TinyPlayer T3DCore)
     endif (TINY3D_BUILD_EDITOR)
+
+    if (TARGET T3DCore)
+        add_subdirectory(Tests/CoreObjectLifecycle)
+    endif ()
 endif (NOT TINY3D_BUILD_RTTR_TOOL)
 
 if (TINY3D_BUILD_TOOLS)
