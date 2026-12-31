@@ -160,6 +160,59 @@ namespace Tiny3D
          * \return 各级 getSliceSize 乘该级深度的和。宽和高同样每级右移且至少为 1
          */
         static size_t getMipChainSize(PixelFormat format, uint32_t width, uint32_t height, uint32_t depth, uint32_t mipLevels);
+
+        /// R8G8B8 / B8G8R8：CPU 侧每像素 3 字节。D3D11 与 Vulkan 没有对应的 24 位纹理格式，上传前要扩成 4 字节
+        static bool isPacked24Bit(PixelFormat format)
+        {
+            return format == PixelFormat::E_PF_R8G8B8 || format == PixelFormat::E_PF_B8G8R8;
+        }
+
+        /**
+         * \brief 把 3 字节 RGB / BGR 像素扩成 4 字节，第 4 通道填 255
+         * \param [in] src : 源像素
+         * \param [in] srcRowPitch : 源行距（字节）。0 表示 width * 3
+         * \param [in] width : 宽度（像素）
+         * \param [in] height : 高度（像素）
+         * \param [in] depth : 深度（层）。小于 1 时按 1 处理
+         * \param [out] dst : 目标缓冲，容量至少 dstSlicePitch * depth
+         * \param [in] dstRowPitch : 目标行距（字节）。0 表示 width * 4
+         * \param [in] dstSlicePitch : 目标层距（字节）。0 表示 dstRowPitch * height
+         */
+        static void expandPacked24Bit(const void *src, uint32_t srcRowPitch,
+            uint32_t width, uint32_t height, uint32_t depth,
+            void *dst, uint32_t dstRowPitch, uint32_t dstSlicePitch);
+
+        /**
+         * \brief 把 4 字节像素收成 3 字节 RGB / BGR，丢掉第 4 通道
+         * \param [in] src : 源像素
+         * \param [in] srcRowPitch : 源行距（字节）。0 表示 width * 4
+         * \param [in] width : 宽度（像素）
+         * \param [in] height : 高度（像素）
+         * \param [in] depth : 深度（层）。小于 1 时按 1 处理
+         * \param [out] dst : 目标缓冲，容量至少 dstSlicePitch * depth
+         * \param [in] dstRowPitch : 目标行距（字节）。0 表示 width * 3
+         * \param [in] dstSlicePitch : 目标层距（字节）。0 表示 dstRowPitch * height
+         */
+        static void packPacked24Bit(const void *src, uint32_t srcRowPitch,
+            uint32_t width, uint32_t height, uint32_t depth,
+            void *dst, uint32_t dstRowPitch, uint32_t dstSlicePitch);
+
+        /**
+         * \brief 把 CPU 侧 3 字节 mip 链扩成 GPU 侧 4 字节紧凑布局
+         * \param [in] format : 须为 isPacked24Bit
+         * \param [in] src : CPU 像素，按 getMipChainSize 紧凑排列
+         * \param [in] srcSize : src 字节数
+         * \param [in] width : mip 0 宽度
+         * \param [in] height : mip 0 高度
+         * \param [in] depth : mip 0 深度
+         * \param [in] mipLevels : mip 级数
+         * \param [in] arraySize : 数组层数
+         * \param [out] dst : 新分配的 4 字节缓冲，调用方负责 release
+         * \return 参数非法或源数据不足时返回 false，成功返回 true
+         */
+        static bool expandPacked24BitMipChain(PixelFormat format, const void *src, size_t srcSize,
+            uint32_t width, uint32_t height, uint32_t depth, uint32_t mipLevels, uint32_t arraySize,
+            Buffer &dst);
     };
 }
 

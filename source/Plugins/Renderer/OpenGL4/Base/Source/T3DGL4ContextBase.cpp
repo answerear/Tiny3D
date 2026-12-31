@@ -744,6 +744,13 @@ namespace Tiny3D
             result |= kFormatSupportMultisample;
         }
 
+        // glGenerateTextureMipmap 要求可过滤的颜色渲染目标
+        if ((result & (kFormatSupportRenderTarget | kFormatSupportLinearFilter))
+            == (kFormatSupportRenderTarget | kFormatSupportLinearFilter))
+        {
+            result |= kFormatSupportGenerateMips;
+        }
+
         return result;
     }
 

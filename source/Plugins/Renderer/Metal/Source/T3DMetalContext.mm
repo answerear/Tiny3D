@@ -1809,13 +1809,15 @@ namespace Tiny3D
             case PixelFormat::E_PF_R16G16B16A16_FLOAT:
             case PixelFormat::E_PF_R11G11B10_FLOAT:
                 return kFormatSupportTexture | kFormatSupportLinearFilter | kFormatSupportRenderTarget
-                    | kFormatSupportBlend | kFormatSupportUnorderedAccess | kFormatSupportTypedBuffer
+                    | kFormatSupportBlend | kFormatSupportGenerateMips
+                    | kFormatSupportUnorderedAccess | kFormatSupportTypedBuffer
                     | (msaa ? kFormatSupportMultisample : 0u);
             // sRGB 纹理没有 shaderWrite，不报告 UnorderedAccess
             case PixelFormat::E_PF_R8G8B8A8_SRGB:
             case PixelFormat::E_PF_B8G8R8A8_SRGB:
                 return kFormatSupportTexture | kFormatSupportLinearFilter | kFormatSupportRenderTarget
-                    | kFormatSupportBlend | (msaa ? kFormatSupportMultisample : 0u);
+                    | kFormatSupportBlend | kFormatSupportGenerateMips
+                    | (msaa ? kFormatSupportMultisample : 0u);
 #if TARGET_OS_OSX
             case PixelFormat::E_PF_BC1_UNORM:
             case PixelFormat::E_PF_BC1_SRGB:
@@ -1845,7 +1847,7 @@ namespace Tiny3D
             case PixelFormat::E_PF_R32G32B32A32_FLOAT:
                 return kFormatSupportTexture | kFormatSupportRenderTarget | kFormatSupportBlend
                     | kFormatSupportUnorderedAccess | kFormatSupportTypedBuffer
-                    | (float32Filter ? kFormatSupportLinearFilter : 0u);
+                    | (float32Filter ? (kFormatSupportLinearFilter | kFormatSupportGenerateMips) : 0u);
             case PixelFormat::E_PF_R8G8B8A8_UINT:
             case PixelFormat::E_PF_R16G16_UINT:
             case PixelFormat::E_PF_R32_UINT:

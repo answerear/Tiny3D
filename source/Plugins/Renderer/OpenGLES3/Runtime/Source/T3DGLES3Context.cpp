@@ -5878,43 +5878,23 @@ namespace Tiny3D
                 ret = T3D_ERR_OUT_OF_BOUND;
                 break;
             }
-            if (resolvedSrc.sliceCount != resolvedDst.sliceCount)
+            if (resolvedSrc.sliceCount != resolvedDst.sliceCount
+                || resolvedSrc.mipCount != resolvedDst.mipCount)
             {
                 ret = T3D_ERR_INVALID_PARAM;
                 break;
             }
-
-            const uint32_t srcMipW = TextureSubresource::getMipSize(src.width, resolvedSrc.mipLevel);
-            const uint32_t srcMipH = TextureSubresource::getMipSize(src.height, resolvedSrc.mipLevel);
-            const uint32_t dstMipW = TextureSubresource::getMipSize(dst.width, resolvedDst.mipLevel);
-            const uint32_t dstMipH = TextureSubresource::getMipSize(dst.height, resolvedDst.mipLevel);
 
             const bool isFullCopy = (size == Vector3::ZERO);
-            const uint32_t copySrcW = isFullCopy
-                ? (srcMipW - std::min(static_cast<uint32_t>(srcOffset.x()), srcMipW))
-                : static_cast<uint32_t>(size.x());
-            const uint32_t copySrcH = isFullCopy
-                ? (srcMipH - std::min(static_cast<uint32_t>(srcOffset.y()), srcMipH))
-                : static_cast<uint32_t>(size.y());
-            const uint32_t copyDstW = isFullCopy
-                ? (dstMipW - std::min(static_cast<uint32_t>(dstOffset.x()), dstMipW))
-                : copySrcW;
-            const uint32_t copyDstH = isFullCopy
-                ? (dstMipH - std::min(static_cast<uint32_t>(dstOffset.y()), dstMipH))
-                : copySrcH;
-
-            if (copySrcW == 0 || copySrcH == 0 || copyDstW == 0 || copyDstH == 0)
-            {
-                T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "blit : copy size is zero !");
-                ret = T3D_ERR_INVALID_PARAM;
-                break;
-            }
+            const bool multiMip = resolvedSrc.mipCount > 1;
 
             GLint prevFBO = 0;
             glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFBO);
 
-            const bool useSrcScratch = !src.isWindow && (src.needsScratchFbo || src.target == GL_TEXTURE_CUBE_MAP || resolvedSrc.mipLevel > 0);
-            const bool useDstScratch = !dst.isWindow && (dst.needsScratchFbo || dst.target == GL_TEXTURE_CUBE_MAP || resolvedDst.mipLevel > 0);
+            const bool useSrcScratch = !src.isWindow && (src.needsScratchFbo || src.target == GL_TEXTURE_CUBE_MAP
+                || resolvedSrc.mipLevel > 0 || multiMip);
+            const bool useDstScratch = !dst.isWindow && (dst.needsScratchFbo || dst.target == GL_TEXTURE_CUBE_MAP
+                || resolvedDst.mipLevel > 0 || multiMip);
 
             GLuint readFBO = src.fbo;
             GLuint drawFBO = dst.fbo;
@@ -5955,83 +5935,114 @@ namespace Tiny3D
                 readFBO = src.resolveFbo;
             }
 
-            GLint srcX0 = static_cast<GLint>(srcOffset.x());
-            GLint srcY0 = static_cast<GLint>(srcOffset.y());
-            GLint srcX1 = srcX0 + static_cast<GLint>(copySrcW);
-            GLint srcY1 = srcY0 + static_cast<GLint>(copySrcH);
-
-            GLint dstX0 = static_cast<GLint>(dstOffset.x());
-            GLint dstY0 = static_cast<GLint>(dstOffset.y());
-            GLint dstX1 = dstX0 + static_cast<GLint>(copyDstW);
-            GLint dstY1 = dstY0 + static_cast<GLint>(copyDstH);
-
-            if (!src.isWindow && dst.isWindow)
-            {
-                GLint tmp = srcY0;
-                srcY0 = srcY1;
-                srcY1 = tmp;
-
-                dstY0 = static_cast<GLint>(dstMipH) - static_cast<GLint>(dstOffset.y() + copyDstH);
-                dstY1 = static_cast<GLint>(dstMipH) - static_cast<GLint>(dstOffset.y());
-            }
-            else if (src.isWindow && !dst.isWindow)
-            {
-                srcY0 = static_cast<GLint>(srcMipH) - static_cast<GLint>(srcOffset.y());
-                srcY1 = static_cast<GLint>(srcMipH) - static_cast<GLint>(srcOffset.y() + copySrcH);
-            }
-
             const GLbitfield mask = (src.isDepth || dst.isDepth)
                 ? (GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT)
                 : GL_COLOR_BUFFER_BIT;
-            const bool isScaled = (copySrcW != copyDstW || copySrcH != copyDstH);
-            const GLenum filter = (!src.isDepth && !dst.isDepth && isScaled) ? GL_LINEAR : GL_NEAREST;
 
-            for (uint32_t i = 0; i < resolvedSrc.sliceCount; ++i)
+            for (uint32_t m = 0; m < resolvedSrc.mipCount && T3D_SUCCEEDED(ret); ++m)
             {
-                if (useSrcScratch)
+                const uint32_t srcMip = resolvedSrc.mipLevel + m;
+                const uint32_t dstMip = resolvedDst.mipLevel + m;
+                const uint32_t srcMipW = TextureSubresource::getMipSize(src.width, srcMip);
+                const uint32_t srcMipH = TextureSubresource::getMipSize(src.height, srcMip);
+                const uint32_t dstMipW = TextureSubresource::getMipSize(dst.width, dstMip);
+                const uint32_t dstMipH = TextureSubresource::getMipSize(dst.height, dstMip);
+                const bool mipFullCopy = isFullCopy || multiMip;
+                const uint32_t copySrcW = mipFullCopy
+                    ? (multiMip ? srcMipW : (srcMipW - std::min(static_cast<uint32_t>(srcOffset.x()), srcMipW)))
+                    : static_cast<uint32_t>(size.x());
+                const uint32_t copySrcH = mipFullCopy
+                    ? (multiMip ? srcMipH : (srcMipH - std::min(static_cast<uint32_t>(srcOffset.y()), srcMipH)))
+                    : static_cast<uint32_t>(size.y());
+                const uint32_t copyDstW = mipFullCopy
+                    ? (multiMip ? dstMipW : (dstMipW - std::min(static_cast<uint32_t>(dstOffset.x()), dstMipW)))
+                    : copySrcW;
+                const uint32_t copyDstH = mipFullCopy
+                    ? (multiMip ? dstMipH : (dstMipH - std::min(static_cast<uint32_t>(dstOffset.y()), dstMipH)))
+                    : copySrcH;
+
+                if (copySrcW == 0 || copySrcH == 0 || copyDstW == 0 || copyDstH == 0)
                 {
-                    glBindFramebuffer(GL_FRAMEBUFFER, mScratchReadFBO);
-                    const GLenum target = (src.target == GL_TEXTURE_CUBE_MAP)
-                        ? (GL_TEXTURE_CUBE_MAP_POSITIVE_X + resolvedSrc.firstSlice + i)
-                        : GL_TEXTURE_2D;
-                    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, target, src.texture, static_cast<GLint>(resolvedSrc.mipLevel));
-                    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+                    T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "blit : copy size is zero !");
+                    ret = T3D_ERR_INVALID_PARAM;
+                    break;
+                }
+
+                GLint srcX0 = multiMip ? 0 : static_cast<GLint>(srcOffset.x());
+                GLint srcY0 = multiMip ? 0 : static_cast<GLint>(srcOffset.y());
+                GLint srcX1 = srcX0 + static_cast<GLint>(copySrcW);
+                GLint srcY1 = srcY0 + static_cast<GLint>(copySrcH);
+
+                GLint dstX0 = multiMip ? 0 : static_cast<GLint>(dstOffset.x());
+                GLint dstY0 = multiMip ? 0 : static_cast<GLint>(dstOffset.y());
+                GLint dstX1 = dstX0 + static_cast<GLint>(copyDstW);
+                GLint dstY1 = dstY0 + static_cast<GLint>(copyDstH);
+
+                if (!src.isWindow && dst.isWindow)
+                {
+                    GLint tmp = srcY0;
+                    srcY0 = srcY1;
+                    srcY1 = tmp;
+
+                    dstY0 = static_cast<GLint>(dstMipH) - static_cast<GLint>(dstOffset.y() + copyDstH);
+                    dstY1 = static_cast<GLint>(dstMipH) - static_cast<GLint>(dstOffset.y());
+                }
+                else if (src.isWindow && !dst.isWindow)
+                {
+                    srcY0 = static_cast<GLint>(srcMipH) - static_cast<GLint>(srcOffset.y());
+                    srcY1 = static_cast<GLint>(srcMipH) - static_cast<GLint>(srcOffset.y() + copySrcH);
+                }
+
+                const bool isScaled = (copySrcW != copyDstW || copySrcH != copyDstH);
+                const GLenum filter = (!src.isDepth && !dst.isDepth && isScaled) ? GL_LINEAR : GL_NEAREST;
+
+                for (uint32_t i = 0; i < resolvedSrc.sliceCount; ++i)
+                {
+                    if (useSrcScratch)
                     {
-                        T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "blit : scratch read FBO is incomplete !");
-                        ret = T3D_ERR_GLES3_CREATE_FBO;
-                        break;
+                        glBindFramebuffer(GL_FRAMEBUFFER, mScratchReadFBO);
+                        const GLenum target = (src.target == GL_TEXTURE_CUBE_MAP)
+                            ? (GL_TEXTURE_CUBE_MAP_POSITIVE_X + resolvedSrc.firstSlice + i)
+                            : GL_TEXTURE_2D;
+                        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, target, src.texture, static_cast<GLint>(srcMip));
+                        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+                        {
+                            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "blit : scratch read FBO is incomplete !");
+                            ret = T3D_ERR_GLES3_CREATE_FBO;
+                            break;
+                        }
                     }
-                }
 
-                if (useDstScratch)
-                {
-                    glBindFramebuffer(GL_FRAMEBUFFER, mScratchDrawFBO);
-                    const GLenum target = (dst.target == GL_TEXTURE_CUBE_MAP)
-                        ? (GL_TEXTURE_CUBE_MAP_POSITIVE_X + resolvedDst.firstSlice + i)
-                        : GL_TEXTURE_2D;
-                    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, target, dst.texture, static_cast<GLint>(resolvedDst.mipLevel));
-                    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+                    if (useDstScratch)
                     {
-                        T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "blit : scratch draw FBO is incomplete !");
-                        ret = T3D_ERR_GLES3_CREATE_FBO;
-                        break;
+                        glBindFramebuffer(GL_FRAMEBUFFER, mScratchDrawFBO);
+                        const GLenum target = (dst.target == GL_TEXTURE_CUBE_MAP)
+                            ? (GL_TEXTURE_CUBE_MAP_POSITIVE_X + resolvedDst.firstSlice + i)
+                            : GL_TEXTURE_2D;
+                        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, target, dst.texture, static_cast<GLint>(dstMip));
+                        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+                        {
+                            T3D_LOG_ERROR(LOG_TAG_GLES3RENDERER, "blit : scratch draw FBO is incomplete !");
+                            ret = T3D_ERR_GLES3_CREATE_FBO;
+                            break;
+                        }
                     }
-                }
 
-                glBindFramebuffer(GL_READ_FRAMEBUFFER, readFBO);
-                if (!src.isDepth)
-                {
-                    glReadBuffer((src.isWindow || readFBO == 0) ? GL_BACK : GL_COLOR_ATTACHMENT0);
-                }
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER, readFBO);
+                    if (!src.isDepth)
+                    {
+                        glReadBuffer((src.isWindow || readFBO == 0) ? GL_BACK : GL_COLOR_ATTACHMENT0);
+                    }
 
-                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFBO);
-                if (!dst.isDepth)
-                {
-                    const GLenum drawBuf = (dst.isWindow || drawFBO == 0) ? GL_BACK : GL_COLOR_ATTACHMENT0;
-                    glDrawBuffers(1, &drawBuf);
-                }
+                    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFBO);
+                    if (!dst.isDepth)
+                    {
+                        const GLenum drawBuf = (dst.isWindow || drawFBO == 0) ? GL_BACK : GL_COLOR_ATTACHMENT0;
+                        glDrawBuffers(1, &drawBuf);
+                    }
 
-                glBlitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter);
+                    glBlitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter);
+                }
             }
 
             if (readFBO != 0)

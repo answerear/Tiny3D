@@ -567,6 +567,25 @@ namespace Tiny3D
         }
     }
 
+    static bool isIntegerInternalFormat(GLenum internalFmt)
+    {
+        switch (internalFmt)
+        {
+        case GL_R8UI: case GL_R8I:
+        case GL_RG8UI: case GL_RG8I:
+        case GL_RGBA8UI: case GL_RGBA8I:
+        case GL_R16UI: case GL_R16I:
+        case GL_RG16UI: case GL_RG16I:
+        case GL_RGBA16UI: case GL_RGBA16I:
+        case GL_R32UI: case GL_R32I:
+        case GL_RG32UI: case GL_RG32I:
+        case GL_RGBA32UI: case GL_RGBA32I:
+            return true;
+        default:
+            return false;
+        }
+    }
+
     //--------------------------------------------------------------------------
 
     /// 块压缩纹理没有 pixelFormat / pixelType，也不能 glGenerateMipmap：先 glTexStorage 分配整条 mip 链，
@@ -9256,6 +9275,13 @@ namespace Tiny3D
             return T3D_ERR_GL4_INCOMPATIBLE_COPY;
         }
 
+        if (resolvedSrc.mipCount != resolvedDst.mipCount)
+        {
+            T3D_LOG_ERROR(LOG_TAG_GL4RENDERER, "blit : mip count mismatch (src mips=%u, dst mips=%u) !",
+                resolvedSrc.mipCount, resolvedDst.mipCount);
+            return T3D_ERR_GL4_INCOMPATIBLE_COPY;
+        }
+
         const bool is3DSrc = (src.target == GL_TEXTURE_3D);
         const bool is3DDst = (dst.target == GL_TEXTURE_3D);
 
@@ -9328,10 +9354,27 @@ namespace Tiny3D
             const GLsizei glSrcH = (src.target == GL_TEXTURE_1D_ARRAY) ? static_cast<GLsizei>(copySrcD) : static_cast<GLsizei>(copySrcH);
             const GLsizei glSrcD = (src.target == GL_TEXTURE_1D_ARRAY) ? 1 : static_cast<GLsizei>(copySrcD);
 
-            glCopyImageSubData(
-                src.texture, src.target, static_cast<GLint>(resolvedSrc.mipLevel), static_cast<GLint>(srcOffX), glSrcY, glSrcZ,
-                dst.texture, dst.target, static_cast<GLint>(resolvedDst.mipLevel), static_cast<GLint>(dstOffX), glDstY, glDstZ,
-                static_cast<GLsizei>(copySrcW), glSrcH, glSrcD);
+            for (uint32_t m = 0; m < resolvedSrc.mipCount; ++m)
+            {
+                const uint32_t srcMip = resolvedSrc.mipLevel + m;
+                const uint32_t dstMip = resolvedDst.mipLevel + m;
+                const GLsizei mipW = (resolvedSrc.mipCount == 1)
+                    ? static_cast<GLsizei>(copySrcW)
+                    : static_cast<GLsizei>(TextureSubresource::getMipSize(src.width, srcMip));
+                const GLsizei mipH = (resolvedSrc.mipCount == 1)
+                    ? glSrcH
+                    : ((src.target == GL_TEXTURE_1D_ARRAY)
+                        ? static_cast<GLsizei>(copySrcD)
+                        : static_cast<GLsizei>(TextureSubresource::getMipSize(src.height, srcMip)));
+                const GLint mipSrcX = (resolvedSrc.mipCount == 1) ? static_cast<GLint>(srcOffX) : 0;
+                const GLint mipDstX = (resolvedDst.mipCount == 1) ? static_cast<GLint>(dstOffX) : 0;
+                const GLint mipSrcY = (resolvedSrc.mipCount == 1) ? glSrcY : ((src.target == GL_TEXTURE_1D_ARRAY) ? glSrcY : 0);
+                const GLint mipDstY = (resolvedDst.mipCount == 1) ? glDstY : ((dst.target == GL_TEXTURE_1D_ARRAY) ? glDstY : 0);
+                glCopyImageSubData(
+                    src.texture, src.target, static_cast<GLint>(srcMip), mipSrcX, mipSrcY, glSrcZ,
+                    dst.texture, dst.target, static_cast<GLint>(dstMip), mipDstX, mipDstY, glDstZ,
+                    mipW, mipH, glSrcD);
+            }
             GL_CHECK_ERROR(LOG_TAG_GL4RENDERER, "GL4Context::doBlit(glCopyImageSubData)");
             return T3D_OK;
         }
@@ -9463,7 +9506,8 @@ namespace Tiny3D
                 srcSampleCount = 1;
             }
 
-            const GLenum filter = (!src.isDepth && srcSampleCount == 1 && dst.sampleCount == 1 && isScaled)
+            const GLenum filter = (!src.isDepth && srcSampleCount == 1 && dst.sampleCount == 1 && isScaled
+                && !isIntegerInternalFormat(src.internalFormat))
                 ? GL_LINEAR
                 : GL_NEAREST;
 

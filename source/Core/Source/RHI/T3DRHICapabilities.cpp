@@ -239,6 +239,11 @@ namespace Tiny3D
                 T3D_LOG_ERROR(tag, "%s : format [%s] must be a filterable render target to generate mips !", func, name);
                 return false;
             }
+            if (!supportsFormat(desc.format, kFormatSupportGenerateMips))
+            {
+                T3D_LOG_ERROR(tag, "%s : format [%s] cannot generate mips on this device !", func, name);
+                return false;
+            }
         }
 
         return true;
@@ -272,6 +277,13 @@ namespace Tiny3D
         if (desc.mipmaps <= 1)
         {
             T3D_LOG_WARNING(tag, "%s : render texture has only one mip, nothing to generate !", func);
+            return false;
+        }
+
+        if (!supportsFormat(desc.format, kFormatSupportGenerateMips))
+        {
+            T3D_LOG_ERROR(tag, "%s : format [%s] cannot generate mips on this device !",
+                func, PixelFormatUtil::getName(desc.format));
             return false;
         }
 
@@ -1583,6 +1595,8 @@ namespace Tiny3D
             bool isImmutable {false};
             bool canRenderTarget {false};
             bool isDepth {false};
+            bool isCompressed {false};
+            bool isInteger {false};
             const PixelBuffer *pb {nullptr};
         };
 
@@ -1691,6 +1705,8 @@ namespace Tiny3D
             }
 
             out.isDepth = PixelFormatUtil::isDepthFormat(out.format);
+            out.isCompressed = PixelFormatUtil::isCompressed(out.format);
+            out.isInteger = PixelFormatUtil::isIntegerFormat(out.format);
             return T3D_OK;
         };
 
@@ -1752,6 +1768,13 @@ namespace Tiny3D
             return T3D_ERR_INVALID_PARAM;
         }
 
+        if (resolvedSrc.mipCount != resolvedDst.mipCount)
+        {
+            T3D_LOG_ERROR(tag, "%s : mip count mismatch (src mips=%u, dst mips=%u) !",
+                func, resolvedSrc.mipCount, resolvedDst.mipCount);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         const uint32_t srcMipW = TextureSubresource::getMipSize(srcMeta.width, resolvedSrc.mipLevel);
         const uint32_t srcMipH = TextureSubresource::getMipSize(srcMeta.height, resolvedSrc.mipLevel);
         const uint32_t dstMipW = TextureSubresource::getMipSize(dstMeta.width, resolvedDst.mipLevel);
@@ -1804,6 +1827,80 @@ namespace Tiny3D
         if ((isScaled || isCrossFormat) && sameResource)
         {
             T3D_LOG_ERROR(tag, "%s : scaled or cross-format blit cannot use the same texture as both source and destination !", func);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        const bool srcFullRect = isFullCopy
+            && srcOffset.x() == 0.0f && srcOffset.y() == 0.0f && srcOffset.z() == 0.0f
+            && srcRectW == static_cast<Real>(srcMipW) && srcRectH == static_cast<Real>(srcMipH);
+        const bool dstFullRect = isFullCopy
+            && dstOffset.x() == 0.0f && dstOffset.y() == 0.0f && dstOffset.z() == 0.0f
+            && dstRectW == static_cast<Real>(dstMipW) && dstRectH == static_cast<Real>(dstMipH);
+        const bool fullSubresourceBlit = srcFullRect && dstFullRect;
+
+        if (resolvedSrc.mipCount > 1)
+        {
+            if (!fullSubresourceBlit || isScaled)
+            {
+                T3D_LOG_ERROR(tag, "%s : mipCount %u requires a full-subresource unscaled blit !",
+                    func, resolvedSrc.mipCount);
+                return T3D_ERR_INVALID_PARAM;
+            }
+
+            for (uint32_t m = 0; m < resolvedSrc.mipCount; ++m)
+            {
+                const uint32_t sw = TextureSubresource::getMipSize(srcMeta.width, resolvedSrc.mipLevel + m);
+                const uint32_t sh = TextureSubresource::getMipSize(srcMeta.height, resolvedSrc.mipLevel + m);
+                const uint32_t dw = TextureSubresource::getMipSize(dstMeta.width, resolvedDst.mipLevel + m);
+                const uint32_t dh = TextureSubresource::getMipSize(dstMeta.height, resolvedDst.mipLevel + m);
+                if (sw != dw || sh != dh)
+                {
+                    T3D_LOG_ERROR(tag, "%s : multi-mip blit requires matching mip dimensions at offset %u "
+                        "(src=%ux%u, dst=%ux%u) !", func, m, sw, sh, dw, dh);
+                    return T3D_ERR_INVALID_PARAM;
+                }
+            }
+        }
+
+        if ((srcMeta.isDepth || dstMeta.isDepth) && (!fullSubresourceBlit || isScaled))
+        {
+            T3D_LOG_ERROR(tag, "%s : depth/stencil blit only supports a full subresource copy !", func);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if ((srcMeta.isCompressed || dstMeta.isCompressed) && (isScaled || isCrossFormat))
+        {
+            T3D_LOG_ERROR(tag, "%s : compressed blit only supports same-format unscaled copy !", func);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
+        if (srcMeta.isCompressed && !fullSubresourceBlit)
+        {
+            const uint32_t blockSize = PixelFormatUtil::getBlockSize(srcMeta.format);
+            const uint32_t sx = static_cast<uint32_t>(srcOffset.x());
+            const uint32_t sy = static_cast<uint32_t>(srcOffset.y());
+            const uint32_t dx = static_cast<uint32_t>(dstOffset.x());
+            const uint32_t dy = static_cast<uint32_t>(dstOffset.y());
+            const uint32_t cw = static_cast<uint32_t>(srcRectW);
+            const uint32_t ch = static_cast<uint32_t>(srcRectH);
+            const bool srcEndAlignedW = (cw % blockSize == 0) || (sx + cw == srcMipW);
+            const bool srcEndAlignedH = (ch % blockSize == 0) || (sy + ch == srcMipH);
+            const bool dstEndAlignedW = (cw % blockSize == 0) || (dx + cw == dstMipW);
+            const bool dstEndAlignedH = (ch % blockSize == 0) || (dy + ch == dstMipH);
+            if (sx % blockSize != 0 || sy % blockSize != 0
+                || dx % blockSize != 0 || dy % blockSize != 0
+                || !srcEndAlignedW || !srcEndAlignedH || !dstEndAlignedW || !dstEndAlignedH)
+            {
+                T3D_LOG_ERROR(tag, "%s : compressed format [%s] blit box src(%u,%u) dst(%u,%u) size(%ux%u) "
+                    "must be aligned to %u x %u blocks !",
+                    func, PixelFormatUtil::getName(srcMeta.format), sx, sy, dx, dy, cw, ch, blockSize, blockSize);
+                return T3D_ERR_INVALID_PARAM;
+            }
+        }
+
+        if ((srcMeta.isInteger || dstMeta.isInteger) && (isScaled || isCrossFormat))
+        {
+            T3D_LOG_ERROR(tag, "%s : integer format blit cannot scale or convert format !", func);
             return T3D_ERR_INVALID_PARAM;
         }
 
@@ -2185,11 +2282,12 @@ namespace Tiny3D
             { kFormatSupportDepthStencil,    'D' },
             { kFormatSupportUnorderedAccess, 'U' },
             { kFormatSupportTypedBuffer,     'Y' },
+            { kFormatSupportGenerateMips,    'G' },
         };
         constexpr size_t kColumnCount = sizeof(kColumns) / sizeof(kColumns[0]);
 
         T3D_LOG_INFO(tag, "Pixel format support (T=texture F=linear filter R=render target B=blend "
-            "M=multisample D=depth stencil U=UAV Y=typed buffer):");
+            "M=multisample D=depth stencil U=UAV Y=typed buffer G=generate mips):");
 
         for (uint32_t i = 1; i < kPixelFormatCount; ++i)
         {
