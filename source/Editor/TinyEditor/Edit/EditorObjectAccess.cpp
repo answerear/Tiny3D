@@ -70,6 +70,64 @@ namespace Tiny3D
 
         //----------------------------------------------------------------------
 
+        TResult EditorObjectAccess::resolveGameObject(Scene *scene, const UUID &ownerId, GameObject *&out)
+        {
+            out = nullptr;
+            if (scene == nullptr)
+            {
+                return T3D_ERR_INVALID_POINTER;
+            }
+            return resolveGameObject(*scene, ownerId, out);
+        }
+
+        //----------------------------------------------------------------------
+
+        bool EditorObjectAccess::isSceneRoot(Scene &scene, const UUID &ownerId)
+        {
+            GameObject *root = scene.getRootGameObject();
+            return root != nullptr && root->getUUID() == ownerId;
+        }
+
+        //----------------------------------------------------------------------
+
+        TResult EditorObjectAccess::readParentAndSiblingIndex(Scene &scene, const UUID &ownerId,
+            UUID &outParentId, size_t &outChildIndex)
+        {
+            outParentId = UUID::INVALID;
+            outChildIndex = 0;
+
+            GameObject *owner = nullptr;
+            TResult ret = resolveGameObject(scene, ownerId, owner);
+            if (T3D_FAILED(ret))
+            {
+                return ret;
+            }
+
+            TransformNode *node = owner->getTransformNode();
+            if (node == nullptr)
+            {
+                return T3D_ERR_INVALID_POINTER;
+            }
+
+            TransformNode *parent = node->getParent();
+            if (parent == nullptr || parent->getGameObject() == nullptr)
+            {
+                return T3D_ERR_NOT_FOUND;
+            }
+
+            outParentId = parent->getGameObject()->getUUID();
+            const size_t idx = parent->indexOfChild(node);
+            if (idx == static_cast<size_t>(-1))
+            {
+                return T3D_ERR_NOT_FOUND;
+            }
+
+            outChildIndex = idx;
+            return T3D_OK;
+        }
+
+        //----------------------------------------------------------------------
+
         TResult EditorObjectAccess::resolveComponent(Scene &scene, const UUID &ownerId, const UUID &componentId,
             Component *&out, const RTTRType *expectedType)
         {
@@ -175,6 +233,14 @@ namespace Tiny3D
 
         //----------------------------------------------------------------------
 
+        TResult EditorObjectAccess::finalizeComponentRemovalOnNode(GameObject &owner,
+            GameObject::RemovalHandle &handle)
+        {
+            return owner.finalizeRemoval(handle);
+        }
+
+        //----------------------------------------------------------------------
+
         TResult EditorObjectAccess::removeComponentByUUID(Scene &scene, const UUID &ownerId, const UUID &componentId,
             const RTTRType *expectedType)
         {
@@ -217,14 +283,26 @@ namespace Tiny3D
                 return ret;
             }
 
+            return createAndAttachComponentOnNode(*owner, type, componentId, spec, out, deferLifecycle);
+        }
+
+        //----------------------------------------------------------------------
+
+        TResult EditorObjectAccess::createAndAttachComponentOnNode(GameObject &owner,
+            const RTTRType &type, const UUID &componentId,
+            const GameObject::ComponentAttachSpec *spec,
+            ComponentPtr &out, bool deferLifecycle)
+        {
+            out = nullptr;
+
             ComponentPtr created;
-            ret = owner->createDetachedComponent(type, componentId, created);
+            TResult ret = owner.createDetachedComponent(type, componentId, created);
             if (T3D_FAILED(ret))
             {
                 return ret;
             }
 
-            ret = owner->attachComponent(created.get(), spec, deferLifecycle);
+            ret = owner.attachComponent(created.get(), spec, deferLifecycle);
             if (T3D_FAILED(ret))
             {
                 return ret;
@@ -232,6 +310,69 @@ namespace Tiny3D
 
             out = created;
             return T3D_OK;
+        }
+
+        //----------------------------------------------------------------------
+
+        TResult EditorObjectAccess::finishComponentAttachment(Scene &scene, GameObject &owner,
+            bool *outNeedsCameraRebind)
+        {
+            return owner.finishAttachment(&scene, outNeedsCameraRebind);
+        }
+
+        //----------------------------------------------------------------------
+
+        TResult EditorObjectAccess::discardComponentAttachment(GameObject &owner, Component *comp)
+        {
+            return owner.discardAttachment(comp);
+        }
+
+        //----------------------------------------------------------------------
+
+        TResult EditorObjectAccess::discardAllDetachedAttachments(GameObject &owner)
+        {
+            owner.discardAllDetachedAttachments();
+            return T3D_OK;
+        }
+
+        //----------------------------------------------------------------------
+
+        TResult EditorObjectAccess::createDetachedNode(Scene &scene, const String &name,
+            const UUID &nodeId, GameObjectPtr &out)
+        {
+            return scene.createDetachedNode(name, nodeId, out);
+        }
+
+        //----------------------------------------------------------------------
+
+        TResult EditorObjectAccess::finishNodeAttachments(Scene &scene,
+            const TArray<GameObject *> &nodes, bool *outNeedsCameraRebind)
+        {
+            return scene.finishAttachment(nodes, outNeedsCameraRebind);
+        }
+
+        //----------------------------------------------------------------------
+
+        TResult EditorObjectAccess::discardNodeAttachments(Scene &scene,
+            const TArray<GameObject *> &nodes)
+        {
+            scene.discardAttachment(nodes);
+            return T3D_OK;
+        }
+
+        //----------------------------------------------------------------------
+
+        TResult EditorObjectAccess::setupHierarchyChecked(TransformNode &parent,
+            const TArray<TransformNode *> &children)
+        {
+            return parent.setupHierarchyChecked(children);
+        }
+
+        //----------------------------------------------------------------------
+
+        TResult EditorObjectAccess::insertChildAt(TransformNode &parent, TransformNode *child, size_t index)
+        {
+            return parent.insertChildAt(child, index);
         }
 
         //----------------------------------------------------------------------
@@ -293,6 +434,79 @@ namespace Tiny3D
 
             return TransformNode::reparentChild(node, parentNode, targetIndex,
                 newLocalPos, newLocalRot, newLocalScale);
+        }
+
+        //----------------------------------------------------------------------
+
+        TResult EditorObjectAccess::trySetCameraOrder(Camera &camera, uint32_t newOrder)
+        {
+            return camera.trySetOrder(newOrder);
+        }
+
+        //----------------------------------------------------------------------
+
+        TResult EditorObjectAccess::prepareComponentResources(Component *comp, Archive *archive)
+        {
+            if (comp == nullptr)
+            {
+                return T3D_ERR_INVALID_POINTER;
+            }
+
+            if (Geometry *geo = dynamic_cast<Geometry *>(comp))
+            {
+                const UUID meshUUID = geo->getMeshUUID();
+                if (meshUUID != UUID::INVALID)
+                {
+                    return geo->prepareMeshByUUID(meshUUID, geo->getSubMesh(), archive);
+                }
+                return T3D_OK;
+            }
+
+            if (Skybox *sky = dynamic_cast<Skybox *>(comp))
+            {
+                const UUID matUUID = sky->getMaterialUUID();
+                if (matUUID != UUID::INVALID)
+                {
+                    return sky->prepareMaterial(matUUID, archive);
+                }
+                return T3D_OK;
+            }
+
+            if (PrefabInstance *prefabInst = dynamic_cast<PrefabInstance *>(comp))
+            {
+                if (!prefabInst->getMappedTemplateUUIDs().empty()
+                    || !prefabInst->getMappedInstanceUUIDs().empty())
+                {
+                    return prefabInst->rebuildRuntimeMapFromSerializedUUIDsChecked();
+                }
+                return T3D_OK;
+            }
+
+            return T3D_OK;
+        }
+
+        //----------------------------------------------------------------------
+
+        bool EditorObjectAccess::isGameObjectWaitingDestroy(Scene &scene, const UUID &id)
+        {
+            if (id == UUID::INVALID)
+            {
+                return false;
+            }
+            return scene.getGameObjectRegistrationState(id) == ObjectRegistrationState::kWaitingDestroy
+                || GameObject::isGameObjectUUIDWaitingDestroy(id);
+        }
+
+        //----------------------------------------------------------------------
+
+        bool EditorObjectAccess::isComponentWaitingDestroy(const UUID &id)
+        {
+            if (id == UUID::INVALID)
+            {
+                return false;
+            }
+            return Component::getRegistrationState(id) == ObjectRegistrationState::kWaitingDestroy
+                || GameObject::isComponentUUIDWaitingDestroy(id);
         }
     }
 }

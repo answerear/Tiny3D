@@ -40,6 +40,14 @@ namespace Tiny3D
         public:
             /// 在指定业务 Scene 内解析宿主 GameObject（禁止回退全局或其它场景）
             static TResult resolveGameObject(Scene &scene, const UUID &ownerId, GameObject *&out);
+            static TResult resolveGameObject(Scene *scene, const UUID &ownerId, GameObject *&out);
+
+            /// 判断给定 UUID 是否为目标 Scene 的根节点
+            static bool isSceneRoot(Scene &scene, const UUID &ownerId);
+
+            /// 只读读取节点在父级 TransformNode 中的父 UUID 与子节点序号
+            static TResult readParentAndSiblingIndex(Scene &scene, const UUID &ownerId,
+                UUID &outParentId, size_t &outChildIndex);
 
             /// 在指定业务 Scene 内按 (ownerId, componentId) 精确解析组件实例并可选校验期望类型
             static TResult resolveComponent(Scene &scene, const UUID &ownerId, const UUID &componentId,
@@ -61,6 +69,10 @@ namespace Tiny3D
             static TResult finalizeComponentRemoval(Scene &scene, const UUID &ownerId,
                 GameObject::RemovalHandle &handle);
 
+            /// 在已持有宿主对象引用时最终确认组件删除（供同事务内宿主后续已离图摘除时使用）
+            static TResult finalizeComponentRemovalOnNode(GameObject &owner,
+                GameObject::RemovalHandle &handle);
+
             /// 单步精确删除组件（仅用于不再需要补偿的单步路径）
             static TResult removeComponentByUUID(Scene &scene, const UUID &ownerId, const UUID &componentId,
                 const RTTRType *expectedType = nullptr);
@@ -70,6 +82,42 @@ namespace Tiny3D
                 const RTTRType &type, const UUID &componentId,
                 const GameObject::ComponentAttachSpec *spec,
                 ComponentPtr &out, bool deferLifecycle = true);
+
+            /// 在尚未注册到场景的离图节点上延迟创建并挂载组件
+            static TResult createAndAttachComponentOnNode(GameObject &owner,
+                const RTTRType &type, const UUID &componentId,
+                const GameObject::ComponentAttachSpec *spec,
+                ComponentPtr &out, bool deferLifecycle = true);
+
+            /// 完成单宿主组件挂载（进入注册表、提交待启动/更新槽、可选返回相机重绑标记）
+            static TResult finishComponentAttachment(Scene &scene, GameObject &owner,
+                bool *outNeedsCameraRebind = nullptr);
+
+            /// 放弃尚未提交的延迟挂载组件（补偿回滚用）
+            static TResult discardComponentAttachment(GameObject &owner, Component *comp);
+
+            /// 放弃宿主上全部尚未提交的延迟挂载组件
+            static TResult discardAllDetachedAttachments(GameObject &owner);
+
+            /// 在指定 Scene 语境下创建尚未挂入场景的离图 GameObject 节点
+            static TResult createDetachedNode(Scene &scene, const String &name,
+                const UUID &nodeId, GameObjectPtr &out);
+
+            /// 批量完成一组新建节点的场景注册与生命周期挂载
+            static TResult finishNodeAttachments(Scene &scene,
+                const TArray<GameObject *> &nodes,
+                bool *outNeedsCameraRebind = nullptr);
+
+            /// 批量放弃一组未提交的新建节点（补偿回滚用）
+            static TResult discardNodeAttachments(Scene &scene,
+                const TArray<GameObject *> &nodes);
+
+            /// 严格校验并按顺序挂接父子 TransformNode
+            static TResult setupHierarchyChecked(TransformNode &parent,
+                const TArray<TransformNode *> &children);
+
+            /// 按精确索引将子 TransformNode 插入父节点
+            static TResult insertChildAt(TransformNode &parent, TransformNode *child, size_t index);
 
             /// 可撤回摘除子树
             static TResult detachSubtree(Scene &scene, const UUID &rootId,
@@ -86,6 +134,16 @@ namespace Tiny3D
                 const UUID &newParentOwnerId, size_t targetIndex,
                 const Vector3 *newLocalPos = nullptr, const Quaternion *newLocalRot = nullptr,
                 const Vector3 *newLocalScale = nullptr);
+
+            /// 通过 Core 受控接口变更 Camera 渲染顺序（失败保持原状）
+            static TResult trySetCameraOrder(Camera &camera, uint32_t newOrder);
+
+            /// 在写完序列化属性后，为需要外部资源或映射同步的组件准备运行时状态（失败不留半成品）
+            static TResult prepareComponentResources(Component *comp, Archive *archive = nullptr);
+
+            /// 查询指定 UUID 集合是否存在仍处于延迟销毁队列中的对象或组件
+            static bool isGameObjectWaitingDestroy(Scene &scene, const UUID &id);
+            static bool isComponentWaitingDestroy(const UUID &id);
         };
     }
 }
