@@ -62,6 +62,19 @@ namespace
         return buf;
     }
 
+    /// kVRAM 纹理会接管传入的 Data 指针。调用方若还要自己 release，必须另交一份拷贝。
+    Buffer cloneBytes(const Buffer &src)
+    {
+        Buffer buf;
+        if (src.Data != nullptr && src.DataSize > 0)
+        {
+            buf.DataSize = src.DataSize;
+            buf.Data = T3D_POD_NEW_ARRAY(uint8_t, buf.DataSize);
+            std::memcpy(buf.Data, src.Data, buf.DataSize);
+        }
+        return buf;
+    }
+
     StructuredBufferPtr loadSB(StructuredBufferKind kind, uint32_t elementSize, uint32_t count,
         uint32_t gpuAccess, uint32_t cpuAccess, const Buffer &init = Buffer(),
         PixelFormat format = PixelFormat::E_PF_UNKNOWN, bool hasCounter = false)
@@ -8324,6 +8337,422 @@ namespace
         size_t                  mCBTotalSize {1024};
         uint32_t                mFailures {0};
     };
+
+    //--------------------------------------------------------------------------
+    // K44 : G-25 纹理数据布局、自动 mip 与 blit / 精确拷贝契约
+    //       RGB24 奇宽 / 行距 / 局部上传往返；不支持自动 mip 的格式明确失败；
+    //       深度整面 / 局部、BC 对齐 / 非对齐 / 边缘 mip、整数缩放、多 mip 分别验证
+    //--------------------------------------------------------------------------
+    class CaseTextureLayoutMipBlitContract : public ComputeCase
+    {
+    public:
+        const char *getName() const override { return "K44_TextureLayoutMipBlitContract"; }
+        uint32_t getBackendMask() const override { return kBackendD3D11 | kBackendGL4; }
+        uint32_t getRequiredCaps() const override { return kNeedReadback; }
+
+        TResult setup() override
+        {
+            return T3D_OK;
+        }
+
+        TResult record() override
+        {
+            RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
+            if (ctx == nullptr)
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            mFailures = 0;
+            const RHICapabilities &caps = T3D_AGENT.getRenderCapabilities();
+
+            auto check = [&](const char *label, bool cond)
+            {
+                if (!cond)
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : %s", getName(), label);
+                    ++mFailures;
+                }
+            };
+
+            auto readback = [&](PixelBuffer *pb, uint32_t mipLevel, Buffer &dst) -> bool
+            {
+                ReadbackRegion region;
+                region.mipLevel = mipLevel;
+                ReadbackHandle handle = ctx->map(pb, region);
+                if (!handle.isValid())
+                {
+                    return false;
+                }
+                return T3D_SUCCEEDED(ctx->unmap(handle, dst)) && dst.Data != nullptr;
+            };
+
+            auto unloadTex = [](TexturePtr &tex)
+            {
+                if (tex != nullptr)
+                {
+                    T3D_TEXTURE_MGR.unload(tex);
+                    tex = nullptr;
+                }
+            };
+
+            auto unloadRT = [](RenderTexturePtr &tex)
+            {
+                if (tex != nullptr)
+                {
+                    T3D_TEXTURE_MGR.unload(tex);
+                    tex = nullptr;
+                }
+            };
+
+            // -----------------------------------------------------------------
+            // 1. RGB24 / BGR24：奇数宽、带 padding 行距、局部上传逐字节往返
+            // -----------------------------------------------------------------
+            auto testPacked24 = [&](PixelFormat format, const char *tag)
+            {
+                const uint32_t width = 3;
+                const uint32_t height = 2;
+                Buffer init = allocBytes(width * height * 3u);
+                for (uint32_t i = 0; i < width * height; ++i)
+                {
+                    init.Data[i * 3u + 0] = static_cast<uint8_t>(10 + i);
+                    init.Data[i * 3u + 1] = static_cast<uint8_t>(40 + i);
+                    init.Data[i * 3u + 2] = static_cast<uint8_t>(70 + i);
+                }
+
+                const String name = String("K44-") + tag;
+                Texture2DPtr tex = T3D_TEXTURE_MGR.createTexture2D(
+                    name, width, height, format, cloneBytes(init), 1, 1, 0, Tiny3D::UUID::INVALID,
+                    Usage::kStatic, kCPURead);
+                check((String(tag) + " odd-width create").c_str(), tex != nullptr);
+                if (tex == nullptr)
+                {
+                    init.release();
+                    return;
+                }
+
+                Buffer rb;
+                bool mapped = readback(tex->getPixelBuffer(), 0, rb);
+                check((String(tag) + " create roundtrip map").c_str(),
+                    mapped && rb.DataSize >= init.DataSize
+                    && std::memcmp(rb.Data, init.Data, init.DataSize) == 0);
+                rb.release();
+
+                const uint32_t paddedPitch = width * 3u + 4u;
+                Buffer padded = allocBytes(paddedPitch * height);
+                std::memset(padded.Data, 0xEE, padded.DataSize);
+                for (uint32_t y = 0; y < height; ++y)
+                {
+                    for (uint32_t x = 0; x < width; ++x)
+                    {
+                        uint8_t *px = padded.Data + y * paddedPitch + x * 3u;
+                        px[0] = static_cast<uint8_t>(100 + y * 10u + x);
+                        px[1] = static_cast<uint8_t>(150 + y * 10u + x);
+                        px[2] = static_cast<uint8_t>(200 + y * 10u + x);
+                    }
+                }
+                check((String(tag) + " padded rowPitch update").c_str(),
+                    T3D_SUCCEEDED(ctx->updateTexture(tex->getPixelBuffer(), 0, 0, TextureBox{},
+                        padded.Data, paddedPitch, 0)));
+
+                Buffer expected = allocBytes(width * height * 3u);
+                for (uint32_t y = 0; y < height; ++y)
+                {
+                    std::memcpy(expected.Data + y * width * 3u, padded.Data + y * paddedPitch, width * 3u);
+                }
+                mapped = readback(tex->getPixelBuffer(), 0, rb);
+                check((String(tag) + " padded rowPitch roundtrip").c_str(),
+                    mapped && rb.DataSize >= expected.DataSize
+                    && std::memcmp(rb.Data, expected.Data, expected.DataSize) == 0);
+                rb.release();
+
+                Buffer partial = allocBytes(2u * 3u);
+                partial.Data[0] = 1; partial.Data[1] = 2; partial.Data[2] = 3;
+                partial.Data[3] = 4; partial.Data[4] = 5; partial.Data[5] = 6;
+                TextureBox box{1, 0, 0, 2, 1, 1};
+                check((String(tag) + " partial update").c_str(),
+                    T3D_SUCCEEDED(ctx->updateTexture(tex->getPixelBuffer(), 0, 0, box, partial.Data, 0, 0)));
+                std::memcpy(expected.Data + 1u * 3u, partial.Data, 6);
+                mapped = readback(tex->getPixelBuffer(), 0, rb);
+                check((String(tag) + " partial update roundtrip").c_str(),
+                    mapped && rb.DataSize >= expected.DataSize
+                    && std::memcmp(rb.Data, expected.Data, expected.DataSize) == 0);
+
+                rb.release();
+                expected.release();
+                padded.release();
+                partial.release();
+                init.release();
+                TexturePtr base = tex;
+                unloadTex(base);
+            };
+
+            testPacked24(PixelFormat::E_PF_R8G8B8, "RGB24");
+            testPacked24(PixelFormat::E_PF_B8G8R8, "BGR24");
+
+            // -----------------------------------------------------------------
+            // 2. 自动 mip：支持格式可创建；不支持格式创建或调用明确失败
+            // -----------------------------------------------------------------
+            {
+                RenderTexturePtr genOk = T3D_TEXTURE_MGR.createRenderTexture(
+                    "K44-GenMips-RGBA8", 16, 16, PixelFormat::E_PF_R8G8B8A8,
+                    3, 1, 0, true, kCPURead, kGPUGenerateMips);
+                check("RGBA8 kGPUGenerateMips create succeeds", genOk != nullptr);
+                if (genOk != nullptr)
+                {
+                    check("RGBA8 generateMips succeeds",
+                        T3D_SUCCEEDED(ctx->generateMips(genOk->getPixelBuffer())));
+                }
+
+                RenderTexturePtr genNoFlag = T3D_TEXTURE_MGR.createRenderTexture(
+                    "K44-NoGenMips-RGBA8", 16, 16, PixelFormat::E_PF_R8G8B8A8,
+                    3, 1, 0, true, kCPURead);
+                check("RGBA8 without kGPUGenerateMips create succeeds", genNoFlag != nullptr);
+                if (genNoFlag != nullptr)
+                {
+                    check("generateMips without flag fails",
+                        T3D_FAILED(ctx->generateMips(genNoFlag->getPixelBuffer())));
+                }
+
+                const bool uintCanGen = caps.supportsFormat(
+                    PixelFormat::E_PF_R8G8B8A8_UINT, kFormatSupportGenerateMips);
+                RenderTexturePtr genUint = T3D_TEXTURE_MGR.createRenderTexture(
+                    "K44-GenMips-UINT", 16, 16, PixelFormat::E_PF_R8G8B8A8_UINT,
+                    3, 1, 0, true, kCPURead, kGPUGenerateMips);
+                if (!uintCanGen)
+                {
+                    check("unsupported auto-mip format create fails", genUint == nullptr);
+                }
+                else if (genUint != nullptr)
+                {
+                    check("unsupported auto-mip generateMips fails",
+                        T3D_FAILED(ctx->generateMips(genUint->getPixelBuffer())));
+                }
+                else
+                {
+                    check("unsupported auto-mip format rejected", true);
+                }
+
+                unloadRT(genOk);
+                unloadRT(genNoFlag);
+                unloadRT(genUint);
+            }
+
+            // -----------------------------------------------------------------
+            // 3. 深度：整面子资源成功，局部拷贝 / blit 失败
+            // -----------------------------------------------------------------
+            {
+                RenderTexturePtr depthSrc = T3D_TEXTURE_MGR.createRenderTexture(
+                    "K44-DepthSrc", 16, 16, PixelFormat::E_PF_D32_FLOAT,
+                    1, 1, 0, false, kCPUNone);
+                RenderTexturePtr depthDst = T3D_TEXTURE_MGR.createRenderTexture(
+                    "K44-DepthDst", 16, 16, PixelFormat::E_PF_D32_FLOAT,
+                    1, 1, 0, false, kCPUNone);
+                check("depth RT create", depthSrc != nullptr && depthDst != nullptr);
+                if (depthSrc != nullptr && depthDst != nullptr)
+                {
+                    check("depth full copyTexture succeeds",
+                        T3D_SUCCEEDED(ctx->copyTexture(depthSrc->getPixelBuffer(), depthDst->getPixelBuffer())));
+                    TextureBox partial{0, 0, 0, 8, 8, 1};
+                    check("depth partial copyTexture fails",
+                        T3D_FAILED(ctx->copyTexture(depthSrc->getPixelBuffer(), depthDst->getPixelBuffer(),
+                            TextureSubresource(), TextureSubresource(), partial, 0, 0, 0)));
+                    check("depth full blit succeeds",
+                        T3D_SUCCEEDED(ctx->blit(depthSrc.get(), depthDst.get())));
+                    check("depth partial blit fails",
+                        T3D_FAILED(ctx->blit(depthSrc.get(), depthDst.get(),
+                            Vector3::ZERO, Vector3(8.0f, 8.0f, 1.0f), Vector3::ZERO)));
+                }
+                unloadRT(depthSrc);
+                unloadRT(depthDst);
+            }
+
+            // -----------------------------------------------------------------
+            // 4. BC：对齐拷贝成功，非对齐失败，边缘 mip 整面成功
+            // -----------------------------------------------------------------
+            if (caps.supportsFormat(PixelFormat::E_PF_BC1_UNORM, kFormatSupportTexture))
+            {
+                const uint32_t bcSize = 8;
+                const size_t bcBytes = PixelFormatUtil::getMipChainSize(
+                    PixelFormat::E_PF_BC1_UNORM, bcSize, bcSize, 1, 4);
+                Buffer bcInit = allocBytes(bcBytes);
+                std::memset(bcInit.Data, 0x3C, bcBytes);
+                Texture2DPtr bcSrc = T3D_TEXTURE_MGR.createTexture2D(
+                    "K44-BC1-Src", bcSize, bcSize, PixelFormat::E_PF_BC1_UNORM, cloneBytes(bcInit),
+                    4, 1, 0, Tiny3D::UUID::INVALID, Usage::kStatic, kCPUNone);
+                Texture2DPtr bcDst = T3D_TEXTURE_MGR.createTexture2D(
+                    "K44-BC1-Dst", bcSize, bcSize, PixelFormat::E_PF_BC1_UNORM, cloneBytes(bcInit),
+                    4, 1, 0, Tiny3D::UUID::INVALID, Usage::kStatic, kCPUNone);
+                check("BC1 texture create", bcSrc != nullptr && bcDst != nullptr);
+                if (bcSrc != nullptr && bcDst != nullptr)
+                {
+                    TextureBox aligned{0, 0, 0, 4, 4, 1};
+                    check("BC aligned copyTexture succeeds",
+                        T3D_SUCCEEDED(ctx->copyTexture(bcSrc->getPixelBuffer(), bcDst->getPixelBuffer(),
+                            TextureSubresource::mip(0), TextureSubresource::mip(0), aligned, 4, 4, 0)));
+                    TextureBox unaligned{2, 0, 0, 4, 4, 1};
+                    check("BC unaligned copyTexture fails",
+                        T3D_FAILED(ctx->copyTexture(bcSrc->getPixelBuffer(), bcDst->getPixelBuffer(),
+                            TextureSubresource::mip(0), TextureSubresource::mip(0), unaligned, 0, 0, 0)));
+                    check("BC edge mip full copy succeeds",
+                        T3D_SUCCEEDED(ctx->copyTexture(bcSrc->getPixelBuffer(), bcDst->getPixelBuffer(),
+                            TextureSubresource::mip(3), TextureSubresource::mip(3))));
+                    check("BC aligned blit succeeds",
+                        T3D_SUCCEEDED(ctx->blit(bcSrc.get(), bcDst.get(),
+                            Vector3::ZERO, Vector3(4.0f, 4.0f, 1.0f), Vector3(4.0f, 0.0f, 0.0f),
+                            TextureSubresource::mip(0), TextureSubresource::mip(0))));
+                    check("BC unaligned blit fails",
+                        T3D_FAILED(ctx->blit(bcSrc.get(), bcDst.get(),
+                            Vector3(2.0f, 0.0f, 0.0f), Vector3(4.0f, 4.0f, 1.0f), Vector3::ZERO,
+                            TextureSubresource::mip(0), TextureSubresource::mip(0))));
+                }
+                bcInit.release();
+                TexturePtr srcBase = bcSrc;
+                TexturePtr dstBase = bcDst;
+                unloadTex(srcBase);
+                unloadTex(dstBase);
+            }
+
+            // -----------------------------------------------------------------
+            // 5. 整数格式：同尺寸 blit 成功，缩放失败
+            // -----------------------------------------------------------------
+            {
+                RenderTexturePtr intSrc = T3D_TEXTURE_MGR.createRenderTexture(
+                    "K44-IntSrc", 8, 8, PixelFormat::E_PF_R32_UINT, 1, 1, 0, true, kCPURead);
+                RenderTexturePtr intDst = T3D_TEXTURE_MGR.createRenderTexture(
+                    "K44-IntDst", 8, 8, PixelFormat::E_PF_R32_UINT, 1, 1, 0, true, kCPURead);
+                RenderTexturePtr intDstScaled = T3D_TEXTURE_MGR.createRenderTexture(
+                    "K44-IntDst16", 16, 16, PixelFormat::E_PF_R32_UINT, 1, 1, 0, true, kCPURead);
+                check("integer RT create", intSrc != nullptr && intDst != nullptr && intDstScaled != nullptr);
+                if (intSrc != nullptr && intDst != nullptr && intDstScaled != nullptr)
+                {
+                    Buffer ints = allocBytes(8u * 8u * 4u);
+                    for (uint32_t i = 0; i < 64u; ++i)
+                    {
+                        reinterpret_cast<uint32_t *>(ints.Data)[i] = 0xA0B0C000u + i;
+                    }
+                    check("integer update succeeds",
+                        T3D_SUCCEEDED(ctx->updateTexture(intSrc->getPixelBuffer(), 0, 0, TextureBox{}, ints.Data, 0, 0)));
+                    check("integer same-size blit succeeds",
+                        T3D_SUCCEEDED(ctx->blit(intSrc.get(), intDst.get())));
+                    Buffer rb;
+                    const bool mapped = readback(intDst->getPixelBuffer(), 0, rb);
+                    check("integer same-size blit roundtrip",
+                        mapped && rb.DataSize >= ints.DataSize
+                        && std::memcmp(rb.Data, ints.Data, ints.DataSize) == 0);
+                    rb.release();
+                    check("integer scaled blit fails",
+                        T3D_FAILED(ctx->blit(intSrc.get(), intDstScaled.get())));
+                    ints.release();
+                }
+                unloadRT(intSrc);
+                unloadRT(intDst);
+                unloadRT(intDstScaled);
+            }
+
+            // -----------------------------------------------------------------
+            // 6. 多 mip：默认整资源与显式 mipCount>1 都逐级拷贝，局部多 mip 拒绝
+            // -----------------------------------------------------------------
+            {
+                const uint32_t mipSize = 8;
+                const uint32_t mipCount = 4;
+                const size_t mipBytes = PixelFormatUtil::getMipChainSize(
+                    PixelFormat::E_PF_R8G8B8A8, mipSize, mipSize, 1, mipCount);
+                Buffer mipInit = allocBytes(mipBytes);
+                std::memset(mipInit.Data, 0, mipInit.DataSize);
+                Texture2DPtr mipSrc = T3D_TEXTURE_MGR.createTexture2D(
+                    "K44-MipSrc", mipSize, mipSize, PixelFormat::E_PF_R8G8B8A8, cloneBytes(mipInit),
+                    mipCount, 1, 0, Tiny3D::UUID::INVALID, Usage::kStatic, kCPURead);
+                Texture2DPtr mipDst = T3D_TEXTURE_MGR.createTexture2D(
+                    "K44-MipDst", mipSize, mipSize, PixelFormat::E_PF_R8G8B8A8, cloneBytes(mipInit),
+                    mipCount, 1, 0, Tiny3D::UUID::INVALID, Usage::kStatic, kCPURead);
+                Texture2DPtr mipDst2 = T3D_TEXTURE_MGR.createTexture2D(
+                    "K44-MipDst2", mipSize, mipSize, PixelFormat::E_PF_R8G8B8A8, cloneBytes(mipInit),
+                    mipCount, 1, 0, Tiny3D::UUID::INVALID, Usage::kStatic, kCPURead);
+                check("multi-mip texture create", mipSrc != nullptr && mipDst != nullptr && mipDst2 != nullptr);
+                if (mipSrc != nullptr && mipDst != nullptr && mipDst2 != nullptr)
+                {
+                    for (uint32_t m = 0; m < mipCount; ++m)
+                    {
+                        const uint32_t mw = TextureSubresource::getMipSize(mipSize, m);
+                        const uint32_t mh = TextureSubresource::getMipSize(mipSize, m);
+                        Buffer level = allocBytes(mw * mh * 4u);
+                        for (uint32_t i = 0; i < mw * mh; ++i)
+                        {
+                            level.Data[i * 4u + 0] = static_cast<uint8_t>(20u * (m + 1u));
+                            level.Data[i * 4u + 1] = static_cast<uint8_t>(10u * (m + 1u));
+                            level.Data[i * 4u + 2] = static_cast<uint8_t>(5u * (m + 1u));
+                            level.Data[i * 4u + 3] = 255;
+                        }
+                        check("fill source mip",
+                            T3D_SUCCEEDED(ctx->updateTexture(mipSrc->getPixelBuffer(), m, 0, TextureBox{},
+                                level.Data, 0, 0)));
+                        level.release();
+                    }
+
+                    check("default whole-resource blit succeeds",
+                        T3D_SUCCEEDED(ctx->blit(mipSrc.get(), mipDst.get())));
+                    Buffer rbMip2;
+                    const bool mappedMip2 = readback(mipDst->getPixelBuffer(), 2, rbMip2);
+                    check("default blit copies mip 2",
+                        mappedMip2 && rbMip2.DataSize >= 4
+                        && rbMip2.Data[0] == 60 && rbMip2.Data[1] == 30 && rbMip2.Data[2] == 15);
+                    rbMip2.release();
+
+                    TextureSubresource twoMips{1, 2, 0, 0};
+                    check("explicit mipCount=2 blit succeeds",
+                        T3D_SUCCEEDED(ctx->blit(mipSrc.get(), mipDst2.get(),
+                            Vector3::ZERO, Vector3::ZERO, Vector3::ZERO, twoMips, twoMips)));
+                    Buffer rbMip1;
+                    const bool mappedMip1 = readback(mipDst2->getPixelBuffer(), 1, rbMip1);
+                    check("explicit mipCount=2 copies mip 1",
+                        mappedMip1 && rbMip1.DataSize >= 4
+                        && rbMip1.Data[0] == 40 && rbMip1.Data[1] == 20 && rbMip1.Data[2] == 10);
+                    rbMip1.release();
+                    Buffer rbMip0;
+                    const bool mappedMip0 = readback(mipDst2->getPixelBuffer(), 0, rbMip0);
+                    check("explicit mipCount=2 leaves mip 0 unchanged",
+                        mappedMip0 && rbMip0.DataSize >= 4 && rbMip0.Data[0] == 0);
+                    rbMip0.release();
+
+                    check("partial multi-mip blit fails",
+                        T3D_FAILED(ctx->blit(mipSrc.get(), mipDst.get(),
+                            Vector3::ZERO, Vector3(4.0f, 4.0f, 1.0f), Vector3::ZERO,
+                            TextureSubresource{}, TextureSubresource{})));
+                    check("default whole-resource copyTexture succeeds",
+                        T3D_SUCCEEDED(ctx->copyTexture(mipSrc->getPixelBuffer(), mipDst2->getPixelBuffer())));
+                    Buffer rbCopyMip3;
+                    const bool mappedMip3 = readback(mipDst2->getPixelBuffer(), 3, rbCopyMip3);
+                    check("default copyTexture copies mip 3",
+                        mappedMip3 && rbCopyMip3.DataSize >= 4
+                        && rbCopyMip3.Data[0] == 80 && rbCopyMip3.Data[1] == 40 && rbCopyMip3.Data[2] == 20);
+                    rbCopyMip3.release();
+                }
+                mipInit.release();
+                TexturePtr srcBase = mipSrc;
+                TexturePtr dstBase = mipDst;
+                TexturePtr dst2Base = mipDst2;
+                unloadTex(srcBase);
+                unloadTex(dstBase);
+                unloadTex(dst2Base);
+            }
+
+            return T3D_OK;
+        }
+
+        TResult verify() override
+        {
+            if (mFailures > 0)
+            {
+                APP_LOG_DEBUG("[%s] FAILED : total %u sub-checks failed", getName(), mFailures);
+                return T3D_ERR_FAIL;
+            }
+            return T3D_OK;
+        }
+
+    private:
+        uint32_t mFailures {0};
+    };
 }
 
 
@@ -8372,6 +8801,7 @@ void buildComputeCases(std::vector<ComputeCasePtr> &cases)
     cases.emplace_back(new CaseTextureCreationAndResizeContract());
     cases.emplace_back(new CaseBlitStateIsolationContract());
     cases.emplace_back(new CaseDynamicCBWriteCapabilityContract());
+    cases.emplace_back(new CaseTextureLayoutMipBlitContract());
 }
 
 uint32_t currentBackendBit()
