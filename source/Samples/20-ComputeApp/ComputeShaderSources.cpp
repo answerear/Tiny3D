@@ -24,6 +24,8 @@
 
 #include "ComputeShaderSources.h"
 
+#include <cstring>
+
 #if defined(T3D_OS_WINDOWS)
 #include "Generated/ComputeShaders_hlsl.h"
 #include "Generated/ComputeShaders_gl4.h"
@@ -33,6 +35,8 @@
 #include "ComputeLegacyTestShaders.h"
 #elif defined(T3D_OS_ANDROID)
 #include "Generated/ComputeShaders_gles3.h"
+#elif defined(T3D_OS_OSX)
+#include "Generated/ComputeShaders_msl_osx.h"
 #endif
 
 
@@ -41,6 +45,10 @@ using namespace Tiny3D;
 
 namespace
 {
+#if defined(T3D_OS_OSX)
+    SampleShaderBlob lookupMacOSSource(const char *shaderId);
+#endif
+
     ComputeShaderSource makeSet(const char *shaderId, SHADER_STAGE stage,
         SampleShaderBlob hlsl, SampleShaderBlob glsl, SampleShaderBlob essl = SampleShaderBlob {})
     {
@@ -51,8 +59,65 @@ namespace
         set.hlsl       = hlsl;
         set.glsl       = glsl;
         set.essl       = essl;
+#if defined(T3D_OS_OSX)
+        set.mslMacOS = lookupMacOSSource(shaderId);
+#endif
         return set;
     }
+
+#if defined(T3D_OS_OSX)
+    SampleShaderBlob lookupMacOSSource(const char *shaderId)
+    {
+        if (shaderId == nullptr)
+        {
+            return SampleShaderBlob {};
+        }
+        if (std::strcmp(shaderId, "compute_linear_write") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_LINEAR_WRITE_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_saxpy") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_SAXPY_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_raw_typed") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_RAW_TYPED_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_reduce_pass0") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_REDUCE_PASS0_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_reduce_pass1") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_REDUCE_PASS1_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_texture_write") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_TEXTURE_WRITE_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_reflect_probe") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_REFLECT_PROBE_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_make_args") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_MAKE_ARGS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_filter_count") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_FILTER_COUNT_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_vertex_buffer_read") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_VERTEX_BUFFER_READ_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_structured_read") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_STRUCTURED_READ_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_particle_update") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_PARTICLE_UPDATE_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_particle_cull") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_PARTICLE_CULL_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_particle_draw_vs") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_PARTICLE_DRAW_VS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_particle_draw_cpu_vs") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_PARTICLE_DRAW_CPU_VS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_particle_draw_ps") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_PARTICLE_DRAW_PS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_fullscreen_vs") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_FULLSCREEN_VS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_solid_color_ps[green]") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_SOLID_GREEN_PS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_solid_color_ps[white]") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_SOLID_WHITE_PS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_solid_color_ps[red]") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_SOLID_RED_PS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_solid_color_ps[blue]") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_SOLID_BLUE_PS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_sample_outside_ps") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_SAMPLE_OUTSIDE_PS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_sample_center_ps") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_SAMPLE_CENTER_PS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_sample_texture_vs") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_SAMPLE_TEXTURE_VS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_combine_stage_textures_ps") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_COMBINE_STAGE_TEXTURES_PS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_msaa_texture_info_ps") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_MSAA_TEXTURE_INFO_PS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_msaa_array_texture_info_ps") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_MSAA_ARRAY_TEXTURE_INFO_PS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_cb_slots_cs") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_CB_SLOTS_CS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_cb_slot_color_ps") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_CB_SLOT_COLOR_PS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_two_samplers_ps") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_TWO_SAMPLERS_PS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_inline_sampler_ps") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_INLINE_SAMPLER_PS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_register_order_ps") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_REGISTER_ORDER_PS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_texture_array_ps") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_TEXTURE_ARRAY_PS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_buffer_kinds") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_BUFFER_KINDS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_buffer_counters") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_BUFFER_COUNTERS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_semantic_pos_color_vs") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_SEMANTIC_POS_COLOR_VS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_semantic_pos_only_vs") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_SEMANTIC_POS_ONLY_VS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_vertex_color_ps") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_VERTEX_COLOR_PS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_mrt_cb_colors_ps") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_MRT_CB_COLORS_PS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_combine_high_slot_srv_ps") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_COMBINE_HIGH_SLOT_SRV_PS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_ps_uav_write_ps") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_PS_UAV_WRITE_PS_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_cs_uav_write_tex") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_CS_UAV_WRITE_TEX_MSL_OSX);
+        if (std::strcmp(shaderId, "compute_vertex_color_two_cb_ps") == 0) return makeTextShaderBlob(ComputeGenerated::COMPUTE_VERTEX_COLOR_TWO_CB_PS_MSL_OSX);
+        return SampleShaderBlob {};
+    }
+#endif
 
 #if defined(T3D_OS_WINDOWS)
     #define T3D_COMPUTE_HLSL_BLOB(sym)  makeTextShaderBlob(ComputeGenerated::sym)
