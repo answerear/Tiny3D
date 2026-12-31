@@ -898,7 +898,7 @@ namespace Tiny3D
                 if (!expectRejectStr(ctx, SHADER_STAGE::kVertex,
                     "struct A { float4 x; };\n"
                     "vertex float4 main0(device A *a [[buffer(0)]]) { return a->x; }\n",
-                    "device address space buffer rejected")) return false;
+                    "unnamed device buffer rejected")) return false;
 
                 if (!expectRejectStr(ctx, SHADER_STAGE::kPixel,
                     "fragment float4 main0(texture2d<float, access::write> outTex [[texture(0)]]) { return float4(0); }\n",
@@ -907,9 +907,19 @@ namespace Tiny3D
                     "fragment float4 main0(texture2d<float, access::read_write> rwTex [[texture(0)]]) { return float4(0); }\n",
                     "access::read_write texture rejected")) return false;
 
-                if (!expectRejectStr(ctx, SHADER_STAGE::kCompute,
-                    "kernel void main0(uint id [[thread_position_in_grid]]) {}\n",
-                    "compute stage rejected")) return false;
+                {
+                    ShaderConstantParams tmpCBs;
+                    ShaderSamplerParams tmpSams;
+                    ShaderKeyword kw;
+                    kw.addKeyword("");
+                    kw.generate();
+                    const char *csOk = "kernel void main0(uint id [[thread_position_in_grid]]) {}\n";
+                    ShaderVariantPtr csVar = ShaderVariant::create(std::move(kw), csOk, strlen(csOk));
+                    csVar->setShaderStage(SHADER_STAGE::kCompute);
+                    csVar->setLanguage(SHADER_LANGUAGE::kMSL);
+                    if (!CheckCond(T3D_SUCCEEDED(ctx->reflectShaderAllBindings(csVar.get(), tmpCBs, tmpSams)),
+                        "compute stage reflection accepted", mComparisons)) return false;
+                }
                 if (!expectRejectStr(ctx, SHADER_STAGE::kVertex,
                     "kernel void main0(uint id [[thread_position_in_grid]]) {}\n",
                     "kernel-only source for vertex stage rejected")) return false;

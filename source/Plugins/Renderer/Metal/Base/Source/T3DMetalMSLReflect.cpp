@@ -1580,13 +1580,59 @@ namespace Tiny3D
             return true;
         }
 
+        bool parseLogicalRegisterName(const String &name, char prefix, uint32_t &outSlot, bool &outCounter)
+        {
+            outSlot = 0;
+            outCounter = false;
+            if (name.size() < 2 || name[0] != prefix)
+            {
+                return false;
+            }
+
+            size_t i = 1;
+            if (i >= name.size() || name[i] < '0' || name[i] > '9')
+            {
+                return false;
+            }
+
+            uint32_t slot = 0;
+            while (i < name.size() && name[i] >= '0' && name[i] <= '9')
+            {
+                slot = slot * 10u + static_cast<uint32_t>(name[i] - '0');
+                ++i;
+            }
+
+            if (i == name.size())
+            {
+                outSlot = slot;
+                return true;
+            }
+
+            if (name.compare(i, String::npos, "_counter") == 0)
+            {
+                outSlot = slot;
+                outCounter = true;
+                return true;
+            }
+            return false;
+        }
+
         const EntryFunctionDef *selectEntryFunction(
             const std::vector<EntryFunctionDef> &entries,
             SHADER_STAGE stage)
         {
             const char *vsPriority[] = { "main0", "main", "vertex_main", "vs_main", nullptr };
             const char *psPriority[] = { "main0", "main", "fragment_main", "ps_main", nullptr };
-            const char **candidates = (stage == SHADER_STAGE::kVertex) ? vsPriority : psPriority;
+            const char *csPriority[] = { "main0", "main", "compute_main", "cs_main", nullptr };
+            const char **candidates = vsPriority;
+            if (stage == SHADER_STAGE::kPixel)
+            {
+                candidates = psPriority;
+            }
+            else if (stage == SHADER_STAGE::kCompute)
+            {
+                candidates = csPriority;
+            }
 
             // 先优先带函数体的定义，再考虑前向声明
             for (int pass = 0; pass < 2; ++pass)
@@ -2083,15 +2129,15 @@ namespace Tiny3D
         {
             if (stage == SHADER_STAGE::kHull ||
                 stage == SHADER_STAGE::kDomain ||
-                stage == SHADER_STAGE::kGeometry ||
-                stage == SHADER_STAGE::kCompute)
+                stage == SHADER_STAGE::kGeometry)
             {
                 logReflectError(stage, "<stage>", 1, 1,
-                    "Shader stage is unsupported in basic Metal graphics reflection (HS/DS/GS/Compute unsupported)");
+                    "Shader stage is unsupported in Metal reflection (HS/DS/GS unsupported)");
                 return T3D_ERR_NOT_IMPLEMENT;
             }
 
-            if (stage != SHADER_STAGE::kVertex && stage != SHADER_STAGE::kPixel)
+            if (stage != SHADER_STAGE::kVertex && stage != SHADER_STAGE::kPixel
+                && stage != SHADER_STAGE::kCompute)
             {
                 logReflectError(stage, "<stage>", 1, 1,
                     "Invalid shader stage for Metal MSL reflection");
@@ -2148,10 +2194,15 @@ namespace Tiny3D
                         break;
                     }
                 }
-                if (hasKernel)
+                if (hasKernel && stage != SHADER_STAGE::kCompute)
                 {
                     logReflectError(stage, kName, kLine, kCol,
-                        "No matching vertex/fragment entry found (only unsupported 'kernel' entry present)");
+                        "No matching vertex/fragment entry found (only 'kernel' entry present)");
+                }
+                else if (stage == SHADER_STAGE::kCompute)
+                {
+                    logReflectError(stage, "<entry>", 1, 1,
+                        "No matching compute entry function found (expected main0/main/compute_main/cs_main)");
                 }
                 else
                 {
@@ -2266,10 +2317,65 @@ namespace Tiny3D
                             "Duplicate [[buffer(" + std::to_string(slot) + ")]] binding");
                         return T3D_ERR_METAL_SHADER;
                     }
+                    if (addressSpace == "device")
+                    {
+                        if (!isPtrOrRef)
+                        {
+                            logReflectError(stage, varName, varLine, varCol,
+                                "Device buffer parameter must be declared as pointer (*) or reference (&)");
+                            return T3D_ERR_METAL_SHADER;
+                        }
+
+                        uint32_t logicalSlot = 0;
+                        bool isCounter = false;
+                        char prefix = 0;
+                        if (parseLogicalRegisterName(varName, 't', logicalSlot, isCounter) && !isCounter)
+                        {
+                            prefix = 't';
+                        }
+                        else if (parseLogicalRegisterName(varName, 'u', logicalSlot, isCounter))
+                        {
+                            prefix = 'u';
+                        }
+                        else
+                        {
+                            logReflectError(stage, varName, varLine, varCol,
+                                "Device buffer '" + varName + "' is missing logical t#/u# mapping (expected tN, uN or uN_counter)");
+                            return T3D_ERR_METAL_SHADER;
+                        }
+
+                        if (prefix == 't' && stage == SHADER_STAGE::kCompute)
+                        {
+                            // compute SRV buffers use t#
+                        }
+                        else if (prefix == 't' && (stage == SHADER_STAGE::kVertex || stage == SHADER_STAGE::kPixel))
+                        {
+                            // graphics SRV buffers use t#
+                        }
+
+                        if (logicalSlot >= ((prefix == 'u') ? kMetalMaxUnorderedAccessSlots : kMetalMaxStructuredBufferSlots))
+                        {
+                            logReflectError(stage, varName, varLine, varCol,
+                                "Logical buffer slot exceeds limit");
+                            return T3D_ERR_METAL_SHADER;
+                        }
+
+                        MetalMSLDeviceBufferReflection dev;
+                        dev.name = varName;
+                        dev.metalSlot = slot;
+                        dev.logicalSlot = logicalSlot;
+                        dev.writable = (prefix == 'u') && !isCounter;
+                        dev.readWrite = (prefix == 'u') && !isCounter;
+                        dev.isCounter = isCounter;
+                        dev.counterOfLogicalUAV = isCounter ? logicalSlot : 0;
+                        dev.elementType = stripMetalNamespace(baseType);
+                        parsed.detail.deviceBuffers.push_back(std::move(dev));
+                        continue;
+                    }
                     if (addressSpace != "constant")
                     {
                         logReflectError(stage, varName, varLine, varCol,
-                            "Unsupported buffer address space '" + addressSpace + "' (only 'constant' is supported)");
+                            "Unsupported buffer address space '" + addressSpace + "' (expected 'constant' or 'device')");
                         return T3D_ERR_METAL_SHADER;
                     }
                     if (!isPtrOrRef)
@@ -2375,10 +2481,11 @@ namespace Tiny3D
                         return T3D_ERR_METAL_SHADER;
                     }
 
-                    if (hasWritableTextureAccess(templateTokens))
+                    const bool writableTex = hasWritableTextureAccess(templateTokens);
+                    if (writableTex && stage != SHADER_STAGE::kCompute)
                     {
                         logReflectError(stage, varName, varLine, varCol,
-                            "Writable texture (access::write / access::read_write) is unsupported in basic Metal reflection");
+                            "Writable texture (access::write / access::read_write) is unsupported outside compute reflection");
                         return T3D_ERR_METAL_SHADER;
                     }
 
@@ -2399,8 +2506,32 @@ namespace Tiny3D
                         return T3D_ERR_METAL_SHADER;
                     }
 
-                    parsed.detail.textures.push_back(
-                        MetalMSLTextureReflection{varName, slot, texType, isMultisample, isDepth, is1DArray});
+                    uint32_t logicalSlot = slot;
+                    bool unusedCounter = false;
+                    if (writableTex)
+                    {
+                        if (!parseLogicalRegisterName(varName, 'u', logicalSlot, unusedCounter) || unusedCounter)
+                        {
+                            // 样例材质按 HLSL 资源名绑定 UAV；未使用 uN 时逻辑槽回退到 Metal 纹理下标
+                            logicalSlot = slot;
+                        }
+                    }
+                    else if (!parseLogicalRegisterName(varName, 't', logicalSlot, unusedCounter) || unusedCounter)
+                    {
+                        logicalSlot = slot;
+                    }
+
+                    MetalMSLTextureReflection texRef;
+                    texRef.name = varName;
+                    texRef.slot = slot;
+                    texRef.logicalSlot = logicalSlot;
+                    texRef.texType = texType;
+                    texRef.isMultisample = isMultisample;
+                    texRef.isDepth = isDepth;
+                    texRef.is1DArray = is1DArray;
+                    texRef.writable = writableTex;
+                    texRef.readWrite = writableTex;
+                    parsed.detail.textures.push_back(std::move(texRef));
                 }
                 else if (samplerAttr != nullptr)
                 {
@@ -2446,6 +2577,66 @@ namespace Tiny3D
                 parsed.detail.textures, rawSamplers, parsed.detail.samplers))
             {
                 return T3D_ERR_METAL_SHADER;
+            }
+
+            std::unordered_set<uint32_t> logicalSRVBuffers;
+            std::unordered_set<uint32_t> logicalSRVTextures;
+            std::unordered_set<uint32_t> logicalUAVs;
+            std::unordered_set<uint32_t> logicalCounters;
+            for (const auto &dev : parsed.detail.deviceBuffers)
+            {
+                if (dev.isCounter)
+                {
+                    if (!logicalCounters.insert(dev.logicalSlot).second)
+                    {
+                        logReflectError(stage, entry->name, 1, 1,
+                            "Duplicate counter mapping for u" + std::to_string(dev.logicalSlot));
+                        return T3D_ERR_METAL_SHADER;
+                    }
+                    continue;
+                }
+                if (dev.writable)
+                {
+                    if (!logicalUAVs.insert(dev.logicalSlot).second)
+                    {
+                        logReflectError(stage, entry->name, 1, 1,
+                            "Duplicate logical UAV slot u" + std::to_string(dev.logicalSlot));
+                        return T3D_ERR_METAL_SHADER;
+                    }
+                }
+                else if (!logicalSRVBuffers.insert(dev.logicalSlot).second)
+                {
+                    logReflectError(stage, entry->name, 1, 1,
+                        "Duplicate logical SRV buffer slot t" + std::to_string(dev.logicalSlot));
+                    return T3D_ERR_METAL_SHADER;
+                }
+            }
+            for (const auto &tex : parsed.detail.textures)
+            {
+                if (tex.writable)
+                {
+                    if (!logicalUAVs.insert(tex.logicalSlot).second)
+                    {
+                        logReflectError(stage, entry->name, 1, 1,
+                            "Duplicate logical UAV slot u" + std::to_string(tex.logicalSlot));
+                        return T3D_ERR_METAL_SHADER;
+                    }
+                }
+                else if (!logicalSRVTextures.insert(tex.logicalSlot).second)
+                {
+                    logReflectError(stage, entry->name, 1, 1,
+                        "Duplicate logical SRV texture slot t" + std::to_string(tex.logicalSlot));
+                    return T3D_ERR_METAL_SHADER;
+                }
+            }
+            for (uint32_t counterSlot : logicalCounters)
+            {
+                if (logicalUAVs.find(counterSlot) == logicalUAVs.end())
+                {
+                    logReflectError(stage, entry->name, 1, 1,
+                        "Counter u" + std::to_string(counterSlot) + "_counter has no matching UAV");
+                    return T3D_ERR_METAL_SHADER;
+                }
             }
 
             outResult = std::move(parsed);
@@ -2518,6 +2709,10 @@ namespace Tiny3D
         ShaderSamplerParams tmpSamplers;
         for (const auto &tex : parsed.detail.textures)
         {
+            if (tex.writable)
+            {
+                continue;
+            }
             ShaderSamplerParamPtr param = ShaderSamplerParam::create(tex.name);
             if (param == nullptr)
             {
@@ -2525,7 +2720,7 @@ namespace Tiny3D
                 return T3D_ERR_METAL_SHADER;
             }
             param->clearUsage();
-            param->setTexBinding(tex.slot);
+            param->setTexBinding(tex.logicalSlot);
             param->setTextureType(tex.texType);
             param->setHasTexture(true);
             tmpSamplers.emplace(tex.name, param);
