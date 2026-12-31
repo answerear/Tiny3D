@@ -52,9 +52,28 @@ namespace Tiny3D
 
         /// 获取 wglCreateContextAttribsARB 函数指针（供 GL4RenderWindow 创建 Core Profile 上下文）
         PFNWGLCREATECONTEXTATTRIBSARBPROC getWglCreateContextAttribsARB() const { return mWglCreateContextAttribsARB; }
+
+        /// 驱动是否支持 WGL_ARB_create_context_robustness（在 initDummyContext 中检测）
+        bool isWglCreateContextRobustnessSupported() const { return mHasWglCreateContextRobustness; }
 #elif defined(T3D_OS_LINUX)
         GLXContext getDummyGLXContext() const { return mDummyGLXContext; }
 #endif
+
+        /// dummy 上下文是否以 GL_LOSE_CONTEXT_ON_RESET 策略创建；共享窗口上下文须与其保持一致
+        bool usesLoseContextOnResetStrategy() const { return mUseLoseContextOnReset; }
+
+        /// 最近核对生效的 GL_RESET_NOTIFICATION_STRATEGY（未支持或降级时为 GL_NO_RESET_NOTIFICATION）
+        GLenum getResetNotificationStrategy() const { return mResetNotificationStrategy; }
+
+        /// 共享窗口上下文与 dummy 上下文的重置通知策略是否一致
+        bool isResetNotificationStrategyConsistent() const { return mResetNotificationStrategyConsistent; }
+
+        /**
+         * \brief 在真实渲染窗口上下文 MakeCurrent 后核对其实际的 GL_RESET_NOTIFICATION_STRATEGY
+         * \remarks 若窗口上下文走了回退路径导致策略不是 GL_LOSE_CONTEXT_ON_RESET 或与 dummy 不一致，
+         *          明确将 supportsDeviceLostDetection 降级为 false 并输出警告日志
+         */
+        void syncWindowResetNotificationStrategy(const char *contextName);
 
         /// 返回该格式多重采样纹理的最大采样数，0 表示不支持 MSAA；在 fillCapabilities() 里查好，任意线程可调用
         uint32_t getMaxTextureSamples(PixelFormat format, bool isArray) const;
@@ -236,12 +255,17 @@ namespace Tiny3D
         PFNWGLCHOOSEPIXELFORMATARBPROC    mWglChoosePixelFormatARB {nullptr};
         PFNWGLGETEXTENSIONSSTRINGARBPROC  mWglGetExtensionsStringARB {nullptr};
         PFNWGLCREATECONTEXTATTRIBSARBPROC mWglCreateContextAttribsARB {nullptr};
+        bool                              mHasWglCreateContextRobustness {false};
 #elif defined(T3D_OS_LINUX)
         Display      *mDummyDisplay {nullptr};
         ::Window      mDummyWindow {0};
         GLXContext    mDummyGLXContext {nullptr};
 #endif
-        bool mGLADLoaded {false};
+        bool   mGLADLoaded {false};
+        bool   mHasGL45 {false};
+        bool   mUseLoseContextOnReset {false};
+        bool   mResetNotificationStrategyConsistent {true};
+        GLenum mResetNotificationStrategy {GL_NO_RESET_NOTIFICATION};
     };
 }
 

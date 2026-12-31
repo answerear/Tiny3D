@@ -180,6 +180,11 @@ namespace Tiny3D
             return true;
         }
 
+        if (!mCapabilities.supportsDeviceLostDetection)
+        {
+            return false;
+        }
+
         GLenum status = GL_NO_ERROR;
         if (glad_glGetGraphicsResetStatus != nullptr)
         {
@@ -210,18 +215,24 @@ namespace Tiny3D
 
         switch (status)
         {
-        case 0x8253: // GL_GUILTY_CONTEXT_RESET
+        case GL_GUILTY_CONTEXT_RESET:
             info.reason = DeviceLostReason::kDeviceReset;
             info.message = "GL_GUILTY_CONTEXT_RESET (0x8253): GPU reset caused by this OpenGL context";
             break;
-        case 0x8254: // GL_INNOCENT_CONTEXT_RESET
+        case GL_INNOCENT_CONTEXT_RESET:
             info.reason = DeviceLostReason::kDeviceReset;
             info.message = "GL_INNOCENT_CONTEXT_RESET (0x8254): GPU reset caused by another context or driver reset";
             break;
-        case 0x8255: // GL_UNKNOWN_CONTEXT_RESET
+        case GL_UNKNOWN_CONTEXT_RESET:
             info.reason = DeviceLostReason::kContextLost;
             info.message = "GL_UNKNOWN_CONTEXT_RESET (0x8255): GPU reset occurred for an unknown reason";
             break;
+#if defined(GL_PURGED_CONTEXT_RESET_NV)
+        case GL_PURGED_CONTEXT_RESET_NV:
+            info.reason = DeviceLostReason::kContextLost;
+            info.message = "GL_PURGED_CONTEXT_RESET_NV (0x92BB): GPU video memory purged";
+            break;
+#endif
         default:
             info.reason = DeviceLostReason::kContextLost;
             info.message = "OpenGL graphics reset detected";

@@ -13,6 +13,8 @@
 #include <glslang/Public/ResourceLimits.h>
 #include <glslang/Include/Types.h>
 
+#include <cstring>
+
 #if defined(T3D_DEBUG)
     #include <mutex>
 #endif
@@ -141,6 +143,91 @@ namespace Tiny3D
         }
     }
 #endif
+
+    namespace
+    {
+        /// 按空白字符分隔精确匹配扩展名，避免前缀子串误判
+        bool hasExtensionToken(const char *extensions, const char *target)
+        {
+            if (extensions == nullptr || target == nullptr || target[0] == '\0')
+            {
+                return false;
+            }
+
+            const size_t targetLen = std::strlen(target);
+            const char *cursor = extensions;
+            while (*cursor != '\0')
+            {
+                while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' || *cursor == '\n')
+                {
+                    ++cursor;
+                }
+                if (*cursor == '\0')
+                {
+                    break;
+                }
+
+                const char *start = cursor;
+                while (*cursor != '\0' && *cursor != ' ' && *cursor != '\t' && *cursor != '\r' && *cursor != '\n')
+                {
+                    ++cursor;
+                }
+
+                const size_t tokenLen = static_cast<size_t>(cursor - start);
+                if (tokenLen == targetLen && std::strncmp(start, target, targetLen) == 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        const char *getResetNotificationStrategyName(GLenum strategy)
+        {
+            switch (strategy)
+            {
+            case GL_LOSE_CONTEXT_ON_RESET: return "GL_LOSE_CONTEXT_ON_RESET";
+            case GL_NO_RESET_NOTIFICATION: return "GL_NO_RESET_NOTIFICATION";
+            default:                       return "UNKNOWN";
+            }
+        }
+
+        bool hasGraphicsResetStatusEntry()
+        {
+            return (glad_glGetGraphicsResetStatus != nullptr)
+                || (glad_glGetGraphicsResetStatusKHR != nullptr)
+                || (glad_glGetGraphicsResetStatusARB != nullptr);
+        }
+
+        /// 查询当前 GL 上下文实际生效的 GL_RESET_NOTIFICATION_STRATEGY
+        /// 仅在具备 GL 4.5 核心 / KHR_robustness / ARB_robustness 时查询，避免旧上下文触发 GL_INVALID_ENUM
+        GLenum queryCurrentResetNotificationStrategy(bool has45, bool &outQueryValid)
+        {
+            outQueryValid = false;
+            const bool canQuery = has45
+                || (GLAD_GL_KHR_robustness != 0)
+                || (GLAD_GL_ARB_robustness != 0)
+                || hasGraphicsResetStatusEntry();
+            if (!canQuery)
+            {
+                return GL_NO_RESET_NOTIFICATION;
+            }
+
+            while (glGetError() != GL_NO_ERROR) {}
+
+            GLint strategy = static_cast<GLint>(GL_NO_RESET_NOTIFICATION);
+            glGetIntegerv(GL_RESET_NOTIFICATION_STRATEGY, &strategy);
+            const GLenum err = glGetError();
+            if (err != GL_NO_ERROR)
+            {
+                return GL_NO_RESET_NOTIFICATION;
+            }
+
+            outQueryValid = true;
+            return static_cast<GLenum>(strategy);
+        }
+    }
 
     //--------------------------------------------------------------------------
 
@@ -297,17 +384,59 @@ namespace Tiny3D
             mCapabilities.constantBufferOffsetAlignment = (uboAlign > 0) ? static_cast<uint32_t>(uboAlign) : 1u;
         }
         mCapabilities.supportsClearColorRect = true;
-        // GL 4.5 核心 / GL_KHR_robustness / GL_ARB_robustness 提供 glGetGraphicsResetStatus
-        mCapabilities.supportsDeviceLostDetection = (glad_glGetGraphicsResetStatus != nullptr)
-            || (glad_glGetGraphicsResetStatusKHR != nullptr)
-            || (glad_glGetGraphicsResetStatusARB != nullptr);
+
+        const bool has45 = (major > 4) || (major == 4 && minor >= 5);
+        mHasGL45 = has45;
+
+        // GL 4.5 核心 / GL_KHR_robustness / GL_ARB_robustness 提供 glGetGraphicsResetStatus；
+        // 但默认 GL_NO_RESET_NOTIFICATION 下函数可调用并不代表驱动会通知重置，
+        // 仅在存在查询入口且实际 GL_RESET_NOTIFICATION_STRATEGY == GL_LOSE_CONTEXT_ON_RESET 时报告支持。
+        if (glad_glGetGraphicsResetStatus == nullptr && has45)
+        {
+#if defined(T3D_OS_WINDOWS)
+            glad_glGetGraphicsResetStatus = reinterpret_cast<PFNGLGETGRAPHICSRESETSTATUSPROC>(
+                wglGetProcAddress("glGetGraphicsResetStatus"));
+#elif defined(T3D_OS_LINUX)
+            glad_glGetGraphicsResetStatus = reinterpret_cast<PFNGLGETGRAPHICSRESETSTATUSPROC>(
+                glXGetProcAddress(reinterpret_cast<const GLubyte *>("glGetGraphicsResetStatus")));
+#endif
+        }
+        {
+            const bool hasResetEntry = hasGraphicsResetStatusEntry();
+            bool strategyQueryValid = false;
+            const GLenum actualStrategy = queryCurrentResetNotificationStrategy(has45, strategyQueryValid);
+            mResetNotificationStrategy = strategyQueryValid ? actualStrategy : GL_NO_RESET_NOTIFICATION;
+            mResetNotificationStrategyConsistent = true;
+            mCapabilities.supportsDeviceLostDetection = hasResetEntry
+                && strategyQueryValid
+                && (actualStrategy == GL_LOSE_CONTEXT_ON_RESET);
+
+            if (mCapabilities.supportsDeviceLostDetection)
+            {
+                T3D_LOG_INFO(LOG_TAG_GL4CONTEXTBASE,
+                    "GL4 device lost detection enabled on dummy context: strategy=%s (0x%04X), entry=[core:%d KHR:%d ARB:%d].",
+                    getResetNotificationStrategyName(actualStrategy),
+                    static_cast<unsigned int>(actualStrategy),
+                    (glad_glGetGraphicsResetStatus != nullptr) ? 1 : 0,
+                    (glad_glGetGraphicsResetStatusKHR != nullptr) ? 1 : 0,
+                    (glad_glGetGraphicsResetStatusARB != nullptr) ? 1 : 0);
+            }
+            else
+            {
+                T3D_LOG_WARNING(LOG_TAG_GL4CONTEXTBASE,
+                    "GL4 device lost detection downgraded to unsupported on dummy context: hasEntry=%d, queryValid=%d, strategy=%s (0x%04X).",
+                    hasResetEntry ? 1 : 0,
+                    strategyQueryValid ? 1 : 0,
+                    getResetNotificationStrategyName(actualStrategy),
+                    static_cast<unsigned int>(actualStrategy));
+            }
+        }
         // GL_ARB_texture_filter_minmax / GL_EXT_texture_filter_minmax 支持 Min / Max 归约采样器
         mCapabilities.supportsSamplerMinMax = (GLAD_GL_ARB_texture_filter_minmax != 0)
             || (GLAD_GL_EXT_texture_filter_minmax != 0);
 
         // GL 4.5 核心或 GL_ARB_clip_control 提供 glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE)，
         // 将裁剪空间深度统一到 [0, 1]（保持 GL_LOWER_LEFT 以完全兼容现有 FBO Y 翻转逻辑）
-        const bool has45 = (major > 4) || (major == 4 && minor >= 5);
         if (glad_glClipControl == nullptr && has45)
         {
 #if defined(T3D_OS_WINDOWS)
@@ -620,6 +749,60 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    void GL4ContextBase::syncWindowResetNotificationStrategy(const char *contextName)
+    {
+        const char *tag = (contextName != nullptr) ? contextName : "window";
+        const bool hasResetEntry = hasGraphicsResetStatusEntry();
+        bool strategyQueryValid = false;
+        const GLenum windowStrategy = queryCurrentResetNotificationStrategy(mHasGL45, strategyQueryValid);
+        const GLenum effectiveWindowStrategy = strategyQueryValid ? windowStrategy : GL_NO_RESET_NOTIFICATION;
+
+        const bool matchesDummy = (effectiveWindowStrategy == mResetNotificationStrategy);
+        if (!matchesDummy)
+        {
+            mResetNotificationStrategyConsistent = false;
+        }
+
+        const bool windowSupportsReset = hasResetEntry
+            && strategyQueryValid
+            && (windowStrategy == GL_LOSE_CONTEXT_ON_RESET);
+
+        if (mCapabilities.supportsDeviceLostDetection && windowSupportsReset && matchesDummy)
+        {
+            T3D_LOG_INFO(LOG_TAG_GL4CONTEXTBASE,
+                "GL4 [%s] context verified reset notification strategy: %s (0x%04X), consistent with dummy context.",
+                tag,
+                getResetNotificationStrategyName(windowStrategy),
+                static_cast<unsigned int>(windowStrategy));
+        }
+        else if (mCapabilities.supportsDeviceLostDetection)
+        {
+            // 窗口上下文回退或策略不一致：单调降级为不支持，避免虚报能力
+            mCapabilities.supportsDeviceLostDetection = false;
+            mResetNotificationStrategy = effectiveWindowStrategy;
+            T3D_LOG_WARNING(LOG_TAG_GL4CONTEXTBASE,
+                "GL4 [%s] context downgraded device lost detection to unsupported: hasEntry=%d, queryValid=%d, windowStrategy=%s (0x%04X), matchesDummy=%d.",
+                tag,
+                hasResetEntry ? 1 : 0,
+                strategyQueryValid ? 1 : 0,
+                getResetNotificationStrategyName(effectiveWindowStrategy),
+                static_cast<unsigned int>(effectiveWindowStrategy),
+                matchesDummy ? 1 : 0);
+        }
+        else
+        {
+            T3D_LOG_INFO(LOG_TAG_GL4CONTEXTBASE,
+                "GL4 [%s] context keeps device lost detection unsupported: queryValid=%d, windowStrategy=%s (0x%04X), matchesDummy=%d.",
+                tag,
+                strategyQueryValid ? 1 : 0,
+                getResetNotificationStrategyName(effectiveWindowStrategy),
+                static_cast<unsigned int>(effectiveWindowStrategy),
+                matchesDummy ? 1 : 0);
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
     uint32_t GL4ContextBase::getMaxTextureSamples(PixelFormat format, bool isArray) const
     {
         const uint32_t index = static_cast<uint32_t>(format);
@@ -803,10 +986,26 @@ namespace Tiny3D
             mGLADLoaded = true;
 
 #if defined(T3D_OS_WINDOWS)
-            // 获取 WGL 扩展函数指针（用于 MSAA 像素格式选择与 Core Profile 创建）
+            // 获取 WGL 扩展函数指针（用于 MSAA 像素格式选择、Core Profile 创建与 robustness 核对）
             mWglChoosePixelFormatARB = (PFNWGLCHOOSEPIXELFORMATARBPROC)wglGetProcAddress("wglChoosePixelFormatARB");
             mWglGetExtensionsStringARB = (PFNWGLGETEXTENSIONSSTRINGARBPROC)wglGetProcAddress("wglGetExtensionsStringARB");
             mWglCreateContextAttribsARB = (PFNWGLCREATECONTEXTATTRIBSARBPROC)wglGetProcAddress("wglCreateContextAttribsARB");
+
+            const char *wglExtensions = nullptr;
+            if (mWglGetExtensionsStringARB != nullptr)
+            {
+                wglExtensions = mWglGetExtensionsStringARB(mDummyHDC);
+            }
+            else
+            {
+                auto wglGetExtEXT = (PFNWGLGETEXTENSIONSSTRINGEXTPROC)wglGetProcAddress("wglGetExtensionsStringEXT");
+                if (wglGetExtEXT != nullptr)
+                {
+                    wglExtensions = wglGetExtEXT();
+                }
+            }
+            mHasWglCreateContextRobustness = hasExtensionToken(wglExtensions, "WGL_ARB_create_context_robustness");
+            mUseLoseContextOnReset = false;
 
             if (mWglChoosePixelFormatARB != nullptr)
             {
@@ -817,6 +1016,15 @@ namespace Tiny3D
                 T3D_LOG_WARNING(LOG_TAG_GL4CONTEXTBASE, "wglChoosePixelFormatARB is NOT available, MSAA will be disabled for render windows.");
             }
 
+            if (mHasWglCreateContextRobustness)
+            {
+                T3D_LOG_INFO(LOG_TAG_GL4CONTEXTBASE, "WGL_ARB_create_context_robustness is supported, will request WGL_LOSE_CONTEXT_ON_RESET_ARB.");
+            }
+            else
+            {
+                T3D_LOG_WARNING(LOG_TAG_GL4CONTEXTBASE, "WGL_ARB_create_context_robustness is NOT available, device lost notification will downgrade.");
+            }
+
             // 升级 dummy 上下文为 Core Profile（RenderDoc 要求通过 wglCreateContextAttribsARB 创建）
             if (mWglCreateContextAttribsARB != nullptr)
             {
@@ -824,30 +1032,80 @@ namespace Tiny3D
 #if defined(T3D_DEBUG)
                 contextFlags |= WGL_CONTEXT_DEBUG_BIT_ARB;
 #endif
-                int attribs[] = {
-                    WGL_CONTEXT_MAJOR_VERSION_ARB, 4,
-                    WGL_CONTEXT_MINOR_VERSION_ARB, 5,
-                    WGL_CONTEXT_FLAGS_ARB, contextFlags,
-                    WGL_CONTEXT_PROFILE_MASK_ARB, WGL_CONTEXT_CORE_PROFILE_BIT_ARB,
-                    0
+                auto createDummyCoreContext = [&](bool withLoseOnReset) -> HGLRC
+                {
+                    int attribs[16] {};
+                    int idx = 0;
+                    attribs[idx++] = WGL_CONTEXT_MAJOR_VERSION_ARB;
+                    attribs[idx++] = 4;
+                    attribs[idx++] = WGL_CONTEXT_MINOR_VERSION_ARB;
+                    attribs[idx++] = 5;
+                    attribs[idx++] = WGL_CONTEXT_FLAGS_ARB;
+                    attribs[idx++] = contextFlags;
+                    attribs[idx++] = WGL_CONTEXT_PROFILE_MASK_ARB;
+                    attribs[idx++] = WGL_CONTEXT_CORE_PROFILE_BIT_ARB;
+                    if (withLoseOnReset)
+                    {
+                        attribs[idx++] = WGL_CONTEXT_RESET_NOTIFICATION_STRATEGY_ARB;
+                        attribs[idx++] = WGL_LOSE_CONTEXT_ON_RESET_ARB;
+                    }
+                    attribs[idx++] = 0;
+                    return mWglCreateContextAttribsARB(mDummyHDC, nullptr, attribs);
                 };
 
-                HGLRC coreRC = mWglCreateContextAttribsARB(mDummyHDC, nullptr, attribs);
+                HGLRC coreRC = nullptr;
+                bool createdWithLoseOnReset = false;
+
+                if (mHasWglCreateContextRobustness)
+                {
+                    coreRC = createDummyCoreContext(true);
+                    if (coreRC != nullptr)
+                    {
+                        createdWithLoseOnReset = true;
+                    }
+                    else
+                    {
+                        T3D_LOG_WARNING(LOG_TAG_GL4CONTEXTBASE,
+                            "wglCreateContextAttribsARB failed with WGL_LOSE_CONTEXT_ON_RESET_ARB (GetLastError=%lu), retrying without reset notification strategy (device lost detection will downgrade).",
+                            static_cast<unsigned long>(::GetLastError()));
+                    }
+                }
+
+                if (coreRC == nullptr)
+                {
+                    coreRC = createDummyCoreContext(false);
+                }
+
                 if (coreRC != nullptr)
                 {
-                    wglMakeCurrent(mDummyHDC, coreRC);
-                    wglDeleteContext(mDummyHGLRC);
-                    mDummyHGLRC = coreRC;
-                    T3D_LOG_INFO(LOG_TAG_GL4CONTEXTBASE, "Dummy context upgraded to OpenGL 4.5 Core Profile (RenderDoc compatible).");
+                    if (wglMakeCurrent(mDummyHDC, coreRC))
+                    {
+                        wglDeleteContext(mDummyHGLRC);
+                        mDummyHGLRC = coreRC;
+                        mUseLoseContextOnReset = createdWithLoseOnReset;
+                        T3D_LOG_INFO(LOG_TAG_GL4CONTEXTBASE,
+                            "Dummy context upgraded to OpenGL 4.5 Core Profile (resetStrategy=%s, RenderDoc compatible).",
+                            mUseLoseContextOnReset ? "WGL_LOSE_CONTEXT_ON_RESET_ARB" : "default/GL_NO_RESET_NOTIFICATION");
+                    }
+                    else
+                    {
+                        T3D_LOG_WARNING(LOG_TAG_GL4CONTEXTBASE,
+                            "wglMakeCurrent failed for Core Profile 4.5 dummy context (GetLastError=%lu), keeping legacy context (device lost detection will downgrade).",
+                            static_cast<unsigned long>(::GetLastError()));
+                        wglDeleteContext(coreRC);
+                        wglMakeCurrent(mDummyHDC, mDummyHGLRC);
+                    }
                 }
                 else
                 {
-                    T3D_LOG_WARNING(LOG_TAG_GL4CONTEXTBASE, "wglCreateContextAttribsARB failed for Core Profile 4.5, keeping legacy context.");
+                    T3D_LOG_WARNING(LOG_TAG_GL4CONTEXTBASE,
+                        "wglCreateContextAttribsARB failed for Core Profile 4.5 (GetLastError=%lu), keeping legacy context (device lost detection will downgrade).",
+                        static_cast<unsigned long>(::GetLastError()));
                 }
             }
             else
             {
-                T3D_LOG_WARNING(LOG_TAG_GL4CONTEXTBASE, "wglCreateContextAttribsARB is NOT available, RenderDoc may not work.");
+                T3D_LOG_WARNING(LOG_TAG_GL4CONTEXTBASE, "wglCreateContextAttribsARB is NOT available, RenderDoc may not work and device lost detection will downgrade.");
             }
 #endif
 

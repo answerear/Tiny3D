@@ -192,6 +192,7 @@ namespace Tiny3D
             // 创建 GL 上下文
             HGLRC dummyRC = GL4_CONTEXT->getDummyGLRC();
             auto wglCreateCtxAttribs = GL4_CONTEXT->getWglCreateContextAttribsARB();
+            const bool useLoseContextOnReset = GL4_CONTEXT->usesLoseContextOnResetStrategy();
 
             if (wglCreateCtxAttribs != nullptr)
             {
@@ -199,22 +200,53 @@ namespace Tiny3D
 #if defined(T3D_DEBUG)
                 contextFlags |= WGL_CONTEXT_DEBUG_BIT_ARB;
 #endif
-                int attribs[] = {
-                    WGL_CONTEXT_MAJOR_VERSION_ARB, 4,
-                    WGL_CONTEXT_MINOR_VERSION_ARB, 5,
-                    WGL_CONTEXT_FLAGS_ARB, contextFlags,
-                    WGL_CONTEXT_PROFILE_MASK_ARB, WGL_CONTEXT_CORE_PROFILE_BIT_ARB,
-                    0
+                // 共享上下文必须与 dummy 上下文采用一致的 reset notification strategy，
+                // 否则 WGL_ARB_create_context_robustness 规范会拒绝共享创建。
+                auto createWindowCoreContext = [&](bool withLoseOnReset) -> HGLRC
+                {
+                    int attribs[16] {};
+                    int idx = 0;
+                    attribs[idx++] = WGL_CONTEXT_MAJOR_VERSION_ARB;
+                    attribs[idx++] = 4;
+                    attribs[idx++] = WGL_CONTEXT_MINOR_VERSION_ARB;
+                    attribs[idx++] = 5;
+                    attribs[idx++] = WGL_CONTEXT_FLAGS_ARB;
+                    attribs[idx++] = contextFlags;
+                    attribs[idx++] = WGL_CONTEXT_PROFILE_MASK_ARB;
+                    attribs[idx++] = WGL_CONTEXT_CORE_PROFILE_BIT_ARB;
+                    if (withLoseOnReset)
+                    {
+                        attribs[idx++] = WGL_CONTEXT_RESET_NOTIFICATION_STRATEGY_ARB;
+                        attribs[idx++] = WGL_LOSE_CONTEXT_ON_RESET_ARB;
+                    }
+                    attribs[idx++] = 0;
+                    return wglCreateCtxAttribs(GLDeviceContext, dummyRC, attribs);
                 };
 
-                GLContext = wglCreateCtxAttribs(GLDeviceContext, dummyRC, attribs);
+                GLContext = createWindowCoreContext(useLoseContextOnReset);
                 if (GLContext != nullptr)
                 {
-                    T3D_LOG_INFO(LOG_TAG_GL4RENDERER, "GL context created via wglCreateContextAttribsARB (Core Profile 4.5, RenderDoc compatible).");
+                    T3D_LOG_INFO(LOG_TAG_GL4RENDERER,
+                        "GL context created via wglCreateContextAttribsARB (Core Profile 4.5, resetStrategy=%s, RenderDoc compatible).",
+                        useLoseContextOnReset ? "WGL_LOSE_CONTEXT_ON_RESET_ARB" : "default/GL_NO_RESET_NOTIFICATION");
                 }
                 else
                 {
-                    T3D_LOG_WARNING(LOG_TAG_GL4RENDERER, "wglCreateContextAttribsARB failed, falling back to wglCreateContext.");
+                    const DWORD errCode = ::GetLastError();
+                    if (useLoseContextOnReset)
+                    {
+                        T3D_LOG_WARNING(LOG_TAG_GL4RENDERER,
+                            "wglCreateContextAttribsARB with WGL_LOSE_CONTEXT_ON_RESET_ARB failed (GetLastError=%lu), retrying without reset notification strategy (will downgrade device lost detection).",
+                            static_cast<unsigned long>(errCode));
+                        GLContext = createWindowCoreContext(false);
+                    }
+
+                    if (GLContext == nullptr)
+                    {
+                        T3D_LOG_WARNING(LOG_TAG_GL4RENDERER,
+                            "wglCreateContextAttribsARB failed (GetLastError=%lu), falling back to wglCreateContext (device lost detection will downgrade).",
+                            static_cast<unsigned long>(::GetLastError()));
+                    }
                 }
             }
 
@@ -359,6 +391,7 @@ namespace Tiny3D
             }
 
             GL4ContextBase::setupDebugOutput("window");
+            GL4_CONTEXT->syncWindowResetNotificationStrategy("window");
 
             // 垂直同步：交换间隔作用于当前上下文绑定的窗口，扩展不存在时保持驱动默认
             {

@@ -71,9 +71,26 @@
         #define WGL_CONTEXT_DEBUG_BIT_ARB       0x00000001
     #endif
 
+    //-------------------------------------------------------------------------
+    // WGL_ARB_create_context_robustness constants
+    //-------------------------------------------------------------------------
+    #ifndef WGL_CONTEXT_ROBUST_ACCESS_BIT_ARB
+        #define WGL_CONTEXT_ROBUST_ACCESS_BIT_ARB               0x00000004
+    #endif
+    #ifndef WGL_CONTEXT_RESET_NOTIFICATION_STRATEGY_ARB
+        #define WGL_CONTEXT_RESET_NOTIFICATION_STRATEGY_ARB     0x8256
+    #endif
+    #ifndef WGL_NO_RESET_NOTIFICATION_ARB
+        #define WGL_NO_RESET_NOTIFICATION_ARB                   0x8261
+    #endif
+    #ifndef WGL_LOSE_CONTEXT_ON_RESET_ARB
+        #define WGL_LOSE_CONTEXT_ON_RESET_ARB                   0x8252
+    #endif
+
     // WGL extension function pointer types
     typedef BOOL (WINAPI *PFNWGLCHOOSEPIXELFORMATARBPROC)(HDC hdc, const int *piAttribIList, const FLOAT *pfAttribFList, UINT nMaxFormats, int *piFormats, UINT *nNumFormats);
     typedef const char *(WINAPI *PFNWGLGETEXTENSIONSSTRINGARBPROC)(HDC hdc);
+    typedef const char *(WINAPI *PFNWGLGETEXTENSIONSSTRINGEXTPROC)(void);
     typedef HGLRC (WINAPI *PFNWGLCREATECONTEXTATTRIBSARBPROC)(HDC hDC, HGLRC hShareContext, const int *attribList);
 #elif defined(T3D_OS_LINUX)
     #include <GL/glx.h>
