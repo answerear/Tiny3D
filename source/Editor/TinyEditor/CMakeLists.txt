@@ -47,15 +47,19 @@ include_directories(
 
 # Setup project header files
 set_project_files(include ${CMAKE_CURRENT_SOURCE_DIR}/ .h)
+set_project_files(include\\\\Documents ${CMAKE_CURRENT_SOURCE_DIR}/Documents/ .h)
 set_project_files(include\\\\Edit ${CMAKE_CURRENT_SOURCE_DIR}/Edit/ .h)
 set_project_files(include\\\\GUIExtension ${CMAKE_CURRENT_SOURCE_DIR}/GUIExtension/ .h)
 set_project_files(include\\\\Language ${CMAKE_CURRENT_SOURCE_DIR}/Language/ .h)
+set_project_files(include\\\\Tasks ${CMAKE_CURRENT_SOURCE_DIR}/Tasks/ .h)
 
 
 # Setup project source files
 set_project_files(source ${CMAKE_CURRENT_SOURCE_DIR}/ .cpp)
+set_project_files(source\\\\Documents ${CMAKE_CURRENT_SOURCE_DIR}/Documents/ .cpp)
 set_project_files(source\\\\Edit ${CMAKE_CURRENT_SOURCE_DIR}/Edit/ .cpp)
 set_project_files(source\\\\GUIExtension ${CMAKE_CURRENT_SOURCE_DIR}/GUIExtension/ .cpp)
+set_project_files(source\\\\Tasks ${CMAKE_CURRENT_SOURCE_DIR}/Tasks/ .cpp)
 #set_project_files(source\\\\MainEditor ${CMAKE_CURRENT_SOURCE_DIR}/MainEditor/ .cpp)
 
 
