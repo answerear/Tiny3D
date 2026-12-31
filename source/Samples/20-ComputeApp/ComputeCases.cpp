@@ -5774,11 +5774,15 @@ namespace
     // -------------------------------------------------------------------------
     // K39 : 设备丢失检测与上报 RHI 契约（G-17）
     // 1) 验证活动后端的 supportsDeviceLostDetection 能力位与真实健康态主动检测
-    // 2) 验证 getDeviceLostReasonName 全枚举覆盖
-    // 3) 用隔离的最小 RHIContext 派生类验证跨线程 reportDeviceLost 状态机：
-    //    保留首次根因、防二次覆盖、kNone 自动归类 kUnknown、consumePendingDeviceLost 消费幂等
-    // 4) 验证 Agent 门面（isDeviceLost / getDeviceLostInfo / checkDeviceLost /
+    //    （D3D11 恒为 true；GL4 仅在 WGL/GL 上下文实际策略为 GL_LOSE_CONTEXT_ON_RESET 且存在查询入口时为 true）
+    // 2) 验证普通 API 负向错误（非法参数）不会误报设备丢失
+    // 3) 验证 getDeviceLostReasonName 全枚举覆盖
+    // 4) 用隔离的最小 RHIContext 派生类验证跨线程 reportDeviceLost 状态机：
+    //    保留首次根因、防二次覆盖、多线程并发竞争无撕裂、kNone 自动归类 kUnknown、consumePendingDeviceLost 消费幂等
+    // 5) 验证 Agent 门面（isDeviceLost / getDeviceLostInfo / checkDeviceLost /
     //    addDeviceLostCallback / removeDeviceLostCallback / setExitOnDeviceLost）
+    // 测试边界：本用例覆盖健康态、能力位一致、普通错误不误报与 Mock 首次上报状态机，
+    //          不触发真实 TDR 驱动重置，亦不验证设备与 GPU 资源在线重建。
     // -------------------------------------------------------------------------
     class MockDeviceLostContext : public RHIContext
     {
@@ -5933,6 +5937,9 @@ namespace
             check("Agent::getRenderCapabilities matches ctx",
                 T3D_AGENT.getRenderCapabilities().supportsDeviceLostDetection == caps.supportsDeviceLostDetection);
 
+            APP_LOG_DEBUG("[%s] active backend supportsDeviceLostDetection=%s (scope: healthy state + mock reporting; real TDR & online recovery out of scope)",
+                getName(), caps.supportsDeviceLostDetection ? "true" : "false");
+
             // 2) 真实活动上下文健康态检查
             check("ctx->isDeviceLost() == false on healthy device", !ctx->isDeviceLost());
             const DeviceLostInfo healthyInfo = ctx->getDeviceLostInfo();
@@ -5946,6 +5953,14 @@ namespace
             check("Agent::isDeviceLost() == false", !T3D_AGENT.isDeviceLost());
             check("Agent::getDeviceLostInfo().isLost() == false", !T3D_AGENT.getDeviceLostInfo().isLost());
             check("Agent::checkDeviceLost() == T3D_OK", T3D_AGENT.checkDeviceLost() == T3D_OK);
+
+            // 2b) 普通 API 负向错误（非法参数）不得误报设备丢失
+            {
+                const TResult badRet = ctx->updateTexture(nullptr, 0, 0, TextureBox{}, nullptr);
+                check("ordinary invalid API call returns failure", T3D_FAILED(badRet));
+                check("ordinary invalid API call does NOT trigger device lost", !ctx->isDeviceLost());
+                check("checkDeviceLost remains T3D_OK after ordinary API error", ctx->checkDeviceLost() == T3D_OK);
+            }
 
             // 3) DeviceLostReason 名称表校验
             check("reason name kNone", std::strcmp(getDeviceLostReasonName(DeviceLostReason::kNone), "None") == 0);
@@ -6015,6 +6030,56 @@ namespace
                 mock2->triggerDeviceLost(emptyReason);
                 check("kNone normalized to kUnknown",
                     mock2->isDeviceLost() && mock2->getDeviceLostInfo().reason == DeviceLostReason::kUnknown);
+            }
+
+            // 4b) 多工作线程并发竞争上报：有且仅有一个获胜根因且无字段撕裂，消费全局仅一次
+            {
+                SmartPtr<MockDeviceLostContext> mockRace = MockDeviceLostContext::create();
+                constexpr uint32_t kNumRacers = 4;
+                std::atomic<bool> go {false};
+                std::vector<std::thread> racers;
+                racers.reserve(kNumRacers);
+                for (uint32_t i = 0; i < kNumRacers; ++i)
+                {
+                    racers.emplace_back([&, i]()
+                    {
+                        DeviceLostInfo raceInfo;
+                        raceInfo.reason = DeviceLostReason::kDeviceReset;
+                        raceInfo.nativeCode = static_cast<int64_t>(0x8253u + i);
+                        raceInfo.backend = "OpenGL4";
+                        raceInfo.operation = String("RacerOp_") + std::to_string(i);
+                        raceInfo.message = String("Concurrent reset #") + std::to_string(i);
+                        while (!go.load(std::memory_order_acquire))
+                        {
+                            std::this_thread::yield();
+                        }
+                        mockRace->triggerDeviceLost(raceInfo);
+                    });
+                }
+                go.store(true, std::memory_order_release);
+                for (auto &t : racers)
+                {
+                    t.join();
+                }
+
+                check("race mock isDeviceLost == true", mockRace->isDeviceLost());
+                const DeviceLostInfo winner = mockRace->getDeviceLostInfo();
+                const int64_t winnerIdx = winner.nativeCode - static_cast<int64_t>(0x8253u);
+                const bool winnerValid = (winnerIdx >= 0 && winnerIdx < static_cast<int64_t>(kNumRacers));
+                check("race winner nativeCode in valid range", winnerValid);
+                if (winnerValid)
+                {
+                    const String expectedOp = String("RacerOp_") + std::to_string(winnerIdx);
+                    const String expectedMsg = String("Concurrent reset #") + std::to_string(winnerIdx);
+                    check("race winner fields consistent (no tearing)",
+                        winner.operation == expectedOp && winner.message == expectedMsg);
+                }
+
+                DeviceLostInfo raceConsumed {};
+                check("race first consumePendingDeviceLost == true", mockRace->consumePendingDeviceLost(raceConsumed));
+                check("race consumed equals winner snapshot",
+                    raceConsumed.nativeCode == winner.nativeCode && raceConsumed.operation == winner.operation);
+                check("race second consumePendingDeviceLost == false", !mockRace->consumePendingDeviceLost(raceConsumed));
             }
 
             // 5) Agent 回调注册/注销与 exitOnDeviceLost 策略契约
