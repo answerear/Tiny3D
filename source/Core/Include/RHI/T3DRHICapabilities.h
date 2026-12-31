@@ -217,7 +217,8 @@ namespace Tiny3D
         /// 支持检测并上报 GPU 设备丢失 / 图形上下文失效（RHIContext::isDeviceLost / checkDeviceLost）。
         /// D3D11（ID3D11Device::GetDeviceRemovedReason）、Vulkan（VK_ERROR_DEVICE_LOST）、
         /// GLES3（EGL_CONTEXT_LOST）与 Metal（MTLCommandBufferStatusError）为 true；
-        /// GL4 在上下文提供 glGetGraphicsResetStatus（4.5 核心 / KHR / ARB robustness）时为 true；
+        /// GL4 仅在上下文提供 glGetGraphicsResetStatus（4.5 核心 / KHR / ARB robustness）
+        /// 且实际查询的 GL_RESET_NOTIFICATION_STRATEGY 为 GL_LOSE_CONTEXT_ON_RESET 时为 true；
         /// Null 与离线 Console 后端为 false
         bool        supportsDeviceLostDetection {false};
         /// 支持 Min / Max 归约纹理采样器（SamplerDesc::ReductionMode 为 kMin 或 kMax）。

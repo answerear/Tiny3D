@@ -1208,7 +1208,8 @@ namespace Tiny3D
          * \brief 主动检测底层 GPU 设备状态
          * \return 设备正常返回 T3D_OK；已发生或本次检测到设备丢失返回 T3D_ERR_RENDER_DEVICE_LOST
          * \remarks D3D11 覆写并调用线程安全的 ID3D11Device::GetDeviceRemovedReason()；
-         *          GL4 在支持 robustness 且当前线程持有 GL 上下文时查询 glGetGraphicsResetStatus()；
+         *          GL4 在具备 glGetGraphicsResetStatus 入口、实际策略为 GL_LOSE_CONTEXT_ON_RESET
+         *          且当前线程持有 GL 上下文时查询 glGetGraphicsResetStatus()；
          *          基类与其他后端返回已缓存的设备丢失状态
          */
         virtual TResult checkDeviceLost();
