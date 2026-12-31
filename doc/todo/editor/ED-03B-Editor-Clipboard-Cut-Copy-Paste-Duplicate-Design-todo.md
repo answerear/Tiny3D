@@ -1,6 +1,6 @@
 # ED-03B 设计与实现计划：编辑器 Cut / Copy / Paste / Duplicate
 
-> 状态：待实施。范围：同一工程内的场景对象图和 Inspector 组件剪贴板。依赖 [ED-03 文档事务](ED-03-Editor-Undo-Redo-System-Design-todo.md) 和 [Core 对象图与组件生命周期](../core/Core-Editor-Object-Lifecycle-todo.md)。文中提出的快照、批次及剪贴板 API 都是待实现契约。
+> 状态：待实施。范围：同一工程内的场景对象图和 Inspector 组件剪贴板。复用 [ED-03 快照与文档事务](ED-03-Editor-Undo-Redo-System-Design-todo.md) 和 [Core 精确对象操作与组件生命周期](../core/Core-Editor-Object-Lifecycle-todo.md)。以下为待实现契约。
 
 ## 1. 安全边界
 
@@ -24,8 +24,8 @@
 `TinyEditor/Clipboard/EditorClipboard` 由 `EditorApp` 管理，只有一个有效载荷。拟提供 `getPayloadType()`、`snapshot()`、`replaceIfCurrent(expectedRevision, payload)`、`clear()`；每次替换/失效递增 `revision`。正在执行的请求使用不可变值副本和版本号，不持有可被下一次 Copy 改写的引用。
 
 1. **公共头**：格式版本、工程代次、来源文档 ID 与实例代次、可选来源场景资产 UUID、类型/字段/编解码版本、插件代次、载荷种类和大小。来源路径只供提示，不能用来判定身份。
-2. **`GameObjectSubtreesPayload`**：一份 Core `ObjectGraphSnapshot`，含所有有序根、节点/组件表、各根原父级及同级位置、组件原顺序、引用描述、完整 Prefab 实例边界和来源标记。图外指向原件的反向边修复数据仅用于删除历史，不写进可粘贴载荷。`isFromCut` 只用于提示，不表示可以回收旧 UUID。
-3. **`ComponentPayload`**：稳定类型名、版本、来源宿主与组件 UUID、组件记录及允许粘贴的 `propBag`。`propBag` 是字段路径到 `EncodedValue` 的值映射，可从记录派生；不能存 `RTTRVariant`、`rttr::type/property`、对象/智能指针、插件函数或依赖插件释放的内存。属性值、容器及引用均按 Core 的值协议编码。不能无损表示必要数据则 Copy 失败并保留旧载荷。
+2. **`GameObjectSubtreesPayload`**：一份 TinyEditor `ObjectGraphSnapshot`，含所有有序根、节点/组件表、各根原父级及同级位置、组件原顺序、引用描述、完整 Prefab 实例边界和来源标记。图外指向原件的反向边修复数据仅用于删除历史，不写进可粘贴载荷。`isFromCut` 只用于提示，不表示可以回收旧 UUID。
+3. **`ComponentPayload`**：稳定类型名、版本、来源宿主与组件 UUID、`ComponentRecord` 及允许粘贴的 `PropertyBag`。属性值、容器及引用按 ED-03 §3.3 编码；不能存 `RTTRVariant`、`rttr::type/property`、对象/智能指针、插件函数或依赖插件释放的内存。不能无损表示必要数据则 Copy 失败并保留旧载荷。
 4. **失效规则**：同工程切场景保留已完成的纯数据载荷，但取消原文档的一切排队请求。关闭/切换工程、退出或游戏插件卸载前清空并使票据失效；本阶段热更新一律失效，需重新复制。即使是纯字节，也必须在使用前检查格式、类型、字段、引用描述和版本；未来如允许保留，须先有明确的迁移与验证契约。取消、失败和迟到回调不能重新发布旧载荷。
 
 ## 4. 多根规划：先完成全部身份与引用改写，再创建对象
@@ -34,7 +34,7 @@
 
 从 ED-15 的 `SelectionSnapshot` 读取场景对象键、活动项和 Shift 锚点，在同一文档版本中校验。保留原快照供 Undo 恢复，只对本次操作的副本剪枝：排除编辑器宿主、内建节点及场景根，去重；有选中祖先的后代不再作为独立根。按场景树先序输出，保留主选对应的根。空集不能 Copy / Cut / Duplicate；失效目标、跨文档混选、不可编辑的删除目标或异常环使整批失败，不静默少做一项。
 
-`captureGraph(scene, orderedRoots, outSnapshot)` 一次只读捕获，检查闭包、组件可编码性、长度和内存预算。捕获不修改全局表、不持有源对象；Duplicate 使用这一临时**值快照**，不写 `EditorClipboard`。Cut 同时保留恢复所需的外部边与原位置，另作 ED-03 删除前像。
+`EditorObjectSnapshot.captureGraph` 一次只读捕获，检查闭包、组件可编码性、长度和内存预算。捕获不修改全局表、不持有源对象；Duplicate 使用这一临时**值快照**，不写 `EditorClipboard`。Cut 同时保留恢复所需的外部边与原位置，另作 ED-03 删除前像。
 
 ### 4.2 目标位置、顺序和命名
 
@@ -44,7 +44,7 @@
 
 ### 4.3 一张共享表、两遍处理
 
-通过 Core 拟新增 `prepareGraph(scene, snapshot, RemapIds, placements, referencePolicy, outPlan)`，在纯数据阶段执行：
+由 ED-03 的 `EditorObjectSnapshot.prepareGraph` 按 `RemapIds`、目标位置和本节引用策略生成纯数据计划。Core 只提供身份占用、归属和字段语义等查询，不决定复制策略。
 
 1. **建表**：校验所有根和组件的源身份、类型工厂、模式、数量、拓扑和插入许可。遍历整份图，给每个节点与组件分配最终 UUID，生成**一张所有根共享**的 `(对象种类, 源 UUID) → 目标 UUID` 表。避开无效 ID、源 ID、活动 Scene、全局组件表、待销毁和本批保留 ID。不得一棵建完就实例化；A 的组件可以引用 B，B 也可以回指 A。
 2. **重写**：对独立的候选值记录应用完整映射，改写对象身份、宿主、内部父级、子链、组件表、内部引用及 Prefab 实例值。最外层位置用本次目标计划。递归处理数组、映射键值、嵌套结构和有类型的覆盖值，检查改写后键冲突。最后验证所有边与目标种类，确认无指向源图的内部旧 ID。原剪贴板不变。
@@ -59,9 +59,9 @@
 ## 5. 从准备到发布
 
 1. **受理**：记录 ED-03 文档/工程/插件代次、源与目标 UUID、位置锚点、选集、历史版本及相关剪贴板 revision。排队不改变场景、历史、剪贴板或选集。选择、目标版本或剪贴板已变且会影响本次操作时拒绝旧请求。
-2. **准备**：主线程安全点复核票据。按 §4 完成纯数据规划，再进入同一 `ObjectGraphEdit`：用最终 ID 隔离构造全体对象，挂组件、连层级和引用、验证资源与 Prefab、准备更新及生命周期。没有最终映射前不得构造任何副本。ED-03 预留历史、选集和待交换载荷；Cut 的删除与剪贴板替换必须在同一提交决策下进行。
-3. **发布**：最后验票，进入不可中断区后一次提交完整批次。Core 维护全局登记、组件队列、层级、活动状态和生命周期，ED-03 才发布历史、游标、选集、剪贴板与文档变更。刷新 Hierarchy、Inspector、Game RT 和 Prefab 一次。复制成功后选中新根集合，并尽量保持主选对应关系。
-4. **失败/取消**：撤回当前步骤的部分写入和所有已准备的根，按 ED-03 逆序回滚。不得残留占用的 ID、临时对象、断开的引用、任务、相机或更新项；原件的键和实例必须仍然匹配。保留旧剪贴板、选择、游标、Redo 分支和脏状态；工程关闭/热更导致的主动失效不得被回滚覆盖。回滚校验失败冻结文档，交 ED-19 恢复。
+2. **准备**：主线程安全点复核票据。`EditorEditService` 按 §4 完成整批规划，预留历史、选集和候选载荷，按 ED-03 §6 安排恢复步骤。没有最终映射前不得构造副本。使用 Core 延迟初始化与受控挂载，先连齐跨根引用、层级及组件，验证资源和 Prefab。Cut 先可恢复地摘除原件，不提前销毁。
+3. **发布**：最后验票，确认无剩余可失败写入。Core 完成登记、组件队列、层级、活动状态和生命周期处理，ED-03 一次发布历史、游标、选集、剪贴板与文档变更。Cut 的移除与载荷替换共用提交点。刷新 Hierarchy、Inspector、Game RT 和 Prefab 一次。创建副本成功后选中新根集合，并尽量保持主选对应关系。
+4. **失败/取消**：Core 清理局部失败，TinyEditor 按 ED-03 逆序补偿已完成步骤、放弃暂存或复挂原件。不得残留占用的 ID、临时对象、断开的引用、任务、相机或更新项；原件的键和实例必须仍然匹配。保留旧剪贴板、选择、游标、Redo 分支和脏状态；工程关闭/热更导致的主动失效不得被回滚覆盖。回滚校验失败冻结文档，交 ED-19 恢复。
 
 ## 6. 操作与历史映射
 
@@ -75,11 +75,11 @@
 
 1. `Copy Component`：按宿主和组件 UUID 捕获 `ComponentRecord` 和可粘贴字段，编码成功才替换载荷。保留原身份仅供引用判定，不作为目标身份直接写入。
 2. `Paste Component Values`：要求目标具体类型、格式和字段版本兼容。沿用目标宿主和组件 ID；被明确标记为自身/宿主的引用映到目标自身/宿主，其他边遵循 §4.4。只写允许字段，跳过 UUID、宿主、层级、Prefab 身份与缓存；Transform 只贴可编辑局部值。先取前像，再原地提交一条 `ComponentSnapshotOp`，中途失败恢复全部旧值。
-3. `Paste Component As New`：拒绝 Transform、单独的 Prefab 身份组件及违反宿主约束的类型。预分配新组件 ID，按同一引用协议重写自身和宿主，调用 Core 批次精确添加/挂载，记录实际 ID、位置、更新顺序与状态为 `ComponentLifecycleOp(Add)`。Undo 精确移除新增实例，Redo 保留该次 ID，不影响同类型其他组件。
+3. `Paste Component As New`：拒绝 Transform、单独的 Prefab 身份组件及违反宿主约束的类型。预分配新组件 ID，按同一引用协议重写自身和宿主，经 `EditorEditService.addComponent` 组织初始化和精确挂载，自动记录实际 ID、位置、更新顺序与状态为 `ComponentLifecycleOp(Add)`。Undo 精确移除新增实例，Redo 保留该次 ID，不影响同类型其他组件。
 
 ## 8. 落地与验收
 
-`TinyEditor/Clipboard/EditorClipboard` 管值载荷与版本；`SubtreeClipboardUtil` 管剪枝、位置、去重命名和复制策略；`ClipboardActionRouter` 将各入口收敛为 ED-03 事务。`EditorApp` 管启停和失效，`UIMainWindow`、`UIHierarchyWindow`、`UIInspectorWindow` 只接 ED-01 回调。新增文件纳入 TinyEditor 构建，Core 的构造/登记测试在前置任务完成。
+`TinyEditor/Clipboard/EditorClipboard` 管值载荷与版本；`SubtreeClipboardUtil` 管剪枝、位置、去重命名和复制策略；`ClipboardActionRouter` 将只读复制交给快照服务，将文档写入交给 `EditorEditService`，不自行录制。`EditorApp` 管启停和失效，`UIMainWindow`、`UIHierarchyWindow`、`UIInspectorWindow` 只接 ED-01 回调。新增文件纳入 TinyEditor 构建，Core 的构造/登记测试在前置任务完成。
 
 - **V1** 同场景保留源对象，选中父子重叠和两个跨根互引对象，分别 Paste、Duplicate。规划期对象构造数为零；原表项仍指向原实例，副本内自引用、双向引用、组件引用和 Transform 子序都指向正确新目标。
 - **V2** 资产、模板键及普通 UUID 与某个源对象数值相同，复制后仅对象引用改写。跨场景粘贴无外部依赖的图成功；遇可空外部边置空并提示，必需边或未分类字段拒绝。不能误连目标场景同 UUID 对象。

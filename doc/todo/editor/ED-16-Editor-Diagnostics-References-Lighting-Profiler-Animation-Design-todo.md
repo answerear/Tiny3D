@@ -54,7 +54,7 @@
 - **Camera / Background 区**：调整所选相机的 `ClearColor` 与 `ClearFlags`。
 - **Real-time Graphics Tier / Quality 快捷区**：
   - 展示 `RenderSettings` 的 `maxShaderLOD`、`enableDynamicBatch`、`useReversedZ`、`defaultTransparentMode`，修改跳转 ED-12 工程设置。区分启动配置、新相机默认值与当前相机实际状态，不把修改默认值描述成现有相机实时生效。
-- 遵循 ED-07 编辑守卫，场景修改统一走 ED-03 `UndoManager` 与 ED-19 文档脏标记，工程配置不入场景 Undo。
+- 遵循 ED-07 编辑守卫，场景属性经 ED-03 `EditorPropertyHandle` 委托 `EditorEditService` 提交，由 ED-03 统一记录并报告 ED-19；工程配置不入场景 Undo。
 
 ---
 

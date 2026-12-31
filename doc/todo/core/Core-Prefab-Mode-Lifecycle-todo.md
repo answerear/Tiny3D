@@ -1,6 +1,6 @@
 # Core：Prefab 隔离编辑、独立保存与实例同步
 
-> 待实施。阻塞 [ED-15 阶段 B](../editor/ED-15-Editor-Prefab-Mode-UI-And-Inspector-Advanced-Design-todo.md)，不阻塞其阶段 A 选择服务。对象图构造、引用重映射、精确组件操作与生命周期复用 [Core 编辑器对象生命周期](Core-Editor-Object-Lifecycle-todo.md)。编辑器专用接口、实现和包含均以 `T3D_EDITOR` 隔离，Core 不引用 TinyEditor、面板或 Undo 栈。
+> 待实施。阻塞 [ED-15 阶段 B](../editor/ED-15-Editor-Prefab-Mode-UI-And-Inspector-Advanced-Design-todo.md)，不阻塞其阶段 A 选择服务。延迟初始化、精确挂载与生命周期复用 [Core 对象操作](Core-Editor-Object-Lifecycle-todo.md)；快照、身份映射策略及多实例同步计划由 TinyEditor 复用 [ED-03 §3、§6](../editor/ED-03-Editor-Undo-Redo-System-Design-todo.md)。编辑器专用接口、实现和包含均以 `T3D_EDITOR` 隔离，Core 不引用 TinyEditor、面板或 Undo 栈。
 
 ## 1. 当前源码为什么不能直接接 UI
 
@@ -23,9 +23,9 @@ static Scene *getPrefabModeScene(); // 借用，仅会话有效时可用
 ```
 
 - 一次只允许一个会话：空闲 → 准备 → 编辑 → 保存或退出。进入中、保存中和退出中拒绝重入；不得自动丢弃上次会话。无会话保存报错，无会话退出幂等。`savePrefabMode()` 只保存源 Prefab，成功和失败都留在编辑态；`exitPrefabMode(true)` 兼容实现必须先调用它，失败立即返回，严禁清指针、卸载或切场景。`exitPrefabMode(false)` 不写资产，只在上层已保存或明确放弃后关闭。
-- Core 会话强持有原 `currentScene`、主 `runtimeScene`、临时场景、编辑根、源资产和基线快照，记录原父节点与位置、模板↔编辑身份映射、源路径/版本、最后成功版本。`EditorScene::mRuntimeScene` 是裸指针，不能承担保活职责。只有完整进入才发布会话；只有完整退出才清除。
+- Core 会话强持有原 `currentScene`、主 `runtimeScene`、临时场景、编辑根和源资产，记录原挂载位置，维护引擎运行时映射。`EditorScene::mRuntimeScene` 是裸指针，不能承担保活职责。TinyEditor 会话保存纯数据基线、模板↔编辑身份表、源路径/版本与最后成功版本。只有完整进入才发布会话；只有完整退出才清除。
 - TinyEditor `PrefabModeController` 在 ED-20 `EditorTaskManager` 排他任务中调用，ED-19 `EditorDocumentManager` 管主文档和 Prefab 各自的身份、修改版本、保存点与恢复记录；ED-03 分栈，ED-15 阶段 A 按文档切选集。ED-01 `ImShortcutManager` 统一命令守卫。主文档即使未命名或 dirty 也只挂起，不强制写盘。
-- **跨层接缝（拟增）**：进入前由宿主提供会话级适配，包括挂载后 RT 绑定及校验、基于档案的 ED-06 写事务、主场景同步计划的准备/提交/回滚。只传 Core 值数据、操作结果和受限生命周期的回调；不依赖编辑器类。需要这些能力但未提供时禁止进入写模式。可失败的挂载和实例验证须在释放临时树前完成，不得等 `exitPrefabMode` 返回后才发现主树无法使用。
+- **跨层接缝（拟增）**：进入前由宿主提供会话级适配，包括挂载后 RT 绑定及校验、基于档案的 ED-06 写事务、主场景同步计划的准备/提交/回滚。§3–5 的快照采集、引用重写与跨步骤补偿在宿主执行；边界只传 Core 值数据、最终身份、操作结果和受限生命周期的回调，不传编辑器快照或事务类型。缺少适配时禁止进入写模式。可失败的挂载和实例验证须在释放临时树前完成，不得等 `exitPrefabMode` 返回后才发现主树无法使用。
 
 ## 3. `currentScene` 与 `runtimeScene` 的不变量
 
@@ -34,7 +34,7 @@ static Scene *getPrefabModeScene(); // 借用，仅会话有效时可用
 ### 3.1 进入（主线程帧末）
 
 1. 在任何创建、加载或 `init()` 前固化宿主、主场景和原挂载关系。验证工程和源版本、模板根、档案归属及临时场景名无缓存冲突；源加载也需隔离，不允许把模板对象登记进主场景。
-2. 在局部会话中构建临时 Scene 和编辑图；抑制自动替换宿主 runtime、向旧 Scene 注册及用户回调。复用对象图隔离构造，显式指定目标 Scene，检查根、全部组件、相机表、映射及引用。不能先用会污染当前场景的普通克隆，再靠 `addGameObject` 补登记。失败撤回部分注册、释放临时缓存和队列，原树继续可用。
+2. 宿主先从模板快照建立 §4 的身份表并重写内部引用。Core 显式指定临时 Scene，按最终身份延迟初始化并挂载，禁止自动替换宿主 runtime、向旧 Scene 注册或提前触发用户回调。检查根、全部组件、相机表、映射及引用。不能先用会污染当前场景的普通克隆，再靠 `addGameObject` 补登记。失败撤回部分注册、释放临时缓存和队列，原树继续可用。
 3. 宿主同步释放面板引用。主根 `removeFromParent()`，暂停主树更新、待启动队列和渲染；不卸载主 Scene。恢复 `setCurrentScene(host)`，宿主 `setRuntimeScene(temp)`，把 temp 场景根 `addChild` 到宿主业务根下，宿主重绑 Game RT 并校验相机。无相机显示空态，RT 未就绪不得提交空目标。失败逆序撤销并复挂主根。
 4. 验证只剩一个业务根，发布会话与临时场景，通知编辑器切文档、切栈和重建选择。孤立编辑禁止移除唯一编辑根、把对象挂到其外部或在主场景执行命令。
 
@@ -58,7 +58,7 @@ static Scene *getPrefabModeScene(); // 借用，仅会话有效时可用
 - **以旧模板为基线**。对主场景中 `PrefabInstance::getSourcePrefabUUID()` 匹配的实例逐个捕获属性、层级、外部引用、显式 `Modifications` 与模板映射。`PrefabOverrideUtil::collectOverrides` 仅比较映射中的可写属性，可能跳过缺项，不能作为结构差异表；需单独记录本地新增、删除、移动及组件变化。首次写回前固定“主实例当前对应的旧模板”，多次保存合并到最新成功版本，不将中间版本差异误判成本地覆盖。
 - **按稳定模板键做三方合并**。比较旧模板、新模板、实例本地修改。存续节点与组件保留实例 UUID 和外部连接；新增项每个实例分配独立身份，补齐引用；先建立新增父级和移动存续子项，再从叶到根删除，按最终顺序恢复兄弟和组件。保留本地新增与合法覆盖。被删目标仍有覆盖/外部依赖、双方改父冲突、类型不兼容或结构覆盖无法可靠表达时报告实例、模板键和路径，未解决前不得静默丢弃或局部提交。
 - **重建后再应用**。更新无覆盖属性，以 `setTemplateToInstanceMap` 同步运行时映射和 `MappedTemplateUUIDs`/`MappedInstanceUUIDs`；检查双数组等长、唯一、归属和完整性，重开后调用 `rebuildRuntimeMapFromSerializedUUIDs()` 校验。按具体模板对象 UUID 与反射属性名重放 `Modifications`。`applyModifications` 可能部分成功，外围必须能回滚整个批次；不能把丢失键当成功。
-- **同步和 Undo**。用同一对象图批次处理全部受影响实例。隔离编辑在返回主场景前同步；单项 Apply 在主文档内复用候选、文件事务与同步，成功才清来源实例的对应覆盖，其他实例覆盖不动。Revert 只改实例及该条覆盖。实际可序列化变化由 ED-03 记录一笔主文档事务，ED-19 更新其 dirty；主场景 Undo 不跨文档回写模板。同步成功才发送 `kEvtPrefabInstanceChanged`，无变化不清原栈。
+- **同步和 Undo**。宿主通过 `EditorEditService` 将全部受影响实例组织为一次主文档编辑，Core 仅保障单次挂载、摘除和映射更新的一致性。隔离编辑在返回主场景前同步；单项 Apply 在主文档内复用候选、文件事务与同步，成功才清来源实例的对应覆盖，其他实例覆盖不动。Revert 只改实例及该条覆盖。实际可序列化变化由 ED-03 记录一笔主文档事务，ED-19 更新其 dirty；主场景 Undo 不跨文档回写模板。同步成功才发送 `kEvtPrefabInstanceChanged`，无变化不清原栈。
 
 ## 6. 验收
 

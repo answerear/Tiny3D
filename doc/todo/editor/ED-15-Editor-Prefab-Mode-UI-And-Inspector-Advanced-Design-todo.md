@@ -93,7 +93,7 @@ private:
 | **`Edit -> Deselect All`** (`Shift+D`) | `SELECTION_MGR.getSelectionCount() > 0` | 调用 `SELECTION_MGR.clear()` |
 | **`Edit -> Select Children`** (`Shift+C`) | `SELECTION_MGR.getSelectionCount() > 0` | 收集所有已选节点自身及其全部子孙节点加入选集 |
 | **`Edit -> Invert Selection`** (`Ctrl+I`) | 工程已打开且场景非空 | 收集场景中所有非根 `GameObject`，剔除当前已在选集中的项，将补集设为新选集 |
-| **`GameObject -> Make Parent`** | 同一可写文档至少 2 个对象、活动项有效且非 Play | 以活动项为父；对其余对象剪枝，拒绝根、跨域和祖先环，保持世界变换，单次 `ScopedUndoTransaction("Make Parent")` 整批提交或回滚 |
+| **`GameObject -> Make Parent`** | 同一可写文档至少 2 个对象、活动项有效且非 Play | 以活动项为父；对其余对象剪枝，拒绝根、跨域和祖先环，保持世界变换，通过 ED-03 `EditorEditService.setParent` 整批提交或回滚 |
 
 ---
 
@@ -117,11 +117,11 @@ Project 双击 `.tprefab`、Inspector `[Open Prefab]`、Hierarchy 实例根 `[>]
 
 ### 3.3 模板与主场景实例同步
 
-进入时维护模板 GameObject/Component UUID 与临时编辑 UUID 的双向映射。保存保留源资产和存续模板身份，新增节点/组件只分配一次模板 UUID；重命名、改父或重排不换键。不能把克隆树直接当缓存模板或用名称/索引猜对应关系。
+`PrefabModeController` 复用 ED-03 `EditorObjectSnapshot` 采集模板基线，在 TinyEditor 会话内维护模板 GameObject/Component UUID 与临时编辑 UUID 的双向映射。进入前规划最终身份和引用，交 Core 延迟初始化并挂载。保存保留源资产和存续模板身份，新增节点/组件只分配一次模板 UUID；重命名、改父或重排不换键。不能把克隆树直接当缓存模板或用名称/索引猜对应关系。
 
 在写盘前基于旧模板捕获主场景中 `getSourcePrefabUUID()` 匹配的各实例差异，预检结构和属性合并；每次成功保存登记最新已提交版本，挂起主场景在恢复前统一同步，即使最后一次退出选的是 Don't Save。处理子树与组件增删、顺序和父级变化，保留存续实例 UUID、外部引用及本地覆盖；重建模板映射和序列化双数组，再重放 `Modifications`。删除命中覆盖、本地新增对象失去父级、类型变化或不支持的嵌套/Variant 时提示冲突并阻断，不静默删改。
 
-只在主场景可序列化数据实际变化时向其 ED-03 栈追加一笔可撤销同步，保留原有修改和历史，ED-19 依保存点更新 dirty；单纯切换不变脏。Undo 同步不能改写已保存的源资产，恢复旧实例值时保留其相对新模板的差异。成功发 `kEvtPrefabInstanceChanged` 并重建选集/Inspector；同步失败回滚整组实例、保留已保存版本与待同步记录，允许重试，不伪报已回到主场景。
+在 ED-20 的退出任务内，由 `EditorEditService` 按 ED-19 授权的主文档身份执行一次同步，不另投任务，不开放挂起文档的普通编辑入口。仅当主场景可序列化数据实际变化时发布一条历史，ED-19 依保存点更新 dirty；单纯切换不变脏。Undo 同步不能改写已保存的源资产，恢复旧实例值时保留其相对新模板的差异。成功发 `kEvtPrefabInstanceChanged` 并重建选集/Inspector；同步失败按 ED-03 §6 恢复整组实例，保留已保存版本与待同步记录，不伪报已回到主场景。
 
 ---
 
@@ -135,13 +135,13 @@ Project 双击 `.tprefab`、Inspector `[Open Prefab]`、Hierarchy 实例根 `[>]
 
 ### 4.2 多选混合编辑（Multi-Object Editing）
 当同一活动文档中选中多个有效 GameObject 且 Inspector 未锁定时：
-1. **Header**：显示 `"<N> GameObjects Selected"`，Active 复选框呈现三态（全开 / 全关 / 混合 `-`），点击后通过 1 个 `ScopedUndoTransaction` 批量切换全部选中物体；
+1. **Header**：显示 `"<N> GameObjects Selected"`，Active 复选框呈现三态（全开 / 全关 / 混合 `-`），点击后通过绑定完整选集的 `EditorPropertyHandle` 提交一次，由服务在安全点切换全部选中物体；
 2. **公共组件交集展示**：计算所有选中 `GameObject` 都共同拥有的 `Component` 类型交集（如 `Transform3D`、`Geometry`、`PointLight`）；同类型多实例须能唯一对应，歧义时禁用该组编辑，不能按无序表首项写入；
 3. **混合值（Mixed Value）渲染**：
    - 对交集组件的每个 RTTR 属性，比对所有选中对象的当前值：
      - 全部相等 → 正常显示该值；
      - 存在差异 → 使用 ImGui `ImGuiItemFlags_MixedValue` 显示 `"—"`（虚线混合态）；
-   - 一次字段编辑开启一笔 `ScopedUndoTransaction("Multi Edit " + propName)`，先记录每项原值和覆盖，预检写权限与类型，结束时显式提交。任一失败、取消或目标失效整批还原。`Transform3D` 拖拽按起始快照计算增量 `delta`，父子同选避免重复变换，保留相对间距。
+   - 一次字段编辑使用同一个多目标 `EditorPropertyHandle`，由 `EditorEditService` 预检写权限与类型、保存各目标原值及覆盖，确认时提交一次。任一失败、取消或目标失效整批还原。`Transform3D` 拖拽按起始快照计算增量 `delta`，父子同选避免重复变换，保留相对间距。
 
 ### 4.3 Prefab Override 逐属性高亮与单属性 `Revert` / `Apply`
 1. **覆盖缓存**：从 `PrefabUtility::getPrefabRoot` 解析实例及模板映射；先核对映射完整性，再用 `PrefabOverrideUtil::collectOverrides(sourcePrefab, prefabInst, mCurrentOverrides)` 收集差异。按文档、实例、模板版本隔离缓存；编辑、同步及 Undo 后失效。缺映射不视为“无覆盖”。
@@ -149,8 +149,8 @@ Project 双击 `.tprefab`、Inspector `[Open Prefab]`、Hierarchy 实例根 `[>]
    - 若命中覆盖，在属性行最左侧绘制 **2px 亮蓝色竖条**，属性标签加粗或蓝字高亮。模板键必须定位具体 GameObject 或组件；属性路径按现有反射属性粒度，不承诺能独立覆盖向量分量。
 3. **属性右键菜单（逐项精准控制）**：
    - 在带覆盖的属性行上右键，弹出上下文菜单：
-     - **`Revert '<PropName>'`**：按模板 UUID 和反射属性查原值，在 `ScopedUndoTransaction` 内写回并验证成功后只清该条 `Modifications`；属性前后值与覆盖记录一起撤销/重做。现有 `PrefabInstance::revert` 在部分失败路径仍会删记录，不能直接当作事务。
-     - **`Apply '<PropName>' to Prefab '<PrefabName>'`**：仅对单个明确可写目标开放。确认会改源资产，校验 ED-19 未有冲突编辑；只在隔离候选中用 `PrefabOverrideUtil::writeModificationToObject` 写该项，复用 Core 保存事务及 §3.3 同步。成功后清来源实例该项，其他实例保留各自覆盖；失败不清覆盖、不污染缓存模板。不能调用全量 `applyToPrefabAsset()` 代替。场景 Undo 不承诺回滚已写盘的 `.tprefab`。
+     - **`Revert '<PropName>'`**：按模板 UUID 和反射属性查原值，通过 `EditorEditService` 一次提交属性恢复和对应 `Modifications` 清除；属性前后值与覆盖记录一起撤销/重做。现有 `PrefabInstance::revert` 在部分失败路径仍会删记录，不能直接当作事务。
+     - **`Apply '<PropName>' to Prefab '<PrefabName>'`**：仅对单个明确可写目标开放。确认会改源资产，校验 ED-19 未有冲突编辑；只在隔离候选中用 `PrefabOverrideUtil::writeModificationToObject` 写该项，复用 Prefab 保存流程、ED-06 文件事务及 §3.3 的实例合并策略，在当前主文档内同步。成功后清来源实例该项，其他实例保留各自覆盖；失败不清覆盖、不污染缓存模板。不能调用全量 `applyToPrefabAsset()` 代替。场景 Undo 不回滚已写盘的 `.tprefab`。
 
 现有 Apply All / Revert All 也需走同一验证与回滚路径，未接入前禁用不安全入口。结构冲突、无损编解码不可用、只读、嵌套边界不明或多选来源不同均禁用逐项操作并提示原因。
 

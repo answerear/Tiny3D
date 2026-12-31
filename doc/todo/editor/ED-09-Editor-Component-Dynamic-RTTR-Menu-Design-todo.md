@@ -75,9 +75,9 @@ enum class ComponentCategory : uint8_t
   - 不满足 Skybox、Camera、Canvas 的宿主或数量限制时置灰并说明原因。
 - **点击回调**：
   - 菜单、Inspector、ED-08 都提交同一个添加命令，参数为文档标识、宿主 UUID、候选全名及目录代次，无须打开 Inspector 才能执行：
-    1. 在安全点校验文档和代次，重取对象、解析当前候选并复查全部准入与宿主限制，通过后才调用 `go->addComponent(type)`；
-    2. 在一个 ED-03 事务内完成组件及配套初始化，记录 `ComponentLifecycleOp(kAdd)`（含初始化后属性）；失败回滚本次新增项，不记录撤销、不标脏；
-    3. 成功后经 ED-19 `EditorDocumentManager` 标记对应文档已修改，通知 Inspector 展开新组件。
+    1. 命令只调用 ED-03 `EditorEditService.addComponent`；服务在安全点校验文档和代次，重取对象、解析当前候选并复查全部准入与宿主限制；
+    2. 服务在一次编辑中通过 Core 受控挂载完成组件及配套初始化，自动生成 `ComponentLifecycleOp(kAdd)`（含初始化后属性）；失败撤回本次新增项，不记录撤销、不标脏；
+    3. ED-03 提交成功后报告 ED-19 `EditorDocumentManager`，通知 Inspector 展开新组件。菜单不直接创建实例或补录历史。
 
 ### 3.3 `UIMainWindow` 动态菜单构建方式
 - `ID_MENU_COMPONENT` 和分类 Popup 只组织层级，不注册命令。固定入口通过 `toCommandID(EditorCommandID::ID_CMD_COMPONENT_ADD)` 关联打开选择器的命令。

@@ -1,7 +1,7 @@
 # ED-02 设计与实现计划：Scene 视口完整交互与视图对齐菜单项
 
 > **对应任务**：`ED-02`（深化并扩展旧草案 `doc/todo/T5-5-Editor-SceneView-Camera-Picking-Gizmo-Plan-todo.md`）  
-> **协同任务**：`ED-01`（快捷键路由 `F`/`Shift+F`/`Q`/`W`/`E`/`R`）、`ED-03`（Gizmo 变换结束写入 `UndoManager`）  
+> **协同任务**：`ED-01`（快捷键路由 `F`/`Shift+F`/`Q`/`W`/`E`/`R`）、`ED-03`（Gizmo 复用 `EditorEditService` 连续编辑会话）
 > **覆盖缺失菜单项**：
 > - `Edit -> Frame Selected`（`ID_MENU_ITEM_FRAME_SELECTED`，`F`）
 > - `Edit -> Lock View to Selected`（`ID_MENU_ITEM_LOCK_VIEW_TO_SELECTED`，`Shift+F`）
@@ -111,11 +111,10 @@
 2. **矩阵转换桥接**：
    - `buildGuizmoViewMatrix(camera, float outView[16])` 与 `buildGuizmoProjMatrix(camera, float outProj[16])`：输出列主序视图矩阵和对应的标准透视或正交投影；
    - 读取选中节点 `Transform3D` 的世界矩阵转成 `float worldMat[16]` 传入 `ImGuizmo::Manipulate(...)`；
-   - 编辑态若返回值为 `true`：按 `local = inverse(parentWorld) * newWorld` 反算局部矩阵，分解后写回 `Transform3D`；父矩阵不可逆时取消写入。Play（含暂停）只保留观察和选择。
-3. **与 `ED-03` `UndoManager` 无缝衔接**：
-   - 检测 `bool isUsing = ImGuizmo::IsUsing();`：
-     - `false -> true`（按下 Gizmo 手柄瞬间）：缓存选中节点的旧局部 `(pos, rot, scale)`；
-     - `true -> false`（松开手柄瞬间）：若值发生变化，通过 `ScopedUndoTransaction("Transform " + go->getName())` 一次性录制变更后的 `Position` / `Orientation` / `Scaling`（仅 1 条 Undo 历史！）。
+   - 编辑态若返回值为 `true`：按 `local = inverse(parentWorld) * newWorld` 反算局部矩阵，分解为候选局部 TRS。Play（含暂停）只保留观察和选择。
+3. **按 ED-03 §5 处理 `ImGuizmo::IsUsing()` 边沿**：
+   - 按下时通过 `EditorEditService` 开启会话，服务先捕获每个目标的旧局部 TRS，再接收首帧和后续预览值。
+   - 松开时确认一次，有变化才生成一条历史，不重复写入或补录。Esc、父矩阵不可逆、目标失效或预览失败时取消并恢复全部旧值。
 
 ### 3.5 辅助线框（Grid + Selection AABB）
 
@@ -135,8 +134,8 @@ Q/W/E/R 使用 ED-01 §6 的 `ID_CMD_SCENE_TOOL_*`，工具栏与快捷键共用
 |-------------|----------|----------|-----------|
 | **`Edit -> Frame Selected`**<br/>(`ID_MENU_ITEM_FRAME_SELECTED`, `F`) | 选中任意 `GameObject` | 派发 `kEvtFrameSelected`（新增于 `EditorEventDefine.h`）至 `UISceneWindow`：`SceneCameraController::frameGameObject(go)` 计算目标包围球中心 `center` 与半径 `R`（无 `Bound` 时默认 `R = 1.5f`），设置 `mPivotPoint = center`，在 0.25s 内平滑插值将相机移至 `center - forward * (R / sin(fovY * 0.5f) * 1.2f)` | 纯视图操作，不入 Undo 栈 |
 | **`Edit -> Lock View to Selected`**<br/>(`ID_MENU_ITEM_LOCK_VIEW_TO_SELECTED`, `Shift+F`) | 选中任意 `GameObject`（Checkable 菜单项） | 切换 `SceneCameraController::toggleLockToSelected(go->getUUID())`；开启时先自动执行一次 `frameGameObject`，此后每帧跟随目标世界位移；再按 `Shift+F` 或手动漫游时自动取消勾选 | 纯视图操作，不入 Undo 栈 |
-| **`GameObject -> Move To View`**<br/>(`ID_MENU_ITEM_MOVE_TO_VIEW`, `Ctrl+Alt+F`) | 选中非根 `GameObject` 且非 Play 态 | 将选中物体的世界坐标移动到编辑器相机当前 `mPivotPoint`（若无明确 pivot 则取 `cameraEye + cameraForward * 5.0f`），反算局部 `Position` 写回 `Transform3D` | 开启 `ScopedUndoTransaction("Move To View")` 录制 `PropertyOp("Position")` |
-| **`GameObject -> Align With View`**<br/>(`ID_MENU_ITEM_ALIGN_WITH_VIEW`, `Ctrl+Shift+F`) | 选中非根 `GameObject` 且非 Play 态 | 将选中物体的世界位置与世界朝向同步对齐到编辑器相机当前的 `worldPosition` 与 `worldOrientation`（极常用于把 `Main Camera` 对齐到当前 Scene 视角！） | 开启 `ScopedUndoTransaction("Align With View")` 录制 `Position` + `Orientation` |
+| **`GameObject -> Move To View`**<br/>(`ID_MENU_ITEM_MOVE_TO_VIEW`, `Ctrl+Alt+F`) | 选中非根 `GameObject` 且非 Play 态 | 以编辑器相机当前 `mPivotPoint` 为目标（无明确 pivot 则取 `cameraEye + cameraForward * 5.0f`），反算局部 `Position` | 通过 `EditorEditService.setProperty` 提交一次 |
+| **`GameObject -> Align With View`**<br/>(`ID_MENU_ITEM_ALIGN_WITH_VIEW`, `Ctrl+Shift+F`) | 选中非根 `GameObject` 且非 Play 态 | 将选中物体的世界位置与世界朝向对齐到编辑器相机的 `worldPosition` 与 `worldOrientation` | 通过 `EditorEditService` 一次提交 `Position` 和 `Orientation` |
 | **`GameObject -> Align View to Selected`**<br/>(`ID_MENU_ITEM_ALIGN_VIEW_TO_SELECTED`) | 选中任意 `GameObject` | 与上一项相反：将编辑器相机的世界位置和朝向直接对齐到选中物体的 `Transform3D`（常用于预览场景中某台 `Camera` 看到的视角） | 纯视图操作，不入 Undo 栈 |
 
 ---

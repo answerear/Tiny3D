@@ -4,7 +4,7 @@
 >
 > **依赖**：ED-00 平台对话框、ED-01 `ImShortcutManager`、ED-03 文档 Undo、ED-06 文件事务、ED-15 阶段 A 选择服务、ED-19 `EditorDocumentManager`、ED-20 `EditorTaskManager`。
 >
-> **Core 配套**：[资源热重载](../core/Core-Resource-Hot-Reload-todo.md)、[Prefab 模式生命周期](../core/Core-Prefab-Mode-Lifecycle-todo.md)；对象恢复原语与 ED-03/03B 共用 [Core 对象生命周期](../core/Core-Editor-Object-Lifecycle-todo.md)。
+> **恢复分工**：ED-19 管回退点，TinyEditor 复用 [ED-03 快照与恢复计划](ED-03-Editor-Undo-Redo-System-Design-todo.md)。Core 提供[精确对象操作与生命周期](../core/Core-Editor-Object-Lifecycle-todo.md)、[资源热重载](../core/Core-Resource-Hot-Reload-todo.md)和 [Prefab 模式生命周期](../core/Core-Prefab-Mode-Lifecycle-todo.md)。
 >
 > **覆盖缺失菜单项**：
 > - `File -> New Scene`（`ID_MENU_ITEM_NEW_SCENE`，`Ctrl+N`）

@@ -1,7 +1,7 @@
 # ED-06 设计与实现计划：Hierarchy & Project 面板断点接线与 Assets 文件操作菜单
 
 > **对应任务**：`ED-06`（深化并大幅扩展旧草案 `doc/todo/T5-3-Editor-Hierarchy-Project-Wiring-Plan-todo.md`）  
-> **前置与协同任务**：`ED-00`（`doc/todo/platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md`：`T3D_SYSTEM_SERVICES` 跨平台资源管理器定位/打开、`Dir::moveToTrash` 跨平台回收站）、`ED-01`（`F2` 重命名 / `Del` 删除 / `Ctrl+R` 刷新）、`ED-03`（Hierarchy 重命名/Reparent/创建/删除走 `UndoManager`）、`ED-04`（双击 `.tscene` 走 `PROJECT_MGR.openScene`）  
+> **前置与协同任务**：`ED-00`（`doc/todo/platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md`：`T3D_SYSTEM_SERVICES` 跨平台资源管理器定位/打开、`Dir::moveToTrash` 跨平台回收站）、`ED-01`（`F2` 重命名 / `Del` 删除 / `Ctrl+R` 刷新）、`ED-03`（Hierarchy 重命名/Reparent/创建/删除走 `EditorEditService`）、`ED-04`（双击 `.tscene` 走 `PROJECT_MGR.openScene`）
 > **覆盖缺失菜单项**：
 > - `Assets -> Show in Explorer`（`ID_MENU_ITEM_SHOW_IN_EXPLORER`）
 > - `Assets -> Open`（`ID_MENU_ITEM_OPEN`）
@@ -28,7 +28,7 @@
    旧草案 `T5-3` 误写为传递 `&uuid, sizeof(UUID)` 二进制结构。实际源码 `ImPropertyDrawer.cpp:510-520` 明确约定：
    - Payload 类型名：`const char * const kAssetPayload = "T3D_ASSET_UUID";`
    - 负载内容：**`UUID::toString()` 的 UTF-8 字符串字节（不含多余 `\0` 或兼容 `String(data, size)`）**，接收端用 `uuid.fromString(text)` 解析！
-   - `ImPropertyDrawer.cpp:1080-1086` 接收后直接赋值；字符串可解析不意味着资产类型匹配。提交前须在当前工程资产树和内置树按 UUID 解析，校验槽位期望的 `Meta::Type`，拒绝无效、过期、错类型和文件夹，成功后才经属性写入和 ED-03 录制一次 Undo。
+   - `ImPropertyDrawer.cpp:1080-1086` 接收后直接赋值；字符串可解析不意味着资产类型匹配。提交前须在当前工程资产树和内置树按 UUID 解析，校验槽位期望的 `Meta::Type`，拒绝无效、过期、错类型和文件夹。通过后经 ED-03 `EditorPropertyHandle` 提交一次资产替换，控件不直接写入。
 2. **`UIHierarchyWindow.cpp` 的 5 处断点**：
    - 工具栏 `+` 按钮回调为空（`:48`）、搜索框只打 Debug 日志（`:64`）、搜索跳转按钮回调为空（`:81`）；
    - 右键 `treeNodeRClicked` 为空（`:450`）；
@@ -93,19 +93,19 @@
 ### 3.3 双击 / `F2` 原地内联重命名
 - 在 `UIHierarchyView` 维护 `UUID mRenamingUUID` 与 `char mRenameBuf[256]`；
 - 收到 `Edit -> Rename`（`F2`）或双击已选中节点标签时进入内联编辑：该节点绘制 `ImGui::InputText("##HierarchyRename", ...)` 并自动聚焦（`SetKeyboardFocusHere`）；
-- 按 `Enter` 或失焦只提交一次：复核文档、UUID、可编辑性及新名称，实际写入名称后经 ED-03 记录旧/新值，再刷新树和 ED-19 脏状态；仅记录 Undo 不代表已修改对象。`Esc`、切文档或目标失效均取消。
+- 按 `Enter` 或失焦只提交一次：复核文档、UUID、可编辑性及新名称，通过 `EditorEditService.setProperty` 提交 Name，由 ED-03 捕获旧值、写入并在成功后刷新树和报告 ED-19。`Esc`、切文档或目标失效均取消。
 
 ### 3.4 拖拽改父子（Reparent）与同级排序 + 接收 Project 资产拖入
 1. **内部节点拖拽（Payload `"T3D_HIERARCHY_GO_UUID"`）**：
    - **循环祖先防呆检查（红线）**：拖放前必须检查目标父节点不能是拖拽节点自身或其任意子孙节点，否则会形成环状树导致无限递归死循环！
    - 依据落点在目标节点的上 25% / 中 50% / 下 25%：
      - **中间 50%**：将 `dragged` 设为 `target` 的最后一个子节点；
-     - **上 25% / 下 25%**：将 `dragged` 设为 `target->getParent()` 的子节点，并排在 `target` 之前或之后（使用 `ED-03` 中的 `attachChildAtIndex` 同步维护 `TreeNode` 双向链表与 `mChildrenUUID`）；
-   - 操作前按文档 ID 和 UUID 重解源与目标，拒绝场景根、跨文档、只读或已销毁目标；同父移动按摘除后的索引计算，保持世界变换，不能安全转换则取消。帧末通过 ED-03 的层级操作同步层级激活状态，成功后录制 `HierarchyReparentOp`，由 ED-19 更新脏状态。
+     - **上 25% / 下 25%**：以 `target->getParent()` 为新父级，排在 `target` 之前或之后；
+   - 按文档 ID 和 UUID 重解源与目标，拒绝场景根、跨文档、只读或已销毁目标。通过 `EditorEditService.setParent` 提交位置和保持世界变换的意图；服务按摘除后的索引规划，不能安全转换则取消。Core 在帧末同步 `TreeNode` 双向链表、`mChildrenUUID` 与活动状态，ED-03 成功后发布历史并报告 ED-19。
 2. **外部 Project 资产拖入（Payload `"T3D_ASSET_UUID"`）**：
    - 接收到资产 UUID 后，通过 `AssetNode` 查找其 `Meta::Type`：
-     - **`Meta::Type::kPrefab`**：加载对应 `Prefab`，调用 `prefab->instantiate(currentScene, targetParentNode)`，挂入场景并录制 `GameObjectLifecycleOp(kCreate)`；
-     - **`Meta::Type::kMesh`**：创建新 `GameObject` + `Transform3D` + `Geometry`（绑定该 Mesh UUID + 默认材质）+ `AabbBound`，挂入场景并录制 `GameObjectLifecycleOp(kCreate)`。
+     - **`Meta::Type::kPrefab`**：通过 `EditorEditService` 提交源 Prefab UUID 和目标父级，由服务规划实例身份、引用及受控挂载，保留模板映射；
+     - **`Meta::Type::kMesh`**：通过同一服务一次创建 `GameObject` + `Transform3D` + `Geometry`（绑定该 Mesh UUID + 默认材质）+ `AabbBound`。两种拖入均在成功后生成一条创建历史。
 
 ---
 
