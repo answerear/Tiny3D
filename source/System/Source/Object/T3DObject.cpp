@@ -35,7 +35,11 @@ namespace Tiny3D
     Object::Object()
         : mReferCount(0)
     {
-        ObjectTracer::getInstance().addObject(this);
+        // 进程退出时静态登记表可能晚于 ObjectTracer 析构，此时单例指针已为空
+        if (ObjectTracer *tracer = ObjectTracer::getInstancePtr())
+        {
+            tracer->addObject(this);
+        }
     }
 
     //--------------------------------------------------------------------------
@@ -45,7 +49,10 @@ namespace Tiny3D
 #if T3D_TRACE_OBJECT
         T3D_LOG_INFO("System", "%s - Class : %s, Pointer : 0x%016p", __FUNCTION__, mClsName.c_str(), this);
 #endif
-        ObjectTracer::getInstance().removeObject(this);
+        if (ObjectTracer *tracer = ObjectTracer::getInstancePtr())
+        {
+            tracer->removeObject(this);
+        }
     }
 
     //--------------------------------------------------------------------------
