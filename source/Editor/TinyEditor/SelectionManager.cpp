@@ -74,7 +74,7 @@ namespace Tiny3D
             }
 
             GameObject *obj = nullptr;
-            return T3D_SUCCEEDED(EditorObjectAccess::resolveGameObject(scene, key.id, obj))
+            return T3D_SUCCEEDED(EditorObjectAccess::resolveGameObject(*scene, key.id, obj))
                 && obj != nullptr;
         }
 
@@ -412,7 +412,7 @@ namespace Tiny3D
             }
 
             GameObject *obj = nullptr;
-            if (T3D_FAILED(EditorObjectAccess::resolveGameObject(scene, uuid, obj)))
+            if (T3D_FAILED(EditorObjectAccess::resolveGameObject(*scene, uuid, obj)))
             {
                 return nullptr;
             }
