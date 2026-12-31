@@ -32,6 +32,8 @@
 #include "Generated/HDRBloomComputeShaders_gl4.h"
 #elif defined(T3D_OS_LINUX)
 #include "Generated/HDRBloomComputeShaders_gl4.h"
+#elif defined(T3D_OS_OSX)
+#include "Generated/HDRBloomComputeShaders_msl_osx.h"
 #endif
 
 #define LOG_TAG_APP     "APP"
@@ -44,12 +46,19 @@ namespace Tiny3D
 #if defined(T3D_OS_WINDOWS)
         #define T3D_HDR_BLOOM_HLSL_BLOB(sym)    makeTextShaderBlob(HDRBloomComputeGenerated::sym)
         #define T3D_HDR_BLOOM_GL_BLOB(sym)      makeTextShaderBlob(HDRBloomComputeGenerated::sym##_GL)
+        #define T3D_HDR_BLOOM_MSL_BLOB(sym)     SampleShaderBlob {}
 #elif defined(T3D_OS_LINUX)
         #define T3D_HDR_BLOOM_HLSL_BLOB(sym)    SampleShaderBlob {}
         #define T3D_HDR_BLOOM_GL_BLOB(sym)      makeTextShaderBlob(HDRBloomComputeGenerated::sym##_GL)
+        #define T3D_HDR_BLOOM_MSL_BLOB(sym)     SampleShaderBlob {}
+#elif defined(T3D_OS_OSX)
+        #define T3D_HDR_BLOOM_HLSL_BLOB(sym)    SampleShaderBlob {}
+        #define T3D_HDR_BLOOM_GL_BLOB(sym)      SampleShaderBlob {}
+        #define T3D_HDR_BLOOM_MSL_BLOB(sym)     makeTextShaderBlob(HDRBloomComputeGenerated::sym##_MSL_OSX)
 #else
         #define T3D_HDR_BLOOM_HLSL_BLOB(sym)    SampleShaderBlob {}
         #define T3D_HDR_BLOOM_GL_BLOB(sym)      SampleShaderBlob {}
+        #define T3D_HDR_BLOOM_MSL_BLOB(sym)     SampleShaderBlob {}
 #endif
 
         bool makeComputeSourceSet(HDRBloomKernel kernel, PixelFormat format, SampleShaderSourceSet &outSet)
@@ -67,12 +76,14 @@ namespace Tiny3D
                     outSet.shaderId = "hdr_bloom_upsample_cs[rgba16f]";
                     outSet.hlsl = T3D_HDR_BLOOM_HLSL_BLOB(HDR_BLOOM_UPSAMPLE_CS_RGBA16F);
                     outSet.glsl = T3D_HDR_BLOOM_GL_BLOB(HDR_BLOOM_UPSAMPLE_CS_RGBA16F);
+                    outSet.mslMacOS = T3D_HDR_BLOOM_MSL_BLOB(HDR_BLOOM_UPSAMPLE_CS_RGBA16F);
                 }
                 else
                 {
                     outSet.shaderId = "hdr_bloom_downsample_cs[rgba16f]";
                     outSet.hlsl = T3D_HDR_BLOOM_HLSL_BLOB(HDR_BLOOM_DOWNSAMPLE_CS_RGBA16F);
                     outSet.glsl = T3D_HDR_BLOOM_GL_BLOB(HDR_BLOOM_DOWNSAMPLE_CS_RGBA16F);
+                    outSet.mslMacOS = T3D_HDR_BLOOM_MSL_BLOB(HDR_BLOOM_DOWNSAMPLE_CS_RGBA16F);
                 }
                 return true;
 
@@ -82,12 +93,14 @@ namespace Tiny3D
                     outSet.shaderId = "hdr_bloom_upsample_cs[rgba32f]";
                     outSet.hlsl = T3D_HDR_BLOOM_HLSL_BLOB(HDR_BLOOM_UPSAMPLE_CS_RGBA32F);
                     outSet.glsl = T3D_HDR_BLOOM_GL_BLOB(HDR_BLOOM_UPSAMPLE_CS_RGBA32F);
+                    outSet.mslMacOS = T3D_HDR_BLOOM_MSL_BLOB(HDR_BLOOM_UPSAMPLE_CS_RGBA32F);
                 }
                 else
                 {
                     outSet.shaderId = "hdr_bloom_downsample_cs[rgba32f]";
                     outSet.hlsl = T3D_HDR_BLOOM_HLSL_BLOB(HDR_BLOOM_DOWNSAMPLE_CS_RGBA32F);
                     outSet.glsl = T3D_HDR_BLOOM_GL_BLOB(HDR_BLOOM_DOWNSAMPLE_CS_RGBA32F);
+                    outSet.mslMacOS = T3D_HDR_BLOOM_MSL_BLOB(HDR_BLOOM_DOWNSAMPLE_CS_RGBA32F);
                 }
                 return true;
 
@@ -97,12 +110,14 @@ namespace Tiny3D
                     outSet.shaderId = "hdr_bloom_upsample_cs[r11g11b10f]";
                     outSet.hlsl = T3D_HDR_BLOOM_HLSL_BLOB(HDR_BLOOM_UPSAMPLE_CS_R11G11B10F);
                     outSet.glsl = T3D_HDR_BLOOM_GL_BLOB(HDR_BLOOM_UPSAMPLE_CS_R11G11B10F);
+                    outSet.mslMacOS = T3D_HDR_BLOOM_MSL_BLOB(HDR_BLOOM_UPSAMPLE_CS_R11G11B10F);
                 }
                 else
                 {
                     outSet.shaderId = "hdr_bloom_downsample_cs[r11g11b10f]";
                     outSet.hlsl = T3D_HDR_BLOOM_HLSL_BLOB(HDR_BLOOM_DOWNSAMPLE_CS_R11G11B10F);
                     outSet.glsl = T3D_HDR_BLOOM_GL_BLOB(HDR_BLOOM_DOWNSAMPLE_CS_R11G11B10F);
+                    outSet.mslMacOS = T3D_HDR_BLOOM_MSL_BLOB(HDR_BLOOM_DOWNSAMPLE_CS_R11G11B10F);
                 }
                 return true;
 
@@ -113,12 +128,14 @@ namespace Tiny3D
                     outSet.shaderId = "hdr_bloom_upsample_cs[rgba8]";
                     outSet.hlsl = T3D_HDR_BLOOM_HLSL_BLOB(HDR_BLOOM_UPSAMPLE_CS_RGBA8);
                     outSet.glsl = T3D_HDR_BLOOM_GL_BLOB(HDR_BLOOM_UPSAMPLE_CS_RGBA8);
+                    outSet.mslMacOS = T3D_HDR_BLOOM_MSL_BLOB(HDR_BLOOM_UPSAMPLE_CS_RGBA8);
                 }
                 else
                 {
                     outSet.shaderId = "hdr_bloom_downsample_cs[rgba8]";
                     outSet.hlsl = T3D_HDR_BLOOM_HLSL_BLOB(HDR_BLOOM_DOWNSAMPLE_CS_RGBA8);
                     outSet.glsl = T3D_HDR_BLOOM_GL_BLOB(HDR_BLOOM_DOWNSAMPLE_CS_RGBA8);
+                    outSet.mslMacOS = T3D_HDR_BLOOM_MSL_BLOB(HDR_BLOOM_DOWNSAMPLE_CS_RGBA8);
                 }
                 return true;
 
