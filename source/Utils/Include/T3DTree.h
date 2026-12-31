@@ -72,7 +72,7 @@ namespace Tiny3D
 
         virtual bool addChild(pointer_t node, const Action &action)
         {
-            if (node == nullptr)
+            if (node == nullptr || node == static_cast<pointer_t>(this))
             {
                 return false;
             }
@@ -105,38 +105,60 @@ namespace Tiny3D
 
         virtual bool insertAfterChild(pointer_t prevNode, pointer_t node, const Action &action)
         {
-            if (node == nullptr)
+            if (node == nullptr || node == static_cast<pointer_t>(this))
             {
                 return false;
             }
 
-            auto it = mChildrenMap.find(prevNode->getKey());
-            if (it == mChildrenMap.end())
+            if (node->mParent != nullptr)
             {
                 return false;
+            }
+
+            if (prevNode != nullptr)
+            {
+                auto it = mChildrenMap.find(prevNode->getKey());
+                if (it == mChildrenMap.end()
+                    || it->second != prevNode
+                    || prevNode->mParent != static_cast<pointer_t>(this))
+                {
+                    return false;
+                }
             }
 
             auto rval = mChildrenMap.emplace(node->getKey(), node);
-            if (rval.second)
+            if (!rval.second)
             {
-                if (prevNode == nullptr)
-                {
-                    // 插入头
-                    mChildren.emplace_front(node);
-                    node->mSelfItr = mChildren.begin();
-                }
-                else
-                {
-                    node->mSelfItr = mChildren.insert(std::next(prevNode->mSelfItr), node);
-                }
-                
-                if (action != nullptr)
-                {
-                    action(node);
-                }
+                return false;
             }
-            
-            return rval.second;
+
+            if (prevNode == nullptr)
+            {
+                // 空前驱表示头插
+                mChildren.emplace_front(node);
+                node->mSelfItr = mChildren.begin();
+            }
+            else
+            {
+                auto prevListItr = std::find(mChildren.begin(), mChildren.end(), prevNode);
+                if (prevListItr == mChildren.end())
+                {
+                    mChildrenMap.erase(rval.first);
+                    return false;
+                }
+                prevNode->mSelfItr = prevListItr;
+                node->mSelfItr = mChildren.insert(std::next(prevListItr), node);
+            }
+
+            node->mParent = static_cast<pointer_t>(this);
+            mIsDirty = true;
+
+            if (action != nullptr)
+            {
+                action(node);
+            }
+
+            return true;
         }
 
         virtual bool insertAfterChild(pointer_t prevNode, pointer_t node)
@@ -150,15 +172,21 @@ namespace Tiny3D
             if (node != nullptr)
             {
                 auto itr = mChildrenMap.find(node->getKey());
-                if (itr != mChildrenMap.end())
+                if (itr != mChildrenMap.end() && itr->second == node)
                 {
+                    smart_pointer_t holder = node;
                     if (action != nullptr)
                     {
                         action(node);
                     }
                     
                     node->mParent = nullptr;
-                    mChildren.remove(node);
+                    auto listItr = std::find(mChildren.begin(), mChildren.end(), node);
+                    if (listItr != mChildren.end())
+                    {
+                        mChildren.erase(listItr);
+                    }
+                    node->mSelfItr = ChildrenItr{};
                     mChildrenMap.erase(itr);
                     mIsDirty = true;
                     ret = true;
@@ -184,7 +212,12 @@ namespace Tiny3D
                 }
 
                 node->mParent = nullptr;
-                mChildren.remove(node);
+                auto listItr = std::find(mChildren.begin(), mChildren.end(), node);
+                if (listItr != mChildren.end())
+                {
+                    mChildren.erase(listItr);
+                }
+                node->mSelfItr = ChildrenItr{};
                 mChildrenMap.erase(itr);
                 mIsDirty = true;
                 return node;
@@ -207,25 +240,34 @@ namespace Tiny3D
         
         virtual void removeAllChildren(const Action &removeAction, const Action &deleteAction = nullptr)
         {
-            auto itr = mChildren.rbegin();
-            while (itr != mChildren.rend())
+            TArray<smart_pointer_t> snapshot;
+            snapshot.reserve(mChildren.size());
+            for (auto itr = mChildren.rbegin(); itr != mChildren.rend(); ++itr)
             {
-                auto itrCur = itr++;
+                snapshot.push_back(*itr);
+            }
+
+            for (auto &child : snapshot)
+            {
+                if (child == nullptr)
+                {
+                    continue;
+                }
 
                 if (removeAction != nullptr)
                 {
-                    removeAction(*itrCur);
+                    removeAction(child);
                 }
 
-                (*itrCur)->mParent = nullptr;
+                child->mParent = nullptr;
+                child->mSelfItr = ChildrenItr{};
                 
                 if (deleteAction != nullptr)
                 {
-                    deleteAction(*itrCur);
+                    deleteAction(child);
                 }
             }
 
-            mSelfItr = mChildren.end();
             mChildrenMap.clear();
             mChildren.clear();
             mIsDirty = true;
