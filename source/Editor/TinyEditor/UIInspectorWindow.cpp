@@ -26,6 +26,9 @@
 #include "UIInspectorWindow.h"
 #include "EditorEventDefine.h"
 #include "GUIExtension/ImGuiExtension.h"
+#include "Documents/EditorDocumentManager.h"
+#include "SelectionManager.h"
+#include "Edit/EditorEditService.h"
 #include <algorithm>
 #include <cstring>
 #include <utility>
@@ -129,7 +132,12 @@ namespace Tiny3D
 
     void UIInspectorWindow::onDestroy()
     {
+        if (EditorEditService::getInstancePtr() != nullptr)
+        {
+            EDIT_SERVICE.finishAllContinuousEdits(true);
+        }
         mSelectedGameObject = nullptr;
+        mSelectedGameObjectUUID = UUID::INVALID;
 
         unregisterAllEvent();
 
@@ -140,15 +148,24 @@ namespace Tiny3D
 
     bool UIInspectorWindow::onGameObjectSelected(EventParam *param, TINSTANCE sender)
     {
+        // 选中目标切换前收敛之前的连续编辑会话，防止失焦/控件消失挂死
+        if (EditorEditService::getInstancePtr() != nullptr)
+        {
+            EDIT_SERVICE.finishAllContinuousEdits(true);
+        }
+
         if (param == nullptr)
         {
             mSelectedGameObject = nullptr;
+            mSelectedGameObjectUUID = UUID::INVALID;
             return true;
         }
 
         EventParamGameObjectSelected *para
             = static_cast<EventParamGameObjectSelected *>(param);
         mSelectedGameObject = para->arg1;
+        mSelectedGameObjectUUID = (mSelectedGameObject != nullptr)
+            ? mSelectedGameObject->getUUID() : UUID::INVALID;
 
         return true;
     }
@@ -157,6 +174,19 @@ namespace Tiny3D
 
     void UIInspectorWindow::onGUI()
     {
+        // 优先从 SelectionManager 实时解析当前活动文档中的主选对象（避免 Undo/Redo 后残留旧对象）
+        if (EditorDocumentManager::getInstancePtr() != nullptr
+            && SelectionManager::getInstancePtr() != nullptr)
+        {
+            const DocumentKey activeDoc = DOCUMENT_MGR.getActiveDocument();
+            if (activeDoc.isValid())
+            {
+                GameObject *resolved = SELECTION_MGR.resolvePrimaryGameObject(activeDoc);
+                mSelectedGameObject = resolved;
+                mSelectedGameObjectUUID = (resolved != nullptr) ? resolved->getUUID() : UUID::INVALID;
+            }
+        }
+
         if (mSelectedGameObject == nullptr)
         {
             ImGui::TextDisabled("No game object selected.");
@@ -181,12 +211,21 @@ namespace Tiny3D
     void UIInspectorWindow::drawHeader()
     {
         GameObject *gameObject = mSelectedGameObject;
+        const DocumentKey activeDoc = (EditorDocumentManager::getInstancePtr() != nullptr)
+            ? DOCUMENT_MGR.getActiveDocument() : DocumentKey{};
 
         bool active = gameObject->isActive();
         if (ImGui::Checkbox("##Active", &active))
         {
-            gameObject->setActive(active);
-            notifySceneModified();
+            if (activeDoc.isValid() && EditorEditService::getInstancePtr() != nullptr)
+            {
+                EDIT_SERVICE.setGameObjectsActive(activeDoc, { gameObject->getUUID() }, active);
+            }
+            else
+            {
+                gameObject->setActive(active);
+                notifySceneModified();
+            }
         }
 
         ImGui::SameLine();
@@ -199,14 +238,20 @@ namespace Tiny3D
         ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::InputText("##Name", name, kNameBufferSize))
         {
-            // setName() 是 protected，只能借助反射写回
-            RTTRObject instance(*gameObject);
-            rttr::property prop
-                = instance.get_derived_type().get_property("Name");
-
-            if (prop.is_valid() && prop.set_value(instance, String(name)))
+            if (activeDoc.isValid() && EditorEditService::getInstancePtr() != nullptr)
             {
-                notifySceneModified();
+                EDIT_SERVICE.renameGameObject(activeDoc, gameObject->getUUID(), String(name));
+            }
+            else
+            {
+                RTTRObject instance(*gameObject);
+                rttr::property prop
+                    = instance.get_derived_type().get_property("Name");
+
+                if (prop.is_valid() && prop.set_value(instance, String(name)))
+                {
+                    notifySceneModified();
+                }
             }
         }
 
@@ -339,7 +384,7 @@ namespace Tiny3D
         {
             if (ImGui::MenuItem("Reset"))
             {
-                mPendingResetComponent = component;
+                mPendingResetComponentUUID = component->getUUID();
             }
 
             // transform 承载了场景树的父子关系，移除会让子节点失去挂点，
@@ -348,7 +393,7 @@ namespace Tiny3D
 
             if (ImGui::MenuItem("Remove Component", nullptr, false, removable))
             {
-                mPendingRemoveComponent = component;
+                mPendingRemoveComponentUUID = component->getUUID();
             }
 
             ImGui::EndPopup();
@@ -356,16 +401,17 @@ namespace Tiny3D
 
         if (expanded)
         {
-            if (ImPropertyDrawer::drawObject(instance))
+            const DocumentKey activeDoc = (EditorDocumentManager::getInstancePtr() != nullptr)
+                ? DOCUMENT_MGR.getActiveDocument() : DocumentKey{};
+
+            if (activeDoc.isValid() && EditorEditService::getInstancePtr() != nullptr)
+            {
+                // 通过 ED-03 统一编辑服务绘制与写入组件属性（含连续会话与资源自动同步）
+                ImPropertyDrawer::drawComponent(activeDoc, mSelectedGameObjectUUID, component);
+            }
+            else if (ImPropertyDrawer::drawObject(instance))
             {
                 notifySceneModified();
-
-                // 资源引用字段存的是资产 UUID，组件只在 onLoadResource 里按 UUID 取
-                // 资产，光改 UUID 画面不会变，需要让组件重新加载一次资源
-                if (ImPropertyDrawer::wasAssetReferenceChanged())
-                {
-                    mPendingReloadComponent = component;
-                }
             }
         }
 
@@ -388,8 +434,18 @@ namespace Tiny3D
 
         if (ImGui::Checkbox("##Enabled", &enabled))
         {
-            component->setEnabled(enabled);
-            notifySceneModified();
+            const DocumentKey activeDoc = (EditorDocumentManager::getInstancePtr() != nullptr)
+                ? DOCUMENT_MGR.getActiveDocument() : DocumentKey{};
+            if (activeDoc.isValid() && EditorEditService::getInstancePtr() != nullptr)
+            {
+                EDIT_SERVICE.setComponentEnabled(activeDoc, mSelectedGameObjectUUID,
+                    component->getUUID(), enabled);
+            }
+            else
+            {
+                component->setEnabled(enabled);
+                notifySceneModified();
+            }
         }
     }
 
@@ -490,61 +546,43 @@ namespace Tiny3D
 
     void UIInspectorWindow::applyPendingActions()
     {
-        GameObject *gameObject = mSelectedGameObject;
+        const DocumentKey activeDoc = (EditorDocumentManager::getInstancePtr() != nullptr)
+            ? DOCUMENT_MGR.getActiveDocument() : DocumentKey{};
 
         if (!mPendingAddComponent.empty())
         {
             const String name = mPendingAddComponent;
             mPendingAddComponent.clear();
 
-            if (gameObject->addComponent(name) != nullptr)
+            if (activeDoc.isValid() && EditorEditService::getInstancePtr() != nullptr)
+            {
+                EDIT_SERVICE.addComponent(activeDoc, mSelectedGameObjectUUID, name);
+            }
+            else if (mSelectedGameObject != nullptr && mSelectedGameObject->addComponent(name) != nullptr)
             {
                 notifySceneModified();
             }
         }
 
-        if (mPendingRemoveComponent != nullptr)
+        if (mPendingRemoveComponentUUID != UUID::INVALID)
         {
-            const ComponentPtr component = mPendingRemoveComponent;
-            mPendingRemoveComponent = nullptr;
+            const UUID compUUID = mPendingRemoveComponentUUID;
+            mPendingRemoveComponentUUID = UUID::INVALID;
 
-            const String name = RTTRType::get(*component).get_name().to_string();
-
-            if (gameObject->removeComponent(name) == T3D_OK)
+            if (activeDoc.isValid() && EditorEditService::getInstancePtr() != nullptr)
             {
-                notifySceneModified();
+                EDIT_SERVICE.removeComponent(activeDoc, mSelectedGameObjectUUID, compUUID);
             }
         }
 
-        if (mPendingResetComponent != nullptr)
+        if (mPendingResetComponentUUID != UUID::INVALID)
         {
-            const ComponentPtr component = mPendingResetComponent;
-            mPendingResetComponent = nullptr;
+            const UUID compUUID = mPendingResetComponentUUID;
+            mPendingResetComponentUUID = UUID::INVALID;
 
-            if (resetComponent(component))
+            if (activeDoc.isValid() && EditorEditService::getInstancePtr() != nullptr)
             {
-                notifySceneModified();
-            }
-        }
-
-        if (mPendingReloadComponent != nullptr)
-        {
-            const ComponentPtr component = mPendingReloadComponent;
-            mPendingReloadComponent = nullptr;
-
-            // 走资源门面挂着的工程搜索链，与编辑器其它加载资源的地方保持一致。
-            // 没有档案（工程尚未打开）时不能重载：组件会因为取不到资产而清空自己
-            // 已有的资源引用
-            Archive * const archive = T3D_ASSET_MGR.getArchive();
-
-            if (archive != nullptr)
-            {
-                component->onLoadResource(archive);
-            }
-            else
-            {
-                EDITOR_LOG_WARNING("No archive mounted, skip reloading resources of"
-                    " the component !");
+                EDIT_SERVICE.resetComponent(activeDoc, mSelectedGameObjectUUID, compUUID);
             }
         }
     }

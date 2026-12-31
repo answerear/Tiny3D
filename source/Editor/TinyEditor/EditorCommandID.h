@@ -83,6 +83,7 @@ namespace Tiny3D
         ID_CMD_SCENE_DUPLICATE,
         ID_CMD_SCENE_DELETE,
         ID_CMD_SCENE_RENAME,
+        ID_CMD_SCENE_TOGGLE_ACTIVE_STATE,
 
         // Asset & Prefab
         ID_CMD_ASSET_CREATE_FOLDER,

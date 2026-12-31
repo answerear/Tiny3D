@@ -143,9 +143,9 @@ namespace Tiny3D
 
         bool isProjectOpened() const { return !mPath.empty(); }
 
-        bool isSceneModified() const { return mIsSceneModified; }
+        bool isSceneModified() const;
 
-        void setSceneModified(bool modified) { mIsSceneModified = modified; }
+        void setSceneModified(bool modified);
 
         bool isProjectModified() const { return isSceneModified(); }
         

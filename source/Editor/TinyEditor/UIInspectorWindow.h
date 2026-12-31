@@ -108,12 +108,12 @@ namespace Tiny3D
 
         /// 待添加组件的完整类名，为空表示无操作
         String mPendingAddComponent;
-        /// 待移除的组件，为空表示无操作
-        ComponentPtr mPendingRemoveComponent {nullptr};
-        /// 待重置的组件，为空表示无操作
-        ComponentPtr mPendingResetComponent {nullptr};
-        /// 待重新加载资源的组件，为空表示无操作。资源引用字段被改写后需要它生效
-        ComponentPtr mPendingReloadComponent {nullptr};
+        /// 待移除组件的精确 UUID（杜绝按类型名删首项误删同类组件）
+        UUID mPendingRemoveComponentUUID {UUID::INVALID};
+        /// 待重置组件的精确 UUID
+        UUID mPendingResetComponentUUID {UUID::INVALID};
+        /// 当前选中的对象身份（仅记录稳定 UUID，不缓存跨帧组件裸指针）
+        UUID mSelectedGameObjectUUID {UUID::INVALID};
     };
 
     NS_END

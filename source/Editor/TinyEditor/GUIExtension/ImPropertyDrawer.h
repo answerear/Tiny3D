@@ -26,11 +26,14 @@
 
 
 #include "ImGuiExtensionPrerequisites.h"
+#include "Documents/EditorDocumentTypes.h"
 
 
 namespace Tiny3D
 {
     NS_BEGIN(Editor)
+
+    class EditorPropertyHandle;
 
     /**
      * 基于 RTTR 反射的属性绘制器。
@@ -49,6 +52,16 @@ namespace Tiny3D
     class ImPropertyDrawer
     {
     public:
+        /**
+         * 通过 ED-03 统一编辑入口（EditorPropertyHandle + EditorEditService）绘制并编辑组件全部属性
+         * @param [in] docKey : 文档键
+         * @param [in] ownerId : 宿主 GameObject UUID
+         * @param [in] component : 目标组件实例（只读展示，写操作全部经 EditorEditService）
+         * @return 有属性提交修改时返回 true
+         */
+        static bool drawComponent(const DocumentKey &docKey, const UUID &ownerId,
+            Component *component);
+
         /**
          * 遍历并绘制对象的所有属性
          * @param [in] obj : 目标对象的反射实例

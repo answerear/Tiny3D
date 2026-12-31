@@ -39,6 +39,11 @@ namespace Tiny3D
     class NetworkManager;
     class EditorSceneImpl;
     class AppEventProxy;
+    class EditorDocumentManager;
+    class EditorTaskManager;
+    class SelectionManager;
+    class UndoManager;
+    class EditorEditService;
     
     class EditorApp : public ImGuiApp
     {
@@ -130,6 +135,13 @@ namespace Tiny3D
         LanguageManagerPtr mLangMgr {nullptr};
         NetworkManager *mNetworkMgr {nullptr};
         ProjectManager *mProjectMgr {nullptr};
+        EditorDocumentManager *mDocumentMgr {nullptr};
+        EditorTaskManager *mTaskMgr {nullptr};
+        SelectionManager *mSelectionMgr {nullptr};
+        UndoManager *mUndoMgr {nullptr};
+        EditorEditService *mEditService {nullptr};
+        uint64_t mSelectionListenerID {0};
+        uint64_t mUndoPostListenerID {0};
         class CppBuildSystem      *mCppBuildSys {nullptr};
         class PlayModeController  *mPlayModeCtrl {nullptr};
 

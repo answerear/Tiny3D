@@ -168,8 +168,8 @@ namespace Tiny3D
         /// 场景有改动则先落盘，Stop 时要靠磁盘上的这份还原
         TResult saveSceneIfDirty();
 
-        /// 卸载当前运行时场景，从磁盘重新加载同一个场景并通知各视图重建
-        TResult reloadScene();
+        /// 卸载当前运行时场景，按指定资产 UUID（优先固定基线）从磁盘重新加载并通知各视图重建
+        TResult reloadScene(const UUID &overrideSceneUUID = UUID::INVALID);
 
         /// 进入 Play 后对 runtime 场景尚未 Awake 的 Behaviour 补发 Awake / OnEnable / pending-start
         void awakeRuntimeBehaviours();

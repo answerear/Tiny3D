@@ -36,6 +36,11 @@
 #include "UIEditorWidgetID.h"
 #include "EditorEventDefine.h"
 #include "ExternalIDELauncher.h"
+#include "Documents/EditorDocumentManager.h"
+#include "Tasks/EditorTaskManager.h"
+#include "SelectionManager.h"
+#include "Undo/UndoManager.h"
+#include "Edit/EditorEditService.h"
 #include "TestScene.h"
 #include <algorithm>
 
@@ -91,6 +96,11 @@ namespace Tiny3D
         T3D_SAFE_DELETE(mMenuEventMgr)
         T3D_SAFE_DELETE(mShortcutMgr)
         T3D_SAFE_DELETE(mKeyChordUtil)
+        T3D_SAFE_DELETE(mEditService)
+        T3D_SAFE_DELETE(mUndoMgr)
+        T3D_SAFE_DELETE(mSelectionMgr)
+        T3D_SAFE_DELETE(mTaskMgr)
+        T3D_SAFE_DELETE(mDocumentMgr)
         T3D_SAFE_DELETE(mProjectMgr)
         T3D_SAFE_DELETE(mPlayModeCtrl)
         T3D_SAFE_DELETE(mCppBuildSys)
@@ -178,6 +188,11 @@ namespace Tiny3D
         } while (false);
 
         T3D_SAFE_DELETE(mNetworkMgr)
+        T3D_SAFE_DELETE(mEditService)
+        T3D_SAFE_DELETE(mUndoMgr)
+        T3D_SAFE_DELETE(mSelectionMgr)
+        T3D_SAFE_DELETE(mTaskMgr)
+        T3D_SAFE_DELETE(mDocumentMgr)
         T3D_SAFE_DELETE(mProjectMgr)
         T3D_SAFE_DELETE(mPlayModeCtrl)
         T3D_SAFE_DELETE(mCppBuildSys)
@@ -280,6 +295,55 @@ namespace Tiny3D
                 }));
             scene->init();
             scene->build();
+
+            // 编辑器核心协作服务（按 ED-03 §3.2 严格顺序初始化，早于工程打开与面板创建）
+            mDocumentMgr = new EditorDocumentManager();
+            mTaskMgr = new EditorTaskManager();
+            mSelectionMgr = new SelectionManager();
+            mUndoMgr = new UndoManager();
+            mEditService = new EditorEditService();
+
+            // 脏状态投影：ED-19 状态变化同步投影到 kEvtModifyScene
+            mDocumentMgr->setDirtyProjectionCallback(
+                [this](const DocumentKey &docKey, bool dirty)
+                {
+                    if (mAppEventProxy != nullptr
+                        && EditorDocumentManager::getInstancePtr() != nullptr
+                        && docKey == DOCUMENT_MGR.getActiveDocument())
+                    {
+                        EventParamModifyScene param(dirty);
+                        mAppEventProxy->sendEvent(kEvtModifyScene, &param);
+                    }
+                });
+
+            // 选集变化兼容桥接：单向同步到旧 kEvtGameObjectSelected（零重复派发）
+            mSelectionListenerID = mSelectionMgr->addChangeListener(
+                [this](const SelectionSnapshot &, const SelectionSnapshot &)
+                {
+                    if (mAppEventProxy != nullptr
+                        && EditorDocumentManager::getInstancePtr() != nullptr
+                        && SelectionManager::getInstancePtr() != nullptr)
+                    {
+                        const DocumentKey activeDoc = DOCUMENT_MGR.getActiveDocument();
+                        GameObject *primary = SELECTION_MGR.resolvePrimaryGameObject(activeDoc);
+                        EventParamGameObjectSelected param(primary);
+                        mAppEventProxy->sendEvent(kEvtGameObjectSelected, &param);
+                    }
+                });
+
+            // 合并后置刷新：仅在需要时重绑相机渲染目标和广播 Prefab 状态变更
+            mUndoPostListenerID = mUndoMgr->addPostListener(
+                [this](const UndoPostContext &ctx)
+                {
+                    if (ctx.needsCameraRebind && EditorScene::getInstancePtr() != nullptr)
+                    {
+                        EDITOR_SCENE.bindGameRenderTarget();
+                    }
+                    if (ctx.prefabDirty && mAppEventProxy != nullptr)
+                    {
+                        mAppEventProxy->sendEvent(kEvtPrefabInstanceChanged, nullptr);
+                    }
+                });
 
             // 业务 C++ 编译与 Play 模式协调者，要早于工程打开，
             // ProjectManager::openProject 会用它们加载业务插件
@@ -697,6 +761,17 @@ namespace Tiny3D
         syncShortcutOverridesToSettings();
         saveEditorSettings();
 
+        if (mEditService != nullptr)
+        {
+            mEditService->finishAllContinuousEdits(false);
+        }
+
+        if (mTaskMgr != nullptr)
+        {
+            mTaskMgr->beginDrainAll();
+            mTaskMgr->cancelAll();
+        }
+
         if (mMainWindow != nullptr)
         {
             mMainWindow->destroy();
@@ -708,6 +783,21 @@ namespace Tiny3D
         if (mProjectMgr != nullptr)
         {
             mProjectMgr->closeProject();
+        }
+
+        if (mUndoMgr != nullptr && mUndoPostListenerID != 0)
+        {
+            mUndoMgr->removePostListener(mUndoPostListenerID);
+            mUndoPostListenerID = 0;
+        }
+        if (mSelectionMgr != nullptr && mSelectionListenerID != 0)
+        {
+            mSelectionMgr->removeChangeListener(mSelectionListenerID);
+            mSelectionListenerID = 0;
+        }
+        if (mTaskMgr != nullptr)
+        {
+            mTaskMgr->shutdown();
         }
 
         if (mNetworkMgr != nullptr)
@@ -729,6 +819,11 @@ namespace Tiny3D
         T3D_SAFE_DELETE(mTestScene)
         
         T3D_SAFE_DELETE(mNetworkMgr)
+        T3D_SAFE_DELETE(mEditService)
+        T3D_SAFE_DELETE(mUndoMgr)
+        T3D_SAFE_DELETE(mSelectionMgr)
+        T3D_SAFE_DELETE(mTaskMgr)
+        T3D_SAFE_DELETE(mDocumentMgr)
         T3D_SAFE_DELETE(mProjectMgr)
         T3D_SAFE_DELETE(mPlayModeCtrl)
         T3D_SAFE_DELETE(mCppBuildSys)
@@ -1017,6 +1112,12 @@ namespace Tiny3D
         }
         
         mProjectMgr->update();
+
+        // 泵送 ED-20 编辑器主线程任务回执
+        if (EditorTaskManager::getInstancePtr() != nullptr)
+        {
+            TASK_MGR.pumpMainThread();
+        }
 
         // 后台 C++ 构建的状态机：跑完之后的热重载 / 进 Play 由它投递到帧末安全点
         if (PlayModeController::getInstancePtr() != nullptr)

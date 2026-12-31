@@ -150,6 +150,7 @@ namespace Tiny3D
         using ExpandStateMap = TUnorderedMap<UUID, bool, UUIDHash, UUIDEqual>;
         ExpandStateMap mSavedExpandState {};
         UUID mSavedSelectionUUID {UUID::INVALID};
+        uint64_t mUndoPostListenerID {0};
     };
 
     class UIHierarchyWindow : public UIDockingWindow, public EventHandler

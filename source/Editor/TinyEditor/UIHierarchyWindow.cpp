@@ -30,6 +30,10 @@
 #include "UIEditorWidgetID.h"
 #include "EditorCommandID.h"
 #include "ProjectManager.h"
+#include "Documents/EditorDocumentManager.h"
+#include "SelectionManager.h"
+#include "Undo/UndoManager.h"
+#include "Edit/EditorEditService.h"
 
 
 namespace Tiny3D
@@ -215,6 +219,18 @@ namespace Tiny3D
             ON_MEMBER(kEvtModifyScene, UIHierarchyView::onModifedScene);
             ON_MEMBER(kEvtPrefabInstanceChanged, UIHierarchyView::onPrefabInstanceChanged);
 
+            if (UndoManager::getInstancePtr() != nullptr)
+            {
+                mUndoPostListenerID = UNDO_MGR.addPostListener(
+                    [this](const UndoPostContext &ctx)
+                    {
+                        if (ctx.hierarchyDirty && mScene != nullptr)
+                        {
+                            refresh();
+                        }
+                    });
+            }
+
             if (ImShortcutManager::getInstancePtr() != nullptr)
             {
                 auto registerGlobalCommand = [](EditorCommandID id, const char *key, const char *name,
@@ -321,6 +337,12 @@ namespace Tiny3D
 
     void UIHierarchyView::onDestroy()
     {
+        if (UndoManager::getInstancePtr() != nullptr && mUndoPostListenerID != 0)
+        {
+            UNDO_MGR.removePostListener(mUndoPostListenerID);
+            mUndoPostListenerID = 0;
+        }
+
         if (ImShortcutManager::getInstancePtr() != nullptr)
         {
             IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_GAMEOBJECT_CREATE_EMPTY), 0);
@@ -588,6 +610,25 @@ namespace Tiny3D
             }
         }
 
+        // 优先走 ED-15 SelectionManager（由 EditorApp 统一单向桥接 kEvtGameObjectSelected，零重复派发）
+        if (SelectionManager::getInstancePtr() != nullptr
+            && EditorDocumentManager::getInstancePtr() != nullptr)
+        {
+            const DocumentKey activeDoc = DOCUMENT_MGR.getActiveDocument();
+            if (activeDoc.isValid())
+            {
+                if (gameObject != nullptr)
+                {
+                    SELECTION_MGR.selectSingle(SelectionKey::makeGameObject(activeDoc, gameObject->getUUID()));
+                }
+                else
+                {
+                    SELECTION_MGR.clear();
+                }
+                return;
+            }
+        }
+
         EventParamGameObjectSelected param(gameObject);
         postEvent(kEvtGameObjectSelected, &param);
     }
@@ -696,6 +737,22 @@ namespace Tiny3D
             {
                 EDITOR_LOG_WARNING("The parent of selection is nullptr !");
                 break;
+            }
+
+            if (EditorDocumentManager::getInstancePtr() != nullptr
+                && EditorEditService::getInstancePtr() != nullptr)
+            {
+                const DocumentKey activeDoc = DOCUMENT_MGR.getActiveDocument();
+                if (activeDoc.isValid() && parent->getGameObject() != nullptr)
+                {
+                    if (ImTreeNode *uiNode = static_cast<ImTreeNode *>(parent->getUserData()))
+                    {
+                        uiNode->expand(false);
+                    }
+                    EDIT_SERVICE.createGameObject(activeDoc, "GameObject",
+                        parent->getGameObject()->getUUID(), CreateNodeKind::kEmpty);
+                    break;
+                }
             }
 
             // 创建 game object
@@ -1665,6 +1722,19 @@ namespace Tiny3D
             {
                 EDITOR_LOG_WARNING("The selection has no GameObject !");
                 break;
+            }
+
+            if (EditorDocumentManager::getInstancePtr() != nullptr
+                && EditorEditService::getInstancePtr() != nullptr)
+            {
+                const DocumentKey activeDoc = DOCUMENT_MGR.getActiveDocument();
+                if (activeDoc.isValid())
+                {
+                    // 先同步切断 UI 树绑定再经 EditorEditService 走帧末可撤回摘除
+                    detachSubTree(selection);
+                    EDIT_SERVICE.deleteGameObjects(activeDoc, { go->getUUID() });
+                    break;
+                }
             }
 
             ImTreeNode *parentUi = static_cast<ImTreeNode *>(selection->getParent());

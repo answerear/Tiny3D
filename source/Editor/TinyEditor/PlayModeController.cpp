@@ -29,6 +29,11 @@
 #include "EditorSceneImpl.h"
 #include "ProjectManager.h"
 #include "CppBuildSystem.h"
+#include "Documents/EditorDocumentManager.h"
+#include "Tasks/EditorTaskManager.h"
+#include "SelectionManager.h"
+#include "Undo/UndoManager.h"
+#include "Edit/EditorEditService.h"
 
 
 namespace Tiny3D
@@ -243,12 +248,45 @@ namespace Tiny3D
     {
         EDITOR_LOG_INFO("Reloading game plugin ...");
 
+        // 热重载前先收敛连续编辑会话并取消挂起任务，记录当前正在编辑的场景 UUID
+        if (EditorEditService::getInstancePtr() != nullptr)
+        {
+            EDIT_SERVICE.finishAllContinuousEdits(true);
+        }
+
+        UUID targetSceneUUID = UUID::INVALID;
+        DocumentKey activeDoc {};
+        if (EditorDocumentManager::getInstancePtr() != nullptr)
+        {
+            activeDoc = DOCUMENT_MGR.getActiveDocument();
+            if (activeDoc.isValid())
+            {
+                targetSceneUUID = DOCUMENT_MGR.getAssetUUID(activeDoc);
+            }
+        }
+        if (targetSceneUUID == UUID::INVALID)
+        {
+            if (Scene *cur = EDITOR_SCENE.getRuntimeScene())
+            {
+                targetSceneUUID = cur->getUUID();
+            }
+        }
+
         // 场景先落盘，下面要把内存里的对象全销毁，靠这份磁盘数据还原
         TResult ret = saveSceneIfDirty();
         if (T3D_FAILED(ret))
         {
             EDITOR_LOG_ERROR("Failed to save scene before reloading game plugin !");
             return ret;
+        }
+
+        if (EditorDocumentManager::getInstancePtr() != nullptr)
+        {
+            const PluginEpoch newEpoch = DOCUMENT_MGR.incrementPluginEpoch();
+            if (EditorTaskManager::getInstancePtr() != nullptr)
+            {
+                TASK_MGR.invalidatePlugin(newEpoch);
+            }
         }
 
         // 销毁必须彻底。场景里可能有旧 DLL 里定义的 Behaviour 实例，FreeLibrary
@@ -278,12 +316,23 @@ namespace Tiny3D
             return ret;
         }
 
-        // 新类型已注册，这时候恢复场景才认得出自定义组件
-        ret = reloadScene();
+        // 新类型已注册，按热重载前捕获的场景 UUID 恢复（绝不悄悄退回 StartupSceneUUID）
+        ret = reloadScene(targetSceneUUID);
         if (T3D_FAILED(ret))
         {
             EDITOR_LOG_ERROR("Failed to restore scene after reloading game plugin !");
             return ret;
+        }
+
+        // 逐项校验各文档 Undo 历史与新插件 Schema 兼容性；不兼容则整栈隔离清空
+        if (UndoManager::getInstancePtr() != nullptr)
+        {
+            String schemaDiag;
+            if (T3D_FAILED(UNDO_MGR.validateAllHistoriesAfterReload(&schemaDiag)))
+            {
+                EDITOR_LOG_WARNING("Undo history cleared after plugin reload due to schema change: %s",
+                    schemaDiag.c_str());
+            }
         }
 
         EDITOR_LOG_INFO("Game plugin reloaded.");
@@ -329,15 +378,28 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult PlayModeController::reloadScene()
+    TResult PlayModeController::reloadScene(const UUID &overrideSceneUUID)
     {
         Scene *current = EDITOR_SCENE.getRuntimeScene();
 
-        // 记住是哪个场景。重载走的是「卸载 + 按同一 UUID 从磁盘重新加载」，
-        // 而不是内存快照，这样反序列化出来的对象能正常落进资源缓存，
-        // 后续保存、按 UUID 反查都和平时走一样的路径。
-        UUID uuid = (current != nullptr)
-            ? current->getUUID() : PROJECT_MGR.getProjectSettings().StartupSceneUUID;
+        // 优先使用外部固定基线（Play 基线或热重载前捕获的场景 UUID），绝不悄悄退回 StartupSceneUUID
+        UUID uuid = overrideSceneUUID;
+        if (uuid == UUID::INVALID && current != nullptr)
+        {
+            uuid = current->getUUID();
+        }
+        if (uuid == UUID::INVALID && EditorDocumentManager::getInstancePtr() != nullptr)
+        {
+            const DocumentKey activeDoc = DOCUMENT_MGR.getActiveDocument();
+            if (activeDoc.isValid())
+            {
+                uuid = DOCUMENT_MGR.getAssetUUID(activeDoc);
+            }
+        }
+        if (uuid == UUID::INVALID)
+        {
+            uuid = PROJECT_MGR.getProjectSettings().StartupSceneUUID;
+        }
 
         // 无论当前场景指针是否还在，都先拆掉 Hierarchy / Inspector 对旧对象的引用。
         // current == nullptr 时（例如插件热重载已经卸过场景）旧 UI 树可能还挂着。
@@ -368,12 +430,31 @@ namespace Tiny3D
         // 新相机身上还没有渲染目标，不绑的话渲染管线会拿着空指针去 setRenderTarget
         EDITOR_SCENE.bindGameRenderTarget();
 
+        // 更新活动文档实例代次（新场景对象已重建，旧票据失效）
+        if (EditorDocumentManager::getInstancePtr() != nullptr)
+        {
+            const DocumentKey activeDoc = DOCUMENT_MGR.getActiveDocument();
+            if (activeDoc.isValid())
+            {
+                DOCUMENT_MGR.rebuildDocumentInstance(activeDoc,
+                    []() -> Scene *
+                    {
+                        return (EditorScene::getInstancePtr() != nullptr)
+                            ? EDITOR_SCENE.getRuntimeScene() : nullptr;
+                    });
+            }
+        }
+
         // 各视图持有的节点树都失效了，通知它们按新场景重建
         EventParamOpenScene param(scene);
         sendEvent(kEvtOpenScene, &param);
 
-        EventParamModifyScene modified(false);
-        sendEvent(kEvtModifyScene, &modified);
+        if (EditorDocumentManager::getInstancePtr() == nullptr
+            || !DOCUMENT_MGR.getActiveDocument().isValid())
+        {
+            EventParamModifyScene modified(false);
+            sendEvent(kEvtModifyScene, &modified);
+        }
 
         return T3D_OK;
     }
@@ -591,6 +672,12 @@ namespace Tiny3D
             return T3D_ERR_FAIL;
         }
 
+        // 进入 Play 前先收敛连续编辑会话，保证全部编辑进入历史与磁盘基线
+        if (EditorEditService::getInstancePtr() != nullptr)
+        {
+            EDIT_SERVICE.finishAllContinuousEdits(true);
+        }
+
         // 需要编译的话 play() 已经先把后台构建跑完了，这里只剩把产物落地：产物比当前
         // 加载的那份新就热重载，还没加载过就补加载
         if (CPP_BUILD_SYS.hasCppSources())
@@ -609,6 +696,27 @@ namespace Tiny3D
         {
             EDITOR_LOG_ERROR("Play aborted : failed to save the scene.");
             return ret;
+        }
+
+        // 固定 Play 进入前的编辑文档基线，并冻结文档历史禁止 Play 期录制或回放
+        if (EditorDocumentManager::getInstancePtr() != nullptr)
+        {
+            const DocumentKey activeDoc = DOCUMENT_MGR.getActiveDocument();
+            if (activeDoc.isValid())
+            {
+                ret = DOCUMENT_MGR.capturePlayBaseline(activeDoc);
+                if (T3D_FAILED(ret))
+                {
+                    EDITOR_LOG_ERROR("Play aborted : current scene has no persistent saved baseline.");
+                    return ret;
+                }
+                DOCUMENT_MGR.suspendDocument(activeDoc);
+                if (UndoManager::getInstancePtr() != nullptr)
+                {
+                    UNDO_MGR.suspendDocument(activeDoc);
+                }
+            }
+            DOCUMENT_MGR.setPlayModeActive(true);
         }
 
         T3D_AGENT.enterPlayMode();
@@ -645,12 +753,49 @@ namespace Tiny3D
         T3D_AGENT.exitPlayMode();
         ImTheme::setTintActive(false);
 
-        // 还原到点 Play 之前的状态。脚本在 Play 期间怎么改场景都无所谓，
-        // 这一步整个丢弃重来。
-        TResult ret = reloadScene();
+        UUID baselineSceneUUID = UUID::INVALID;
+        DocumentKey baselineDoc {};
+        if (EditorDocumentManager::getInstancePtr() != nullptr)
+        {
+            DOCUMENT_MGR.setPlayModeActive(false);
+            const PlayModeBaseline &baseline = DOCUMENT_MGR.getPlayBaseline();
+            if (baseline.valid)
+            {
+                baselineSceneUUID = baseline.sceneAssetUUID;
+                baselineDoc = baseline.docKey;
+            }
+        }
+
+        // 按进入 Play 前固定的编辑场景资产 UUID 精确还原（脚本在 Play 期间无论如何切场景都不误还原）
+        TResult ret = reloadScene(baselineSceneUUID);
         if (T3D_FAILED(ret))
         {
             EDITOR_LOG_ERROR("Failed to restore the scene after leaving play mode !");
+            if (EditorDocumentManager::getInstancePtr() != nullptr && baselineDoc.isValid())
+            {
+                // 还原失败：不得静默解冻旧历史，直接进入恢复隔离态
+                DOCUMENT_MGR.enterRecoveryRequired(baselineDoc,
+                    "Failed to reload play baseline scene on Stop");
+                if (UndoManager::getInstancePtr() != nullptr)
+                {
+                    UNDO_MGR.discardDocument(baselineDoc);
+                }
+            }
+        }
+        else if (EditorDocumentManager::getInstancePtr() != nullptr && baselineDoc.isValid())
+        {
+            DOCUMENT_MGR.resumeDocument(baselineDoc);
+            if (UndoManager::getInstancePtr() != nullptr)
+            {
+                UNDO_MGR.resumeDocument(baselineDoc);
+                String diag;
+                if (T3D_FAILED(UNDO_MGR.validateHistoryAfterReload(baselineDoc, &diag)))
+                {
+                    EDITOR_LOG_WARNING("Undo history discarded after Stop due to schema mismatch: %s",
+                        diag.c_str());
+                }
+            }
+            DOCUMENT_MGR.clearPlayBaseline();
         }
 
         EDITOR_LOG_INFO("Left play mode.");

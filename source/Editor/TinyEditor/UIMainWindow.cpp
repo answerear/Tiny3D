@@ -42,6 +42,10 @@
 #include "PlayModeController.h"
 #include "CppBuildSystem.h"
 #include "ExternalIDELauncher.h"
+#include "Documents/EditorDocumentManager.h"
+#include "SelectionManager.h"
+#include "Undo/UndoManager.h"
+#include "Edit/EditorEditService.h"
 
 
 namespace Tiny3D
@@ -376,10 +380,48 @@ namespace Tiny3D
         // Edit
         IM_MENU_ITEM_DATA(ImMenuItemType::kPopup, ID_MENU_EDIT, STR(TXT_EDIT), "", "", nullptr, nullptr, nullptr)
 
-        // Undo
-        IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_UNDO, STR(TXT_UNDO), "Ctrl+Z", "", queryDisableDefault, nullptr, nullptr)
-        // Redo
-        IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_REDO, STR(TXT_REDO), "Ctrl+Y", "", queryDisableDefault, nullptr, nullptr)
+        // Undo（动态本地化标题：Undo <操作名>）
+        IM_MENU_COMMAND_DATA_DYNAMIC(ImMenuItemType::kNormal, ID_MENU_ITEM_UNDO,
+            toCommandID(EditorCommandID::ID_CMD_EDIT_UNDO), STR(TXT_UNDO), "", nullptr,
+            [](ImWidget *) -> String
+            {
+                const String base = STR(TXT_UNDO);
+                if (EditorDocumentManager::getInstancePtr() != nullptr
+                    && UndoManager::getInstancePtr() != nullptr)
+                {
+                    const DocumentKey doc = DOCUMENT_MGR.getActiveDocument();
+                    if (UNDO_MGR.canUndo(doc))
+                    {
+                        const String label = UNDO_MGR.getUndoLabel(doc);
+                        if (!label.empty())
+                        {
+                            return base + " " + label;
+                        }
+                    }
+                }
+                return base;
+            })
+        // Redo（动态本地化标题：Redo <操作名>）
+        IM_MENU_COMMAND_DATA_DYNAMIC(ImMenuItemType::kNormal, ID_MENU_ITEM_REDO,
+            toCommandID(EditorCommandID::ID_CMD_EDIT_REDO), STR(TXT_REDO), "", nullptr,
+            [](ImWidget *) -> String
+            {
+                const String base = STR(TXT_REDO);
+                if (EditorDocumentManager::getInstancePtr() != nullptr
+                    && UndoManager::getInstancePtr() != nullptr)
+                {
+                    const DocumentKey doc = DOCUMENT_MGR.getActiveDocument();
+                    if (UNDO_MGR.canRedo(doc))
+                    {
+                        const String label = UNDO_MGR.getRedoLabel(doc);
+                        if (!label.empty())
+                        {
+                            return base + " " + label;
+                        }
+                    }
+                }
+                return base;
+            })
 
         // Select All
         IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_SELECT_ALL, STR(TXT_SELECT_ALL), "Ctrl+A", "", queryDisableDefault, nullptr, nullptr)
@@ -721,7 +763,9 @@ namespace Tiny3D
         // Align View to Selected
         IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_ALIGN_VIEW_TO_SELECTED, STR(TXT_ALIGN_VIEW_TO_SELECTED), "", "", queryDisableDefault, nullptr, nullptr)
         // Toggle Active State
-        IM_MENU_ITEM_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_TOGGLE_ACTIVE_STATE, STR(TXT_TOGGLE_ACTIVE_STATE), "Alt+Shift+A", "", queryDisableDefault, nullptr, nullptr)
+        // Toggle Active State
+        IM_MENU_COMMAND_DATA(ImMenuItemType::kNormal, ID_MENU_ITEM_TOGGLE_ACTIVE_STATE,
+            toCommandID(EditorCommandID::ID_CMD_SCENE_TOGGLE_ACTIVE_STATE), STR(TXT_TOGGLE_ACTIVE_STATE), "", nullptr)
 
         return T3D_OK;
     }
@@ -1423,6 +1467,137 @@ namespace Tiny3D
             return T3D_ERR_INVALID_POINTER;
         }
 
+        // Edit -> Undo (Ctrl+Z)
+        {
+            ImShortcutCommand cmd;
+            cmd.commandID = toCommandID(EditorCommandID::ID_CMD_EDIT_UNDO);
+            cmd.commandKey = "Edit.Undo";
+            cmd.category = "Edit";
+            cmd.displayName = "Undo";
+            cmd.scope = ImShortcutScope::kGlobal;
+            cmd.contextWindowID = 0;
+            cmd.flags = kShortcutFlagNone;
+            cmd.defaultChord = ImGuiMod_Shortcut | ImGuiKey_Z;
+            cmd.canExecute = []()
+            {
+                if (EditorDocumentManager::getInstancePtr() == nullptr
+                    || UndoManager::getInstancePtr() == nullptr)
+                {
+                    return false;
+                }
+                return UNDO_MGR.canUndo(DOCUMENT_MGR.getActiveDocument());
+            };
+            cmd.execute = []()
+            {
+                if (EditorEditService::getInstancePtr() != nullptr)
+                {
+                    EDIT_SERVICE.finishAllContinuousEdits(true);
+                }
+                if (EditorDocumentManager::getInstancePtr() != nullptr
+                    && UndoManager::getInstancePtr() != nullptr)
+                {
+                    UNDO_MGR.undo(DOCUMENT_MGR.getActiveDocument());
+                }
+            };
+
+            const TResult ret = IM_SHORTCUT_MGR.registerCommand(cmd);
+            if (T3D_FAILED(ret))
+            {
+                return ret;
+            }
+        }
+
+        // Edit -> Redo (Ctrl+Y)
+        {
+            ImShortcutCommand cmd;
+            cmd.commandID = toCommandID(EditorCommandID::ID_CMD_EDIT_REDO);
+            cmd.commandKey = "Edit.Redo";
+            cmd.category = "Edit";
+            cmd.displayName = "Redo";
+            cmd.scope = ImShortcutScope::kGlobal;
+            cmd.contextWindowID = 0;
+            cmd.flags = kShortcutFlagNone;
+            cmd.defaultChord = ImGuiMod_Shortcut | ImGuiKey_Y;
+            cmd.canExecute = []()
+            {
+                if (EditorDocumentManager::getInstancePtr() == nullptr
+                    || UndoManager::getInstancePtr() == nullptr)
+                {
+                    return false;
+                }
+                return UNDO_MGR.canRedo(DOCUMENT_MGR.getActiveDocument());
+            };
+            cmd.execute = []()
+            {
+                if (EditorEditService::getInstancePtr() != nullptr)
+                {
+                    EDIT_SERVICE.finishAllContinuousEdits(true);
+                }
+                if (EditorDocumentManager::getInstancePtr() != nullptr
+                    && UndoManager::getInstancePtr() != nullptr)
+                {
+                    UNDO_MGR.redo(DOCUMENT_MGR.getActiveDocument());
+                }
+            };
+
+            const TResult ret = IM_SHORTCUT_MGR.registerCommand(cmd);
+            if (T3D_FAILED(ret))
+            {
+                return ret;
+            }
+        }
+
+        // GameObject -> Toggle Active State (Alt+Shift+A)
+        {
+            ImShortcutCommand cmd;
+            cmd.commandID = toCommandID(EditorCommandID::ID_CMD_SCENE_TOGGLE_ACTIVE_STATE);
+            cmd.commandKey = "GameObject.ToggleActiveState";
+            cmd.category = "GameObject";
+            cmd.displayName = "Toggle Active State";
+            cmd.scope = ImShortcutScope::kGlobal;
+            cmd.contextWindowID = 0;
+            cmd.flags = kShortcutFlagNone;
+            cmd.defaultChord = ImGuiMod_Alt | ImGuiMod_Shift | ImGuiKey_A;
+            cmd.canExecute = []()
+            {
+                if (EditorDocumentManager::getInstancePtr() == nullptr
+                    || SelectionManager::getInstancePtr() == nullptr)
+                {
+                    return false;
+                }
+                const DocumentKey doc = DOCUMENT_MGR.getActiveDocument();
+                if (!DOCUMENT_MGR.isEditable(doc))
+                {
+                    return false;
+                }
+                return !SELECTION_MGR.getSelectedGameObjectUUIDs(doc).empty();
+            };
+            cmd.execute = []()
+            {
+                if (EditorDocumentManager::getInstancePtr() == nullptr
+                    || SelectionManager::getInstancePtr() == nullptr
+                    || EditorEditService::getInstancePtr() == nullptr)
+                {
+                    return;
+                }
+                const DocumentKey doc = DOCUMENT_MGR.getActiveDocument();
+                const TArray<UUID> ids = SELECTION_MGR.getSelectedGameObjectUUIDs(doc);
+                if (ids.empty())
+                {
+                    return;
+                }
+                GameObject *primary = SELECTION_MGR.resolvePrimaryGameObject(doc);
+                const bool targetActive = (primary != nullptr) ? !primary->isActive() : true;
+                EDIT_SERVICE.setGameObjectsActive(doc, ids, targetActive);
+            };
+
+            const TResult ret = IM_SHORTCUT_MGR.registerCommand(cmd);
+            if (T3D_FAILED(ret))
+            {
+                return ret;
+            }
+        }
+
         // File -> Save (Ctrl+S，允许在文本框内穿透触发)
         {
             ImShortcutCommand cmd;
@@ -1546,6 +1721,9 @@ namespace Tiny3D
             return;
         }
 
+        IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_EDIT_UNDO), 0);
+        IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_EDIT_REDO), 0);
+        IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_SCENE_TOGGLE_ACTIVE_STATE), 0);
         IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_FILE_SAVE), 0);
         IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_GAME_PLAY), 0);
         IM_SHORTCUT_MGR.unregisterCommand(toCommandID(EditorCommandID::ID_CMD_GAME_STOP), 0);

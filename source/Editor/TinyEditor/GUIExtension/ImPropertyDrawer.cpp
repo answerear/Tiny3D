@@ -25,6 +25,8 @@
 
 #include "GUIExtension/ImPropertyDrawer.h"
 #include "ProjectManager.h"
+#include "Edit/EditorPropertyHandle.h"
+#include "Edit/EditorEditService.h"
 
 
 namespace Tiny3D
@@ -322,6 +324,18 @@ namespace Tiny3D
          */
         bool sAssetReferenceChanged = false;
 
+        /// 当前正在通过 drawComponent 走统一编辑入口的上下文（非空时顶层属性全部走 EditorPropertyHandle）
+        struct ComponentEditContext
+        {
+            bool        active {false};
+            DocumentKey docKey {};
+            UUID        ownerId {UUID::INVALID};
+            UUID        componentId {UUID::INVALID};
+            String      componentTypeName {};
+        };
+
+        ComponentEditContext sComponentEditCtx {};
+
         /// 去掉反射类型名里的命名空间前缀，只留下类名用于显示
         String stripNamespace(const String &name)
         {
@@ -537,6 +551,29 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    bool ImPropertyDrawer::drawComponent(const DocumentKey &docKey, const UUID &ownerId,
+        Component *component)
+    {
+        if (component == nullptr)
+        {
+            return false;
+        }
+
+        sComponentEditCtx.active = docKey.isValid() && ownerId != UUID::INVALID;
+        sComponentEditCtx.docKey = docKey;
+        sComponentEditCtx.ownerId = ownerId;
+        sComponentEditCtx.componentId = component->getUUID();
+        sComponentEditCtx.componentTypeName = component->get_type().get_name().to_string();
+
+        RTTRObject instance(*component);
+        const bool changed = drawObject(instance, 0);
+
+        sComponentEditCtx = ComponentEditContext{};
+        return changed;
+    }
+
+    //--------------------------------------------------------------------------
+
     bool ImPropertyDrawer::drawObject(const RTTRObject &obj, int32_t depth)
     {
         if (depth == 0)
@@ -691,6 +728,65 @@ namespace Tiny3D
         const bool changed = isAssetReference
             ? drawAssetReference(label, assetType, value)
             : drawValue(label, type, value, depth, hints);
+
+        // 顶层组件属性走 ED-03 统一编辑入口（连续编辑预览 + 结束提交 + 取消还原），绝不绕过 Undo 直接写对象
+        if (depth == 0 && sComponentEditCtx.active
+            && EditorEditService::getInstancePtr() != nullptr)
+        {
+            const String propName = prop.get_name().to_string();
+            EditorPropertyHandle handle = EditorPropertyHandle::forComponent(
+                sComponentEditCtx.docKey,
+                sComponentEditCtx.ownerId,
+                sComponentEditCtx.componentId,
+                sComponentEditCtx.componentTypeName,
+                propName);
+
+            const bool itemActive = ImGui::IsItemActive();
+            const bool itemDeactivated = ImGui::IsItemDeactivated();
+            const bool itemDeactivatedAfterEdit = ImGui::IsItemDeactivatedAfterEdit();
+            const String sessionKey = handle.makeSessionKey();
+            const bool sessionRunning = EDIT_SERVICE.hasActiveContinuousEdit(sessionKey);
+
+            if (changed)
+            {
+                if (itemActive && !itemDeactivated)
+                {
+                    if (!sessionRunning)
+                    {
+                        handle.beginContinuousEdit("Edit " + propName);
+                    }
+                    handle.updateContinuousEdit(value);
+                }
+                else
+                {
+                    if (sessionRunning)
+                    {
+                        handle.updateContinuousEdit(value);
+                        handle.endContinuousEdit(true);
+                    }
+                    else
+                    {
+                        handle.setValue(value, "Edit " + propName, sessionKey);
+                    }
+                }
+
+                if (isAssetReference)
+                {
+                    sAssetReferenceChanged = true;
+                }
+                return true;
+            }
+
+            if (sessionRunning && itemDeactivated)
+            {
+                // Esc 取消或未产生有效编辑时自动还原到初始值
+                const bool cancelByEsc = ImGui::IsKeyPressed(ImGuiKey_Escape);
+                handle.endContinuousEdit(itemDeactivatedAfterEdit && !cancelByEsc);
+                return itemDeactivatedAfterEdit && !cancelByEsc;
+            }
+
+            return false;
+        }
 
         if (!changed || !prop.set_value(obj, value))
         {

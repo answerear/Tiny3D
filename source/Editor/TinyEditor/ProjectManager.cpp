@@ -28,6 +28,11 @@
 #include "EditorEventDefine.h"
 #include "PlayModeController.h"
 #include "ExternalIDELauncher.h"
+#include "Documents/EditorDocumentManager.h"
+#include "Tasks/EditorTaskManager.h"
+#include "SelectionManager.h"
+#include "Undo/UndoManager.h"
+#include "Edit/EditorEditService.h"
 
 
 
@@ -748,10 +753,33 @@ namespace Tiny3D
     {
         TResult ret = T3D_OK;
 
+        // 保存前先收敛所有进行中的连续编辑会话，确保预览值落入历史并参与序列化
+        if (EditorEditService::getInstancePtr() != nullptr)
+        {
+            EDIT_SERVICE.finishAllContinuousEdits(true);
+        }
+
         do
         {
             if (isSceneModified())
             {
+                const bool hasDocMgr = (EditorDocumentManager::getInstancePtr() != nullptr);
+                const DocumentKey activeDoc = hasDocMgr ? DOCUMENT_MGR.getActiveDocument() : DocumentKey{};
+
+                if (hasDocMgr && activeDoc.isValid()
+                    && DOCUMENT_MGR.getStatus(activeDoc) == DocumentStatus::kRecoveryRequired)
+                {
+                    EDITOR_LOG_ERROR("Cannot save document in kRecoveryRequired state !");
+                    ret = T3D_ERR_OBJ_RECOVERY_FAILED;
+                    break;
+                }
+
+                // 捕获保存前文档版本令牌与历史状态，仅在真正落盘成功后确认保存点
+                const DocumentToken saveToken = (hasDocMgr && activeDoc.isValid())
+                    ? DOCUMENT_MGR.capture(activeDoc) : DocumentToken{};
+                const HistoryStateID savedHistoryState = (UndoManager::getInstancePtr() != nullptr && activeDoc.isValid())
+                    ? UNDO_MGR.getCurrentStateID(activeDoc) : kInvalidHistoryStateID;
+
                 // 场景有变化，保存场景
                 ArchivePtr archive = T3D_ARCHIVE_MGR.loadArchive(mAssetsPath, ARCHIVE_TYPE_METAFS, Archive::AccessMode::kTruncate);
                 if (archive == nullptr)
@@ -775,8 +803,27 @@ namespace Tiny3D
                     PrefabUtility::exitPrefabMode(true);
                 }
 
-                EventParamModifyScene param(false);
-                sendEvent(kEvtModifyScene, &param);
+                if (hasDocMgr && activeDoc.isValid())
+                {
+                    SaveReceipt receipt;
+                    receipt.ticket = DOCUMENT_MGR.nextSaveTicket();
+                    receipt.token = saveToken;
+                    receipt.savedState.historyStateID = savedHistoryState;
+                    receipt.savedState.atCleanSavePoint = true;
+                    receipt.savedState.hasPersistentSavePoint = true;
+                    receipt.result = T3D_OK;
+
+                    if (UndoManager::getInstancePtr() != nullptr)
+                    {
+                        UNDO_MGR.markClean(activeDoc, savedHistoryState);
+                    }
+                    DOCUMENT_MGR.onSaveCompleted(receipt);
+                }
+                else
+                {
+                    EventParamModifyScene param(false);
+                    sendEvent(kEvtModifyScene, &param);
+                }
             }
         } while (false);
         
@@ -787,6 +834,29 @@ namespace Tiny3D
 
     TResult ProjectManager::closeProject()
     {
+        if (EditorEditService::getInstancePtr() != nullptr)
+        {
+            EDIT_SERVICE.finishAllContinuousEdits(false);
+        }
+
+        if (EditorDocumentManager::getInstancePtr() != nullptr)
+        {
+            const ProjectEpoch closingEpoch = DOCUMENT_MGR.getProjectEpoch();
+            if (EditorTaskManager::getInstancePtr() != nullptr)
+            {
+                TASK_MGR.invalidateProject(closingEpoch);
+            }
+            if (UndoManager::getInstancePtr() != nullptr)
+            {
+                UNDO_MGR.discardProject(closingEpoch);
+            }
+            if (SelectionManager::getInstancePtr() != nullptr)
+            {
+                SELECTION_MGR.clear();
+            }
+            DOCUMENT_MGR.endProjectSession();
+        }
+
         if (mAssetRoot != nullptr)
         {
             mAssetRoot->destroy();
@@ -865,6 +935,27 @@ namespace Tiny3D
             // 渲染目标不参与序列化，磁盘上的相机加载出来是没有目标的，
             // 必须由宿主在装载完成后补上
             EDITOR_SCENE.bindGameRenderTarget();
+
+            // 登记当前场景为 ED-19 活动文档并初始化对应历史栈
+            if (EditorDocumentManager::getInstancePtr() != nullptr)
+            {
+                DOCUMENT_MGR.beginProjectSession();
+                const DocumentKey docKey = DOCUMENT_MGR.openDocument(
+                    DocumentKind::kScene,
+                    scene->getUUID(),
+                    scene->getName(),
+                    true,
+                    []() -> Scene *
+                    {
+                        return (EditorScene::getInstancePtr() != nullptr)
+                            ? EDITOR_SCENE.getRuntimeScene() : nullptr;
+                    });
+                DOCUMENT_MGR.setActiveDocument(docKey);
+                if (UndoManager::getInstancePtr() != nullptr)
+                {
+                    UNDO_MGR.ensureDocumentHistory(docKey, 1, true);
+                }
+            }
             
             // EDITOR_SCENE.setRuntimeScene(scene);
         } while (false);
@@ -1771,6 +1862,25 @@ namespace Tiny3D
     void ProjectManager::registerAllEvents()
     {
         ON_MEMBER(kEvtModifyScene, ProjectManager::onModifiedScene);
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool ProjectManager::isSceneModified() const
+    {
+        if (EditorDocumentManager::getInstancePtr() != nullptr
+            && DOCUMENT_MGR.getActiveDocument().isValid())
+        {
+            return DOCUMENT_MGR.isActiveSceneDirty();
+        }
+        return mIsSceneModified;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void ProjectManager::setSceneModified(bool modified)
+    {
+        mIsSceneModified = modified;
     }
 
     //--------------------------------------------------------------------------
