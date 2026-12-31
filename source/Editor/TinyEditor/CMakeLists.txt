@@ -52,6 +52,7 @@ set_project_files(include\\\\Edit ${CMAKE_CURRENT_SOURCE_DIR}/Edit/ .h)
 set_project_files(include\\\\GUIExtension ${CMAKE_CURRENT_SOURCE_DIR}/GUIExtension/ .h)
 set_project_files(include\\\\Language ${CMAKE_CURRENT_SOURCE_DIR}/Language/ .h)
 set_project_files(include\\\\Tasks ${CMAKE_CURRENT_SOURCE_DIR}/Tasks/ .h)
+set_project_files(include\\\\Undo ${CMAKE_CURRENT_SOURCE_DIR}/Undo/ .h)
 
 
 # Setup project source files
@@ -60,6 +61,7 @@ set_project_files(source\\\\Documents ${CMAKE_CURRENT_SOURCE_DIR}/Documents/ .cp
 set_project_files(source\\\\Edit ${CMAKE_CURRENT_SOURCE_DIR}/Edit/ .cpp)
 set_project_files(source\\\\GUIExtension ${CMAKE_CURRENT_SOURCE_DIR}/GUIExtension/ .cpp)
 set_project_files(source\\\\Tasks ${CMAKE_CURRENT_SOURCE_DIR}/Tasks/ .cpp)
+set_project_files(source\\\\Undo ${CMAKE_CURRENT_SOURCE_DIR}/Undo/ .cpp)
 #set_project_files(source\\\\MainEditor ${CMAKE_CURRENT_SOURCE_DIR}/MainEditor/ .cpp)
 
 
