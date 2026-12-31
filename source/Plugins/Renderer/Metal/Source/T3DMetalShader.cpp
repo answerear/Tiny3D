@@ -68,4 +68,15 @@ namespace Tiny3D
     {
         return T3D_NEW MetalComputeShader();
     }
+
+    MetalComputeShader::~MetalComputeShader()
+    {
+        MetalRelease(mPipelineState);
+        mPipelineState = nullptr;
+    }
+
+    void MetalComputeShader::setPipelineState(void *pso)
+    {
+        MetalAssign(mPipelineState, pso);
+    }
 }

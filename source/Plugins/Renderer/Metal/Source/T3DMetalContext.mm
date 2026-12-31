@@ -39,6 +39,7 @@
 #include "Render/T3DVertexBuffer.h"
 #include "Render/T3DIndexBuffer.h"
 #include "Render/T3DConstantBuffer.h"
+#include "Render/T3DStructuredBuffer.h"
 #include "Render/T3DPixelBuffer.h"
 #include "Render/T3DVertexDeclaration.h"
 #include "Resource/T3DTexture.h"
@@ -1053,6 +1054,8 @@ namespace Tiny3D
                 return &static_cast<MetalIndexBuffer *>(res.get())->getVersionState();
             case RHIResource::ResourceType::kConstantBuffer:
                 return &static_cast<MetalConstantBuffer *>(res.get())->getVersionState();
+            case RHIResource::ResourceType::kStructuredBuffer:
+                return &static_cast<MetalStructuredBuffer *>(res.get())->getVersionState();
             default:
                 return nullptr;
             }
@@ -1424,13 +1427,31 @@ namespace Tiny3D
             const void        *cachedBaseTexPtr {nullptr};
         };
 
+        struct BufSRVSlot
+        {
+            RenderBufferPtr resource;
+        };
+
+        struct UAVSlot
+        {
+            RenderBufferPtr    resource;
+            TextureSubresource subresource {};
+            id<MTLTexture>     resolvedTex {nil};
+            uint32_t           initialCount {kKeepUAVCounter};
+            bool               wroteExplicitCount {false};
+        };
+
         struct StageBindings
         {
             CBSlot              cb[kMetalMaxConstantBufferSlots];
             TexSlot             tex[kMetalMaxTextureSlots];
+            BufSRVSlot          srvBuf[kMetalMaxStructuredBufferSlots];
+            UAVSlot             uav[kMetalMaxUnorderedAccessSlots];
             id<MTLSamplerState> sampler[kMetalMaxSamplerSlots] {nil};
             uint32_t            cbDirtyMask {0};
             uint32_t            texDirtyMask {0};
+            uint32_t            srvBufDirtyMask {0};
+            uint32_t            uavDirtyMask {0};
             uint32_t            samplerDirtyMask {0};
 
             void clearAll()
@@ -1443,12 +1464,22 @@ namespace Tiny3D
                 {
                     tex[i] = TexSlot{};
                 }
+                for (uint32_t i = 0; i < kMetalMaxStructuredBufferSlots; ++i)
+                {
+                    srvBuf[i] = BufSRVSlot{};
+                }
+                for (uint32_t i = 0; i < kMetalMaxUnorderedAccessSlots; ++i)
+                {
+                    uav[i] = UAVSlot{};
+                }
                 for (uint32_t i = 0; i < kMetalMaxSamplerSlots; ++i)
                 {
                     sampler[i] = nil;
                 }
                 cbDirtyMask = 0;
                 texDirtyMask = 0;
+                srvBufDirtyMask = 0;
+                uavDirtyMask = 0;
                 samplerDirtyMask = 0;
             }
 
@@ -1479,6 +1510,22 @@ namespace Tiny3D
                     if (tex[i].resource != nullptr)
                     {
                         texDirtyMask |= (1u << i);
+                    }
+                }
+                srvBufDirtyMask = 0;
+                for (uint32_t i = 0; i < kMetalMaxStructuredBufferSlots; ++i)
+                {
+                    if (srvBuf[i].resource != nullptr)
+                    {
+                        srvBufDirtyMask |= (1u << i);
+                    }
+                }
+                uavDirtyMask = 0;
+                for (uint32_t i = 0; i < kMetalMaxUnorderedAccessSlots; ++i)
+                {
+                    if (uav[i].resource != nullptr)
+                    {
+                        uavDirtyMask |= (1u << i);
                     }
                 }
                 samplerDirtyMask = 0;
@@ -1762,8 +1809,9 @@ namespace Tiny3D
             case PixelFormat::E_PF_R16G16B16A16_FLOAT:
             case PixelFormat::E_PF_R11G11B10_FLOAT:
                 return kFormatSupportTexture | kFormatSupportLinearFilter | kFormatSupportRenderTarget
-                    | kFormatSupportBlend | (msaa ? kFormatSupportMultisample : 0u);
-            // sRGB 纹理没有 shaderWrite，本后端也没有 UAV，不报告 UnorderedAccess
+                    | kFormatSupportBlend | kFormatSupportUnorderedAccess | kFormatSupportTypedBuffer
+                    | (msaa ? kFormatSupportMultisample : 0u);
+            // sRGB 纹理没有 shaderWrite，不报告 UnorderedAccess
             case PixelFormat::E_PF_R8G8B8A8_SRGB:
             case PixelFormat::E_PF_B8G8R8A8_SRGB:
                 return kFormatSupportTexture | kFormatSupportLinearFilter | kFormatSupportRenderTarget
@@ -1796,11 +1844,13 @@ namespace Tiny3D
             case PixelFormat::E_PF_R32G32_FLOAT:
             case PixelFormat::E_PF_R32G32B32A32_FLOAT:
                 return kFormatSupportTexture | kFormatSupportRenderTarget | kFormatSupportBlend
+                    | kFormatSupportUnorderedAccess | kFormatSupportTypedBuffer
                     | (float32Filter ? kFormatSupportLinearFilter : 0u);
             case PixelFormat::E_PF_R8G8B8A8_UINT:
             case PixelFormat::E_PF_R16G16_UINT:
             case PixelFormat::E_PF_R32_UINT:
-                return kFormatSupportTexture | kFormatSupportRenderTarget;
+                return kFormatSupportTexture | kFormatSupportRenderTarget
+                    | kFormatSupportUnorderedAccess | kFormatSupportTypedBuffer;
             case PixelFormat::E_PF_D24_UNORM_S8_UINT:
             case PixelFormat::E_PF_D32_FLOAT_S8X24_UINT:
             case PixelFormat::E_PF_D32_FLOAT:
@@ -1876,6 +1926,7 @@ namespace Tiny3D
                 return;
             }
             shader->clearTextureSlotInfos();
+            shader->getBindingMap().clear();
             if (code == nullptr || codeLen == 0)
             {
                 return;
@@ -1886,6 +1937,72 @@ namespace Tiny3D
                 for (const auto &tex : detail.textures)
                 {
                     shader->setTextureSlotInfo(tex.slot, tex.texType, tex.isMultisample, tex.isDepth, tex.is1DArray);
+                    if (tex.writable)
+                    {
+                        if (tex.logicalSlot < kMetalMaxUnorderedAccessSlots)
+                        {
+                            MetalLogicalBinding &u = shader->getBindingMap().uav[tex.logicalSlot];
+                            u.bound = true;
+                            u.isTexture = true;
+                            u.writable = true;
+                            u.metalIndex = tex.slot;
+                        }
+                    }
+                    else if (tex.logicalSlot < kMetalMaxTextureSlots)
+                    {
+                        MetalLogicalBinding &t = shader->getBindingMap().srvTexture[tex.logicalSlot];
+                        t.bound = true;
+                        t.isTexture = true;
+                        t.metalIndex = tex.slot;
+                    }
+                }
+                for (const auto &buf : detail.buffers)
+                {
+                    if (buf.slot < kMetalMaxConstantBufferSlots)
+                    {
+                        MetalLogicalBinding &cb = shader->getBindingMap().cb[buf.slot];
+                        cb.bound = true;
+                        cb.metalIndex = buf.slot;
+                    }
+                }
+                for (const auto &dev : detail.deviceBuffers)
+                {
+                    if (dev.isCounter)
+                    {
+                        if (dev.logicalSlot < kMetalMaxUnorderedAccessSlots)
+                        {
+                            shader->getBindingMap().uav[dev.logicalSlot].hasCounter = true;
+                            shader->getBindingMap().uav[dev.logicalSlot].counterMetalIndex = dev.metalSlot;
+                        }
+                        continue;
+                    }
+                    if (dev.writable)
+                    {
+                        if (dev.logicalSlot < kMetalMaxUnorderedAccessSlots)
+                        {
+                            MetalLogicalBinding &u = shader->getBindingMap().uav[dev.logicalSlot];
+                            u.bound = true;
+                            u.isTexture = false;
+                            u.writable = true;
+                            u.metalIndex = dev.metalSlot;
+                        }
+                    }
+                    else if (dev.logicalSlot < kMetalMaxStructuredBufferSlots)
+                    {
+                        MetalLogicalBinding &s = shader->getBindingMap().srvBuffer[dev.logicalSlot];
+                        s.bound = true;
+                        s.isTexture = false;
+                        s.metalIndex = dev.metalSlot;
+                    }
+                }
+                for (const auto &samp : detail.samplers)
+                {
+                    if (samp.slot < kMetalMaxSamplerSlots)
+                    {
+                        MetalLogicalBinding &s = shader->getBindingMap().sampler[samp.slot];
+                        s.bound = true;
+                        s.metalIndex = samp.slot;
+                    }
                 }
             }
         }
@@ -2473,6 +2590,7 @@ namespace Tiny3D
         id<MTLCommandQueue>         queue {nil};
         id<MTLCommandBuffer>        cmd {nil};
         id<MTLRenderCommandEncoder> encoder {nil};
+        id<MTLComputeCommandEncoder> computeEncoder {nil};
         id<MTLTexture>              currentColors[T3D_MAX_RENDER_TARGET] {nil};
         id<MTLTexture>              currentResolves[T3D_MAX_RENDER_TARGET] {nil};
         MetalPixelBuffer2DPtr       currentColorPBs[T3D_MAX_RENDER_TARGET];
@@ -2511,6 +2629,10 @@ namespace Tiny3D
         uint32_t                    vbDirtyMask {0};
         StageBindings               vsBindings;
         StageBindings               psBindings;
+        StageBindings               csBindings;
+        MetalComputeShaderPtr       cs;
+        bool                        csBoundInvalid {false};
+        std::unordered_map<std::string, id<MTLComputePipelineState>> clearPsoCache;
 
         PrimitiveType               primitive {PrimitiveType::kTriangleList};
         Viewport                    viewport {};
@@ -3479,17 +3601,42 @@ namespace Tiny3D
         mCapabilities.supportsInstancing = true;
         mCapabilities.supportsBaseInstance = true;
 
-        // compute / UAV / indirect 链路尚未接入，保持 false 走上层降级路径
-        mCapabilities.supportsCompute = false;
-        mCapabilities.supportsUnorderedAccess = false;
-        mCapabilities.supportsStructuredBuffer = false;
+        const bool computeReady = (mImpl != nullptr && mImpl->device != nil);
+        mCapabilities.supportsCompute = computeReady;
+        mCapabilities.supportsUnorderedAccess = computeReady;
+        mCapabilities.supportsStructuredBuffer = computeReady;
         mCapabilities.supportsIndirectDraw = false;
-        mCapabilities.supportsIndirectDispatch = false;
-        mCapabilities.supportsAppendConsumeBuffer = false;
+        mCapabilities.supportsIndirectDispatch = computeReady;
+        mCapabilities.supportsAppendConsumeBuffer = computeReady;
+        mCapabilities.supportsUnorderedAccessClear = computeReady;
+        mCapabilities.supportsPixelShaderUnorderedAccess = false;
+        if (computeReady)
+        {
+            const MTLSize maxTG = [mImpl->device maxThreadsPerThreadgroup];
+            mCapabilities.maxComputeGroupSize[0] = static_cast<uint32_t>(maxTG.width);
+            mCapabilities.maxComputeGroupSize[1] = static_cast<uint32_t>(maxTG.height);
+            mCapabilities.maxComputeGroupSize[2] = static_cast<uint32_t>(maxTG.depth);
+            mCapabilities.maxComputeSharedMemory = static_cast<uint32_t>([mImpl->device maxThreadgroupMemoryLength]);
+            mCapabilities.maxDispatchGroupCount[0] = 65535u;
+            mCapabilities.maxDispatchGroupCount[1] = 65535u;
+            mCapabilities.maxDispatchGroupCount[2] = 65535u;
+            mCapabilities.maxUnorderedAccessSlots = kMetalMaxUnorderedAccessSlots;
+            mCapabilities.maxImageUnorderedAccessSlots = kMetalMaxUnorderedAccessSlots;
+            mCapabilities.maxCounterUnorderedAccessSlots = kMetalMaxUnorderedAccessSlots;
+        }
 
         for (uint32_t i = 0; i < kPixelFormatCount; ++i)
         {
-            mCapabilities.formatSupport[i] = GetMetalFormatSupport(mImpl->device, static_cast<PixelFormat>(i));
+            uint32_t bits = GetMetalFormatSupport(mImpl->device, static_cast<PixelFormat>(i));
+            if (!mCapabilities.supportsUnorderedAccess)
+            {
+                bits &= ~static_cast<uint32_t>(kFormatSupportUnorderedAccess);
+            }
+            if (!mCapabilities.supportsStructuredBuffer)
+            {
+                bits &= ~static_cast<uint32_t>(kFormatSupportTypedBuffer);
+            }
+            mCapabilities.formatSupport[i] = bits;
         }
         mCapabilities.logFormatSupport(LOG_TAG_METALRENDERER);
 
@@ -3614,8 +3761,18 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    void MetalContext::endComputeEncoder()
+    {
+        if (mImpl != nullptr && mImpl->computeEncoder != nil)
+        {
+            [mImpl->computeEncoder endEncoding];
+            mImpl->computeEncoder = nil;
+        }
+    }
+
     void MetalContext::endEncoder()
     {
+        endComputeEncoder();
         if (mImpl != nullptr && mImpl->encoder != nil)
         {
             for (auto itr = mImpl->debugGroups.rbegin(); itr != mImpl->debugGroups.rend(); ++itr)
@@ -4163,6 +4320,7 @@ namespace Tiny3D
 
     TResult MetalContext::ensureEncoder()
     {
+        endComputeEncoder();
         if (mImpl->encoder != nil)
         {
             return T3D_OK;
@@ -6061,6 +6219,42 @@ namespace Tiny3D
                 mImpl->vsBindings.cbDirtyMask &= ~bit;
             }
         }
+        if (mImpl->vsBindings.srvBufDirtyMask != 0 && mImpl->vs != nullptr)
+        {
+            const MetalStageBindingMap &map = mImpl->vs->getBindingMap();
+            for (uint32_t i = 0; i < kMetalMaxStructuredBufferSlots; ++i)
+            {
+                const uint32_t bit = (1u << i);
+                if ((mImpl->vsBindings.srvBufDirtyMask & bit) == 0)
+                {
+                    continue;
+                }
+                if (!map.srvBuffer[i].bound)
+                {
+                    mImpl->vsBindings.srvBufDirtyMask &= ~bit;
+                    continue;
+                }
+                const uint32_t metalIndex = map.srvBuffer[i].metalIndex;
+                RenderBuffer *rb = mImpl->vsBindings.srvBuf[i].resource.get();
+                if (rb == nullptr)
+                {
+                    [enc setVertexBuffer:nil offset:0 atIndex:metalIndex];
+                    mImpl->vsBindings.srvBufDirtyMask &= ~bit;
+                    continue;
+                }
+                MetalBufferVersionState *ver = GetLinearBufferVersionState(rb->getRHIResource());
+                if (ver == nullptr || ver->getNativeObject() == nullptr)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "flushGraphicsBindings: VS structured buffer slot %u has no native buffer !", i);
+                    return T3D_ERR_METAL_BUFFER;
+                }
+                id<MTLBuffer> buf = (__bridge id<MTLBuffer>)ver->getNativeObject();
+                [enc setVertexBuffer:buf offset:static_cast<NSUInteger>(ver->getNativeOffset()) atIndex:metalIndex];
+                mImpl->markBufferUsedInCurrentFrame(*ver);
+                mImpl->vsBindings.srvBufDirtyMask &= ~bit;
+            }
+        }
         if (mImpl->vsBindings.texDirtyMask != 0)
         {
             for (uint32_t i = 0; i < kMetalMaxTextureSlots; ++i)
@@ -6152,6 +6346,42 @@ namespace Tiny3D
                                atIndex:i];
                 mImpl->markBufferUsedInCurrentFrame(cbs.resource->getVersionState());
                 mImpl->psBindings.cbDirtyMask &= ~bit;
+            }
+        }
+        if (mImpl->psBindings.srvBufDirtyMask != 0 && mImpl->ps != nullptr)
+        {
+            const MetalStageBindingMap &map = mImpl->ps->getBindingMap();
+            for (uint32_t i = 0; i < kMetalMaxStructuredBufferSlots; ++i)
+            {
+                const uint32_t bit = (1u << i);
+                if ((mImpl->psBindings.srvBufDirtyMask & bit) == 0)
+                {
+                    continue;
+                }
+                if (!map.srvBuffer[i].bound)
+                {
+                    mImpl->psBindings.srvBufDirtyMask &= ~bit;
+                    continue;
+                }
+                const uint32_t metalIndex = map.srvBuffer[i].metalIndex;
+                RenderBuffer *rb = mImpl->psBindings.srvBuf[i].resource.get();
+                if (rb == nullptr)
+                {
+                    [enc setFragmentBuffer:nil offset:0 atIndex:metalIndex];
+                    mImpl->psBindings.srvBufDirtyMask &= ~bit;
+                    continue;
+                }
+                MetalBufferVersionState *ver = GetLinearBufferVersionState(rb->getRHIResource());
+                if (ver == nullptr || ver->getNativeObject() == nullptr)
+                {
+                    T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                        "flushGraphicsBindings: PS structured buffer slot %u has no native buffer !", i);
+                    return T3D_ERR_METAL_BUFFER;
+                }
+                id<MTLBuffer> buf = (__bridge id<MTLBuffer>)ver->getNativeObject();
+                [enc setFragmentBuffer:buf offset:static_cast<NSUInteger>(ver->getNativeOffset()) atIndex:metalIndex];
+                mImpl->markBufferUsedInCurrentFrame(*ver);
+                mImpl->psBindings.srvBufDirtyMask &= ~bit;
             }
         }
         if (mImpl->psBindings.texDirtyMask != 0 && mImpl->ps != nullptr)
@@ -6478,6 +6708,14 @@ namespace Tiny3D
             }
             if (expBuf == nullptr)
             {
+                for (const auto &dev : expected.deviceBuffers)
+                {
+                    if (dev.metalSlot == index)
+                    {
+                        ++outMatchedResources;
+                        return true;
+                    }
+                }
                 outDiff = String(stageLabel) + " buffer(" +
                     std::to_string(static_cast<unsigned long long>(index)) +
                     "): active in Metal PSO reflection but missing in MSLReflect";
@@ -10722,10 +10960,88 @@ namespace Tiny3D
         return T3D_ERR_NOT_IMPLEMENT;
     }
 
+    namespace
+    {
+        bool MulWouldOverflow(size_t a, size_t b, size_t &out)
+        {
+            if (a != 0 && b > (std::numeric_limits<size_t>::max() / a))
+            {
+                return true;
+            }
+            out = a * b;
+            return false;
+        }
+
+        bool IsDefaultSubresource(const TextureSubresource &sub)
+        {
+            return sub.mipLevel == 0 && sub.mipCount == 0 && sub.firstSlice == 0 && sub.sliceCount == 0;
+        }
+
+        id<MTLBuffer> NativeLinearBuffer(RenderBuffer *buffer, size_t &outOffset, size_t &outLogical)
+        {
+            outOffset = 0;
+            outLogical = 0;
+            if (buffer == nullptr || buffer->getRHIResource() == nullptr)
+            {
+                return nil;
+            }
+            MetalBufferVersionState *ver = GetLinearBufferVersionState(buffer->getRHIResource());
+            if (ver == nullptr || ver->getNativeObject() == nullptr)
+            {
+                return nil;
+            }
+            outOffset = ver->getNativeOffset();
+            outLogical = (ver->getLogicalSize() > 0) ? ver->getLogicalSize() : buffer->getGPUSizeInBytes();
+            return (__bridge id<MTLBuffer>)ver->getNativeObject();
+        }
+
+        id<MTLTexture> NativeTexture(RenderBuffer *buffer)
+        {
+            if (buffer == nullptr || buffer->getRHIResource() == nullptr)
+            {
+                return nil;
+            }
+            void *native = buffer->getRHIResource()->getNativeObject();
+            return (native != nullptr) ? (__bridge id<MTLTexture>)native : nil;
+        }
+
+        const char *kClearRawMSL =
+            "#include <metal_stdlib>\n"
+            "using namespace metal;\n"
+            "kernel void main0(device uint *dst [[buffer(0)]], constant uint4 &value [[buffer(1)]],\n"
+            "    constant uint &count [[buffer(2)]], uint id [[thread_position_in_grid]])\n"
+            "{\n"
+            "    if (id < count) dst[id] = value[id & 3];\n"
+            "}\n";
+
+        const char *kClearTex2DFloatMSL =
+            "#include <metal_stdlib>\n"
+            "using namespace metal;\n"
+            "kernel void main0(texture2d<float, access::write> dst [[texture(0)]], constant float4 &value [[buffer(0)]],\n"
+            "    uint2 gid [[thread_position_in_grid]])\n"
+            "{\n"
+            "    if (gid.x < dst.get_width() && gid.y < dst.get_height()) dst.write(value, gid);\n"
+            "}\n";
+
+        const char *kClearTex2DUintMSL =
+            "#include <metal_stdlib>\n"
+            "using namespace metal;\n"
+            "kernel void main0(texture2d<uint, access::write> dst [[texture(0)]], constant uint4 &value [[buffer(0)]],\n"
+            "    uint2 gid [[thread_position_in_grid]])\n"
+            "{\n"
+            "    if (gid.x < dst.get_width() && gid.y < dst.get_height()) dst.write(value, gid);\n"
+            "}\n";
+    }
+
     RHIShaderPtr MetalContext::createComputeShader(ShaderVariant *shader)
     {
+        if (!mCapabilities.supportsCompute)
+        {
+            T3D_RHI_UNSUPPORTED_PTR(supportsCompute);
+        }
         if (shader == nullptr || shader->getShaderStage() != SHADER_STAGE::kCompute)
         {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "createComputeShader: invalid shader or stage mismatch !");
             return nullptr;
         }
         uint64_t fnId = 0;
@@ -10735,28 +11051,926 @@ namespace Tiny3D
         {
             return nullptr;
         }
+
+        size_t codeLen = 0;
+        const char *code = shader->getBytesCode(codeLen);
+        MetalMSLReflectionDetail detail;
+        const TResult reflectRet = reflectMetalMSLDetail(code, codeLen, SHADER_STAGE::kCompute, detail);
+        if (T3D_FAILED(reflectRet))
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createComputeShader: MSL reflection failed for compute entry !");
+            return nullptr;
+        }
+
+        NSError *psoError = nil;
+        MTLComputePipelineReflection *psoReflect = nil;
+        id<MTLComputePipelineState> pso = nil;
+#if defined(DEBUG) || defined(_DEBUG)
+        pso = [mImpl->device newComputePipelineStateWithFunction:fn
+            options:MTLPipelineOptionBufferTypeInfo
+            reflection:&psoReflect
+            error:&psoError];
+#else
+        pso = [mImpl->device newComputePipelineStateWithFunction:fn error:&psoError];
+#endif
+        if (pso == nil)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createComputeShader: failed to create compute PSO for '%s': %s",
+                detail.entryName.c_str(),
+                psoError != nil ? [[psoError localizedDescription] UTF8String] : "unknown");
+            return nullptr;
+        }
+
         MetalComputeShaderPtr metalShader = MetalComputeShader::create();
         metalShader->setNativeObject((__bridge void *)fn);
         metalShader->setFunctionId(fnId);
+        metalShader->setSourceCode(code, codeLen);
+        metalShader->setShaderStage(SHADER_STAGE::kCompute);
+        metalShader->setPipelineState((__bridge void *)pso);
+        metalShader->setMaxTotalThreadsPerThreadgroup(static_cast<uint32_t>(pso.maxTotalThreadsPerThreadgroup));
+        metalShader->setStaticThreadgroupMemory(static_cast<uint32_t>(pso.staticThreadgroupMemoryLength));
+        PopulateShaderTextureSlots(metalShader.get(), code, codeLen, SHADER_STAGE::kCompute);
+
+        uint32_t gx = 0, gy = 0, gz = 0;
+        shader->getThreadGroupSize(gx, gy, gz);
+        metalShader->setThreadGroupSize(gx, gy, gz);
+        mImpl->diagnostics.computeShaderCreations++;
+        mImpl->diagnostics.computePsoCreations++;
         return metalShader;
     }
 
-    // 这四个接口曾经返回 T3D_OK 但没有任何行为，调用方拿到「成功」却什么都没发生。
-    // Metal 的 compute encoder 链路尚未接入，改为显式声明不支持，避免继续假成功。
-    TResult MetalContext::setComputeShader(ShaderVariant *) { T3D_RHI_UNSUPPORTED(supportsCompute); }
-    TResult MetalContext::setCSConstantBuffers(uint32_t, const ConstantBuffers &, const ConstantBufferRanges &) { T3D_RHI_UNSUPPORTED(supportsCompute); }
-    TResult MetalContext::setCSPixelBuffers(uint32_t, const PixelBuffers &, const TextureSubresources &) { T3D_RHI_UNSUPPORTED(supportsCompute); }
-    TResult MetalContext::setCSSamplers(uint32_t, const Samplers &) { T3D_RHI_UNSUPPORTED(supportsCompute); }
+    TResult MetalContext::setComputeShader(ShaderVariant *shader)
+    {
+        if (!mCapabilities.supportsCompute)
+        {
+            T3D_RHI_UNSUPPORTED(supportsCompute);
+        }
+        if (shader == nullptr)
+        {
+            mImpl->cs = nullptr;
+            mImpl->csBoundInvalid = false;
+            return T3D_OK;
+        }
+        MetalComputeShader *cs = static_cast<MetalComputeShader *>(shader->getRHIShader());
+        if (cs == nullptr || cs->getNativeObject() == nullptr || cs->getPipelineState() == nullptr)
+        {
+            mImpl->cs = nullptr;
+            mImpl->csBoundInvalid = true;
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "setComputeShader: compute shader has no valid PSO !");
+            return T3D_ERR_INVALID_POINTER;
+        }
+        uint32_t gx = 0, gy = 0, gz = 0;
+        shader->getThreadGroupSize(gx, gy, gz);
+        if (gx != 0 && gy != 0 && gz != 0)
+        {
+            cs->setThreadGroupSize(gx, gy, gz);
+        }
+        mImpl->cs = cs;
+        mImpl->csBoundInvalid = false;
+        mImpl->csBindings.markBoundDirty();
+        return T3D_OK;
+    }
 
-    RHIStructuredBufferPtr MetalContext::createStructuredBuffer(StructuredBuffer *) { T3D_RHI_UNSUPPORTED_PTR(supportsStructuredBuffer); }
-    TResult MetalContext::setVSStructuredBuffers(uint32_t, const ShaderResourceBuffers &) { T3D_RHI_UNSUPPORTED(supportsStructuredBuffer); }
-    TResult MetalContext::setPSStructuredBuffers(uint32_t, const ShaderResourceBuffers &) { T3D_RHI_UNSUPPORTED(supportsStructuredBuffer); }
-    TResult MetalContext::setCSStructuredBuffers(uint32_t, const ShaderResourceBuffers &) { T3D_RHI_UNSUPPORTED(supportsStructuredBuffer); }
-    TResult MetalContext::setCSUnorderedAccessBuffers(uint32_t, const UnorderedAccessBuffers &, const UAVInitialCounts &, const TextureSubresources &) { T3D_RHI_UNSUPPORTED(supportsUnorderedAccess); }
-    TResult MetalContext::dispatch(uint32_t, uint32_t, uint32_t) { T3D_RHI_UNSUPPORTED(supportsCompute); }
-    TResult MetalContext::dispatchIndirect(RenderBuffer *, size_t) { T3D_RHI_UNSUPPORTED(supportsIndirectDispatch); }
-    TResult MetalContext::uavBarrier(const UnorderedAccessBuffers &) { T3D_RHI_UNSUPPORTED(supportsUnorderedAccess); }
-    TResult MetalContext::copyStructureCount(RenderBuffer *, size_t, RenderBuffer *) { T3D_RHI_UNSUPPORTED(supportsAppendConsumeBuffer); }
+    TResult MetalContext::setCSConstantBuffers(uint32_t startSlot, const ConstantBuffers &buffers,
+        const ConstantBufferRanges &ranges)
+    {
+        if (!mCapabilities.supportsCompute)
+        {
+            T3D_RHI_UNSUPPORTED(supportsCompute);
+        }
+        return stageSetConstantBuffers(mImpl->csBindings, mCapabilities, "setCSConstantBuffers",
+            startSlot, buffers, ranges);
+    }
+
+    TResult MetalContext::setCSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers,
+        const TextureSubresources &subresources)
+    {
+        if (!mCapabilities.supportsCompute)
+        {
+            T3D_RHI_UNSUPPORTED(supportsCompute);
+        }
+        return stageSetTextures(mImpl->csBindings, mImpl->cs.get(), mImpl->diagnostics, mImpl->faultInject,
+            "setCSPixelBuffers", "CS", startSlot, buffers, subresources);
+    }
+
+    TResult MetalContext::setCSSamplers(uint32_t startSlot, const Samplers &samplers)
+    {
+        if (!mCapabilities.supportsCompute)
+        {
+            T3D_RHI_UNSUPPORTED(supportsCompute);
+        }
+        return stageSetSamplers(mImpl->csBindings, "setCSSamplers", startSlot, samplers);
+    }
+
+    RHIStructuredBufferPtr MetalContext::createStructuredBuffer(StructuredBuffer *buffer)
+    {
+        if (!mCapabilities.supportsStructuredBuffer)
+        {
+            T3D_RHI_UNSUPPORTED_PTR(supportsStructuredBuffer);
+        }
+        auto reject = [this]() -> RHIStructuredBufferPtr {
+            mImpl->diagnostics.structuredBufferRejectedCalls++;
+            return nullptr;
+        };
+        if (buffer == nullptr)
+        {
+            return reject();
+        }
+
+        const StructuredBufferDesc &desc = buffer->getDescriptor();
+        const uint32_t gpuAccess = buffer->getGPUAccess();
+        if ((gpuAccess & kGPUUnorderedAccess) != 0 && buffer->getUsage() != Usage::kStatic)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createStructuredBuffer: UAV structured buffer requires Usage::kStatic !");
+            return reject();
+        }
+
+        if (desc.kind == StructuredBufferKind::kStructured)
+        {
+            if (desc.elementSize == 0 || (desc.elementSize % 4) != 0)
+            {
+                return reject();
+            }
+        }
+        else if (desc.kind == StructuredBufferKind::kByteAddress)
+        {
+            if (desc.elementSize != 4)
+            {
+                return reject();
+            }
+        }
+        else if (desc.kind == StructuredBufferKind::kTyped)
+        {
+            const uint32_t bpp = PixelFormatUtil::getBytesPerPixel(desc.format);
+            if (bpp == 0 || desc.elementSize != bpp
+                || (mCapabilities.getFormatSupport(desc.format) & kFormatSupportTypedBuffer) == 0)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "createStructuredBuffer: typed format [%s] is unsupported or elementSize mismatch !",
+                    PixelFormatUtil::getName(desc.format));
+                return reject();
+            }
+        }
+
+        size_t byteSize = 0;
+        if (MulWouldOverflow(desc.elementSize, desc.elementCount, byteSize) || byteSize == 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "createStructuredBuffer: size overflow or zero !");
+            return reject();
+        }
+        if (mImpl->device != nil && byteSize > static_cast<size_t>([mImpl->device maxBufferLength]))
+        {
+            return reject();
+        }
+
+        const Buffer &init = buffer->getBuffer();
+        const void *initData = (init.Data != nullptr && init.DataSize > 0) ? init.Data : nullptr;
+        if (initData != nullptr && init.DataSize < byteSize)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                "createStructuredBuffer: initial data (%zu) smaller than GPU size (%zu) !",
+                init.DataSize, byteSize);
+            return reject();
+        }
+
+        id<MTLBuffer> native = mImpl->createMTLBuffer(byteSize, initData);
+        if (native == nil)
+        {
+            return reject();
+        }
+
+        MetalStructuredBufferPtr metalBuffer = MetalStructuredBuffer::create();
+        metalBuffer->setLogicalSize(byteSize);
+        metalBuffer->setNativeObject((__bridge void *)native);
+        metalBuffer->setKind(desc.kind);
+        metalBuffer->setElementSize(desc.elementSize);
+        metalBuffer->setElementCount(desc.elementCount);
+        metalBuffer->setFormat(desc.format);
+        metalBuffer->setHasCounter(desc.hasCounter);
+        metalBuffer->setAppendConsume(desc.isAppendConsume);
+        if (buffer->hasUAVCounter())
+        {
+            uint32_t zero = 0;
+            id<MTLBuffer> counter = mImpl->createMTLBuffer(sizeof(uint32_t), &zero);
+            if (counter == nil)
+            {
+                return reject();
+            }
+            metalBuffer->setCounterNative((__bridge void *)counter);
+        }
+        mImpl->diagnostics.structuredBufferCreations++;
+        return metalBuffer;
+    }
+
+    static TResult stageSetStructuredBuffers(StageBindings &bindings, const RHICapabilities &caps,
+        const char *funcName, uint32_t startSlot, const ShaderResourceBuffers &buffers)
+    {
+        if (!caps.supportsStructuredBuffer)
+        {
+            return T3D_ERR_NOT_IMPLEMENT;
+        }
+        if (startSlot > kMetalMaxStructuredBufferSlots
+            || buffers.size() > kMetalMaxStructuredBufferSlots - startSlot)
+        {
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+        for (size_t i = 0; i < buffers.size(); ++i)
+        {
+            if (buffers[i] == nullptr)
+            {
+                continue;
+            }
+            const uint32_t gpuAccess = buffers[i]->getGPUAccess();
+            const auto type = buffers[i]->getType();
+            const bool isSB = (type == RenderResource::Type::kStructuredBuffer);
+            const bool isVBIB = (type == RenderResource::Type::kVertexBuffer
+                || type == RenderResource::Type::kIndexBuffer);
+            if ((!isSB && !isVBIB) || (isVBIB && (gpuAccess & kGPUShaderResource) == 0)
+                || buffers[i]->getRHIResource() == nullptr)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "%s: slot %u is not a structured SRV resource !",
+                    funcName, startSlot + static_cast<uint32_t>(i));
+                return T3D_ERR_INVALID_PARAM;
+            }
+        }
+        for (size_t i = 0; i < buffers.size(); ++i)
+        {
+            const uint32_t slot = startSlot + static_cast<uint32_t>(i);
+            bindings.srvBuf[slot].resource = buffers[i];
+            bindings.srvBufDirtyMask |= (1u << slot);
+        }
+        return T3D_OK;
+    }
+
+    TResult MetalContext::setVSStructuredBuffers(uint32_t startSlot, const ShaderResourceBuffers &buffers)
+    {
+        return stageSetStructuredBuffers(mImpl->vsBindings, mCapabilities, "setVSStructuredBuffers",
+            startSlot, buffers);
+    }
+
+    TResult MetalContext::setPSStructuredBuffers(uint32_t startSlot, const ShaderResourceBuffers &buffers)
+    {
+        return stageSetStructuredBuffers(mImpl->psBindings, mCapabilities, "setPSStructuredBuffers",
+            startSlot, buffers);
+    }
+
+    TResult MetalContext::setCSStructuredBuffers(uint32_t startSlot, const ShaderResourceBuffers &buffers)
+    {
+        return stageSetStructuredBuffers(mImpl->csBindings, mCapabilities, "setCSStructuredBuffers",
+            startSlot, buffers);
+    }
+
+    TResult MetalContext::setCSUnorderedAccessBuffers(uint32_t startSlot, const UnorderedAccessBuffers &buffers,
+        const UAVInitialCounts &initialCounts, const TextureSubresources &subresources)
+    {
+        if (!mCapabilities.supportsUnorderedAccess)
+        {
+            T3D_RHI_UNSUPPORTED(supportsUnorderedAccess);
+        }
+        auto reject = [this](TResult err) -> TResult {
+            mImpl->diagnostics.uavRejectedCalls++;
+            return err;
+        };
+        if (startSlot > mCapabilities.maxUnorderedAccessSlots
+            || buffers.size() > mCapabilities.maxUnorderedAccessSlots - startSlot)
+        {
+            return reject(T3D_ERR_INVALID_PARAM);
+        }
+        if ((!initialCounts.empty() && initialCounts.size() != buffers.size())
+            || (!subresources.empty() && subresources.size() != buffers.size()))
+        {
+            return reject(T3D_ERR_INVALID_PARAM);
+        }
+
+        std::vector<UAVSlot> staged(buffers.size());
+        for (size_t i = 0; i < buffers.size(); ++i)
+        {
+            const uint32_t slot = startSlot + static_cast<uint32_t>(i);
+            UAVSlot next {};
+            next.initialCount = initialCounts.empty() ? kKeepUAVCounter : initialCounts[i];
+            next.subresource = subresources.empty() ? TextureSubresource{} : subresources[i];
+            if (buffers[i] == nullptr)
+            {
+                staged[i] = next;
+                continue;
+            }
+            if (buffers[i]->getRHIResource() == nullptr
+                || (buffers[i]->getGPUAccess() & kGPUUnorderedAccess) == 0
+                || buffers[i]->getUsage() != Usage::kStatic)
+            {
+                T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                    "setCSUnorderedAccessBuffers: slot %u is not a valid static UAV !", slot);
+                return reject(T3D_ERR_INVALID_PARAM);
+            }
+
+            const auto type = buffers[i]->getType();
+            const bool isTexture = (type == RenderResource::Type::kPixelBuffer1D
+                || type == RenderResource::Type::kPixelBuffer2D
+                || type == RenderResource::Type::kPixelBuffer3D
+                || type == RenderResource::Type::kPixelBufferCubemap);
+            if (isTexture)
+            {
+                if (slot >= mCapabilities.maxImageUnorderedAccessSlots)
+                {
+                    return reject(T3D_ERR_INVALID_PARAM);
+                }
+                if (next.subresource.mipCount != 0 && next.subresource.mipCount != 1)
+                {
+                    return reject(T3D_ERR_INVALID_PARAM);
+                }
+                id<MTLTexture> baseTex = NativeTexture(buffers[i]);
+                if (baseTex == nil)
+                {
+                    return reject(T3D_ERR_INVALID_POINTER);
+                }
+                const uint32_t mip = next.subresource.mipLevel;
+                if (mip >= baseTex.mipmapLevelCount)
+                {
+                    return reject(T3D_ERR_INVALID_PARAM);
+                }
+                TextureSubresource uavSub = next.subresource;
+                if (uavSub.mipCount == 0)
+                {
+                    uavSub.mipCount = 1;
+                }
+                id<MTLTexture> view = nil;
+                TResult viewRet = ResolveOrCreateSRVTextureView(
+                    buffers[i]->getRHIResource(), baseTex, 0, uavSub,
+                    "CS UAV", slot, mImpl->diagnostics, mImpl->faultInject, view);
+                if (T3D_FAILED(viewRet) || view == nil)
+                {
+                    return reject(T3D_FAILED(viewRet) ? viewRet : T3D_ERR_METAL_TEXTURE);
+                }
+                next.resolvedTex = view;
+            }
+            else
+            {
+                if (!IsDefaultSubresource(next.subresource) && !subresources.empty())
+                {
+                    return reject(T3D_ERR_INVALID_PARAM);
+                }
+                if (type == RenderResource::Type::kStructuredBuffer)
+                {
+                    auto *sb = static_cast<StructuredBuffer *>(buffers[i].get());
+                    if (sb->getDescriptor().kind == StructuredBufferKind::kTyped
+                        && slot >= mCapabilities.maxImageUnorderedAccessSlots)
+                    {
+                        return reject(T3D_ERR_INVALID_PARAM);
+                    }
+                    if (sb->hasUAVCounter() && slot >= mCapabilities.maxCounterUnorderedAccessSlots)
+                    {
+                        return reject(T3D_ERR_INVALID_PARAM);
+                    }
+                }
+                size_t off = 0, logical = 0;
+                if (NativeLinearBuffer(buffers[i], off, logical) == nil)
+                {
+                    return reject(T3D_ERR_INVALID_POINTER);
+                }
+            }
+
+            for (uint32_t t = 0; t < kMetalMaxTextureSlots; ++t)
+            {
+                if (mImpl->csBindings.tex[t].resource.get() == buffers[i]->getRHIResource().get())
+                {
+                    const TextureSubresource &srvSub = mImpl->csBindings.tex[t].subresource;
+                    const uint32_t uavMip = next.subresource.mipLevel;
+                    const uint32_t srvMip0 = srvSub.mipLevel;
+                    const uint32_t srvMip1 = srvMip0 + ((srvSub.mipCount == 0) ? 32u : srvSub.mipCount);
+                    if (uavMip >= srvMip0 && uavMip < srvMip1)
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
+                            "setCSUnorderedAccessBuffers: overlapping SRV/UAV mip on slot %u !", slot);
+                        return reject(T3D_ERR_INVALID_PARAM);
+                    }
+                }
+            }
+            next.resource = buffers[i];
+            staged[i] = next;
+        }
+
+        for (size_t i = 0; i < buffers.size(); ++i)
+        {
+            const uint32_t slot = startSlot + static_cast<uint32_t>(i);
+            UAVSlot &dst = mImpl->csBindings.uav[slot];
+            const bool keepCount = (staged[i].initialCount == kKeepUAVCounter);
+            dst = staged[i];
+            dst.wroteExplicitCount = false;
+            if (!keepCount && dst.resource != nullptr
+                && dst.resource->getType() == RenderResource::Type::kStructuredBuffer)
+            {
+                MetalStructuredBuffer *msb = static_cast<MetalStructuredBuffer *>(dst.resource->getRHIResource().get());
+                if (msb != nullptr && msb->hasUAVCounter() && msb->getCounterNative() != nullptr)
+                {
+                    id<MTLBuffer> counter = (__bridge id<MTLBuffer>)msb->getCounterNative();
+                    uint32_t *ptr = static_cast<uint32_t *>([counter contents]);
+                    if (ptr != nullptr)
+                    {
+                        *ptr = staged[i].initialCount;
+                    }
+                    msb->setCounterWritten(true);
+                    dst.wroteExplicitCount = true;
+                }
+            }
+            mImpl->csBindings.uavDirtyMask |= (1u << slot);
+        }
+        mImpl->diagnostics.uavBinds++;
+        return T3D_OK;
+    }
+
+    TResult MetalContext::ensureComputeEncoder()
+    {
+        if (mImpl == nullptr || mImpl->cmd == nil || !mImpl->frameActive)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+        TResult flushRet = flushPendingClears();
+        if (T3D_FAILED(flushRet))
+        {
+            return flushRet;
+        }
+        if (mImpl->encoder != nil)
+        {
+            endEncoder();
+        }
+        if (mImpl->computeEncoder == nil)
+        {
+            mImpl->computeEncoder = [mImpl->cmd computeCommandEncoder];
+            if (mImpl->computeEncoder == nil)
+            {
+                return T3D_ERR_FAIL;
+            }
+            mImpl->diagnostics.computeEncoderCreations++;
+            mImpl->csBindings.markBoundDirty();
+        }
+        return T3D_OK;
+    }
+
+    TResult MetalContext::flushComputeBindings()
+    {
+        if (mImpl->computeEncoder == nil || mImpl->cs == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+        id<MTLComputeCommandEncoder> enc = mImpl->computeEncoder;
+        id<MTLComputePipelineState> pso = (__bridge id<MTLComputePipelineState>)mImpl->cs->getPipelineState();
+        [enc setComputePipelineState:pso];
+        const MetalStageBindingMap &map = mImpl->cs->getBindingMap();
+
+        for (uint32_t i = 0; i < kMetalMaxConstantBufferSlots; ++i)
+        {
+            if (!map.cb[i].bound)
+            {
+                continue;
+            }
+            const CBSlot &cbs = mImpl->csBindings.cb[i];
+            if (cbs.resource == nullptr)
+            {
+                [enc setBuffer:nil offset:0 atIndex:map.cb[i].metalIndex];
+                continue;
+            }
+            id<MTLBuffer> buf = (__bridge id<MTLBuffer>)cbs.resource->getNativeObject();
+            [enc setBuffer:buf
+                    offset:static_cast<NSUInteger>(cbs.resource->getNativeOffset() + cbs.offset)
+                   atIndex:map.cb[i].metalIndex];
+            mImpl->markBufferUsedInCurrentFrame(cbs.resource->getVersionState());
+        }
+
+        for (uint32_t i = 0; i < kMetalMaxStructuredBufferSlots; ++i)
+        {
+            if (!map.srvBuffer[i].bound)
+            {
+                continue;
+            }
+            RenderBuffer *rb = mImpl->csBindings.srvBuf[i].resource.get();
+            if (rb == nullptr)
+            {
+                [enc setBuffer:nil offset:0 atIndex:map.srvBuffer[i].metalIndex];
+                continue;
+            }
+            size_t off = 0, logical = 0;
+            id<MTLBuffer> buf = NativeLinearBuffer(rb, off, logical);
+            if (buf == nil)
+            {
+                return T3D_ERR_METAL_BUFFER;
+            }
+            [enc setBuffer:buf offset:static_cast<NSUInteger>(off) atIndex:map.srvBuffer[i].metalIndex];
+            MetalBufferVersionState *ver = GetLinearBufferVersionState(rb->getRHIResource());
+            if (ver != nullptr)
+            {
+                mImpl->markBufferUsedInCurrentFrame(*ver);
+            }
+        }
+
+        for (uint32_t i = 0; i < kMetalMaxTextureSlots; ++i)
+        {
+            if (!map.srvTexture[i].bound)
+            {
+                continue;
+            }
+            [enc setTexture:mImpl->csBindings.tex[i].resolvedTex atIndex:map.srvTexture[i].metalIndex];
+            if (mImpl->csBindings.tex[i].resolvedTex != nil)
+            {
+                mImpl->retainTextureInCurrentFrame(mImpl->csBindings.tex[i].resolvedTex);
+            }
+        }
+
+        for (uint32_t i = 0; i < kMetalMaxSamplerSlots; ++i)
+        {
+            if (!map.sampler[i].bound)
+            {
+                continue;
+            }
+            [enc setSamplerState:mImpl->csBindings.sampler[i] atIndex:map.sampler[i].metalIndex];
+        }
+
+        for (uint32_t i = 0; i < kMetalMaxUnorderedAccessSlots; ++i)
+        {
+            if (!map.uav[i].bound)
+            {
+                continue;
+            }
+            const UAVSlot &u = mImpl->csBindings.uav[i];
+            if (map.uav[i].isTexture)
+            {
+                [enc setTexture:u.resolvedTex atIndex:map.uav[i].metalIndex];
+                if (u.resolvedTex != nil)
+                {
+                    mImpl->retainTextureInCurrentFrame(u.resolvedTex);
+                }
+            }
+            else
+            {
+                if (u.resource == nullptr)
+                {
+                    [enc setBuffer:nil offset:0 atIndex:map.uav[i].metalIndex];
+                }
+                else
+                {
+                    size_t off = 0, logical = 0;
+                    id<MTLBuffer> buf = NativeLinearBuffer(u.resource.get(), off, logical);
+                    if (buf == nil)
+                    {
+                        return T3D_ERR_METAL_BUFFER;
+                    }
+                    [enc setBuffer:buf offset:static_cast<NSUInteger>(off) atIndex:map.uav[i].metalIndex];
+                }
+            }
+            if (map.uav[i].hasCounter && u.resource != nullptr
+                && u.resource->getType() == RenderResource::Type::kStructuredBuffer)
+            {
+                MetalStructuredBuffer *msb = static_cast<MetalStructuredBuffer *>(u.resource->getRHIResource().get());
+                if (msb != nullptr && msb->getCounterNative() != nullptr)
+                {
+                    [enc setBuffer:(__bridge id<MTLBuffer>)msb->getCounterNative()
+                            offset:0
+                           atIndex:map.uav[i].counterMetalIndex];
+                }
+            }
+        }
+        return T3D_OK;
+    }
+
+    static TResult validateDispatchGroups(const RHICapabilities &caps, MetalComputeShader *cs,
+        uint32_t gx, uint32_t gy, uint32_t gz)
+    {
+        if (cs == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+        uint32_t tx = 0, ty = 0, tz = 0;
+        cs->getThreadGroupSize(tx, ty, tz);
+        if (tx == 0 || ty == 0 || tz == 0)
+        {
+            T3D_LOG_ERROR(LOG_TAG_METALRENDERER, "dispatch: missing or zero thread group size !");
+            return T3D_ERR_INVALID_PARAM;
+        }
+        if (gx == 0 || gy == 0 || gz == 0
+            || gx > caps.maxDispatchGroupCount[0]
+            || gy > caps.maxDispatchGroupCount[1]
+            || gz > caps.maxDispatchGroupCount[2])
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+        if (tx > caps.maxComputeGroupSize[0] || ty > caps.maxComputeGroupSize[1] || tz > caps.maxComputeGroupSize[2])
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+        const uint64_t threads = static_cast<uint64_t>(tx) * ty * tz;
+        if (cs->getMaxTotalThreadsPerThreadgroup() != 0 && threads > cs->getMaxTotalThreadsPerThreadgroup())
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+        if (cs->getStaticThreadgroupMemory() > caps.maxComputeSharedMemory)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+        return T3D_OK;
+    }
+
+    TResult MetalContext::dispatch(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ)
+    {
+        if (!mCapabilities.supportsCompute)
+        {
+            T3D_RHI_UNSUPPORTED(supportsCompute);
+        }
+        if (mImpl->csBoundInvalid || mImpl->cs == nullptr)
+        {
+            mImpl->diagnostics.computeRejectedCalls++;
+            return T3D_ERR_INVALID_POINTER;
+        }
+        TResult check = validateDispatchGroups(mCapabilities, mImpl->cs.get(),
+            groupCountX, groupCountY, groupCountZ);
+        if (T3D_FAILED(check))
+        {
+            mImpl->diagnostics.computeRejectedCalls++;
+            return check;
+        }
+        TResult encRet = ensureComputeEncoder();
+        if (T3D_FAILED(encRet))
+        {
+            return encRet;
+        }
+        TResult bindRet = flushComputeBindings();
+        if (T3D_FAILED(bindRet))
+        {
+            return bindRet;
+        }
+        uint32_t tx = 0, ty = 0, tz = 0;
+        mImpl->cs->getThreadGroupSize(tx, ty, tz);
+        [mImpl->computeEncoder dispatchThreadgroups:MTLSizeMake(groupCountX, groupCountY, groupCountZ)
+            threadsPerThreadgroup:MTLSizeMake(tx, ty, tz)];
+        mImpl->diagnostics.computeDispatches++;
+        return T3D_OK;
+    }
+
+    TResult MetalContext::dispatchIndirect(RenderBuffer *argsBuffer, size_t argsOffset)
+    {
+        if (!mCapabilities.supportsIndirectDispatch)
+        {
+            T3D_RHI_UNSUPPORTED(supportsIndirectDispatch);
+        }
+        if (argsBuffer == nullptr || argsBuffer->getRHIResource() == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+        if ((argsBuffer->getGPUAccess() & kGPUIndirectArgs) == 0 || (argsOffset % 4) != 0)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+        size_t off = 0, logical = 0;
+        id<MTLBuffer> buf = NativeLinearBuffer(argsBuffer, off, logical);
+        if (buf == nil)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+        if (argsOffset > logical || logical - argsOffset < 12)
+        {
+            return T3D_ERR_OUT_OF_BOUND;
+        }
+        if (mImpl->csBoundInvalid || mImpl->cs == nullptr)
+        {
+            return T3D_ERR_INVALID_POINTER;
+        }
+        uint32_t tx = 0, ty = 0, tz = 0;
+        mImpl->cs->getThreadGroupSize(tx, ty, tz);
+        if (tx == 0 || ty == 0 || tz == 0)
+        {
+            return T3D_ERR_INVALID_PARAM;
+        }
+        TResult encRet = ensureComputeEncoder();
+        if (T3D_FAILED(encRet))
+        {
+            return encRet;
+        }
+        TResult bindRet = flushComputeBindings();
+        if (T3D_FAILED(bindRet))
+        {
+            return bindRet;
+        }
+        [mImpl->computeEncoder dispatchThreadgroupsWithIndirectBuffer:buf
+            indirectBufferOffset:static_cast<NSUInteger>(off + argsOffset)
+            threadsPerThreadgroup:MTLSizeMake(tx, ty, tz)];
+        mImpl->diagnostics.computeIndirectDispatches++;
+        return T3D_OK;
+    }
+
+    TResult MetalContext::uavBarrier(const UnorderedAccessBuffers &buffers)
+    {
+        if (!mCapabilities.supportsUnorderedAccess)
+        {
+            T3D_RHI_UNSUPPORTED(supportsUnorderedAccess);
+        }
+        if (mImpl->computeEncoder != nil)
+        {
+            [mImpl->computeEncoder memoryBarrierWithScope:(MTLBarrierScopeBuffers | MTLBarrierScopeTextures)];
+        }
+        else
+        {
+            endEncoder();
+        }
+        (void)buffers;
+        mImpl->diagnostics.uavBarriers++;
+        return T3D_OK;
+    }
+
+    TResult MetalContext::copyStructureCount(RenderBuffer *dstBuffer, size_t dstOffset, RenderBuffer *srcBuffer)
+    {
+        if (!mCapabilities.supportsAppendConsumeBuffer)
+        {
+            T3D_RHI_UNSUPPORTED(supportsAppendConsumeBuffer);
+        }
+        auto reject = [this](TResult err) -> TResult {
+            mImpl->diagnostics.structureCountRejectedCalls++;
+            return err;
+        };
+        if (dstBuffer == nullptr || srcBuffer == nullptr
+            || dstBuffer->getRHIResource() == nullptr || srcBuffer->getRHIResource() == nullptr)
+        {
+            return reject(T3D_ERR_INVALID_POINTER);
+        }
+        if (srcBuffer->getType() != RenderResource::Type::kStructuredBuffer
+            || !static_cast<StructuredBuffer *>(srcBuffer)->hasUAVCounter())
+        {
+            return reject(T3D_ERR_INVALID_PARAM);
+        }
+        if ((dstOffset % 4) != 0)
+        {
+            return reject(T3D_ERR_INVALID_PARAM);
+        }
+        size_t dstOff = 0, dstLogical = 0;
+        id<MTLBuffer> dstNative = NativeLinearBuffer(dstBuffer, dstOff, dstLogical);
+        MetalStructuredBuffer *srcSB = static_cast<MetalStructuredBuffer *>(srcBuffer->getRHIResource().get());
+        if (dstNative == nil || srcSB == nullptr || srcSB->getCounterNative() == nullptr)
+        {
+            return reject(T3D_ERR_INVALID_POINTER);
+        }
+        if (dstOffset > dstLogical || dstLogical - dstOffset < 4)
+        {
+            return reject(T3D_ERR_OUT_OF_BOUND);
+        }
+
+        endEncoder();
+        id<MTLBlitCommandEncoder> blit = nil;
+        bool ownCmd = false;
+        id<MTLCommandBuffer> cmd = mImpl->cmd;
+        if (cmd == nil || !mImpl->frameActive)
+        {
+            cmd = [mImpl->queue commandBuffer];
+            ownCmd = true;
+        }
+        blit = [cmd blitCommandEncoder];
+        if (blit == nil)
+        {
+            return reject(T3D_ERR_FAIL);
+        }
+        [blit copyFromBuffer:(__bridge id<MTLBuffer>)srcSB->getCounterNative()
+                sourceOffset:0
+                    toBuffer:dstNative
+           destinationOffset:static_cast<NSUInteger>(dstOff + dstOffset)
+                        size:4];
+        [blit endEncoding];
+        if (ownCmd)
+        {
+            [cmd commit];
+            [cmd waitUntilCompleted];
+        }
+        mImpl->diagnostics.structureCountCopies++;
+        return T3D_OK;
+    }
+
+    TResult MetalContext::clearUnorderedAccess(RenderBuffer *buffer, const uint32_t value[4])
+    {
+        return clearUnorderedAccessImpl(buffer, value, nullptr, false);
+    }
+
+    TResult MetalContext::clearUnorderedAccess(RenderBuffer *buffer, const float value[4])
+    {
+        return clearUnorderedAccessImpl(buffer, nullptr, value, true);
+    }
+
+    TResult MetalContext::clearUnorderedAccessImpl(RenderBuffer *buffer, const uint32_t *uvalue,
+        const float *fvalue, bool asFloat)
+    {
+        if (!mCapabilities.supportsUnorderedAccessClear)
+        {
+            T3D_RHI_UNSUPPORTED(supportsUnorderedAccessClear);
+        }
+        auto reject = [this](TResult err) -> TResult {
+            mImpl->diagnostics.uavClearRejectedCalls++;
+            return err;
+        };
+        if ((asFloat && fvalue == nullptr) || (!asFloat && uvalue == nullptr))
+        {
+            return reject(T3D_ERR_INVALID_PARAM);
+        }
+        UAVClearTarget target;
+        if (!mCapabilities.checkClearUnorderedAccess(LOG_TAG_METALRENDERER, "clearUnorderedAccess",
+            buffer, asFloat, target))
+        {
+            return reject(T3D_ERR_INVALID_PARAM);
+        }
+
+        MetalComputeShaderPtr savedCS = mImpl->cs;
+        StageBindings savedCSBindings = mImpl->csBindings;
+
+        const char *src = target.texture ? (asFloat ? kClearTex2DFloatMSL : kClearTex2DUintMSL) : kClearRawMSL;
+        const std::string key = std::string(target.texture ? "tex" : "raw") + (asFloat ? "f" : "u");
+        id<MTLComputePipelineState> pso = nil;
+        auto it = mImpl->clearPsoCache.find(key);
+        if (it != mImpl->clearPsoCache.end())
+        {
+            pso = it->second;
+        }
+        else
+        {
+            NSError *err = nil;
+            id<MTLLibrary> lib = [mImpl->device newLibraryWithSource:[NSString stringWithUTF8String:src]
+                options:nil error:&err];
+            id<MTLFunction> fn = (lib != nil) ? [lib newFunctionWithName:@"main0"] : nil;
+            pso = (fn != nil) ? [mImpl->device newComputePipelineStateWithFunction:fn error:&err] : nil;
+            if (pso == nil)
+            {
+                mImpl->cs = savedCS;
+                mImpl->csBindings = savedCSBindings;
+                return reject(T3D_ERR_METAL_PSO);
+            }
+            mImpl->clearPsoCache.emplace(key, pso);
+        }
+
+        TResult encRet = ensureComputeEncoder();
+        if (T3D_FAILED(encRet))
+        {
+            mImpl->cs = savedCS;
+            mImpl->csBindings = savedCSBindings;
+            return reject(encRet);
+        }
+        id<MTLComputeCommandEncoder> enc = mImpl->computeEncoder;
+        [enc setComputePipelineState:pso];
+
+        if (!target.texture)
+        {
+            size_t off = 0, logical = 0;
+            id<MTLBuffer> dst = NativeLinearBuffer(buffer, off, logical);
+            if (dst == nil || (logical % 4) != 0)
+            {
+                mImpl->cs = savedCS;
+                mImpl->csBindings = savedCSBindings;
+                return reject(T3D_ERR_INVALID_PARAM);
+            }
+            uint32_t pattern[4] = {0, 0, 0, 0};
+            if (asFloat)
+            {
+                memcpy(pattern, fvalue, sizeof(pattern));
+            }
+            else
+            {
+                memcpy(pattern, uvalue, sizeof(pattern));
+            }
+            uint32_t count = static_cast<uint32_t>(logical / 4);
+            [enc setBuffer:dst offset:static_cast<NSUInteger>(off) atIndex:0];
+            [enc setBytes:pattern length:sizeof(pattern) atIndex:1];
+            [enc setBytes:&count length:sizeof(count) atIndex:2];
+            const uint32_t groups = (count + 63u) / 64u;
+            [enc dispatchThreadgroups:MTLSizeMake(groups == 0 ? 1 : groups, 1, 1)
+                threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+        }
+        else
+        {
+            id<MTLTexture> tex = NativeTexture(buffer);
+            if (tex == nil)
+            {
+                mImpl->cs = savedCS;
+                mImpl->csBindings = savedCSBindings;
+                return reject(T3D_ERR_INVALID_POINTER);
+            }
+            [enc setTexture:tex atIndex:0];
+            if (asFloat)
+            {
+                [enc setBytes:fvalue length:sizeof(float) * 4 atIndex:0];
+            }
+            else
+            {
+                [enc setBytes:uvalue length:sizeof(uint32_t) * 4 atIndex:0];
+            }
+            const uint32_t w = static_cast<uint32_t>(tex.width);
+            const uint32_t h = static_cast<uint32_t>(tex.height);
+            [enc dispatchThreadgroups:MTLSizeMake((w + 7u) / 8u, (h + 7u) / 8u, 1)
+                threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+        }
+
+        [enc memoryBarrierWithScope:(MTLBarrierScopeBuffers | MTLBarrierScopeTextures)];
+        mImpl->cs = savedCS;
+        mImpl->csBindings = savedCSBindings;
+        mImpl->csBindings.markBoundDirty();
+        mImpl->diagnostics.uavClears++;
+        return T3D_OK;
+    }
+
     TResult MetalContext::renderIndexedIndirect(RenderBuffer *, size_t) { T3D_RHI_UNSUPPORTED(supportsIndirectDraw); }
     TResult MetalContext::renderIndirect(RenderBuffer *, size_t) { T3D_RHI_UNSUPPORTED(supportsIndirectDraw); }
 
@@ -11079,6 +12293,9 @@ namespace Tiny3D
         mImpl->vbDirtyMask = 0;
         mImpl->vsBindings.clearAll();
         mImpl->psBindings.clearAll();
+        mImpl->csBindings.clearAll();
+        mImpl->cs = nullptr;
+        mImpl->csBoundInvalid = false;
 
         // 4. 恢复图元、视口、裁剪与 pending 清除标志；按 RHIContext::setBlendConstant 契约保留 blendConstant
         mImpl->primitive = PrimitiveType::kTriangleList;
@@ -12586,13 +13803,13 @@ namespace Tiny3D
             return rejectCopyBuf(T3D_ERR_INVALID_POINTER);
         }
 
-        // 1. 仅接受线性缓冲（VB / IB / CB），拒绝纹理、StructuredBuffer 与不可变目标
+        // 1. 仅接受线性缓冲（VB / IB / CB / StructuredBuffer），拒绝纹理与不可变目标
         MetalBufferVersionState *srcState = GetLinearBufferVersionState(src->getRHIResource());
         MetalBufferVersionState *dstState = GetLinearBufferVersionState(dst->getRHIResource());
         if (srcState == nullptr || dstState == nullptr)
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                "copyBuffer : only VertexBuffer, IndexBuffer and ConstantBuffer are supported !");
+                "copyBuffer : only VertexBuffer, IndexBuffer, ConstantBuffer and StructuredBuffer are supported !");
             return rejectCopyBuf(T3D_ERR_INVALID_PARAM);
         }
 
@@ -12777,7 +13994,7 @@ namespace Tiny3D
             return rejectMap();
         }
 
-        // 2. 校验源对象、RHI 对象、类型（仅 VB/IB/CB）与 kCPURead 许可
+        // 2. 校验源对象、RHI 对象、类型（VB/IB/CB/StructuredBuffer）与 kCPURead 许可
         if (src == nullptr || src->getRHIResource() == nullptr)
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
@@ -12797,7 +14014,7 @@ namespace Tiny3D
         if (verState == nullptr)
         {
             T3D_LOG_ERROR(LOG_TAG_METALRENDERER,
-                "map(buffer) : only VertexBuffer, IndexBuffer and ConstantBuffer are supported (got type=%u) !",
+                "map(buffer) : only VertexBuffer, IndexBuffer, ConstantBuffer and StructuredBuffer are supported (got type=%u) !",
                 static_cast<uint32_t>(rhiRes->getResourceType()));
             return rejectMap();
         }
@@ -13762,6 +14979,33 @@ namespace Tiny3D
                 if (mImpl->psBindings.cb[slot].resource.get() == rhiRes.get())
                 {
                     mImpl->psBindings.cbDirtyMask |= (1u << slot);
+                }
+            }
+        }
+        if (resType == RHIResource::ResourceType::kStructuredBuffer
+            || resType == RHIResource::ResourceType::kVertexBuffer
+            || resType == RHIResource::ResourceType::kIndexBuffer)
+        {
+            for (uint32_t slot = 0; slot < kMetalMaxStructuredBufferSlots; ++slot)
+            {
+                if (mImpl->vsBindings.srvBuf[slot].resource.get() == renderBuffer)
+                {
+                    mImpl->vsBindings.srvBufDirtyMask |= (1u << slot);
+                }
+                if (mImpl->psBindings.srvBuf[slot].resource.get() == renderBuffer)
+                {
+                    mImpl->psBindings.srvBufDirtyMask |= (1u << slot);
+                }
+                if (mImpl->csBindings.srvBuf[slot].resource.get() == renderBuffer)
+                {
+                    mImpl->csBindings.srvBufDirtyMask |= (1u << slot);
+                }
+            }
+            for (uint32_t slot = 0; slot < kMetalMaxUnorderedAccessSlots; ++slot)
+            {
+                if (mImpl->csBindings.uav[slot].resource.get() == renderBuffer)
+                {
+                    mImpl->csBindings.uavDirtyMask |= (1u << slot);
                 }
             }
         }
@@ -15176,9 +16420,18 @@ namespace Tiny3D
         case RHIResource::ResourceType::kVertexBuffer:
         case RHIResource::ResourceType::kIndexBuffer:
         case RHIResource::ResourceType::kConstantBuffer:
+        case RHIResource::ResourceType::kStructuredBuffer:
             if (native != nullptr)
             {
                 ((__bridge id<MTLBuffer>)native).label = label;
+            }
+            if (rhiResource->getResourceType() == RHIResource::ResourceType::kStructuredBuffer)
+            {
+                void *counter = static_cast<MetalStructuredBuffer *>(rhiResource.get())->getCounterNative();
+                if (counter != nullptr)
+                {
+                    ((__bridge id<MTLBuffer>)counter).label = [label stringByAppendingString:@" Counter"];
+                }
             }
             break;
         case RHIResource::ResourceType::kPixelBuffer1D:

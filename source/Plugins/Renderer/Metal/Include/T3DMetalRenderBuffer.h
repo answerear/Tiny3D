@@ -153,6 +153,58 @@ namespace Tiny3D
         IndexType               mIndexType {IndexType::E_IT_16BITS};
     };
 
+    class MetalStructuredBuffer : public RHIStructuredBuffer
+    {
+    public:
+        static MetalStructuredBufferPtr create();
+
+        ~MetalStructuredBuffer() override;
+
+        void *getNativeObject() const override;
+
+        void setNativeObject(void *buffer);
+
+        size_t getNativeOffset() const { return mVersionState.getNativeOffset(); }
+        size_t getLogicalSize() const { return mVersionState.getLogicalSize(); }
+        void setLogicalSize(size_t size) { mVersionState.setLogicalSize(size); }
+        uint64_t getVersion() const { return mVersionState.getVersion(); }
+        MetalBufferVersionState &getVersionState() { return mVersionState; }
+        const MetalBufferVersionState &getVersionState() const { return mVersionState; }
+
+        void *getCounterNative() const { return mCounterNative; }
+        void setCounterNative(void *buffer);
+        bool hasCounter() const { return mHasCounter; }
+        void setHasCounter(bool hasCounter) { mHasCounter = hasCounter; }
+        bool isAppendConsume() const { return mAppendConsume; }
+        void setAppendConsume(bool appendConsume) { mAppendConsume = appendConsume; }
+        bool hasUAVCounter() const { return mHasCounter || mAppendConsume; }
+
+        StructuredBufferKind getKind() const { return mKind; }
+        void setKind(StructuredBufferKind kind) { mKind = kind; }
+        uint32_t getElementSize() const { return mElementSize; }
+        void setElementSize(uint32_t size) { mElementSize = size; }
+        uint32_t getElementCount() const { return mElementCount; }
+        void setElementCount(uint32_t count) { mElementCount = count; }
+        PixelFormat getFormat() const { return mFormat; }
+        void setFormat(PixelFormat format) { mFormat = format; }
+
+        bool isCounterWritten() const { return mCounterWritten; }
+        void setCounterWritten(bool written) { mCounterWritten = written; }
+
+    protected:
+        MetalStructuredBuffer() = default;
+
+        MetalBufferVersionState mVersionState;
+        void                   *mCounterNative {nullptr};
+        bool                    mHasCounter {false};
+        bool                    mAppendConsume {false};
+        bool                    mCounterWritten {false};
+        StructuredBufferKind    mKind {StructuredBufferKind::kStructured};
+        uint32_t                mElementSize {0};
+        uint32_t                mElementCount {0};
+        PixelFormat             mFormat {PixelFormat::E_PF_UNKNOWN};
+    };
+
     class MetalConstantBuffer : public RHIConstantBuffer
     {
     public:
