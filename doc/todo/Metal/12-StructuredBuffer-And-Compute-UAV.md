@@ -2,7 +2,7 @@
 
 > **所属总纲**：[Metal-Renderer-Backend-todo.md](./Metal-Renderer-Backend-todo.md)
 > **最低前置**：[10 — GPU 异步读回](./10-GPU-Readback.md)
-> **任务**：`P1-11a`、`P1-12` · **状态**：实施计划，未实施 · **粗估**：7～10 人天（不含待批准项）
+> **任务**：`P1-11a`、`P1-12` · **状态**：后端已实施并验收；样例集成部分完成，E-3/E-4/E-10 仍阻塞 · **粗估**：7～10 人天（不含待批准项）
 
 ## 1. 目标与现状
 
@@ -67,6 +67,23 @@ metal_run HDRApp
 
 ## 5. 任务清单
 
-- [ ] `P1-11a`：实现三种 SB、阶段绑定、计数、拷贝、读回和同步。
-- [ ] `P1-12`：实现 PSO、元数据检查、直接/间接派发、ClearUAV 与分项能力探测。
-- [ ] 新增并运行 `compute-uav`；复测 HDR Bloom，单列 SC 和样例 E-4/E-10 阻塞。
+- [x] `P1-11a`：实现三种 SB、阶段绑定、计数、拷贝、读回和同步。
+- [x] `P1-12`：实现 PSO、元数据检查、直接/间接派发、ClearUAV 与分项能力探测。
+- [x] 新增并运行 `compute-uav`；复测 HDR Bloom，单列 SC 和样例 E-4/E-10 阻塞。
+
+## 6. 验收记录
+
+设备：Apple M1 Pro，macOS 26.7.3，Debug，Metal Validation 开启。构建目录 `source/xcode-metal-review`。
+
+| 项 | 命令 | 结果 |
+|---|---|---|
+| 后端探针 | `MetalRHIProbe compute-uav` | `CASE compute-uav PASS`，退出 0，无泄漏。能力 compute/sb/uav/append/indirect/clear 均为 1；槽位 uav/image/counter=23；派发 6、间接 1、清除 1、计数拷贝 1、屏障 6。 |
+| HDR Bloom | `23-HDRApp --frames=24` | `6 bloom mips in E_PF_R16G16B16A16_FLOAT`，`downsample / upsample run as compute`；`computeFrames=25, computeDispatches=250, pixelFallbackFrames=0`，退出 0。 |
+| ComputeApp | `20-ComputeApp` | `0 passed, 0 failed, 42 skipped`。全部因 `backend not in case's backendMask` 跳过。粒子可视轨 MSL 已编译：`ComputeParticleUpdate/Cull` 组内尺寸 `(256,1,1)`，`ready=1 cpuFallback=0 cullReady=1`。 |
+
+阻塞：
+
+- **E-10**：`ComputeCases.cpp::currentBackendBit()` 将 Metal 归为 `kBackendOther`，`kBackendAll` 不含该位；未改掩码与执行逻辑。`failed=0` 不能当作样例功能通过。
+- **E-3**：`scc -t msl_macos` 启动失败，缺少 `libFileSystemArchiveEditor.dylib`。
+- **E-4**：跨编译 MSL 槽位、计数器与 `numthreads` 映射未验收。Probe 与样例使用手写 MSL。
+- **13**：`supportsIndirectDraw=0`，PS UAV 与间接绘制留给下一章。
