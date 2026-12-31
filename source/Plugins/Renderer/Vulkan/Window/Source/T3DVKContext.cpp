@@ -65,6 +65,26 @@ namespace Tiny3D
         }
     }
 
+    static bool preparePacked24Upload(PixelFormat format, const void *src, size_t srcSize,
+        uint32_t width, uint32_t height, uint32_t depth, uint32_t mipLevels, uint32_t arraySize,
+        Buffer &expanded, const void *&uploadPtr, size_t &uploadSize)
+    {
+        uploadPtr = src;
+        uploadSize = srcSize;
+        if (!PixelFormatUtil::isPacked24Bit(format) || src == nullptr)
+        {
+            return true;
+        }
+        if (!PixelFormatUtil::expandPacked24BitMipChain(format, src, srcSize,
+                width, height, depth, mipLevels, arraySize, expanded))
+        {
+            return false;
+        }
+        uploadPtr = expanded.Data;
+        uploadSize = expanded.DataSize;
+        return true;
+    }
+
     static VkCompareOp toVkCompareOp(CompareFunction func)
     {
         switch (func)
@@ -700,6 +720,14 @@ namespace Tiny3D
                 && (fmtProps.bufferFeatures & VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT) != 0)
             {
                 support |= kFormatSupportTypedBuffer;
+            }
+            // generateMips 走 vkCmdBlitImage，需要线性过滤以及 blit 源/目标能力
+            if ((support & (kFormatSupportRenderTarget | kFormatSupportLinearFilter))
+                    == (kFormatSupportRenderTarget | kFormatSupportLinearFilter)
+                && (features & VK_FORMAT_FEATURE_BLIT_SRC_BIT) != 0
+                && (features & VK_FORMAT_FEATURE_BLIT_DST_BIT) != 0)
+            {
+                support |= kFormatSupportGenerateMips;
             }
 
             mCapabilities.formatSupport[i] = support;
@@ -2788,7 +2816,17 @@ namespace Tiny3D
                 // Upload data if available
                 if (buffer->getBuffer().Data != nullptr && hasLayout)
                 {
-                    VkDeviceSize imageSize = buffer->getBuffer().DataSize;
+                    Buffer expanded;
+                    const void *uploadPtr = nullptr;
+                    size_t uploadSize = 0;
+                    if (!preparePacked24Upload(desc.format, buffer->getBuffer().Data, buffer->getBuffer().DataSize,
+                            desc.width, desc.height, 1, mipLevels, 1, expanded, uploadPtr, uploadSize))
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "createPixelBuffer2D : failed to expand packed 24-bit data !");
+                        ret = T3D_ERR_INVALID_PARAM;
+                        break;
+                    }
+                    VkDeviceSize imageSize = static_cast<VkDeviceSize>(uploadSize);
                     VkBuffer stagingBuffer;
                     VkDeviceMemory stagingBufferMemory;
                     createVkBuffer(imageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
@@ -2797,8 +2835,9 @@ namespace Tiny3D
 
                     void *data = nullptr;
                     vkMapMemory(mVkDevice, stagingBufferMemory, 0, imageSize, 0, &data);
-                    memcpy(data, buffer->getBuffer().Data, (size_t)imageSize);
+                    memcpy(data, uploadPtr, uploadSize);
                     vkUnmapMemory(mVkDevice, stagingBufferMemory);
+                    expanded.release();
 
                     VkCommandBuffer cmdBuf = beginSingleTimeCommands();
 
@@ -2825,7 +2864,9 @@ namespace Tiny3D
                     {
                         const uint32_t mipW = std::max<uint32_t>(1, desc.width >> level);
                         const uint32_t mipH = std::max<uint32_t>(1, desc.height >> level);
-                        const VkDeviceSize levelSize = PixelFormatUtil::getSliceSize(desc.format, mipW, mipH);
+                        const VkDeviceSize levelSize = PixelFormatUtil::isPacked24Bit(desc.format)
+                            ? static_cast<VkDeviceSize>(mipW) * mipH * 4u
+                            : PixelFormatUtil::getSliceSize(desc.format, mipW, mipH);
                         if (offset + levelSize > imageSize)
                         {
                             break;
@@ -2972,8 +3013,20 @@ namespace Tiny3D
 
                 if (buffer->getBuffer().Data != nullptr)
                 {
-                    VkDeviceSize imageSize = buffer->getBuffer().DataSize;
-                    const VkDeviceSize faceSize = PixelFormatUtil::getSliceSize(desc.format, desc.width, desc.height);
+                    Buffer expanded;
+                    const void *uploadPtr = nullptr;
+                    size_t uploadSize = 0;
+                    if (!preparePacked24Upload(desc.format, buffer->getBuffer().Data, buffer->getBuffer().DataSize,
+                            desc.width, desc.height, 1, 1, faceCount, expanded, uploadPtr, uploadSize))
+                    {
+                        T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "createPixelBufferCubemap : failed to expand packed 24-bit data !");
+                        ret = T3D_ERR_INVALID_PARAM;
+                        break;
+                    }
+                    VkDeviceSize imageSize = static_cast<VkDeviceSize>(uploadSize);
+                    const VkDeviceSize faceSize = PixelFormatUtil::isPacked24Bit(desc.format)
+                        ? static_cast<VkDeviceSize>(desc.width) * desc.height * 4u
+                        : PixelFormatUtil::getSliceSize(desc.format, desc.width, desc.height);
 
                     VkBuffer stagingBuffer;
                     VkDeviceMemory stagingBufferMemory;
@@ -2983,8 +3036,9 @@ namespace Tiny3D
 
                     void *data = nullptr;
                     vkMapMemory(mVkDevice, stagingBufferMemory, 0, imageSize, 0, &data);
-                    memcpy(data, buffer->getBuffer().Data, (size_t)imageSize);
+                    memcpy(data, uploadPtr, uploadSize);
                     vkUnmapMemory(mVkDevice, stagingBufferMemory);
+                    expanded.release();
 
                     transitionCubemapLayout(vkBuffer->VkTex, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
@@ -4510,6 +4564,7 @@ namespace Tiny3D
             uint32_t height {0};
             uint32_t mipLevels {1};
             uint32_t arraySize {1};
+            PixelFormat format {PixelFormat::E_PF_UNKNOWN};
         };
 
         auto extractInfo = [](Texture *tex, VKTexBlitInfo &out) -> bool
@@ -4530,6 +4585,7 @@ namespace Tiny3D
                 out.height = desc.height;
                 out.mipLevels = std::max<uint32_t>(1u, desc.mipmaps);
                 out.arraySize = std::max<uint32_t>(1u, desc.arraySize);
+                out.format = desc.format;
                 return out.image != VK_NULL_HANDLE;
             }
             if (pb->getType() == RenderResource::Type::kPixelBufferCubemap)
@@ -4543,6 +4599,7 @@ namespace Tiny3D
                 out.height = desc.height;
                 out.mipLevels = std::max<uint32_t>(1u, desc.mipmaps);
                 out.arraySize = std::max<uint32_t>(PixelBufferCubemap::FACE_COUNT, desc.arraySize);
+                out.format = desc.format;
                 return out.image != VK_NULL_HANDLE;
             }
             return false;
@@ -4562,11 +4619,17 @@ namespace Tiny3D
             return T3D_ERR_OUT_OF_BOUND;
         }
 
-        const uint32_t srcMipW = TextureSubresource::getMipSize(srcInfo.width, resolvedSrc.mipLevel);
-        const uint32_t srcMipH = TextureSubresource::getMipSize(srcInfo.height, resolvedSrc.mipLevel);
-        const uint32_t dstMipW = TextureSubresource::getMipSize(dstInfo.width, resolvedDst.mipLevel);
-        const uint32_t dstMipH = TextureSubresource::getMipSize(dstInfo.height, resolvedDst.mipLevel);
+        if (resolvedSrc.mipCount != resolvedDst.mipCount)
+        {
+            T3D_LOG_ERROR(LOG_TAG_VKRENDERER, "blit : mip count mismatch (src mips=%u, dst mips=%u) !",
+                resolvedSrc.mipCount, resolvedDst.mipCount);
+            return T3D_ERR_INVALID_PARAM;
+        }
+
         const bool isFullCopy = (size == Vector3::ZERO);
+        const bool integerBlit = PixelFormatUtil::isIntegerFormat(srcInfo.format)
+            || PixelFormatUtil::isIntegerFormat(dstInfo.format);
+        const VkFilter blitFilter = integerBlit ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
 
         VkCommandBuffer cmdBuf = mVkCommandBuffers[mCurrentFrame];
         insertImageBarrier(cmdBuf, srcInfo.image,
@@ -4578,28 +4641,43 @@ namespace Tiny3D
             VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
             VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
 
-        VkImageBlit blitRegion {};
-        blitRegion.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        blitRegion.srcSubresource.mipLevel = resolvedSrc.mipLevel;
-        blitRegion.srcSubresource.baseArrayLayer = resolvedSrc.firstSlice;
-        blitRegion.srcSubresource.layerCount = resolvedSrc.sliceCount;
-        blitRegion.srcOffsets[0] = {static_cast<int32_t>(srcOffset.x()), static_cast<int32_t>(srcOffset.y()), 0};
-        blitRegion.srcOffsets[1] = isFullCopy
-            ? VkOffset3D{static_cast<int32_t>(srcMipW), static_cast<int32_t>(srcMipH), 1}
-            : VkOffset3D{static_cast<int32_t>(srcOffset.x() + size.x()), static_cast<int32_t>(srcOffset.y() + size.y()), 1};
+        for (uint32_t m = 0; m < resolvedSrc.mipCount; ++m)
+        {
+            const uint32_t srcMip = resolvedSrc.mipLevel + m;
+            const uint32_t dstMip = resolvedDst.mipLevel + m;
+            const uint32_t srcMipW = TextureSubresource::getMipSize(srcInfo.width, srcMip);
+            const uint32_t srcMipH = TextureSubresource::getMipSize(srcInfo.height, srcMip);
+            const uint32_t dstMipW = TextureSubresource::getMipSize(dstInfo.width, dstMip);
+            const uint32_t dstMipH = TextureSubresource::getMipSize(dstInfo.height, dstMip);
+            const bool mipFullCopy = isFullCopy || resolvedSrc.mipCount > 1;
 
-        blitRegion.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        blitRegion.dstSubresource.mipLevel = resolvedDst.mipLevel;
-        blitRegion.dstSubresource.baseArrayLayer = resolvedDst.firstSlice;
-        blitRegion.dstSubresource.layerCount = resolvedDst.sliceCount;
-        blitRegion.dstOffsets[0] = {static_cast<int32_t>(dstOffset.x()), static_cast<int32_t>(dstOffset.y()), 0};
-        blitRegion.dstOffsets[1] = isFullCopy
-            ? VkOffset3D{static_cast<int32_t>(dstMipW), static_cast<int32_t>(dstMipH), 1}
-            : VkOffset3D{static_cast<int32_t>(dstOffset.x() + size.x()), static_cast<int32_t>(dstOffset.y() + size.y()), 1};
+            VkImageBlit blitRegion {};
+            blitRegion.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            blitRegion.srcSubresource.mipLevel = srcMip;
+            blitRegion.srcSubresource.baseArrayLayer = resolvedSrc.firstSlice;
+            blitRegion.srcSubresource.layerCount = resolvedSrc.sliceCount;
+            blitRegion.srcOffsets[0] = mipFullCopy
+                ? VkOffset3D{0, 0, 0}
+                : VkOffset3D{static_cast<int32_t>(srcOffset.x()), static_cast<int32_t>(srcOffset.y()), 0};
+            blitRegion.srcOffsets[1] = mipFullCopy
+                ? VkOffset3D{static_cast<int32_t>(srcMipW), static_cast<int32_t>(srcMipH), 1}
+                : VkOffset3D{static_cast<int32_t>(srcOffset.x() + size.x()), static_cast<int32_t>(srcOffset.y() + size.y()), 1};
 
-        vkCmdBlitImage(cmdBuf, srcInfo.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-            dstInfo.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-            1, &blitRegion, VK_FILTER_LINEAR);
+            blitRegion.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            blitRegion.dstSubresource.mipLevel = dstMip;
+            blitRegion.dstSubresource.baseArrayLayer = resolvedDst.firstSlice;
+            blitRegion.dstSubresource.layerCount = resolvedDst.sliceCount;
+            blitRegion.dstOffsets[0] = mipFullCopy
+                ? VkOffset3D{0, 0, 0}
+                : VkOffset3D{static_cast<int32_t>(dstOffset.x()), static_cast<int32_t>(dstOffset.y()), 0};
+            blitRegion.dstOffsets[1] = mipFullCopy
+                ? VkOffset3D{static_cast<int32_t>(dstMipW), static_cast<int32_t>(dstMipH), 1}
+                : VkOffset3D{static_cast<int32_t>(dstOffset.x() + size.x()), static_cast<int32_t>(dstOffset.y() + size.y()), 1};
+
+            vkCmdBlitImage(cmdBuf, srcInfo.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                dstInfo.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                1, &blitRegion, blitFilter);
+        }
 
         insertImageBarrier(cmdBuf, srcInfo.image,
             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -4992,6 +5070,19 @@ namespace Tiny3D
 
         Buffer packed;
         RHICapabilities::packTextureUpdateData(info, data, packed);
+        if (PixelFormatUtil::isPacked24Bit(info.format))
+        {
+            Buffer expanded;
+            const uint32_t dstRowPitch = info.copyWidth * 4u;
+            const uint32_t dstSlicePitch = dstRowPitch * info.copyHeight;
+            expanded.DataSize = static_cast<size_t>(dstSlicePitch) * info.copyDepth;
+            expanded.Data = T3D_POD_NEW_ARRAY(uint8_t, expanded.DataSize);
+            PixelFormatUtil::expandPacked24Bit(packed.Data, info.tightRowPitch,
+                info.copyWidth, info.copyHeight, info.copyDepth,
+                expanded.Data, dstRowPitch, dstSlicePitch);
+            packed.release();
+            packed = expanded;
+        }
 
         VkBuffer stagingBuffer = VK_NULL_HANDLE;
         VkDeviceMemory stagingBufferMemory = VK_NULL_HANDLE;
