@@ -178,6 +178,14 @@ namespace Tiny3D
                 // SDL 未追踪，需要先 MakeCurrent 一次让 SDL 内部记录）。
                 // 这样后续 SDL_GL_GetCurrentContext() 才能返回正确的 context，
                 // 子窗口创建流程中的 backup/restore 逻辑才能正常工作。
+#if SDL_VERSION_ATLEAST(2, 0, 4)
+                // 多视口子窗口由 SDL_GL_CreateContext 与主窗口共享，须保持一致的 reset notification strategy，
+                // 避免 WGL_ARB_create_context_robustness 策略不一致导致子上下文创建失败。
+                SDL_GL_SetAttribute(SDL_GL_CONTEXT_RESET_NOTIFICATION,
+                    ctx->getCapabilities().supportsDeviceLostDetection
+                        ? SDL_GL_CONTEXT_RESET_LOSE_CONTEXT
+                        : SDL_GL_CONTEXT_RESET_NO_NOTIFICATION);
+#endif
                 SDL_GL_MakeCurrent(mSDLWindow, (SDL_GLContext)nativeCtx);
 
                 // GL 后端：使用原生 context 初始化 SDL2 OpenGL 支持
