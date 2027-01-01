@@ -1,5 +1,5 @@
 // Copyright (c) 2024 Answer Wong. MIT License.
-// ED-03 Editor Undo / Redo 系统完整自动化验收测试（V1 ~ V12）
+// ED-02 Editor Undo / Redo 系统完整自动化验收测试（V1 ~ V12）
 
 #include <Tiny3D.h>
 
@@ -786,7 +786,7 @@ namespace Tiny3D
 
         //----------------------------------------------------------------------
         // V8 & V9: Play 模式基线固定与历史冻结、热重载 Schema 校验与整栈隔离、
-        //          ED-20 弱票据安全取消/过期不误清写锁
+        //          ED-17 弱票据安全取消/过期不误清写锁
         //----------------------------------------------------------------------
         bool test_V8_V9_PlayModeHotReloadAndTaskSafety()
         {
@@ -848,7 +848,7 @@ namespace Tiny3D
             String schemaDiag;
             CHECK(T3D_FAILED(UndoExecutor::validateRecordSchema(incompatibleRec, schemaDiag)));
 
-            // V9: ED-20 同一文档单写互斥 + 过期帧末任务不执行且不误清后续锁
+            // V9: ED-17 同一文档单写互斥 + 过期帧末任务不执行且不误清后续锁
             TaskSpec spec1;
             spec1.docKey = docKey;
             spec1.requiredToken = DOCUMENT_MGR.capture(docKey);

@@ -99,7 +99,7 @@ namespace Tiny3D
         };
 
         /**
-         * \brief 编辑器统一选集管理器（ED-15 阶段 A）
+         * \brief 编辑器统一选集管理器（ED-22 阶段 A）
          * \remarks
          *  - 仅保存纯值 SelectionKey，不保存 GameObject* 等裸指针；
          *  - Undo/Redo 结束后调用 restoreSnapshot(snapshot, docKey) 在当前文档中重新解析存活对象并滤除失效项；

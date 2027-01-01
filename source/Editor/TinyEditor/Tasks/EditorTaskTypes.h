@@ -35,7 +35,7 @@ namespace Tiny3D
 
         constexpr TaskID kInvalidTaskID = 0;
 
-        /// 编辑器主线程/帧末任务种类（ED-20 阶段 A）
+        /// 编辑器主线程/帧末任务种类（ED-17 阶段 A）
         enum class TaskKind : uint8_t
         {
             kNone = 0,

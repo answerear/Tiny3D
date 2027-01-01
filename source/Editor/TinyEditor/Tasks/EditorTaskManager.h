@@ -32,7 +32,7 @@ namespace Tiny3D
     namespace Editor
     {
         /**
-         * \brief 编辑器统一任务与写互斥调度器（ED-20 阶段 A）
+         * \brief 编辑器统一任务与写互斥调度器（ED-17 阶段 A）
          * \remarks
          *  - 对所有文档提供"单文档同一时刻最多一个活动写任务"的统一准入与互斥；
          *  - 封装 T3D_AGENT.postFrameEndTask，强制使用弱生命周期票据 + 代次校验，

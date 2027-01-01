@@ -125,7 +125,7 @@ namespace Tiny3D
             }
         };
 
-        /// 文档内容状态摘要（由 ED-03 与非历史修改同步给 ED-19）
+        /// 文档内容状态摘要（由 ED-02 与非历史修改同步给 ED-10）
         struct DocumentContentState
         {
             HistoryStateID historyStateID {kInvalidHistoryStateID};
@@ -144,7 +144,7 @@ namespace Tiny3D
             TResult              result {T3D_ERR_FAIL};
         };
 
-        /// Play 模式进入前固定的编辑基线（ED-04 / ED-07 / ED-19 共享契约）
+        /// Play 模式进入前固定的编辑基线（ED-11 / ED-13 / ED-10 共享契约）
         struct PlayModeBaseline
         {
             DocumentKey           docKey {};

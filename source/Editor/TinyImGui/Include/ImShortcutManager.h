@@ -157,7 +157,7 @@ namespace Tiny3D
         TArray<const ImShortcutCommand *> findConflicts(ImGuiKeyChord chord,
             ImShortcutScope scope, uint32_t contextWindowID, const String &excludeCommandKey = "") const;
 
-        /// 获取全部命令，包括未绑键命令；供改键窗口和 ED-17 同步读取
+        /// 获取全部命令，包括未绑键命令；供改键窗口和 ED-23 同步读取
         const TArray<ImShortcutCommand> &getAllCommands() const { return mCommands; }
 
         /// 精确查询行为，不以是否绑定按键或当前有无按键作为条件

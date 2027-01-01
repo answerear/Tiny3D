@@ -41,11 +41,11 @@ namespace Tiny3D
         };
 
         /**
-         * \brief 文档级 Undo/Redo 历史与事务回放管理器（ED-03）
+         * \brief 文档级 Undo/Redo 历史与事务回放管理器（ED-02）
          * \remarks
          *  - 严格按 DocumentKey = {projectEpoch, documentID} 分栈；
-         *  - 纯值操作同步走 ED-20 瞬时写许可，结构操作走 ED-20 帧末安全点；
-         *  - 与 ED-19 协同维护保存点、脏状态、Play 冻结、热重载校验与恢复隔离态。
+         *  - 纯值操作同步走 ED-17 瞬时写许可，结构操作走 ED-17 帧末安全点；
+         *  - 与 ED-10 协同维护保存点、脏状态、Play 冻结、热重载校验与恢复隔离态。
          */
         class UndoManager
             : public Allocator
@@ -104,7 +104,7 @@ namespace Tiny3D
             bool isAtCleanSavePoint(const DocumentKey &docKey) const;
             bool isDocumentSuspended(const DocumentKey &docKey) const;
 
-            /// 仅在 ED-19 确认落盘成功后更新历史保存点
+            /// 仅在 ED-10 确认落盘成功后更新历史保存点
             void markClean(const DocumentKey &docKey, HistoryStateID savedStateID);
 
             /// 插件热重载后逐项校验指定文档（或全部文档）历史与当前反射 Schema 兼容性；不兼容则整栈隔离清空

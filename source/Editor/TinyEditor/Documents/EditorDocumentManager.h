@@ -31,7 +31,7 @@ namespace Tiny3D
     namespace Editor
     {
         /**
-         * \brief 编辑器文档状态管理器（ED-19 阶段 A）
+         * \brief 编辑器文档状态管理器（ED-10 阶段 A）
          * \remarks 唯一维护工程代次、文档身份、版本、保存点、脏状态、恢复态与 Play 基线。
          *          isSceneModified() 与 kEvtModifyScene 均由本类向 UI 投影。
          */
@@ -112,7 +112,7 @@ namespace Tiny3D
             /// 设置只读/保存中/冲突状态
             TResult setDocumentStatus(const DocumentKey &key, DocumentStatus status);
 
-            /// 由 ED-03 在已提交历史变化（新编辑 / Undo / Redo）时调用
+            /// 由 ED-02 在已提交历史变化（新编辑 / Undo / Redo）时调用
             TResult reportHistoryEdit(const DocumentKey &key, HistoryStateID stateID,
                 bool atCleanSavePoint, bool hasPersistentSavePoint);
 

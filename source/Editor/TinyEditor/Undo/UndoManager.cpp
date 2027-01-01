@@ -482,7 +482,7 @@ namespace Tiny3D
                 return T3D_OK;
             }
 
-            // 2. 结构类操作：提交到 ED-20 帧末安全点执行（仅捕获纯值 shared_ptr<UndoRecord>）
+            // 2. 结构类操作：提交到 ED-17 帧末安全点执行（仅捕获纯值 shared_ptr<UndoRecord>）
             auto sharedRec = std::make_shared<UndoRecord>(std::move(record));
             auto sharedDiag = std::make_shared<String>();
             UndoFaultInjection capturedFault = mFaultInjection;

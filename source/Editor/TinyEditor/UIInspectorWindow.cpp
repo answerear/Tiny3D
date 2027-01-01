@@ -406,7 +406,7 @@ namespace Tiny3D
 
             if (activeDoc.isValid() && EditorEditService::getInstancePtr() != nullptr)
             {
-                // 通过 ED-03 统一编辑服务绘制与写入组件属性（含连续会话与资源自动同步）
+                // 通过 ED-02 统一编辑服务绘制与写入组件属性（含连续会话与资源自动同步）
                 ImPropertyDrawer::drawComponent(activeDoc, mSelectedGameObjectUUID, component);
             }
             else if (ImPropertyDrawer::drawObject(instance))

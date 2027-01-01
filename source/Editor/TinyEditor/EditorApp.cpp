@@ -296,14 +296,14 @@ namespace Tiny3D
             scene->init();
             scene->build();
 
-            // 编辑器核心协作服务（按 ED-03 §3.2 严格顺序初始化，早于工程打开与面板创建）
+            // 编辑器核心协作服务（按 ED-02 §3.2 严格顺序初始化，早于工程打开与面板创建）
             mDocumentMgr = new EditorDocumentManager();
             mTaskMgr = new EditorTaskManager();
             mSelectionMgr = new SelectionManager();
             mUndoMgr = new UndoManager();
             mEditService = new EditorEditService();
 
-            // 脏状态投影：ED-19 状态变化同步投影到 kEvtModifyScene
+            // 脏状态投影：ED-10 状态变化同步投影到 kEvtModifyScene
             mDocumentMgr->setDirtyProjectionCallback(
                 [this](const DocumentKey &docKey, bool dirty)
                 {
@@ -1113,7 +1113,7 @@ namespace Tiny3D
         
         mProjectMgr->update();
 
-        // 泵送 ED-20 编辑器主线程任务回执
+        // 泵送 ED-17 编辑器主线程任务回执
         if (EditorTaskManager::getInstancePtr() != nullptr)
         {
             TASK_MGR.pumpMainThread();

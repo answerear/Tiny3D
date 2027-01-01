@@ -53,7 +53,7 @@ namespace Tiny3D
         };
 
         /**
-         * \brief 编辑器统一业务编辑入口（ED-03）
+         * \brief 编辑器统一业务编辑入口（ED-02）
          * \remarks
          *  - 所有面板（Inspector / Hierarchy / Gizmo / Menu / 快捷键）的写操作必须经本服务；
          *  - 统一处理纯值属性编辑、多目标编辑、连续拖拽/输入会话、Gizmo TRS 会话、结构编辑与复合事务；

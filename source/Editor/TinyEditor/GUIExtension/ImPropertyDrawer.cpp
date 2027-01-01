@@ -729,7 +729,7 @@ namespace Tiny3D
             ? drawAssetReference(label, assetType, value)
             : drawValue(label, type, value, depth, hints);
 
-        // 顶层组件属性走 ED-03 统一编辑入口（连续编辑预览 + 结束提交 + 取消还原），绝不绕过 Undo 直接写对象
+        // 顶层组件属性走 ED-02 统一编辑入口（连续编辑预览 + 结束提交 + 取消还原），绝不绕过 Undo 直接写对象
         if (depth == 0 && sComponentEditCtx.active
             && EditorEditService::getInstancePtr() != nullptr)
         {

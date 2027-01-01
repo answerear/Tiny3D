@@ -936,7 +936,7 @@ namespace Tiny3D
             // 必须由宿主在装载完成后补上
             EDITOR_SCENE.bindGameRenderTarget();
 
-            // 登记当前场景为 ED-19 活动文档并初始化对应历史栈
+            // 登记当前场景为 ED-10 活动文档并初始化对应历史栈
             if (EditorDocumentManager::getInstancePtr() != nullptr)
             {
                 DOCUMENT_MGR.beginProjectSession();

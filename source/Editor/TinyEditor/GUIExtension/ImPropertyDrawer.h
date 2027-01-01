@@ -53,7 +53,7 @@ namespace Tiny3D
     {
     public:
         /**
-         * 通过 ED-03 统一编辑入口（EditorPropertyHandle + EditorEditService）绘制并编辑组件全部属性
+         * 通过 ED-02 统一编辑入口（EditorPropertyHandle + EditorEditService）绘制并编辑组件全部属性
          * @param [in] docKey : 文档键
          * @param [in] ownerId : 宿主 GameObject UUID
          * @param [in] component : 目标组件实例（只读展示，写操作全部经 EditorEditService）
