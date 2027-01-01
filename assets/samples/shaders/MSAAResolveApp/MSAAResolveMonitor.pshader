@@ -1,0 +1,62 @@
+// MSAAResolveApp authoritative HLSL fragment shader for studio comparison monitors.
+// Directly samples the bound RenderTexture (4x MSAA direct / explicit blit / 1x single-sample).
+// Cross-compiled offline by source/Tools/SampleShaderEmbedder/generate_sample_shaders.py via scc.
+
+#pragma fragment frag
+#pragma target 4.0
+
+// gMonitorParams: x = flipV(0/1), y = accentMode (0=green 4x direct, 1=blue 4x blit, 2=orange 1x, 3=cyan pass1, 4=amber pass2)
+cbuffer MonitorParams : register(b2)
+{
+    float4 gMonitorParams;
+    float4 gAccentColor;
+};
+
+Texture2D<float4> gFeedTex : register(t0);
+SamplerState samplergFeedTex : register(s0);
+
+struct PixelInput
+{
+    float2 uv          : TEXCOORD0;
+    float3 worldPos    : TEXCOORD1;
+    float3 worldNormal : TEXCOORD2;
+};
+
+float4 frag(PixelInput input) : SV_Target
+{
+    float2 uv = input.uv;
+
+    // Outer dark metallic bezel
+    if (uv.x < 0.025f || uv.x > 0.975f || uv.y < 0.030f || uv.y > 0.970f)
+    {
+        return float4(0.08f, 0.09f, 0.12f, 1.0f);
+    }
+
+    // Top status bar colored by feed type
+    if (uv.y < 0.105f)
+    {
+        float seg = 0.84f + 0.16f * step(0.12f, frac(uv.x * 10.0f));
+        return float4(gAccentColor.rgb * seg, 1.0f);
+    }
+
+    float2 feedUV;
+    feedUV.x = (uv.x - 0.025f) / 0.95f;
+    feedUV.y = (uv.y - 0.105f) / 0.865f;
+    if (gMonitorParams.x > 0.5f)
+    {
+        feedUV.y = 1.0f - feedUV.y;
+    }
+
+    float3 col = gFeedTex.Sample(samplergFeedTex, feedUV).rgb;
+
+    // Subtle broadcast safe-frame corner ticks
+    float2 d = abs(feedUV - float2(0.5f, 0.5f));
+    bool cross = ((d.x < 0.0022f && d.y < 0.040f && d.y > 0.012f)
+               || (d.y < 0.0036f && d.x < 0.030f && d.x > 0.010f));
+    if (cross)
+    {
+        col = lerp(col, float3(1.0f, 1.0f, 0.90f), 0.55f);
+    }
+
+    return float4(col, 1.0f);
+}
