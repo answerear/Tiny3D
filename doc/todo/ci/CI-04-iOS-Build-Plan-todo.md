@@ -1,8 +1,9 @@
-# CI-04：iOS CI 现状阻断分析与分阶段接入方案
+# CI-04：iOS CI 现状阻断分析与分阶段纯构建接入方案
 
 > **所属总纲**：[CI-00-GitHub-CI-Audit-And-Roadmap-todo.md](./CI-00-GitHub-CI-Audit-And-Roadmap-todo.md)
 > **目标平台**：iOS（Simulator `arm64` / `x86_64` & Device `arm64`）
 > **覆盖后端**：Metal（计划）、Null
+> **CI 范围**：仅编译构建（每日北京时间 04:00 自动构建 + 按需手动启动，不做运行验证）
 > **关联设计文档**：[doc/todo/Metal/16-iOS-Metal-Adaptation.md](../Metal/16-iOS-Metal-Adaptation.md)
 > **就绪度**：🔴 **阻塞**（存在 6 项硬阻断，当前无法直接跑通构建，需先完成 Stage 0 前置工程治理）
 
@@ -54,7 +55,7 @@ iOS 不应强行一步到位，建议按 **Stage 0 → Stage 1 → Stage 2 → S
 在完成 [doc/todo/Metal/16-iOS-Metal-Adaptation.md](../Metal/16-iOS-Metal-Adaptation.md) 中针对 `01-HelloApp`、`05-GeometryApp`、`06-TextureApp` 的 CMake 与 Metal 适配后：
 - 清理上述 Sample 中硬编码的 `XCODE_ATTRIBUTE_SDKROOT "iphoneos"`、`IPHONEOS_DEPLOYMENT_TARGET "9.0"` 与 `CODE_SIGN_IDENTITY "iPhone Developer"`，使其遵循顶层传入的 SDK / Deployment Target；
 - 在 `source/Samples/CMakeLists.txt` 中为 iOS 维护受支持的 Sample 白名单（或修复 `16-SkyboxApp` 在 iOS 下跳过而非 `FATAL_ERROR`）；
-- CI 中编译这 3 个 Sample 的 `.app` 并可选在 Runner 的 `xcrun simctl` 模拟器上做启动冒烟检查（验证无动态库缺失崩溃）。
+- CI 中仅编译这 3 个 Sample 的 `.app`，不启动模拟器运行验证。
 
 ### Stage 3：iOS 真机（`iphoneos` / `arm64`）CI
 
@@ -68,8 +69,11 @@ iOS 不应强行一步到位，建议按 **Stage 0 → Stage 1 → Stage 2 → S
 ```yaml
 name: CI - iOS
 
+# 仅每日凌晨 04:00 自动构建 + 按需手动启动，不在每次提交/PR 时触发；仅编译构建，不做运行验证
+# Stage 0 未完成前建议先注释掉 schedule，仅留 workflow_dispatch，解封后再打开 schedule
 on:
-  # Stage 0 未完成前建议仅保留 workflow_dispatch，解封后再打开 schedule / pull_request
+  schedule:
+    - cron: '0 20 * * *' # 北京时间凌晨 04:00（Stage 1 就绪后启用）
   workflow_dispatch:
     inputs:
       sdk:
@@ -89,38 +93,59 @@ on:
         required: false
         default: false
         type: boolean
-  schedule:
-    - cron: '0 20 * * *' # 北京时间凌晨 04:00（Stage 1 就绪后启用）
 
 concurrency:
   group: ci-ios-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.check.outputs.should_build }}
+      matrix: ${{ steps.check.outputs.matrix }}
+    steps:
+      - name: Checkout (for 24h commit check)
+        if: github.event_name == 'schedule'
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+          fetch-depth: 50
+      - name: Decide whether to build & generate matrix
+        id: check
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            CHANGED=$(git log --since="24 hours ago" --name-only --pretty=format: \
+              | grep -vE '^($|doc/|\.cursor/|\.vscode/|.*\.md$)' || true)
+            if [ -z "${CHANGED}" ]; then
+              echo "No code changes in last 24h; skipping nightly iOS build."
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              echo 'matrix={"include":[]}' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo 'matrix={"include":[{"name":"simulator-arm64","sdk":"iphonesimulator","arch":"arm64","build_type":"Debug"},{"name":"device-arm64-unsigned","sdk":"iphoneos","arch":"arm64","build_type":"Debug"}]}' >> "$GITHUB_OUTPUT"
+          else
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            SDK="${{ inputs.sdk }}"
+            BT="${{ inputs.build_type }}"
+            echo "matrix={\"include\":[{\"name\":\"manual-${SDK}\",\"sdk\":\"${SDK}\",\"arch\":\"arm64\",\"build_type\":\"${BT}\"}]}" >> "$GITHUB_OUTPUT"
+          fi
+
   build-ios:
+    needs: plan
+    if: needs.plan.outputs.should_build == 'true'
     runs-on: macos-15
     timeout-minutes: 50
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: simulator-arm64
-            sdk: iphonesimulator
-            arch: arm64
-            build_type: Debug
-          - name: device-arm64-unsigned
-            sdk: iphoneos
-            arch: arm64
-            build_type: Debug
-    if: >-
-      github.event_name == 'schedule' ||
-      (github.event_name == 'workflow_dispatch' && matrix.sdk == inputs.sdk)
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
 
     env:
       HOST_RPP_BUILD_DIR: source/build-rpp-host-osx
       IOS_BUILD_DIR: source/xcode-ios-${{ matrix.name }}
       IOS_DEPLOYMENT_TARGET: '15.0'
-      BUILD_TYPE: ${{ github.event_name == 'workflow_dispatch' && inputs.build_type || matrix.build_type }}
+      BUILD_TYPE: ${{ matrix.build_type }}
       BUILD_SAMPLES: ${{ github.event_name == 'workflow_dispatch' && inputs.build_samples && 'ON' || 'OFF' }}
 
     steps:
@@ -187,14 +212,6 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""
-
-      - name: Verify iOS Output Slices
-        run: |
-          set -euo pipefail
-          LIB_DIR="source/lib/iOS/${BUILD_TYPE}"
-          find "${LIB_DIR}" -maxdepth 2 \( -name 'libT3D*.a' -o -name 'libT3D*.dylib' \) -print0 | while IFS= read -r -d '' f; do
-            echo "$(lipo -info "$f")"
-          done
 ```
 
 ---

@@ -1,8 +1,9 @@
-# CI-03：Android CI 实施方案
+# CI-03：Android CI 纯构建实施方案
 
 > **所属总纲**：[CI-00-GitHub-CI-Audit-And-Roadmap-todo.md](./CI-00-GitHub-CI-Audit-And-Roadmap-todo.md)
 > **目标平台**：Android（API 26+，`arm64-v8a` & `x86_64`）
 > **覆盖后端**：OpenGL ES 3、OpenGL ES 2、Vulkan、Null
+> **CI 范围**：仅编译构建（每日北京时间 03:00 自动构建 + 按需手动启动，不做运行验证）
 > **就绪度**：🟡 中（短期可在 Windows Runner 直接落地；中期推荐改造 Host `rpp` 支持 Linux Runner 以大幅降本提速）
 
 ---
@@ -64,41 +65,18 @@
 ```yaml
 name: CI - Android
 
+# 仅每日凌晨 03:00 自动构建 + 按需手动启动，不在每次提交/PR 时触发；仅编译构建，不做运行验证
 on:
-  pull_request:
-    paths:
-      - 'source/CMakeLists.txt'
-      - 'source/CMake/**'
-      - 'source/Platform/**'
-      - 'source/System/**'
-      - 'source/Math/**'
-      - 'source/Log/**'
-      - 'source/Utils/**'
-      - 'source/Framework/**'
-      - 'source/Core/**'
-      - 'source/Plugins/**'
-      - 'source/External/**'
-      - 'source/Tools/ReflectionPreprocessor/**'
-      - 'source/Samples/*/Android/**'
-      - 'assets/config/Android/**'
-      - '.github/workflows/ci-android.yml'
-  push:
-    branches: [main, Refactor]
-    paths-ignore:
-      - 'doc/**'
-      - '**.md'
-      - '.cursor/**'
-      - '.vscode/**'
   schedule:
     - cron: '0 19 * * *' # 北京时间凌晨 03:00
   workflow_dispatch:
     inputs:
       project:
-        description: 'Android project to build'
+        description: 'Android project to build (or All)'
         required: false
         default: '01-HelloApp'
         type: choice
-        options: ['Tiny3D-AAR', '01-HelloApp', '21-RmlUiApp', '14-ResourceApp']
+        options: ['All', 'Tiny3D-AAR', '01-HelloApp', '21-RmlUiApp', '14-ResourceApp']
       build_type:
         description: 'Gradle build variant'
         required: false
@@ -111,48 +89,52 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.check.outputs.should_build }}
+      matrix: ${{ steps.check.outputs.matrix }}
+    steps:
+      - name: Checkout (for 24h commit check)
+        if: github.event_name == 'schedule'
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+          fetch-depth: 50
+      - name: Decide whether to build & generate matrix
+        id: check
+        run: |
+          ALL_MATRIX='[{"id":"Tiny3D-AAR","dir":"source/Platform/Android","task":":Tiny3D:assembleDebug","rmlui":"ON","needs_bundlebuilder":false},{"id":"01-HelloApp","dir":"source/Samples/01-HelloApp/Android","task":":app:assembleDebug","rmlui":"ON","needs_bundlebuilder":false},{"id":"01-HelloApp-NoRmlUi","dir":"source/Samples/01-HelloApp/Android","task":":app:assembleDebug","rmlui":"OFF","needs_bundlebuilder":false},{"id":"21-RmlUiApp","dir":"source/Samples/21-RmlUiApp/Android","task":":app:assembleDebug","rmlui":"ON","needs_bundlebuilder":false},{"id":"14-ResourceApp","dir":"source/Samples/14-ResourceApp/Android","task":":app:assembleDebug","rmlui":"ON","needs_bundlebuilder":true}]'
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            CHANGED=$(git log --since="24 hours ago" --name-only --pretty=format: \
+              | grep -vE '^($|doc/|\.cursor/|\.vscode/|.*\.md$)' || true)
+            if [ -z "${CHANGED}" ]; then
+              echo "No code changes in last 24h; skipping nightly Android build."
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              echo 'matrix={"include":[]}' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo "matrix={\"include\":${ALL_MATRIX}}" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            PROJ="${{ inputs.project }}"
+            if [ "${PROJ}" = "All" ]; then
+              echo "matrix={\"include\":${ALL_MATRIX}}" >> "$GITHUB_OUTPUT"
+            else
+              FILTERED=$(echo "${ALL_MATRIX}" | jq -c --arg id "${PROJ}" '{include: map(select(.id == $id))}')
+              echo "matrix=${FILTERED}" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
   build-android:
+    needs: plan
+    if: needs.plan.outputs.should_build == 'true'
     runs-on: windows-2022
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - id: Tiny3D-AAR
-            dir: source/Platform/Android
-            task: ':Tiny3D:assembleDebug'
-            rmlui: 'ON'
-            needs_bundlebuilder: false
-            run_on_pr: true
-          - id: 01-HelloApp
-            dir: source/Samples/01-HelloApp/Android
-            task: ':app:assembleDebug'
-            rmlui: 'ON'
-            needs_bundlebuilder: false
-            run_on_pr: true
-          - id: 01-HelloApp-NoRmlUi
-            dir: source/Samples/01-HelloApp/Android
-            task: ':app:assembleDebug'
-            rmlui: 'OFF'
-            needs_bundlebuilder: false
-            run_on_pr: false
-          - id: 21-RmlUiApp
-            dir: source/Samples/21-RmlUiApp/Android
-            task: ':app:assembleDebug'
-            rmlui: 'ON'
-            needs_bundlebuilder: false
-            run_on_pr: false
-          - id: 14-ResourceApp
-            dir: source/Samples/14-ResourceApp/Android
-            task: ':app:assembleDebug'
-            rmlui: 'ON'
-            needs_bundlebuilder: true
-            run_on_pr: false
-    if: >-
-      (github.event_name == 'pull_request' && matrix.run_on_pr) ||
-      (github.event_name == 'push' && matrix.id == '01-HelloApp') ||
-      (github.event_name == 'schedule') ||
-      (github.event_name == 'workflow_dispatch' && matrix.id == inputs.project)
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
 
     steps:
       - name: Checkout (without LFS)
@@ -216,37 +198,6 @@ jobs:
           call gradlew.bat %TASK% -PTINY3D_BUILD_RMLUI=${{ matrix.rmlui }} --no-daemon --stacktrace
           if %ERRORLEVEL% neq 0 exit /b %ERRORLEVEL%
 
-      - name: Verify APK / AAR contents
-        shell: pwsh
-        run: |
-          $outputs = Get-ChildItem -Path "${{ matrix.dir }}" -Recurse -Include *.apk,*.aar |
-            Where-Object { $_.FullName -match '\\build\\outputs\\' }
-          if (-not $outputs) { throw "No APK or AAR output found!" }
-          $outputs | Format-Table FullName, Length -AutoSize
-
-          # 校验每个 APK 包含 arm64-v8a 与 x86_64 两个 ABI 的核心 so
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          foreach ($f in $outputs | Where-Object { $_.Extension -eq '.apk' }) {
-            $zip = [System.IO.Compression.ZipFile]::OpenRead($f.FullName)
-            $entries = $zip.Entries.FullName
-            $zip.Dispose()
-            foreach ($abi in @('arm64-v8a', 'x86_64')) {
-              if (-not ($entries -contains "lib/$abi/libT3DCore.so")) {
-                throw "$($f.Name) missing lib/$abi/libT3DCore.so"
-              }
-              if (-not ($entries -contains "lib/$abi/libGLES3Renderer.so")) {
-                throw "$($f.Name) missing lib/$abi/libGLES3Renderer.so"
-              }
-              if ('${{ matrix.rmlui }}' -eq 'ON' -and -not ($entries -contains "lib/$abi/libT3DRmlUi.so")) {
-                throw "$($f.Name) missing lib/$abi/libT3DRmlUi.so"
-              }
-              if ('${{ matrix.rmlui }}' -eq 'OFF' -and ($entries -contains "lib/$abi/libT3DRmlUi.so")) {
-                throw "$($f.Name) unexpectedly contains lib/$abi/libT3DRmlUi.so when RMLUI=OFF"
-              }
-            }
-            Write-Host "APK verified: $($f.Name)"
-          }
-
       - name: Upload APK / AAR (manual or schedule)
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
         uses: actions/upload-artifact@v4
@@ -274,14 +225,14 @@ jobs:
 2. **同样泛化 `14-ResourceApp` 与 `16-SkyboxApp` 中的 `buildHostBundleBuilder`**：
    - 抽取共用脚本 `source/Platform/Android/tiny3d-build-host-bundlebuilder.gradle`，与 `rpp` 保持相同的跨宿主机逻辑。
 3. **在 `ubuntu-latest` 中启用 `ccache` / `android-sdk` 缓存**：
-   - 将 NDK `24.0.8215888` 与 Gradle 缓存持久化，预计单次 PR 构建可压至 8~12 分钟以内。
+   - 将 NDK `24.0.8215888` 与 Gradle 缓存持久化，预计单次构建可压至 8~12 分钟以内。
 
 ---
 
 ## 5. 验收清单
 
 - [ ] `source/Platform/Android`（`Tiny3D` AAR）在 CI 中成功构建。
-- [ ] `01-HelloApp` Debug APK 在 `TINY3D_BUILD_RMLUI=ON` 与 `OFF` 下均构建成功，且 APK 内 `.so` 校验脚本通过。
-- [ ] `21-RmlUiApp` Debug APK 构建成功且包含 `libT3DRmlUi.so`、`librmlui_core.so` 及 `assets/samples/ui/**`。
+- [ ] `01-HelloApp` Debug APK 在 `TINY3D_BUILD_RMLUI=ON` 与 `OFF` 下均构建成功。
+- [ ] `21-RmlUiApp` Debug APK 构建成功。
 - [ ] `14-ResourceApp` Debug APK 构建成功（Host `BundleBuilder` + `BundleFSArchive` 链路通畅）。
 - [ ] （中期）完成 Host `rpp` 跨平台改造并验证 `ubuntu-latest` Android CI。

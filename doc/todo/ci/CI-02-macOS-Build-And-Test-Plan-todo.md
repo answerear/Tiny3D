@@ -1,8 +1,9 @@
-# CI-02：macOS (OSX) CI 实施方案
+# CI-02：macOS (OSX) CI 纯构建实施方案
 
 > **所属总纲**：[CI-00-GitHub-CI-Audit-And-Roadmap-todo.md](./CI-00-GitHub-CI-Audit-And-Roadmap-todo.md)
 > **目标平台**：macOS 13.0+（Apple Silicon `arm64`、Intel `x86_64`、Universal `x86_64;arm64`）
 > **覆盖后端**：Metal、Null
+> **CI 范围**：仅编译构建（每日北京时间 02:00 自动构建 + 按需手动启动，不做运行验证）
 > **前置参考**：[doc/todo/osx/Apple-Universal-Support-Plan-todo.md](../osx/Apple-Universal-Support-Plan-todo.md)
 > **就绪度**：🟢 高（仓库近期已完成 macOS Universal、Xcode `libclang` 反射、SIMD 与平台层收口）
 
@@ -35,77 +36,24 @@
    `source/Editor/TinyEditor/CMakeLists.txt:224-247` 与 `TinyLauncher/CMakeLists.txt:195-218` 硬编码了 `${CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG}` 和 `${CMAKE_LIBRARY_OUTPUT_DIRECTORY_DEBUG}/*`：
    - **仅编 `Release` 时**，`Debug` 输出目录不存在或为空，`POST_BUILD` 的 `cmake -E copy "${CMAKE_LIBRARY_OUTPUT_DIRECTORY_DEBUG}/*" ...` 会失败！
    - **修复建议**：将上述两处改为使用 `$<TARGET_FILE_DIR:${BIN_NAME}>` 与 `$<TARGET_FILE_DIR:T3DCoreEditor>`（或按 `$<CONFIG>` 取目录），使 macOS Release 构建同样可独立通过。
-3. **无头单元测试的 `rpath` / 动态库加载**：
-   `CoreObjectLifecycleTests`、`CoreEditorObjectLifecycleTests`、`EditorUndoRedoTests` 已通过 `source/CMakeLists.txt:427-432` 在 macOS 上注册，均为无窗口命令行可执行文件。运行时需确保 `DYLD_LIBRARY_PATH` 或 `BUILD_RPATH` 包含 `source/lib/OSX/<Config>` 与 `dependencies/sdl2/prebuilt/osx`（若 `BUILD_RPATH` 未覆写则 CMake 构建树默认会自动带入）。
-4. **LFS 裁剪节省 205 MB**：
+3. **LFS 裁剪节省 205 MB**：
    因为 macOS 上 `ReflectionPreprocessor` 优先链接本机 Xcode 自带的 `libclang.dylib`（`xcrun --find clang`），正常情况下完全不需要拉取 205 MB 的 `dependencies/llvm/prebuilt/OSX/libclang.dylib`，整个 macOS CI 的 LFS 冷拉量仅 **~93 MB**！
-5. **Runner 成本与架构矩阵**：
-   GitHub 托管 `macos-14` / `macos-15` 为 Apple Silicon (`arm64`) 机器，计费是 Linux 的 10 倍。因此：
-   - **PR / Push**：仅跑 `arm64` + `Debug`（单切片，编译速度最快，约 10~15 分钟）；
-   - **夜间 `schedule` / 手动触发**：跑 **Universal (`x86_64;arm64`)** + `Debug` / `Release`，并用 `lipo -archs` + `otool -L` 强制校验所有核心库、插件、工具和代表性 Sample 均具备双切片且**零 Homebrew 依赖**。
+4. **触发策略与职责边界**：
+   GitHub 托管 `macos-15` 为 Apple Silicon (`arm64`) 机器，计费是 Linux 的 10 倍。按项目统一约定，**不启用 `push` / `pull_request` 自动触发，且仅做编译构建、不做运行验证**：
+   - **每日凌晨 02:00 `schedule`（`0 18 * * *`）**：近 24 小时有非文档代码提交时才自动构建，跑 **Universal (`x86_64;arm64`)** + `Debug` / `Release`；
+   - **手动 `workflow_dispatch`**：需要随时构建时手动触发，可自由选择 `arm64`（单切片最快，约 10~15 分钟）、`x86_64` 或 `x86_64;arm64`，以及 `Debug` / `Release`。
 
 ---
 
-## 2. 产物架构与依赖污染自动校验脚本
-
-在 Universal 构建完成后，CI 应执行如下自动验收（杜绝假 Universal 与 Homebrew 串库回归）：
-
-```bash
-set -euo pipefail
-CONFIG="${BUILD_TYPE}"
-LIB_DIR="source/lib/OSX/${CONFIG}"
-BIN_DIR="source/bin/OSX/${CONFIG}"
-
-check_binary() {
-  local bin="$1"
-  local expected_archs="$2"
-  test -f "$bin" || { echo "MISSING: $bin"; exit 1; }
-  local actual_archs
-  actual_archs="$(lipo -archs "$bin")"
-  for arch in $expected_archs; do
-    if [[ ! " ${actual_archs} " =~ " ${arch} " ]]; then
-      echo "ARCH MISMATCH: $bin has [${actual_archs}], missing ${arch}"
-      exit 1
-    fi
-  done
-  if otool -L "$bin" | grep -E '(/opt/homebrew/|/usr/local/)' >/dev/null; then
-    echo "HOMEBREW POLLUTION detected in $bin:"
-    otool -L "$bin"
-    exit 1
-  fi
-  echo "OK [$actual_archs]: $bin"
-}
-
-EXPECTED="${ENGINE_ARCH//;/ }"
-check_binary "${LIB_DIR}/libT3DPlatform.dylib" "${EXPECTED}"
-check_binary "${LIB_DIR}/libT3DCore.dylib" "${EXPECTED}"
-check_binary "${LIB_DIR}/libMetalRenderer.dylib" "${EXPECTED}"
-check_binary "${BIN_DIR}/rpp.app/Contents/MacOS/rpp" "${EXPECTED}"
-```
-
----
-
-## 3. 参考 Workflow 草案（`.github/workflows/ci-macos.yml`）
+## 2. 参考 Workflow 草案（`.github/workflows/ci-macos.yml`）
 
 ```yaml
 name: CI - macOS
 
+# 仅每日凌晨 02:00 自动构建 + 按需手动启动，不在每次提交/PR 时触发；仅编译构建，不做运行验证
 on:
-  pull_request:
-    paths-ignore:
-      - 'doc/**'
-      - '**.md'
-      - '.cursor/**'
-      - '.vscode/**'
-  push:
-    branches: [main, Refactor]
-    paths-ignore:
-      - 'doc/**'
-      - '**.md'
-      - '.cursor/**'
-      - '.vscode/**'
   schedule:
-    - cron: '30 18 * * *' # 北京时间凌晨 02:30
+    - cron: '0 18 * * *' # 北京时间凌晨 02:00
   workflow_dispatch:
     inputs:
       arch:
@@ -126,35 +74,52 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-and-test:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.check.outputs.should_build }}
+      matrix: ${{ steps.check.outputs.matrix }}
+    steps:
+      - name: Checkout (for 24h commit check)
+        if: github.event_name == 'schedule'
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+          fetch-depth: 50
+      - name: Decide whether to build & generate matrix
+        id: check
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            CHANGED=$(git log --since="24 hours ago" --name-only --pretty=format: \
+              | grep -vE '^($|doc/|\.cursor/|\.vscode/|.*\.md$)' || true)
+            if [ -z "${CHANGED}" ]; then
+              echo "No code changes in last 24h; skipping nightly macOS build."
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              echo 'matrix={"include":[]}' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo 'matrix={"include":[{"name":"universal-Debug","arch":"x86_64;arm64","build_type":"Debug"},{"name":"universal-Release","arch":"x86_64;arm64","build_type":"Release"}]}' >> "$GITHUB_OUTPUT"
+          else
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            ARCH="${{ inputs.arch }}"
+            BT="${{ inputs.build_type }}"
+            echo "matrix={\"include\":[{\"name\":\"manual-${BT}\",\"arch\":\"${ARCH}\",\"build_type\":\"${BT}\"}]}" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.should_build == 'true'
     runs-on: macos-15
     timeout-minutes: 50
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: arm64-Debug
-            arch: 'arm64'
-            build_type: 'Debug'
-            run_on_pr: true
-          - name: universal-Debug
-            arch: 'x86_64;arm64'
-            build_type: 'Debug'
-            run_on_pr: false
-          - name: universal-Release
-            arch: 'x86_64;arm64'
-            build_type: 'Release'
-            run_on_pr: false
-    if: >-
-      (github.event_name == 'pull_request' && matrix.run_on_pr) ||
-      (github.event_name == 'push' && matrix.run_on_pr) ||
-      (github.event_name == 'schedule') ||
-      (github.event_name == 'workflow_dispatch' && matrix.run_on_pr)
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
 
     env:
       BUILD_DIR: source/xcode-osx
-      ENGINE_ARCH: ${{ github.event_name == 'workflow_dispatch' && inputs.arch || matrix.arch }}
-      BUILD_TYPE: ${{ github.event_name == 'workflow_dispatch' && inputs.build_type || matrix.build_type }}
+      ENGINE_ARCH: ${{ matrix.arch }}
+      BUILD_TYPE: ${{ matrix.build_type }}
       # 优先使用 Xcode 自带 libclang，跳过 205 MB 的 dependencies/llvm/prebuilt/OSX/libclang.dylib
       LFS_INCLUDE: >-
         dependencies/dxc/prebuilt/OSX/**,
@@ -211,54 +176,6 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""
 
-      - name: Verify Architectures & No Homebrew Pollution
-        run: |
-          set -euo pipefail
-          LIB_DIR="source/lib/OSX/${BUILD_TYPE}"
-          BIN_DIR="source/bin/OSX/${BUILD_TYPE}"
-          EXPECTED="${ENGINE_ARCH//;/ }"
-
-          check_bin() {
-            local bin="$1"
-            test -f "$bin" || { echo "MISSING: $bin"; exit 1; }
-            local actual
-            actual="$(lipo -archs "$bin")"
-            for a in $EXPECTED; do
-              [[ " ${actual} " =~ " ${a} " ]] || { echo "ARCH MISMATCH: $bin -> [$actual], want $a"; exit 1; }
-            done
-            if otool -L "$bin" | grep -E '(/opt/homebrew/|/usr/local/)' >/dev/null; then
-              echo "HOMEBREW POLLUTION in $bin"
-              otool -L "$bin"
-              exit 1
-            fi
-            echo "OK [$actual]: $bin"
-          }
-
-          check_bin "${LIB_DIR}/libT3DPlatform.dylib"
-          check_bin "${LIB_DIR}/libT3DCore.dylib"
-          check_bin "${LIB_DIR}/libMetalRenderer.dylib"
-          check_bin "${BIN_DIR}/rpp.app/Contents/MacOS/rpp"
-
-      - name: Build & Run Headless Unit Tests
-        run: |
-          set -euo pipefail
-          for target in CoreObjectLifecycleTests CoreEditorObjectLifecycleTests EditorUndoRedoTests; do
-            cmake --build "${BUILD_DIR}" \
-              --config "${BUILD_TYPE}" \
-              --target "${target}" \
-              -- \
-              CODE_SIGNING_ALLOWED=NO \
-              CODE_SIGNING_REQUIRED=NO \
-              CODE_SIGN_IDENTITY=""
-          done
-
-          BIN_DIR="source/bin/OSX/${BUILD_TYPE}"
-          export DYLD_LIBRARY_PATH="${PWD}/source/lib/OSX/${BUILD_TYPE}:${PWD}/dependencies/sdl2/prebuilt/osx:${DYLD_LIBRARY_PATH:-}"
-          for target in CoreObjectLifecycleTests CoreEditorObjectLifecycleTests EditorUndoRedoTests; do
-            echo "=== Running ${target} ==="
-            "${BIN_DIR}/${target}"
-          done
-
       - name: Upload Reflection Files (on failure)
         if: failure()
         uses: actions/upload-artifact@v4
@@ -278,14 +195,12 @@ jobs:
 
 ---
 
-## 4. 前置修复项与验收清单
+## 3. 前置修复项与验收清单
 
-### 4.1 需顺带修复的 macOS Release 小问题
+### 3.1 需顺带修复的 macOS Release 小问题
 - `source/Editor/TinyEditor/CMakeLists.txt:224-247` 与 `source/Editor/TinyLauncher/CMakeLists.txt:195-218`：将 `POST_BUILD` 里硬编码的 `${CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG}` / `${CMAKE_LIBRARY_OUTPUT_DIRECTORY_DEBUG}` 改为按当前构建配置（`$<TARGET_FILE_DIR:...>` / `$<CONFIG>`）解析，否则 `universal-Release` 会在 `TinyEditor` 的 `POST_BUILD` 报错。
 
-### 4.2 验收清单
+### 3.2 验收清单
 - [ ] `macos-15` 上 `arm64` Debug 全量编过（含 `MetalRenderer`、`T3DRmlUi`、`TinyEditor`、`TinyLauncher`、Tools、全部 Samples）。
-- [ ] `x86_64;arm64` Universal Debug 与 Release 均编过，且 `lipo -archs` 实测所有核心库、插件与 `rpp` 均为双切片。
-- [ ] `otool -L` 校验零 `/opt/homebrew/` 或 `/usr/local/` 依赖污染。
-- [ ] 3 个跨平台无头单测（`CoreObjectLifecycleTests`、`CoreEditorObjectLifecycleTests`、`EditorUndoRedoTests`）全部通过。
+- [ ] `x86_64;arm64` Universal Debug 与 Release 均编译通过。
 - [ ] 若某台 Runner 上未找到 Xcode `libclang.dylib`（极罕见），明确报错或按需回退拉取仓库 `libclang.dylib`。

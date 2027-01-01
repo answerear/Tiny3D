@@ -9,10 +9,10 @@
 | 编号 | 文档 | 覆盖范围 | 接入就绪度 |
 |---|---|---|---|
 | **CI-00** | [CI-00-GitHub-CI-Audit-And-Roadmap-todo.md](./CI-00-GitHub-CI-Audit-And-Roadmap-todo.md) | 现状审计、共性构建缺陷修复、Git LFS 带宽治理、Workflow 总体架构与分阶段路线图 | — |
-| **CI-01** | [CI-01-Windows-Build-And-Test-Plan-todo.md](./CI-01-Windows-Build-And-Test-Plan-todo.md) | Windows x64（VS 2022 `v143` + Vulkan SDK + 自动化测试 + Shader 校验） | 🟢 **高**（修复共性 Bug 后即可上线） |
-| **CI-02** | [CI-02-macOS-Build-And-Test-Plan-todo.md](./CI-02-macOS-Build-And-Test-Plan-todo.md) | macOS（Apple Silicon `arm64` / Universal `x86_64;arm64` + Metal + Xcode `libclang`） | 🟢 **高**（Universal 构建链已就绪，可直接上线） |
-| **CI-03** | [CI-03-Android-Build-Plan-todo.md](./CI-03-Android-Build-Plan-todo.md) | Android（NDK `24.0.8215888` + AGP `8.5.0` + Gradle `8.9` + Host `rpp` 交叉编译） | 🟡 **中**（Windows Runner 可直接跑；Linux Runner 需先解耦 Host `rpp`） |
-| **CI-04** | [CI-04-iOS-Build-Plan-todo.md](./CI-04-iOS-Build-Plan-todo.md) | iOS（Simulator / Device 现状硬阻断分析与分阶段接入路径） | 🔴 **阻塞**（缺 SDL2 iOS 预编译、旧 toolchain 与 Metal 适配前置） |
+| **CI-01** | [CI-01-Windows-Build-And-Test-Plan-todo.md](./CI-01-Windows-Build-And-Test-Plan-todo.md) | Windows x64 纯构建方案（VS 2022 `v143` + Vulkan SDK + 全量编译） | 🟢 **高**（修复共性 Bug 后即可上线） |
+| **CI-02** | [CI-02-macOS-Build-And-Test-Plan-todo.md](./CI-02-macOS-Build-And-Test-Plan-todo.md) | macOS 纯构建方案（Apple Silicon `arm64` / Universal `x86_64;arm64` + Metal + Xcode `libclang`） | 🟢 **高**（Universal 构建链已就绪，可直接上线） |
+| **CI-03** | [CI-03-Android-Build-Plan-todo.md](./CI-03-Android-Build-Plan-todo.md) | Android 纯构建方案（NDK `24.0.8215888` + AGP `8.5.0` + Gradle `8.9` + Host `rpp` 交叉编译） | 🟡 **中**（Windows Runner 可直接跑；Linux Runner 需先解耦 Host `rpp`） |
+| **CI-04** | [CI-04-iOS-Build-Plan-todo.md](./CI-04-iOS-Build-Plan-todo.md) | iOS 纯构建方案（Simulator / Device 现状硬阻断分析与分阶段接入路径） | 🔴 **阻塞**（缺 SDL2 iOS 预编译、旧 toolchain 与 Metal 适配前置） |
 
 ---
 
@@ -20,7 +20,7 @@
 
 `.github/workflows/build.yml` 最后一次实质更新停留在 **2026-09-20**（`commit 6552f407`），且早在 **2026-05-03**（`commit 46fab8d6`）就注释掉了 `push` 自动触发，仅剩手动 `workflow_dispatch`。
 
-结合当前 GitHub Actions 托管 Runner 环境与仓库最新构建链路，**即使现在手动触发该 Workflow，也会必然失败**，同时还暴露出多项隐性构建 Bug、资源配额风险与平台/测试盲区。
+结合当前 GitHub Actions 托管 Runner 环境与仓库最新构建链路，**即使现在手动触发该 Workflow，也会必然失败**，同时还暴露出多项隐性构建 Bug、资源配额风险与多平台覆盖空白。
 
 ### 1.1 问题总览表（按严重度分级）
 
@@ -34,7 +34,7 @@
 | **G-06** | **P1 产物残缺** | Editor/Launcher 资源 | `source/Editor/TinyEditor/CMakeLists.txt:103-139`<br>`source/Editor/TinyLauncher/CMakeLists.txt:102-108` | 两次对同一语言 txt 文件执行 `cmake -E rename`，第二次（Release）必然失败；`TinyEditor` 仅拷贝 `Assets/editor` 到 Debug 未拷到 Release；`build.yml` 预生成步骤与 `TINY3D_COPY_RESOURCE=ON` 重复，且多余安装 `pandas/openpyxl`。 |
 | **G-07** | **P1 归档滞后** | 反射与构建产物 | `.github/workflows/build.yml:79-97` | 反射产物仅上传 4 个目录，遗漏 `Editor/TinyLauncher`、`Editor/TinyEditor`、`Plugins/RmlUi` 共 3 个目录；`bin/` + `lib/` 含全部 PDB 与冗余拷贝，Debug 归档体积极大。 |
 | **G-08** | **P1 后端盲区** | Vulkan 未覆盖 | `.github/workflows/build.yml`<br>`source/Plugins/Renderer/CMakeLists.txt:165-171` | Windows Runner 默认无 `VULKAN_SDK`，CMake 静默跳过 `VKRenderer`/`VKRendererEditor`/`VKRendererConsole`，Vulkan 后端零 CI 编译检查。 |
-| **G-09** | **P1 平台/测试空白** | 覆盖度缺失 | `.github/workflows/`<br>`source/Tests/` | 仅覆盖 Windows，无 macOS / Android / iOS；`source/Tests/` 下 3 套自动化测试与 `VerifySampleShaders` 均未纳入 CI；`push` / `pull_request` 触发已停用。 |
+| **G-09** | **P1 平台/定时空白** | 覆盖度缺失 | `.github/workflows/` | 仅覆盖 Windows，无 macOS / Android / iOS；当前仅留手动触发，缺少每日凌晨错峰定时自动构建。 |
 
 ---
 
@@ -214,31 +214,73 @@
 
 ```text
 .github/workflows/
-├── ci-windows.yml     # Windows x64 构建 + 单元测试 + Shader 校验
-├── ci-macos.yml       # macOS arm64 / Universal 构建 + 单元测试
-├── ci-android.yml     # Android AAR + 代表性 Sample APK 构建
-└── ci-ios.yml         # iOS 构建（前置条件解封后启用）
+├── ci-windows.yml     # Windows x64 纯构建
+├── ci-macos.yml       # macOS arm64 / Universal 纯构建
+├── ci-android.yml     # Android AAR + 代表性 Sample APK 纯构建
+└── ci-ios.yml         # iOS 纯构建（前置条件解封后启用）
 ```
 
 **优点**：
 - 单平台故障可独立 `Re-run failed jobs`，互不阻塞；
-- 可以为每个平台配置不同的触发策略与成本控制（macOS Runner 计费倍率是 Linux 的 10 倍，Windows 是 2 倍）；
-- 状态检查名清晰（`Windows / Build & Test (Debug)`、`macOS / Build & Test (arm64)` 等），便于后续配置分支保护规则。
+- 可以为每个平台独立配置矩阵与成本控制（macOS Runner 计费倍率是 Linux 的 10 倍，Windows 是 2 倍）；
+- 状态与日志清晰分离（Windows / macOS / Android / iOS 各占独立面板），查看每日凌晨错峰构建结果和手动按平台触发都更直观。
 
-### 4.2 触发频率与成本控制策略
+### 4.2 触发策略与职责边界：每日凌晨错峰纯构建 + 按需手动启动
 
-| 触发事件 | Windows | macOS | Android | iOS（解封后） |
-|---|---|---|---|---|
-| `pull_request`（改动 `source/**`、`assets/config/**`、`.github/workflows/**`） | Debug + 单元测试 + `VerifySampleShaders` | `arm64` Debug + 单元测试 | `Tiny3D` AAR + `01-HelloApp` Debug APK | Simulator Debug（核心库） |
-| `push` 到主干（`main` / `Refactor`） | Debug + Release + 单元测试 | `arm64` Debug | `Tiny3D` AAR Debug | Simulator Debug |
-| `schedule`（每日夜间，如 UTC 18:00 = 北京时间 02:00） | Debug + Release 全量 + `TINY3D_BUILD_RMLUI=OFF` 矩阵 | Universal (`x86_64;arm64`) Debug + Release | AAR + `01-HelloApp` + `14-ResourceApp` + `21-RmlUiApp` (`RMLUI=ON/OFF`) | Simulator + Device（无签名） |
-| `workflow_dispatch` | 全可选参数（`build_type` / `upload_artifacts`） | 全可选参数（`arch` / `build_type`） | 全可选参数（`sample` / `build_type`） | 全可选参数（`sdk` / `arch`） |
+**项目约定**：
+1. **仅定时 + 手动，不随提交触发**：不在每次 `push` 或 `pull_request` 时自动触发构建，统一采用**「每日凌晨错峰自动构建（`schedule`，Windows 01:00 起逐小时顺延）+ 随时手动启动（`workflow_dispatch`）」**双模式；
+2. **仅编译构建，不做任何运行验证**：CI 职责严格限定在 **Configure + Build（及按需归档产物）**，**不运行**任何单元测试可执行文件、`VerifySampleShaders`、模拟器冒烟或额外运行期校验脚本，保持流水线纯粹、稳定、快速。
+
+| 触发事件 | 触发时机（UTC / 北京时间） | Windows | macOS | Android | iOS（解封后） |
+|---|---|---|---|---|---|
+| `push` / `pull_request` | — | ❌ 不触发 | ❌ 不触发 | ❌ 不触发 | ❌ 不触发 |
+| `schedule`（每日错峰自动构建） | Windows `0 17 * * *`（**01:00**）<br>macOS `0 18 * * *`（**02:00**）<br>Android `0 19 * * *`（**03:00**）<br>iOS `0 20 * * *`（**04:00**） | Debug + Release 全量 + `TINY3D_BUILD_RMLUI=OFF` 纯构建 | Universal (`x86_64;arm64`) Debug + Release 纯构建 | `Tiny3D` AAR + `01-HelloApp`（`RMLUI=ON/OFF`）+ `21-RmlUiApp` + `14-ResourceApp` 纯构建 | Simulator + Device（无签名）纯构建 |
+| `workflow_dispatch`（手动触发） | 随时按需 | 可选 `build_type` / `rmlui` / `upload_binaries` | 可选 `arch` / `build_type` | 可选 `project` / `build_type` | 可选 `sdk` / `build_type` / `build_samples` |
+
+#### 每日定时防空转与动态矩阵（`plan` 前置 Job）
+
+所有平台的 Workflow 建议统一加一个仅跑 ~5 秒的 `ubuntu-latest` 前置 Job `plan`：
+- **手动触发（`workflow_dispatch`）**：直接输出 `should_build=true`，并根据用户填写的 `inputs` 动态生成精确的 `matrix` JSON，**只启动被选中的配置，绝不空启多余 Runner**；
+- **定时触发（`schedule`）**：检查过去 24 小时内是否存在排除纯文档（`doc/**`、`*.md`、`.cursor/**`、`.vscode/**`）后的代码提交；**有新代码提交才输出 `should_build=true` 与完整夜间矩阵，连续多日无提交时自动跳过**，避免白耗 Runner 额度。
+
+```yaml
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.check.outputs.should_build }}
+      matrix: ${{ steps.check.outputs.matrix }}
+    steps:
+      - name: Checkout (shallow history for 24h check)
+        if: github.event_name == 'schedule'
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+          fetch-depth: 50
+      - name: Check changes & build matrix
+        id: check
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            CHANGED=$(git log --since="24 hours ago" --name-only --pretty=format: \
+              | grep -vE '^($|doc/|\.cursor/|\.vscode/|.*\.md$)' || true)
+            if [ -z "${CHANGED}" ]; then
+              echo "No non-doc code changes in last 24h; skipping nightly build."
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              echo 'matrix={"include":[]}' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "should_build=true" >> "$GITHUB_OUTPUT"
+          # 此处按各平台规则输出 matrix JSON（见 CI-01 ~ CI-04）
+```
+
+> **GitHub Actions `schedule` 分支注意点**：GitHub 仅对仓库的**默认分支（Default Branch）**按 `cron` 定时触发 `schedule`。若当前主力开发分支是 `Refactor`，需确保仓库 Default Branch 已设为 `Refactor`（或在合并至默认分支后生效）；任何分支均支持随时通过 `workflow_dispatch` 选择目标分支手动启动。
+
+#### 通用治理配置
 
 所有 Workflow 均应配置：
-- `concurrency`：`cancel-in-progress: true`（同一 PR 新提交自动取消旧运行，节省 Runner 分钟数和 LFS 流量）；
-- `paths-ignore`：`doc/**`、`*.md`、`.cursor/**`、`.vscode/**`（纯文档改动不触发编译）；
-- `timeout-minutes`：为每个 Job 设置合理超时（如 Windows 45m、macOS 45m、Android 60m），避免卡死耗尽额度；
-- `upload-artifact` 默认仅上传**轻量诊断产物**（测试日志、反射产物或失败日志），全量二进制包仅在 `Release` / `workflow_dispatch` 显式勾选时上传，避免 GB 级 PDB 撑爆存储配额。
+- `concurrency`：`cancel-in-progress: true`（同分支重复手动触发时自动取消旧任务，节省 Runner 分钟数和 LFS 流量）；
+- `timeout-minutes`：为每个 Job 设置合理超时（如 Windows 45m、macOS 50m、Android 60m、iOS 50m），避免卡死耗尽额度；
+- `upload-artifact`：默认仅上传**轻量诊断产物**（失败时的反射产物或日志），全量二进制包仅在 `workflow_dispatch` 显式勾选（或 Release 夜间构建按需保留）时上传，避免 GB 级 PDB 撑爆存储配额。
 
 ---
 
@@ -247,10 +289,10 @@
 | 阶段 | 目标 | 核心交付项 | 依赖文档 |
 |---|---|---|---|
 | **Phase 1：构建系统止血（P0）** | 消除本地与 CI 共性阻断 Bug | 修复 G-01（`rttr`/`protobuf` CMake 3.5）、G-03（移除 `10.0.17763.0` 硬编码并加固 SDK 探测）、G-04（抽取 `Tiny3DSamplesBundle` 目标）、G-06（修复 Editor/Launcher 语言包拷贝） | 本文 §2 |
-| **Phase 2：Windows CI 重建上线（P0）** | 恢复主力平台 CI 并建立测试门禁 | 新建/改造 `ci-windows.yml`（锁 `windows-2022`、切 `v143`、装 Vulkan SDK、LFS 裁剪+缓存、跑 3 套无头单测 + `VerifySampleShaders`、补全 7 个反射目录归档） | [CI-01](./CI-01-Windows-Build-And-Test-Plan-todo.md) |
-| **Phase 3：macOS CI 上线（P1）** | 保障 Apple Silicon & Universal 与 Metal 质量 | 新增 `ci-macos.yml`（`macos-14`、`arm64` PR 门禁 + 夜间 Universal、`lipo`/`otool` 校验、跑跨平台无头单测） | [CI-02](./CI-02-macOS-Build-And-Test-Plan-todo.md) |
-| **Phase 4：Android CI 上线（P1）** | 保障移动端 NDK / Gradle / GLES3 / RmlUi 链路 | 先以 Windows Runner 落地 `ci-android.yml`（AAR + 代表性 APK）；中期将 `tiny3d-build-host-rpp.gradle` 泛化支持 Linux Host 以迁移至 `ubuntu-latest` 降本 | [CI-03](./CI-03-Android-Build-Plan-todo.md) |
-| **Phase 5：iOS 前置解封与 CI 接入（P2）** | 补齐 iOS 依赖与现代化工具链后接入 CI | 补齐 SDL2/FreeImage iOS XCFramework、升级 `iOS.cmake`、打通 iOS `TINY3D_HOST_RPP`、推进 `16-iOS-Metal-Adaptation.md`，随后启用 `ci-ios.yml` | [CI-04](./CI-04-iOS-Build-Plan-todo.md) |
+| **Phase 2：Windows CI 重建上线（P0）** | 恢复主力平台每日凌晨 1 点 + 手动纯构建 | 新建/改造 `ci-windows.yml`（锁 `windows-2022`、切 `v143`、装 Vulkan SDK、LFS 裁剪+缓存、全量构建、补全 7 个反射目录归档） | [CI-01](./CI-01-Windows-Build-And-Test-Plan-todo.md) |
+| **Phase 3：macOS CI 上线（P1）** | 保障 Apple Silicon & Universal 与 Metal 编译通过 | 新增 `ci-macos.yml`（`macos-15`、每日凌晨 2 点自动构建 + 手动指定架构） | [CI-02](./CI-02-macOS-Build-And-Test-Plan-todo.md) |
+| **Phase 4：Android CI 上线（P1）** | 保障移动端 NDK / Gradle / GLES3 / RmlUi 编译打包 | 先以 Windows Runner 落地 `ci-android.yml`（AAR + 代表性 APK）；中期将 `tiny3d-build-host-rpp.gradle` 泛化支持 Linux Host 以迁移至 `ubuntu-latest` 降本 | [CI-03](./CI-03-Android-Build-Plan-todo.md) |
+| **Phase 5：iOS 前置解封与 CI 接入（P2）** | 补齐 iOS 依赖与现代化工具链后接入纯构建 CI | 补齐 SDL2/FreeImage iOS XCFramework、升级 `iOS.cmake`、打通 iOS `TINY3D_HOST_RPP`、推进 `16-iOS-Metal-Adaptation.md`，随后启用 `ci-ios.yml` | [CI-04](./CI-04-iOS-Build-Plan-todo.md) |
 
 ---
 
@@ -260,7 +302,7 @@
 - [ ] **Phase 1**：Windows `ReflectionSettings.json` 中 `SystemIncludePath` 包含当前本机真实的 MSVC + Windows SDK（`ucrt`/`um`/`shared`）目录。
 - [ ] **Phase 1**：Windows 全量并行构建（`cmake --build . --config Debug -- /maxcpucount`）连续 3 次零 `MSB3073` 报错。
 - [ ] **Phase 1**：Windows Release 产物 `source/bin/Windows/Release/Editor/Language/` 与 `Launcher/Language/` 均包含 `lang-en-us.txt` 和 `lang-zh-hans.txt`。
-- [ ] **Phase 2**：`ci-windows.yml` 在 Debug 与 Release 下全绿，包含 `VKRenderer`、无头单元测试与 `VerifySampleShaders`，命中缓存后 LFS 流量为 0。
-- [ ] **Phase 3**：`ci-macos.yml` 在 `arm64` 与 Universal (`x86_64;arm64`) 下全绿，且 `lipo -archs` 校验全部产物均含双切片。
-- [ ] **Phase 4**：`ci-android.yml` 成功产出 `Tiny3D` AAR 与代表 Sample APK（`arm64-v8a` + `x86_64`），且验证 `TINY3D_BUILD_RMLUI=ON/OFF`。
-- [ ] **Phase 5**：iOS 前置项解封后，`ci-ios.yml` 成功完成 iOS Simulator 无签名编译。
+- [ ] **Phase 2**：`ci-windows.yml` 在 Debug 与 Release（含 `VKRenderer`）及 `TINY3D_BUILD_RMLUI=OFF` 下纯构建全绿，命中缓存后 LFS 流量为 0。
+- [ ] **Phase 3**：`ci-macos.yml` 在 `arm64` 与 Universal (`x86_64;arm64`) 下纯构建全绿。
+- [ ] **Phase 4**：`ci-android.yml` 成功构建 `Tiny3D` AAR 与代表 Sample APK（`arm64-v8a` + `x86_64`，含 `TINY3D_BUILD_RMLUI=ON/OFF`）。
+- [ ] **Phase 5**：iOS 前置项解封后，`ci-ios.yml` 成功完成 iOS Simulator / Device 无签名编译。
