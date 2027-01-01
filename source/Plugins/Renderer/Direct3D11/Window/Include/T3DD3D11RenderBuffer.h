@@ -171,6 +171,10 @@ namespace Tiny3D
         ID3D11RenderTargetView      *D3DRTView {nullptr};
         /// 解決 MSAA 後的紋理，通常用於 render texture
         ID3D11Texture2D             *D3DResolveTex {nullptr};
+        /// ResolveSubresource 使用的 typed DXGI 格式（与 D3DResolveTex 格式一致）
+        DXGI_FORMAT                 D3DResolveFormat {DXGI_FORMAT_UNKNOWN};
+        /// 标记 MSAA 颜色纹理 D3DTexture 已被写入、尚未同步到 D3DResolveTex（仅在 RHI 线程访问）
+        bool                        ResolveDirty {false};
         /// 只有用於 depth stencil 的時候才有值
         ID3D11DepthStencilView      *D3DDSView {nullptr};
         /// 只在 kGPUUnorderedAccess 时创建，覆盖 mip 0 的全部层；其它 mip 见 SubViews

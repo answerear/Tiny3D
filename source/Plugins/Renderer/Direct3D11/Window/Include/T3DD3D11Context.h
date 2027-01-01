@@ -1088,9 +1088,45 @@ namespace Tiny3D
 
         using SetShaderResources = void (ID3D11DeviceContext::*)(UINT, UINT, ID3D11ShaderResourceView * const *);
         
-        TResult setPixelBuffers(SetShaderResources setShaderResources, uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources, const char *func);
+        enum class SRVStage : uint8_t
+        {
+            kVS = 0,
+            kHS,
+            kDS,
+            kGS,
+            kPS,
+            kCS,
+            kCount
+        };
 
-        TResult setStructuredBuffers(SetShaderResources setShaderResources, uint32_t startSlot, const ShaderResourceBuffers &buffers);
+        struct BoundMSAASRV
+        {
+            SRVStage                    stage {SRVStage::kPS};
+            uint32_t                    slot {0};
+            D3D11PixelBuffer2DPtr       buffer {nullptr};
+            ID3D11ShaderResourceView   *srv {nullptr};
+            bool                        temporarilyUnbound {false};
+        };
+
+        TResult setPixelBuffers(SRVStage stage, SetShaderResources setShaderResources, uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources, const char *func);
+
+        TResult setStructuredBuffers(SRVStage stage, SetShaderResources setShaderResources, uint32_t startSlot, const ShaderResourceBuffers &buffers);
+
+        /// 标记指定 MSAA 颜色渲染纹理的 Resolve 副本已过期（仅 RHI 线程）
+        void markResolveDirty(D3D11PixelBuffer2D *buffer);
+        /// 标记当前绑定在 OM 上的全部 MSAA 颜色附件 Resolve 副本已过期（仅 RHI 线程）
+        void markBoundColorBuffersResolveDirty();
+        /// 判断指定颜色渲染纹理是否正绑定在当前 OM 可写 RTV 上（仅 RHI 线程）
+        bool isBoundAsActiveColorTarget(const D3D11PixelBuffer2D *buffer) const;
+        /// 若 MSAA 颜色渲染纹理的 Resolve 副本过期，挂起条件渲染谓词并按需 Resolve 一次（仅 RHI 线程）
+        void ensureResolveUpToDate(D3D11PixelBuffer2D *buffer);
+        /// 更新某阶段指定槽位区间内的 MSAA SRV 跟踪表（仅 RHI 线程）
+        void trackBoundMSAASRVs(SRVStage stage, uint32_t startSlot, uint32_t count,
+            const PixelBuffers *buffers, ID3D11ShaderResourceView * const *srvs);
+        /// 从 OM / MSAA SRV 跟踪表中移除即将释放或重建的渲染纹理（仅 RHI 线程）
+        void untrackMSAABuffer(const D3D11PixelBuffer2D *buffer);
+        /// 在 Draw / Dispatch 消费前按需同步已绑定 MSAA 颜色纹理，并拦截活跃 RTV/SRV 自采样 Hazard（仅 RHI 线程）
+        void resolveBoundMSAASRVs(bool isCompute, const char *caller);
 
         using SetConstantBuffers = void (ID3D11DeviceContext::*)(UINT, UINT, ID3D11Buffer * const *);
         using SetConstantBuffers1 = void (ID3D11DeviceContext1::*)(UINT, UINT, ID3D11Buffer * const *, const UINT *, const UINT *);
@@ -1528,6 +1564,11 @@ namespace Tiny3D
         uint32_t                     mBoundPSUAVCount {0};
         /// 最近一次经 bindOutputMerger 绑定的颜色输出数（已裁掉末尾空 RTV），PS UAV 的起始槽号不能小于它
         uint32_t                     mBoundRTVCount {0};
+        /// RHI 线程：当前绑定在 OM RTV 槽位的颜色渲染纹理（用于 MSAA Resolve 置脏与活跃 RTV/SRV Hazard 检测）
+        D3D11PixelBuffer2DPtr        mBoundColorBuffers[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
+        uint32_t                     mBoundColorBufferCount {0};
+        /// RHI 线程：当前各着色器阶段已绑定的可 Resolve MSAA 颜色渲染纹理槽位（平时为空）
+        TArray<BoundMSAASRV>         mBoundMSAASRVs;
 
         /// 主线程：当前是否处于 beginRender() / endRender() 渲染帧内
         bool                            mInRender {false};
