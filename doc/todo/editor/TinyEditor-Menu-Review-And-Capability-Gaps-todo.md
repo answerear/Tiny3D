@@ -322,7 +322,37 @@ flowchart TB
 4. **D 资产和发布**：先补 [ED-17 任务阶段 B](ED-17-Editor-Task-Manager-Design-todo.md)，再做 [ED-18 资产编辑](ED-18-Editor-Asset-Creation-And-Asset-Inspector-Design-todo.md)（材质 Shader/纹理槽直接复用 `ED-05` Object Picker 与 `ED-06` 拖拽协议）→ [ED-19 导入](ED-19-Editor-Asset-Import-And-Reimport-Pipeline-Design-todo.md) → [ED-20 设置与发布](ED-20-Editor-Project-Settings-And-Build-Run-Design-todo.md)。先交付资产草稿和设置，重导、热更、独立发布分别按前置验收解锁。
 5. **E 高级工具**：[ED-21 布局与切工程](ED-21-Editor-Window-Layouts-Preferences-And-Project-Switch-Design-todo.md)、[ED-22 其余隔离编辑与多选 Inspector](ED-22-Editor-Prefab-Mode-UI-And-Inspector-Advanced-Design-todo.md)、[ED-23 搜索](ED-23-Editor-Find-And-Search-All-Design-todo.md)、[ED-24 诊断](ED-24-Editor-Diagnostics-References-Lighting-Profiler-Animation-Design-todo.md)。各专项内部阶段编号仅在本篇有效。
 
-## 7. 跨模块验收门槛
+## 7. 跨模块验收门槛与统一验证基线
+
+### 7.1 双轨验证基线（所有 `ED-xx` 及关联前置文档通用）
+
+所有编辑器功能的验收均采用**「无头自动化单测 `XXTests` + `D:\private\TestProj` 实机交互验证」**双轨方式执行：
+
+1. **自动化单测（`XXTests`）**：
+   - 统一在 `source/Tests/<Module>/` 下以 `EXCLUDE_FROM_ALL` 独立可执行目标组织，Windows 下构建与运行范式：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target <TargetName>
+     .\source\bin\Windows\Debug\<TargetName>.exe
+     ```
+   - **已有必跑基线目标**：
+     - `CoreObjectLifecycleTests`（Runtime `T3DCore` 生命周期与精确对象操作）
+     - `CoreEditorObjectLifecycleTests`（Editor `T3DCoreEditor` 延迟挂载、保序与资源准备）
+     - `EditorUndoRedoTests`（文档隔离、任务/选择、编辑服务与 Undo/Redo 闭环）
+     - 涉及运行时 UI / Canvas / UI Document 的专项同步回归：`UIContractTests`、`RmlModelTests`、`RmlUiAppUITests`、`DynamicBatchAppUITests`、`ClearColorMRTAppUITests`
+   - 后续各 `ED-xx` 专项按模块边界扩充既有目标或新增对应 `XXTests` 目标（如 `EditorShortcutTests`、`PlatformDesktopTests`、`EditorConsoleTests`、`EditorClipboardTests`、`EditorAssetFileOpsTests`、`EditorSceneViewTests`、`EditorPlayModeTests`、`EditorComponentCatalogTests`、`EditorTaskManagerTests`、`EditorAssetPipelineTests`、`EditorBuildPipelineTests`、`EditorSearchTests`、`EditorDiagnosticsTests` 等），作为合入前的自动化回归门槛。
+2. **`D:\private\TestProj` 实机交互验证**：
+   - 统一使用现成测试工程 `D:\private\TestProj`（已含 `Assets/Scenes/SimpleScene.tscene`、`Assets/Source/` C++ GamePlugin、`Library/CppAssemblies/`、`ProjectSettings/` 与 `Temp/builtin/` 全部内置资产）启动编辑器：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+     ```
+     > 注意：`ProjectManager::openProject` 按 `<path>\<name>` 拼接工程根，因此 `-p` 传父目录 `D:\private`，`-n` 传工程名 `TestProj`，`-o` 表示打开工程。
+   - **基线保护与隔离约定**：
+     - 只读/可逆交互验证可直接在 `D:\private\TestProj` 进行，测毕不保存或还原 `SimpleScene.tscene`；
+     - 凡涉及磁盘资产增删改名、另存/新建场景、导入/覆盖、故意损坏文件、改 C++ 源码热更或故障注入的验证，**须先复制一份副本（如 `D:\private\TestProj_Verify`，以 `-p D:\private -n TestProj_Verify -o` 启动）或在验证后还原 `D:\private\TestProj`**；
+     - `D:\private\TestProj\Assets/` 默认仅含 `Scenes/` 与 `Source/`（内置模型/材质/贴图位于 `Temp/builtin/`），需验证工程侧非内置模型/材质/纹理/Prefab 资产的用例，按需在 `Assets/`（或副本）中放入测试样本或经编辑器创建/导入；
+     - `ED-20` 独立发布与 `ED-21` 切工程分别配合独立导出目录（如 `D:\private\TestProj_Build`）与第二工程目录（如 `D:\private\TestProj_Switch`）。
+
+### 7.2 跨模块验收门槛
 
 1. 解绑 Save 后菜单、工具栏和命令搜索仍共享启用与执行；文本框 Delete 不删除物体，Project 焦点 Ctrl+D 不回退到 Scene。
 2. 新建空 `GameObject` 挂载 `Geometry` 后，分别通过 Object Picker 弹窗与 Project 拖拽绑定未载入的内置/工程 Mesh、`SubMesh` 自动填入且视口立即渲染，错类型拖拽不触发高亮或写入，选回 `None` 彻底清除模型，全部操作支持单步 Undo/Redo。

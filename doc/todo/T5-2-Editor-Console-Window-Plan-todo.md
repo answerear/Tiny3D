@@ -85,6 +85,21 @@ struct ConsoleLogItem
 
 ## 3. 验收标准
 
+### 3.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）
+
+1. **自动化单测（`XXTests`）**：与 [ED-07](editor/ED-07-Editor-Console-Window-Design-todo.md) 共用 `EditorConsoleTests` 验证多线程日志 Sink、环形队列、Collapse、`Clear` 水位屏障与退出排空，同步回归 `EditorUndoRedoTests`：
+   ```powershell
+   cmake --build source/vs2019-x64 --config Debug --target EditorConsoleTests EditorUndoRedoTests
+   .\source\bin\Windows\Debug\EditorConsoleTests.exe
+   .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+   ```
+2. **`D:\private\TestProj` 实机交互验证**：启动编辑器打开 `D:\private\TestProj`，通过 `Assets -> Compile C++`、创建/删除物体实测 Console 面板日志输出、过滤、Collapse 与 Clear：
+   ```powershell
+   .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+   ```
+
+### 3.2 验收条目
+
 1. 启动 `TinyEditor`，打开工程或执行 `Compile C++`、创建/删除物体时，`Console` 面板实时显示引擎与编辑器的 Info / Warning / Error 日志；
 2. 切换顶部 Info / Warning / Error 开关、输入搜索词、勾选 Collapse、点击 Clear 均正常工作；
 3. 列表超过 2000 条时滚动依然保持满帧。

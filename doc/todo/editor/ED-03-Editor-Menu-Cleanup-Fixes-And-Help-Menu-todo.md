@@ -193,6 +193,22 @@
 
 ## 4. 验收测试清单
 
+### 4.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 回归命令与编辑核心测试（若已落地 `EditorShortcutTests` 一并运行，校验 Help 三个无键位命令注册及已裁剪/隐藏项未进入命令表）：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target EditorUndoRedoTests
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证**：
+   - 直接打开 `D:\private\TestProj` 逐项核验 V1–V7（其中 V5 在 `Assets/` 下连续新建文件夹后，测毕删除临时新建文件夹以保持工程干净）：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+     ```
+
+### 4.2 验收场景矩阵
+
 | 编号 | 验收项 | 预期结果 |
 |------|--------|----------|
 | **V1** | 逐一悬停浏览 7 个顶级菜单下所有子菜单 | **0 个空白 Popup 黑框**；不再存在纯 Unity 冗余项 |

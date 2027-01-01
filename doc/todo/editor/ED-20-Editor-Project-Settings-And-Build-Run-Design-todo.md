@@ -85,6 +85,24 @@ bundlebuilder --assets <快照/Assets> --assets <本次暂存/Temp/shaders>
 
 `ProjectSettings`、`ProjectManager` 处理配置及保存边界；`UIProjectSettingsWindow`、`UIBuildSettingsWindow` 和 `UIMainWindow` 接入命令；`Build/ProjectBuildPipeline`、`CppBuildSystem` 接入 ED-17。`EditorApp` 与 `CMakeLists.txt` 管理生命周期和编译。独立模式实现归 `source/Player/` 前置任务，不在编辑器里模拟加载。
 
+### 4.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机发布验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 新增无头单测目标 `EditorBuildPipelineTests`（置于 `source/Tests/EditorBuildPipeline/`），覆盖 `BuildSettings`/`RenderSettings` 往返序列化、多后端语言映射（含 `msl_macos` vs `msl` 区分）、输出目录重叠拦截、`bundle.manifest` 完整性与语言覆盖校验及失败不覆盖旧输出目录；同步回归 `CoreObjectLifecycleTests`、`EditorTaskManagerTests` 与 `PlatformDesktopTests`：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target CoreObjectLifecycleTests EditorBuildPipelineTests
+     .\source\bin\Windows\Debug\CoreObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\EditorBuildPipelineTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互与独立包验证**：
+   - 复制 `D:\private\TestProj` 为 `D:\private\TestProj_Verify`（或使用 `D:\private\TestProj` 并在测毕还原 `ProjectSettings/`），启动编辑器执行 Project Settings / Save Project / Build Settings / Build And Run，将成品导出到**与工程及仓库目录不重叠**的独立目录（如 `D:\private\TestProj_Build`）：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj_Verify -o
+     ```
+   - 导出完成后，按第 5 项要求关闭编辑器、将 `D:\private\TestProj_Build` 搬迁到隔离路径（并移走/重命名副本工程目录），在非产物目录的工作目录下**无 `--project` 参数**启动 `TinyPlayer.exe` 完成独立包实机验收。
+
+### 4.2 验收场景清单
+
 1. 保存并重开工程，核对启动场景、渲染设置及 BuildProfile。模拟 `Game.tasset` 写失败、材质保存失败或取消场景另存，脏状态与日志准确，构建不继续。
 2. 未实现独立模式的宿主只允许单项验证；Runtime 编译失败、插件架构不符、目标目录重叠或有未解决的导入冲突时不得产生新发布版本。
 3. 编辑器运行在 D3D11，发布目标另需 GLSL。验证工程与内置 Shader 均用 `-t hlsl,glsl`，打包后仍含两种语言；删去任一变体、别名、元数据或启动场景文件，即便工具返回零也须失败。

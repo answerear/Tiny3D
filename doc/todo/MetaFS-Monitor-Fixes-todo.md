@@ -181,6 +181,23 @@ MetaFS 自身（`MetaFSArchive::write`）是进程内写入，不受此约定约
 
 ## 5. 验收
 
+### 5.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 副本实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 与 [ED-09](editor/ED-09-Editor-Hierarchy-Project-Wiring-And-Assets-FileOps-Design-todo.md) 共用 `EditorAssetFileOpsTests`（覆盖 `MetaFSMonitor` 的 `addPathLUT`/`removePathLUT`、`.tmp` 排除、乱序删除复查与重复 UUID 冲突检测），并回归 `CoreEditorObjectLifecycleTests`：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target CoreEditorObjectLifecycleTests EditorAssetFileOpsTests
+     .\source\bin\Windows\Debug\CoreEditorObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\EditorAssetFileOpsTests.exe
+     ```
+2. **`D:\private\TestProj` 副本实机验证**：
+   - 复制 `D:\private\TestProj` 为 `D:\private\TestProj_Verify` 后启动编辑器，在外部对副本 `Assets/` 目录执行 `imgconv -a`、`-u new` 重导、大 `.ttex` 拷贝、覆盖式 rename 与删除验证：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj_Verify -o
+     ```
+
+### 5.2 验收场景清单
+
 - 编辑器运行中，用命令行 `imgconv -a` 往工程目录写一张纹理：不重启编辑器即可按 UUID 加载。
 - 同一张纹理用 `-u new` 重新导入：编辑器中按新 UUID 能加载，按旧 UUID 查不到。
 - 往工程目录拷入一个几十 MB 的 `.ttex`（拷贝过程中不完整）：编辑器不崩溃，拷贝完成后映射表正确。

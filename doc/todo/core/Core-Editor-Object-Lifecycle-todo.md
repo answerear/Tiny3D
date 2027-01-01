@@ -322,4 +322,20 @@ TResult Scene::removeCamera(Camera *camera)
 - 测试夹具初始化 `Agent` 所需的组件顺序、RTTR 类型和测试 Scene，记录回调计数；每例收尾完成销毁并核对登记表、强引用和队列基线。通用树另测空前驱头插、同键异实例、已挂载节点、插入后移除与 `ImWidget` 使用场景。外部测试只经 `<Tiny3D.h>` 使用 Core。
 - 新目标接入后，分别构建并运行上述测试，回归原场景/Prefab 读写和插件加载。最后在 TinyEditor 验证“删除第二个同类型 Behaviour → Undo → Redo”，同时检查 UUID、顺序、更新次数与 Inspector 选中目标。这一步属于 ED-02 集成验收，不是 Core 单测。
 
+### 8.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 联调验证）
+
+1. **自动化单测（`XXTests`）**：
+   - `CoreObjectLifecycleTests`（Runtime 变体 `T3DCore`）与 `CoreEditorObjectLifecycleTests`（Editor 变体 `T3DCoreEditor`）已在 `source/Tests/CoreObjectLifecycle/` 落地，直接构建并运行（同时可联动 `EditorUndoRedoTests` 验收上层编辑服务）：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target CoreObjectLifecycleTests CoreEditorObjectLifecycleTests EditorUndoRedoTests
+     .\source\bin\Windows\Debug\CoreObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\CoreEditorObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     ```
+2. **`D:\private\TestProj` 编辑器联调验证**：
+   - 打开 `D:\private\TestProj`（`SimpleScene.tscene` 的 `Cube` 已挂 `NewBehaviour`），复挂第二个 `NewBehaviour` 后实测“删除第二个同类型 Behaviour → Undo → Redo”及跨父重排（测毕不保存或还原 `SimpleScene.tscene`）：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+     ```
+
 </details>

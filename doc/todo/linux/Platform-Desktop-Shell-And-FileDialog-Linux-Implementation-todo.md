@@ -88,6 +88,19 @@
 
 ## 5. Linux 专项验收清单
 
+### 5.1 验证方式（`XXTests` 单测 + 示例工程实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 在 Linux 构建目录构建并运行 `PlatformDesktopTests`（覆盖 L2 回收站/缺工具回退、L4 大小写敏感路径比较、L5 无头 CI 工厂接线、L6 `fork+execve` 参数/环境回显、L7 双流 `poll` 与进程组回收）：
+     ```bash
+     cmake --build build --config Debug --target PlatformDesktopTests
+     ./source/bin/Linux/Debug/PlatformDesktopTests
+     ```
+2. **编辑器实机交互验证**：
+   - 在 Linux 桌面环境准备一套示例工程（结构同 `D:\private\TestProj`，如 `~/TestProj_Verify`），以 `./TinyEditor -p ~ -n TestProj_Verify -o` 启动实测 L1、L3、L8（`dbus-send` / `xdg-open`、`zenity`/`kdialog` 文件对话框与文件管理器多文件拖入）。
+
+### 5.2 验收场景矩阵
+
 | 编号 | 测试项 | 预期结果 |
 |------|--------|----------|
 | **L1** | 含空格、引号及中文路径调用 `T3D_SYSTEM_SERVICES.openUrl` / `openFile` / `revealInFileManager` | 无 Shell 解析错误、无僵尸进程残留；支持 `FileManager1` 的桌面环境下高亮选中目标文件 |

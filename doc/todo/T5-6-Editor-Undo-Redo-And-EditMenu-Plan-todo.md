@@ -93,6 +93,22 @@ public:
 
 ## 3. 验收标准
 
+### 3.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）
+
+1. **自动化单测（`XXTests`）**：与 [ED-02](editor/ED-02-Editor-Undo-Redo-System-Design-todo.md) / [ED-08](editor/ED-08-Editor-Clipboard-Cut-Copy-Paste-Duplicate-Design-todo.md) 同步运行 `CoreObjectLifecycleTests`、`CoreEditorObjectLifecycleTests` 与 `EditorUndoRedoTests`（以及剪贴板专项 `EditorClipboardTests`）：
+   ```powershell
+   cmake --build source/vs2019-x64 --config Debug --target CoreObjectLifecycleTests CoreEditorObjectLifecycleTests EditorUndoRedoTests
+   .\source\bin\Windows\Debug\CoreObjectLifecycleTests.exe
+   .\source\bin\Windows\Debug\CoreEditorObjectLifecycleTests.exe
+   .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+   ```
+2. **`D:\private\TestProj` 实机交互验证**：启动编辑器打开 `D:\private\TestProj`，对 `SimpleScene.tscene` 中的 `Cube` 与光源实测属性拖拽、增删节点、`Ctrl+D` 复制及 `Ctrl+Z` / `Ctrl+Y` 撤销重做（测毕不保存或还原）：
+   ```powershell
+   .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+   ```
+
+### 3.2 验收条目
+
 1. 在 Inspector 中拖动 `Transform3D` 的 Position/Rotation 或修改材质/灯光颜色后，按 `Ctrl+Z`（或点击 `Edit -> Undo`）数值与画面立即恢复原状，按 `Ctrl+Y`（`Edit -> Redo`）重做生效；
 2. 新建或删除一个 Cube 后按 `Ctrl+Z`，Cube 在 Hierarchy 与 Scene 中正确消失或复原；
 3. 选中物体按 `Ctrl+D` 可直接复制出新物体。

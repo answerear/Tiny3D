@@ -121,6 +121,23 @@ struct CollapsedGroup
 
 ## 5. 验收测试清单
 
+### 5.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 新增无头单测目标 `EditorConsoleTests`（置于 `source/Tests/EditorConsole/`，链接 `T3DLog` 与 `ConsoleSink`/`ConsoleModel`），自动化验证多线程高并发写入、有界队列淘汰与丢弃统计、`Clear` 线性化水位屏障（V4）、`addSink/removeSink` 在途排空与递归日志防死锁（V6）；同步回归 `EditorUndoRedoTests`：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target EditorConsoleTests EditorUndoRedoTests
+     .\source\bin\Windows\Debug\EditorConsoleTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证**：
+   - 打开 `D:\private\TestProj` 实测 V1–V5（利用 `Assets/Source/NewBehaviour.cpp` 触发一次 `Assets -> Compile C++` 编译错误与修复、测试 Play 的 `Clear on Play` 及双击打开源文件；测毕还原 `NewBehaviour.cpp`）：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+     ```
+
+### 5.2 验收场景矩阵
+
 | 编号 | 验收场景 | 预期结果 |
 |------|----------|----------|
 | **V1** | 关闭控制台输出，设置级别阈值并触发后台编译失败 | 仅显示通过过滤的日志；多行错误按一次 `trace` 计数，正确着色，原刷盘流程不受影响 |

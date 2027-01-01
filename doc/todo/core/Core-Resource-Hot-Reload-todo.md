@@ -35,6 +35,24 @@ TResult reloadResource(const UUID &uuid);
 
 先修缓存移除/别名一致性并加入档案来源校验，再打通单 Texture 的稳定外壳、失败回滚和 GPU 退役，最后开放 Shader、Material、Mesh 联动。各后端按验证结果启用；Editor 与 Runtime 两种宏配置都需构建。
 
+### 4.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 副本联调验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 新增无头单测目标 `CoreResourceHotReloadTests`（置于 `source/Tests/CoreResourceHotReload/`，链接 `T3DCoreEditor` 与 `T3D_EDITOR`），覆盖缓存移除/反向键一致性、档案来源校验、Texture/Shader/Material/Mesh 拓扑依赖构建、损坏/缺子网格/绑定失败回滚及旧代次拦截；同时构建运行双变体生命周期单测确认 Runtime 构建无符号泄漏：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target CoreObjectLifecycleTests CoreEditorObjectLifecycleTests CoreResourceHotReloadTests
+     .\source\bin\Windows\Debug\CoreObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\CoreEditorObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\CoreResourceHotReloadTests.exe
+     ```
+2. **`D:\private\TestProj` 副本实机热重载联调**：
+   - 复制 `D:\private\TestProj` 为 `D:\private\TestProj_Verify`，启动编辑器后在外部替换绑定在 `SimpleScene.tscene` 物体上的 `.ttex`/`.tmat`/`.tshader`/`.tmesh`（含截断坏文件再修复），在 Scene + Game 双视口验证原地刷新与失败保旧：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj_Verify -o
+     ```
+
+### 4.2 验收场景清单
+
 - 连续保存、临时文件覆盖、ED-09 移动、回滚及导入回声：只处理最终有效版本；未加载资源不新增缓存；旧工程迟到回调无效。
 - 保留加载前取得的 `ResourcePtr`、材质实例和两个视口，反复替换后验证地址/UUID、路径索引、可见结果、实例覆盖与引用计数；移动后旧路径不命中，卸载后无反向悬项。
 - 注入截断文件、错误 UUID、编译失败、依赖环、子网格缺失、GPU 创建和绑定提交失败：整组继续绘制旧版，修复后可重试，独立资源不受阻。

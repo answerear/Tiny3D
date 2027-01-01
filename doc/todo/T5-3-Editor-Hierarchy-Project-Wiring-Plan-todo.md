@@ -96,6 +96,22 @@
 
 ## 3. 验收标准
 
+### 3.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）
+
+1. **自动化单测（`XXTests`）**：与 [ED-09](editor/ED-09-Editor-Hierarchy-Project-Wiring-And-Assets-FileOps-Design-todo.md) / [ED-06](editor/ED-06-Editor-Project-To-Inspector-Asset-DragDrop-Design-todo.md) 共用 `EditorAssetFileOpsTests`、`CoreEditorObjectLifecycleTests` 与 `EditorUndoRedoTests` 回归节点增删、父子重挂与文件操作：
+   ```powershell
+   cmake --build source/vs2019-x64 --config Debug --target CoreEditorObjectLifecycleTests EditorUndoRedoTests EditorAssetFileOpsTests
+   .\source\bin\Windows\Debug\CoreEditorObjectLifecycleTests.exe
+   .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+   .\source\bin\Windows\Debug\EditorAssetFileOpsTests.exe
+   ```
+2. **`D:\private\TestProj` 实机交互验证**：启动编辑器打开 `D:\private\TestProj`（如需测试从 Project 拖放 `.tmat`/`.ttex`/`.tmesh` 到 Inspector，或执行新建/删除文件测试，请使用副本 `D:\private\TestProj_Verify` 并按需向副本 `Assets/` 放入测试资产样本）：
+   ```powershell
+   .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+   ```
+
+### 3.2 验收条目
+
 1. 在 Hierarchy 中点击左上角 `+` 或右键节点，均可弹出菜单创建几何体与删除节点；输入搜索词可实时过滤层级树；
 2. 从 Project 面板右侧将 `.tmat` / `.ttex` / `.tmesh` 拖拽到 Inspector 对应槽位，属性立即更新并生效；
 3. 在 Project 右侧双击文件夹可进入下一级目录。

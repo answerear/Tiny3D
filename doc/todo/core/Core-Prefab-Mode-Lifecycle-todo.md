@@ -62,6 +62,25 @@ static Scene *getPrefabModeScene(); // 借用，仅会话有效时可用
 
 ## 6. 验收
 
+### 6.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 副本联调验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 新增无头单测目标 `CorePrefabModeTests`（置于 `source/Tests/CorePrefabMode/`，链接 `T3DCoreEditor`），自动化覆盖 §6 第 1–4 项（`currentScene`/`runtimeScene` 唯一业务根不变量、进入/保存/卸载故障注入留场、双向模板身份稳定、三方合并与双数组往返校验）；同步回归双变体 Core 生命周期与 Undo 单测：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target CoreObjectLifecycleTests CoreEditorObjectLifecycleTests CorePrefabModeTests EditorUndoRedoTests
+     .\source\bin\Windows\Debug\CoreObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\CoreEditorObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\CorePrefabModeTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     ```
+2. **`D:\private\TestProj` 副本编辑器联调验证**：
+   - 复制 `D:\private\TestProj` 为 `D:\private\TestProj_Verify`，启动编辑器创建 1 个 `.tprefab` 与 2 个带不同覆盖的实例，联调 `enterPrefabMode` / `savePrefabMode` / `exitPrefabMode` 与 `ProjectManager::saveProject()` 脏状态路由：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj_Verify -o
+     ```
+
+### 6.2 验收场景清单
+
 1. 主场景未命名、含历史和选集时反复进入/返回；注入临时创建、克隆、登记、挂根、RT、卸载失败，检查 `currentScene`、`runtimeScene`、唯一业务根、相机与缓存，无串场和双重更新。
 2. 手动保存、自动保存、`exitPrefabMode(true)` 分别注入只读、写满、外部改动、缓存发布失败。失败仍能继续编辑并重试，原资产与主场景不变；保存成功不退出，退出后源模板可再次实例化。
 3. 两个实例分别覆盖不同字段，新增/删除组件、改父、重排、同名节点重命名，连续保存再放弃最后未保存改动。验证旧键与存续实例 UUID 不变、双数组和覆盖重开可复原、冲突整批回退、Undo 不跨文档。

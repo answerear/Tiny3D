@@ -130,6 +130,22 @@ private:
 
 ## 5. Windows 专项验收清单
 
+### 5.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 构建并运行 `PlatformDesktopTests`（含 W2 临时文件回收站、W4 独立脱离进程、W5 路径比较与 `.exe` 补全、W6 UTF-16 参数/环境回显、W7 双流并发与 Job Object 进程树回收）：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target PlatformDesktopTests
+     .\source\bin\Windows\Debug\PlatformDesktopTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证（交互式系统对话框、Explorer 定位与拖放）**：
+   - 启动编辑器打开 `D:\private\TestProj`（涉及回收站删除与文件拖入测试使用副本 `D:\private\TestProj_Verify`），逐项验证 W1–W8：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+     ```
+
+### 5.2 验收场景矩阵
+
 | 编号 | 测试项 | 预期结果 |
 |------|--------|----------|
 | **W1** | 含中文路径与空格的 `.chm` / `.tscene` 调用 `T3D_SYSTEM_SERVICES.openFile` 与 `revealInFileManager` | 准确打开文件；资源管理器打开对应文件夹并高亮精确选中目标文件（含逗号文件名也不误切参数） |

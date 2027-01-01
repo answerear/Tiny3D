@@ -177,7 +177,20 @@ Prefab 退出同步和 ED-10 重建若已处于 ED-17 排他任务内，复用�
 
 1. 在 [TinyEditor/CMakeLists.txt](../../../source/Editor/TinyEditor/CMakeLists.txt) 为 §3.2.3 的 `Edit/` 和 `Undo/` 增加 `.h`、`.cpp` 收集规则。`EditorObjectAccess` 只编入 TinyEditor，通过 `<Tiny3D.h>` 使用引擎，不加入 Core 构建或头文件。先接入 `EditorApp` 与 ED-01/22/10/17，完成字段差量、连续编辑、保存点和失败测试；Inspector 与 Gizmo 移除直接写入和重复录制。
 2. 补齐编辑器快照、引用规划和跨步骤补偿；Core 对应原语通过测试后接入 `UIHierarchyWindow`、组件菜单、ED-08 和 `UIMainWindow`。`PlayModeController`、`EditorSceneImpl` 仅接入文档切换和失效协议，不在多个窗口各自清栈。
-3. Core 单测覆盖精确操作、局部失败和生命周期；TinyEditor 自动化覆盖下列历史、快照及跨步骤故障，并在编辑器中复测真实输入、渲染与插件卸载：
+3. **验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）**：
+   - **自动化单测（必跑）**：构建并运行 Core 双变体生命周期单测与本专项核心单测 `EditorUndoRedoTests`（完整覆盖下方 V1–V12 的事务、快照、失败补偿、保存点、热重载代次与边界守卫）：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target CoreObjectLifecycleTests CoreEditorObjectLifecycleTests EditorUndoRedoTests
+     .\source\bin\Windows\Debug\CoreObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\CoreEditorObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     ```
+   - **`D:\private\TestProj` 实机交互验证**：启动编辑器打开 `D:\private\TestProj`（`SimpleScene.tscene` 中已有 `Cube`、`Plane`、`Camera`、灯光及自定义 `NewBehaviour`），复测真实连续拖拽、文本改名、多同类型组件精确删除、Play/Stop 与插件编译热重载后的 Undo/Redo（会修改或保存场景的用例先备份或测毕还原 `SimpleScene.tscene`）：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+     ```
+
+### 验收场景清单（V1–V12）
 
 - **V1** 拖动 3 秒、多选 Gizmo、拾色弹窗、文本改名各生成一条记录；Esc、无变化、控件消失和中途失败无残留预览。文本框 Ctrl+Z 不改变场景。
 - **V2** 连续编辑中保存，成功后再改并撤回保存点；验证保存失败、未命名、外部修改、分支截断、合并屏障、队首淘汰和相同游标不同状态 ID 不误清脏。

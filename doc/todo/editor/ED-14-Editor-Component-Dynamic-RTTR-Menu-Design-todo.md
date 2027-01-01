@@ -103,6 +103,26 @@ enum class ComponentCategory : uint8_t
 
 ## 5. 验收测试清单
 
+### 5.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 新增无头单测目标 `EditorComponentCatalogTests`（置于 `source/Tests/EditorComponentCatalog/`），自动化验证 rpp 类级 `metadata(...)` 生成位置与运行时 `type.get_metadata(...)` 读取（V7）、`HIDE_IN_ADD_COMPONENT` 与 `PrefabInstance`/`Bone` 兜底过滤（V8）、`CATEGORY=UI`+`UI_ROLE=Canvas` 发现与唯一候选/相机宿主约束（V6）、以及 Skybox/Transform 约束和目录代次失效（V9）；同时回归 Core、Undo 与 UI 契约单测：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target CoreObjectLifecycleTests CoreEditorObjectLifecycleTests EditorUndoRedoTests UIContractTests EditorComponentCatalogTests
+     .\source\bin\Windows\Debug\CoreObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\CoreEditorObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     .\source\bin\Windows\Debug\UIContractTests.exe
+     .\source\bin\Windows\Debug\EditorComponentCatalogTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证**：
+   - 打开 `D:\private\TestProj` 实测 V1–V9（验证 V4 新增 C++ `Behaviour` 并执行 `Assets -> Compile C++` 热重载刷新 `Component -> Scripts` 时，建议在副本 `D:\private\TestProj_Verify` 执行或测毕删除新建的临时 `.h/.cpp` 并重新编译还原）：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+     ```
+
+### 5.2 验收场景矩阵
+
 | 编号 | 验收场景 | 预期结果 |
 |------|----------|----------|
 | **V1** | 选中场景中空物体后展开 `Component` 顶级菜单 | 无任何空 Popup；按 `Camera` / `Light` / `Rendering` / `Bound` / `UI` / `Scripts` 等非空分组清晰展示全部真实组件 |

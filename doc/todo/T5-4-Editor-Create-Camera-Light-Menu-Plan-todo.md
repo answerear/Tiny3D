@@ -88,5 +88,20 @@ GameObjectPtr createChildGameObjectUnderSelection(
 
 ## 3. 验收标准
 
+### 3.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）
+
+1. **自动化单测（`XXTests`）**：与 [ED-16](editor/ED-16-Editor-GameObject-Create-Menu-Design-todo.md) 同步回归 `CoreEditorObjectLifecycleTests` 与 `EditorUndoRedoTests`，确保新创建光源与相机的组件生命周期和 Undo/Redo 正常：
+   ```powershell
+   cmake --build source/vs2019-x64 --config Debug --target CoreEditorObjectLifecycleTests EditorUndoRedoTests
+   .\source\bin\Windows\Debug\CoreEditorObjectLifecycleTests.exe
+   .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+   ```
+2. **`D:\private\TestProj` 实机交互验证**：启动编辑器打开 `D:\private\TestProj`（`SimpleScene.tscene` 已含 `Plane`/`Cube` 可立即观察实时光照变化；测毕不保存或还原）：
+   ```powershell
+   .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+   ```
+
+### 3.2 验收条目
+
 1. 在 `GameObject -> Light` 下可点击创建 4 种光源，在 `GameObject -> Camera` 可点击创建相机；
 2. 新创建的节点立即出现在 Hierarchy 选中节点下并自动选中，Inspector 正确展示对应光源/相机属性，Scene 视图光照实时变化。

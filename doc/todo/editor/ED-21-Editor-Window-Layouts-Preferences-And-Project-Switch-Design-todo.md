@@ -142,6 +142,24 @@ struct EditorSettings
 
 ## 4. 验收测试清单
 
+### 4.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机与双工程切换验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 新增无头单测目标 `EditorLayoutAndPrefsTests`（置于 `source/Tests/EditorLayoutAndPrefs/`），验证 `EditorLayoutManager` 名称合法性/预设保护/损坏 ini 回退、`EditorSettings` 旧配置迁移与 `preferredRenderer` 本机引导记录原子写入、以及 `-p <parent> -n <name> -o/-c`（含空格/中文/点号）命令行拆分与回执匹配规则；同步回归 `EditorUndoRedoTests` 与 `PlatformDesktopTests`：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target EditorLayoutAndPrefsTests EditorUndoRedoTests
+     .\source\bin\Windows\Debug\EditorLayoutAndPrefsTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证（V5–V8 需配第二工程）**：
+   - 布局与偏好（V1–V4）可直接以 `D:\private\TestProj` 启动编辑器实测（建议备份本地布局/设置目录，以便测试 V2 首次无 ini 启动）；
+   - `File -> New / Open Project` 切换验收（V5–V8）将 `D:\private\TestProj` 复制出一份含空格/中文/点号的第二工程（如 `D:\private\TestProj Switch.1`），从 `D:\private\TestProj` 发起跨工程切换并验证 Ready 握手与旧实例退出守卫：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+     ```
+
+### 4.2 验收场景矩阵
+
 | 编号 | 验收场景 | 预期结果 |
 |------|----------|----------|
 | **V1** | 故意把 6 个面板拖乱并关掉其中 2 个 → 点击 `Window -> Layouts -> Reset All Layouts` | 下一帧开始前安全重置为标准默认布局，6 个面板全部恢复显示，无 ImGui 断言报错 |

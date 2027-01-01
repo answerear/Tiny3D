@@ -157,6 +157,23 @@ Q/W/E/R 使用 ED-01 §6 的 `ID_CMD_SCENE_TOOL_*`，工具栏与快捷键共用
 
 ## 6. 验收测试清单
 
+### 6.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 新增无头单测目标 `EditorSceneViewTests`（置于 `source/Tests/EditorSceneView/`），精确覆盖 `screenPointToRay`（透视/正交、标准深度与 Reversed-Z 免疫）、`SceneViewHelper` 的 Ray-AABB / Ray-OBB / Ray-Sphere 解析首交排序与球内/相切/背后剔除（V3、V3a、V3b）、以及 `buildGuizmoProjMatrix` 桥接校验；同步回归 `EditorUndoRedoTests`（校验 Gizmo 连续编辑会话提交单条 Undo）：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target EditorSceneViewTests EditorUndoRedoTests
+     .\source\bin\Windows\Debug\EditorSceneViewTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证**：
+   - 直接打开 `D:\private\TestProj`（`SimpleScene.tscene` 已有 `Cube`、`Plane`、`Camera` 与光源，均带 `AabbBound`/`FrustumBound`），逐项验证 V1–V5 的面板拖拽调尺寸、右键飞行/Pan/Orbit/Zoom、点击拾取、Gizmo 平移/旋转/缩放 Undo 及 5 个视图对齐菜单项（测毕不保存或还原 `SimpleScene.tscene`）：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+     ```
+
+### 6.2 验收场景矩阵
+
 | 编号 | 验收场景 | 预期结果 |
 |------|----------|----------|
 | **V1** | 任意拖拽改变 `Scene` 面板宽高与长宽比 | 画面比例始终正确无拉伸、无黑边越界、无 RHI 校验错误 |

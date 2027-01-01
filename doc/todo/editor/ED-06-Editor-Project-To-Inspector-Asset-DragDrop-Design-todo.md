@@ -183,6 +183,23 @@ namespace Tiny3D
 
 ## 8. 验收测试清单
 
+### 8.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 回归 `CoreEditorObjectLifecycleTests` 与 `EditorUndoRedoTests`（确保拖放写入复用 `EditorEditService` 与 `ED-04` 原子联动 Undo；`AssetDragDropPayload` POD 布局、代次及类型匹配校验可补充至 `EditorUndoRedoTests`）：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target CoreEditorObjectLifecycleTests EditorUndoRedoTests
+     .\source\bin\Windows\Debug\CoreEditorObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证**：
+   - 直接打开 `D:\private\TestProj` 验证 V1–V6（`D:\private\TestProj\Assets\` 默认只有 `Scenes/` 与 `Source/`，测试 Project 面板拖入 `.tmesh` / `.tmat` / `.ttex` 时，在 `D:\private\TestProj\Assets\TestDragDrop\` 下放入测试样本资产并触发刷新；V6 删除测试请在副本或临时测试样本上执行，测毕删除 `TestDragDrop/` 且不覆盖保存 `SimpleScene.tscene`）：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+     ```
+
+### 8.2 验收场景矩阵
+
 | 编号 | 验收场景 | 预期结果 |
 |------|----------|----------|
 | **V1** | 选中挂有空 `Geometry` 的 `GameObject` → 在 `Project` 窗口拖动 `.tmesh` 资产到 Inspector 的 `MeshUUID` 槽位 | 拖拽时出现图标+名称悬浮预览；悬停 `MeshUUID` 时槽位高亮；松手后成功加载 Mesh、自动填入 `SubMesh` 并立即渲染 |

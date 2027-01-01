@@ -68,6 +68,23 @@
 
 ## 3. 验收标准
 
+### 3.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 副本实机验证）
+
+1. **自动化单测（`XXTests`）**：与 [ED-11](editor/ED-11-Editor-File-Scene-Lifecycle-And-HotReload-Design-todo.md) 共用 `EditorSceneLifecycleTests`、`CoreResourceHotReloadTests` 与 `EditorUndoRedoTests`，验证场景切换回退与帧末安全热重载：
+   ```powershell
+   cmake --build source/vs2019-x64 --config Debug --target CoreEditorObjectLifecycleTests CoreResourceHotReloadTests EditorUndoRedoTests EditorSceneLifecycleTests
+   .\source\bin\Windows\Debug\CoreEditorObjectLifecycleTests.exe
+   .\source\bin\Windows\Debug\CoreResourceHotReloadTests.exe
+   .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+   .\source\bin\Windows\Debug\EditorSceneLifecycleTests.exe
+   ```
+2. **`D:\private\TestProj` 实机交互验证（涉及另存场景与外部覆盖资产，使用副本）**：复制 `D:\private\TestProj` 为 `D:\private\TestProj_Verify` 后启动编辑器，逐项验证 `File -> New / Open / Save As`、未保存切换提示及外部覆盖 `.ttex`/`.tmat` 后的视口刷新：
+   ```powershell
+   .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj_Verify -o
+   ```
+
+### 3.2 验收条目
+
 1. 在 `TinyEditor` 中点击 `File -> New Scene`、`File -> Open Scene`、`File -> Save As...`，场景可正常新建、切换与另存，Hierarchy、Scene、Game、Inspector 四面板同步更新且无悬垂指针崩溃；
 2. 场景有未保存修改时切换场景会弹出保存确认提示；
 3. 编辑器运行期间在外部更新一张已绑定在场景物体上的 `.ttex` 或 `.tmat`，Scene 视口画面自动刷新为新贴图/材质。

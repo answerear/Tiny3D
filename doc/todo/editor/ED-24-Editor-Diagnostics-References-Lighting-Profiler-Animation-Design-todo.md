@@ -129,6 +129,24 @@
 
 ## 6. 验收测试清单
 
+### 6.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 新增无头单测目标 `EditorDiagnosticsTests`（置于 `source/Tests/EditorDiagnostics/`），覆盖 `AssetReferenceScanner` 的 JSON/T3DB/路径解析、排除 `.meta` 与伪 UUID、循环引用（A→B→A、A→A）防环终止（V1、V1a、V2）、`EditorProfiler` 300 帧环形缓冲与分轨统计（V4），以及 `SkinnedGeometry`/`AnimationPlayer` 受控预览防双更新与非 Bind Pose 恢复（V5、V5a）；同步回归 `EditorUndoRedoTests`：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target EditorDiagnosticsTests EditorUndoRedoTests
+     .\source\bin\Windows\Debug\EditorDiagnosticsTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证**：
+   - 打开 `D:\private\TestProj` 直接实测 V1–V4（`SimpleScene.tscene` 已有 `Camera`+`Skybox`、`Ambient Light`、`Directional Light`，可直接验收 Lighting、Profiler 与未保存引用反查）；
+   - 验证 V5 / V5a（骨骼动画预览与 CrossFade）时，可在 `D:\private\TestProj_Verify` 副本 `Assets/` 中放入含骨骼与多动画片段的样本（如仓库 FBX/骨骼测试样本经 `mconv` 转换的 `.tmesh`/`.tskel`/`.tani`）进行实机验收：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+     ```
+
+### 6.2 验收场景矩阵
+
 | 编号 | 验收场景 | 预期结果 |
 |------|----------|----------|
 | **V1** | 修改尚未保存的材质引用，分别执行场景与工程反查；测试 JSON、T3DB、禁用组件、相对路径 `Documents` | 场景按内存、工程按磁盘；已验证的直接/间接引用可定位到字段，路径引用不依赖 UUID 命中 |

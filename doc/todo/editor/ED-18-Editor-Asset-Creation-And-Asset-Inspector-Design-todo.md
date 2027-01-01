@@ -55,6 +55,24 @@
 
 ## 6. 验收
 
+### 6.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 副本实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 新增无头单测目标 `EditorAssetInspectorTests`（置于 `source/Tests/EditorAssetInspector/`），重点验证 §4 材质保存与独立绕缓存回读往返校验（UUID、Shader、ConstantValues、SamplerValues、BlendConstant）、`.shader.meta` 双 UUID 分配与保号、以及 `.rml`/`.rcss` 成组去重生成；同步回归 `EditorUndoRedoTests`、`CoreResourceHotReloadTests` 与 `UIContractTests`：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target EditorAssetInspectorTests EditorUndoRedoTests UIContractTests
+     .\source\bin\Windows\Debug\EditorAssetInspectorTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     .\source\bin\Windows\Debug\UIContractTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证（涉及在 `Assets/` 下创建与修改资产，使用副本）**：
+   - 复制 `D:\private\TestProj` 为 `D:\private\TestProj_Verify`（并在副本 `Assets/` 放 1 张测试贴图和 1 个测试 `.tmesh`/`.tprefab` 样本），启动编辑器逐项验证第 1–5 项（连续创建 Material/Shader/UI Document、双物体共享材质编辑/Revert/Save/重开及只读冲突恢复）：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj_Verify -o
+     ```
+
+### 6.2 验收场景清单
+
 1. 从菜单、右键、`+` 连续创建同名资产，检查整组去重、自动选中和只读限制；切换 Hierarchy/Project、刷新树、删除目标后无悬空引用，脏草稿可找回。
 2. 两个物体引用同一材质，修改颜色、数值、纹理和 Shader，分别测试 Revert、保存、清空缓存后重开工程和独立包加载。验证 UUID、值表、引用及画面；注入只读目录、回读不一致、外部修改，原件可恢复且文档仍脏。
 3. 新建、外部拷入和已有 `INVALID` 的 Shader 均能持久化两种 UUID；重启、改名、重编译不换号。模拟同名输出、编译失败和缺失语言，不能覆盖其他 Shader 或上次正确产物。

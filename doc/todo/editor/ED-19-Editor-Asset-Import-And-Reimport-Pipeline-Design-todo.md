@@ -62,6 +62,23 @@
 
 在 `TinyEditor/Import/` 拆分计划、清单读写、工具适配与事务提交；`EditorApp` 接入事件和工程生命周期，`UIMainWindow`、`UIProjectWindow`、Inspector 注册命令，`CMakeLists.txt` 接入 `ImgconvIPC`。平台负责路径释放和进程能力，编辑器层不增加平台分支。
 
+### 6.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 副本实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 新增无头单测目标 `EditorAssetImportTests`（置于 `source/Tests/EditorAssetImport/`），针对 `ImportManifest.json` 读写、隔离目录暂存与旧 `.meta` 预置保号、三方差异/冲突判定、事务日志故障注入回滚及取消清理做自动化验收；同步回归 `PlatformDesktopTests`（覆盖 `ProcessStartInfo` 与拖放路径释放）、`EditorTaskManagerTests` 与 `CoreResourceHotReloadTests`：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target EditorAssetImportTests PlatformDesktopTests
+     .\source\bin\Windows\Debug\EditorAssetImportTests.exe
+     .\source\bin\Windows\Debug\PlatformDesktopTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证（涉及写入 `Assets/` 与 `ProjectSettings/ImportManifest.json`，使用副本）**：
+   - 复制 `D:\private\TestProj` 为 `D:\private\TestProj_Verify`，另备含中文与空格路径的测试图片（`.png`/`.jpg`）、多材质 `.fbx` 模型与 `.shader` 源文件，启动编辑器逐项验证第 1–5 项（菜单多选、系统拖入、清缓存重开、`Reimport` / `Reimport All`、中途取消与冲突保护）：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj_Verify -o
+     ```
+
+### 6.2 验收场景清单
+
 1. 多选中文及带空格路径的图片和 FBX，再从系统拖入文件。验证 UI 可响应、路径复制有效、拒绝/退出分支无泄漏或重复释放。
 2. 删除可再生缓存并重开工程，按清单定位来源。纹理调整为 `kNormalMap` 后重导，检查设置、源摘要、UUID、材质引用；移动源后取消或重定位，失败不得改旧记录。
 3. 模型含多个材质与贴图，验证暂存带旧 `.meta` 后重导保号。手改并保存一个材质，另一个模型生成同名纹理，再测缺 `.meta`、子项更名/移除，均不静默覆盖或断链。

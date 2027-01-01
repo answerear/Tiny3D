@@ -627,6 +627,26 @@ struct GameSettings
 
 ### 14.4 验收标准
 
+#### 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 回归双变体生命周期与 Undo 套件 `CoreObjectLifecycleTests`、`CoreEditorObjectLifecycleTests`、`EditorUndoRedoTests`，并配合 [ED-13](editor/ED-13-Editor-Play-Pause-Step-And-Game-Viewport-Design-todo.md) 运行 `EditorPlayModeTests`（覆盖 `Agent`/`Time` 的 `Pause`/`Step`/余量保留/退出复位与 Runtime 边界）：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target CoreObjectLifecycleTests CoreEditorObjectLifecycleTests EditorUndoRedoTests EditorPlayModeTests
+     .\source\bin\Windows\Debug\CoreObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\CoreEditorObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     .\source\bin\Windows\Debug\EditorPlayModeTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证（一期 Play Mode + 二期 Standalone + 三期 Pause/Step）**：
+   - `D:\private\TestProj` 已内置完整 C++ 业务插件（`Assets/Source/NewBehaviour.*` 与 `ExampleBehaviour.*`，且 `SimpleScene.tscene` 的 `Cube` 已挂 `NewBehaviour`），可直接用于验证 `Assets -> Compile C++`、`Validate Runtime Build`、Play/Stop 快照还原、Shadow Assembly 热重载以及 Pause/Step：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+     ```
+   - 涉及修改 `Assets/Source/` 源码触发重编译或二期导出 Standalone 包时，建议复制到 `D:\private\TestProj_Verify` 执行（Standalone 产物导出到独立目录 `D:\private\TestProj_Build` 后，按 [TinyPlayer Standalone 文档](player/TinyPlayer-Standalone-Bundle-todo.md) 无 `--project` 启动验证）。
+
+#### 验收条目
+
 - 进入 Play 后点击 Pause，场景内旋转物体/骨骼动画立即静止，但 Scene 视口与 Inspector 仍可流畅交互；
 - 暂停态下每点一次 Step，物体与动画精确推进一帧后再次静止；
 - 点击 Stop 正常退出 Play 并还原场景快照。

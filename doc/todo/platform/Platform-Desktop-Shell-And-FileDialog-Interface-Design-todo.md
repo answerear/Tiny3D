@@ -415,6 +415,22 @@ uint32_t getExitCode() const;
 | `source/Editor/TinyEditor/EditorApp.cpp`、`TinyLauncher/LocalProjectsView.cpp`、两端 `NetworkManager.h/.cpp`、`ED-17` 的 `EditorTaskManager` | 编辑器配套 | 路径副本、启动参数、就绪握手及任务生命周期；不在 Platform 内实现业务逻辑 |
 
 ### 通用验收标准
+
+#### 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机联调）
+1. **自动化单测（`XXTests`）**：
+   - 新增无头单测目标 `PlatformDesktopTests`（置于 `source/Tests/PlatformDesktop/`，配套轻量测试子程序 `PlatformProcessHelper`），跨平台自动化验收 `SystemServices::openUrl` 门面校验、`Dir::pathsEqual`/`getAppExecutablePath`/`moveToTrash`、`Process::start(ProcessStartInfo)` 参数/CWD/环境回显、双流大输出防死锁、取消/超时/进程树回收及 `Process::startDetached`：
+     ```powershell
+     # Windows（VS2019 x64 Debug）
+     cmake --build source/vs2019-x64 --config Debug --target PlatformDesktopTests
+     .\source\bin\Windows\Debug\PlatformDesktopTests.exe
+     ```
+2. **`D:\private\TestProj` 编辑器端到端联调（Windows；macOS/Linux 使用对应平台示例工程）**：
+   - 启动编辑器打开 `D:\private\TestProj`（测试回收站或拖入导入时使用副本 `D:\private\TestProj_Verify`），联调系统文件对话框 CWD 不变、资源管理器定位、打开外部 IDE、`Assets -> Compile C++` 受控进程以及文件拖入：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+     ```
+
+#### 验收条目
 - `TinyEditor` 与 `TinyImGui` 中检索 `<commdlg.h>` / `<shlobj.h>` / `<shellapi.h>` 零命中；
 - `T3D_SYSTEM_SERVICES.openUrl("cmd.exe")` 等非 HTTP/HTTPS 字符串在门面层被统一拦截并返回 `T3D_ERR_INVALID_PARAM`；
 - Android / iOS 新增系统服务和对话框工厂返回 `nullptr` 时相应门面返回 `T3D_ERR_NOT_SUPPORT` 或空值，`Dir::moveToTrash` 默认返回 `T3D_ERR_NOT_SUPPORT`；旧 `Process` 调用仍可编译；

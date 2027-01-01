@@ -470,6 +470,18 @@ struct EditorSettings
 1. 打开 `Edit -> Preferences...`，可在 `General / Colors` 页切换主题、调整 `Playmode Tint` 颜色并实时生效。
 2. 关闭并重启 `TinyEditor`，上次保存的主题与 `Playmode Tint` 配置自动恢复。
 
+**验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）**：
+- **自动化单测（`XXTests`）**：与 [ED-21](editor/ED-21-Editor-Window-Layouts-Preferences-And-Project-Switch-Design-todo.md) 同步运行 `EditorLayoutAndPrefsTests`（验证 `EditorSettings` 新增 `themeId`/`playModeTint` 的旧配置反序列化兼容性与保存往返）及 `EditorUndoRedoTests` 回归：
+  ```powershell
+  cmake --build source/vs2019-x64 --config Debug --target EditorLayoutAndPrefsTests EditorUndoRedoTests
+  .\source\bin\Windows\Debug\EditorLayoutAndPrefsTests.exe
+  .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+  ```
+- **`D:\private\TestProj` 实机交互验证**：启动编辑器打开 `D:\private\TestProj`，逐阶段目视验证 Unity Dark 配色、Hierarchy/Project/Inspector 控件样式、进出 Play 态的 `Playmode Tint` 染色还原、拖出独立视口窗口无透明异常以及重启恢复配置：
+  ```powershell
+  .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+  ```
+
 ---
 
 ## 5. 涉及文件汇总清单

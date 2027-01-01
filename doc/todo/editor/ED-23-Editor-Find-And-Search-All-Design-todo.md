@@ -32,6 +32,23 @@
 
 先接入 `UIMainWindow`、面板 `focusSearch()`、多语言条目和命令结果；再接对象、组件、资产快照及异步过滤，按工程现有规则重新生成构建文件。关闭工程或面板先撤订阅和任务，再释放模型。
 
+### 4.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 新增无头单测目标 `EditorSearchTests`（置于 `source/Tests/EditorSearch/`），覆盖前缀路由（`>` / `o:` / `c:` / `a:`）、ASCII 大小写与中文分词排序、命令按 `commandKey` 去重与禁用项可见性、过期请求序号/代次反序丢弃（第 2、4 项）；同步回归 `EditorShortcutTests` 与 `EditorUndoRedoTests`：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target EditorSearchTests EditorUndoRedoTests
+     .\source\bin\Windows\Debug\EditorSearchTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证**：
+   - 直接打开 `D:\private\TestProj`（以及无工程启动态测试第 2 项），逐项验证 Hierarchy / Project / Console 间 `Ctrl+F` 独立查询、Search All 定位重名对象/组件/中文资产及 Enter 触发删除仍走原确认与 Undo（测毕不保存或还原）：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+     ```
+
+### 4.2 验收场景清单
+
 1. Hierarchy 与 Project 各保留一份不同查询，切换后按 Ctrl+F 不改另一面板；Esc 不改变原选集。
 2. 无工程时能搜到未绑键的 About；解绑 Save 后仍可搜索，Play 期间受限操作保持禁用。搜索打开后卸载插件、切换文档或改变选集，旧结果不能作用于新目标。
 3. 同名对象、同类组件、重命名的中文资产均按身份定位；进入 Prefab 后不出现主场景对象。

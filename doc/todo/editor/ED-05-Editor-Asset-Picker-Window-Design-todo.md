@@ -141,6 +141,23 @@ MeshUUID        [ [MeshIcon] cube (Mesh)         ] [ ◉ ]
 
 ## 6. 验收测试清单
 
+### 6.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 回归 `CoreEditorObjectLifecycleTests` 与 `EditorUndoRedoTests`（验证经弹窗确认及槽位 `Delete` 清空走 `EditorEditService` 原子提交与单步 Undo/Redo 不破坏底层契约；纯值 `AssetPickerCandidate` 过滤与类型匹配辅助逻辑可并入 `EditorUndoRedoTests` 或新增 `EditorAssetPickerTests`）：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target CoreEditorObjectLifecycleTests EditorUndoRedoTests
+     .\source\bin\Windows\Debug\CoreEditorObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证**：
+   - 直接打开 `D:\private\TestProj` 验证 V1–V6（`SimpleScene.tscene` 已有 `Camera`+`Skybox` 与 `Cube`+`Geometry`，`Temp/builtin/` 已有全部内置网格/材质；测试 `Assets` 页签工程资产过滤时可在 `D:\private\TestProj\Assets/` 放一份样本资产，测毕清理且不保存场景）：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+     ```
+
+### 6.2 验收场景矩阵
+
 | 编号 | 验收场景 | 预期结果 |
 |------|----------|----------|
 | **V1** | 点击 `Geometry.MeshUUID` 右侧选择按钮或双击槽位 | 弹出居中可缩放的 `Select Mesh` 模态窗口，列出 `None` 及全部工程/内置网格，搜索框自动获焦 |

@@ -444,6 +444,25 @@ for (auto t : rttr::type::get<Component>().get_derived_classes())
 
 ---
 
+### 阶段总验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）
+
+各 Phase（Phase 0–6）验收均统一采用双轨验证：
+1. **自动化单测（`XXTests`）**：
+   - 运行已有回归套件 `CoreObjectLifecycleTests`、`CoreEditorObjectLifecycleTests`、`EditorUndoRedoTests`（验证反射属性读写、组件增删、Undo/Redo 与资源准备），并随对应专题同步运行 `EditorComponentCatalogTests`（Phase 3/5 metadata）与 `EditorPrefabModeTests`（Phase 6 多选与覆盖）：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target CoreObjectLifecycleTests CoreEditorObjectLifecycleTests EditorUndoRedoTests
+     .\source\bin\Windows\Debug\CoreObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\CoreEditorObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证**：
+   - 直接打开 `D:\private\TestProj`（`SimpleScene.tscene` 含 `Camera`、`Directional Light`、`Ambient Light`、`Plane`、`Cube` 及自定义脚本组件 `NewBehaviour`，可直接覆盖基础类型/向量/颜色/枚举/资产引用/组件增删/多选混合编辑验收；测毕不保存或还原）：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+     ```
+
+---
+
 ## 6. 涉及文件清单
 
 ### 新增

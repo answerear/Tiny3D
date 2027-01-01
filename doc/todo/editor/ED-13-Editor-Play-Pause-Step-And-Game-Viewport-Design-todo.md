@@ -144,6 +144,26 @@ void stepFrame();
 
 ## 6. 验收测试清单
 
+### 6.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 新增无头单测目标 `EditorPlayModeTests`（置于 `source/Tests/EditorPlayMode/`，链接 `T3DCoreEditor`），精确验证 `Agent` + `Time` 的 `kNormal/kPaused/kStep` 帧首锁定、固定步余量 `r` 保留、不同 `timeScale`（500/0/2000）下连续 Step 推进、长时间暂停恢复不追帧及退出复位（V2、V2a、V3）；同时回归双变体生命周期单测与 Undo 单测，验证 Runtime 无编辑器接口泄漏（V7）：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target CoreObjectLifecycleTests CoreEditorObjectLifecycleTests EditorUndoRedoTests EditorPlayModeTests
+     .\source\bin\Windows\Debug\CoreObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\CoreEditorObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     .\source\bin\Windows\Debug\EditorPlayModeTests.exe
+     ```
+   - 若验证带运行时 UI 的 Game 视口分辨率映射（V4），同步回归 `UIContractTests`、`RmlModelTests`、`RmlUiAppUITests`。
+2. **`D:\private\TestProj` 实机交互验证**：
+   - 直接打开 `D:\private\TestProj`（`SimpleScene.tscene` 的 `Cube` 已挂自定义 `NewBehaviour`，可直接观察 Play/Pause/Step 驱动与 Stop 还原），实测 V1–V6 的 Pause、Step、预暂停、分辨率/宽高比切换、Scale、`Maximize on Play`、`Stats` 浮层及 Play 态编辑守卫：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+     ```
+
+### 6.2 验收场景矩阵
+
 | 编号 | 验收场景 | 预期结果 |
 |------|----------|----------|
 | **V1** | Play 运行带移动/旋转脚本的场景 → 按 `Ctrl+Shift+P` 或点工具栏 `Pause` | 物体运动与动画立刻冻结，但 Scene/Game 画面继续正常渲染，可在 Scene 视口漫游观察 |

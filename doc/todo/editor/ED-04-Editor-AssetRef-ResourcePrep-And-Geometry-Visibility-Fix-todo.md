@@ -136,6 +136,24 @@
 
 ## 6. 验收测试清单
 
+### 6.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 在 `source/Tests/EditorUndoRedo/EditorUndoRedoTests.cpp` 补充 `Geometry.MeshUUID` 原子联动切换、`UUID::INVALID` 清空、新建空节点默认 `cameraMask == 0x1` 与 Undo/Redo 用例，并同步回归 Core 双变体生命周期单测（含 T09 精确恢复契约）：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target CoreObjectLifecycleTests CoreEditorObjectLifecycleTests EditorUndoRedoTests
+     .\source\bin\Windows\Debug\CoreObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\CoreEditorObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证**：
+   - 直接打开 `D:\private\TestProj` 执行 V1–V5（`Temp/builtin/` 已内置 `sphere`/`capsule`/`cylinder`/`test-cube.tmesh`；验证 V2 工程侧 `Assets/` 档案 Mesh 时，可先向 `D:\private\TestProj\Assets\Models\` 放入或拷贝一份测试 `.tmesh` 及 `.meta`，测毕清理且不覆盖保存 `SimpleScene.tscene`）：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+     ```
+
+### 6.2 验收场景矩阵
+
 | 编号 | 验收场景 | 预期结果 |
 |------|----------|----------|
 | **V1** | 新建空 `GameObject` → Add Component `Geometry` → 选未加载过的内置 Mesh（如 `sphere`、`capsule`、`cylinder`） | `MeshUUID` 立即显示对应名称，`SubMesh` 自动填入 `"#0"`，Scene / Game 视口立刻渲染出正确模型 |

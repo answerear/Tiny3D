@@ -101,6 +101,24 @@
 
 ## 4. 验收测试清单
 
+### 4.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 回归 `EditorUndoRedoTests`（含 `Create Empty Parent` / `Center On Children` / `Make Parent` 等复合事务）、`EditorComponentCatalogTests`（校验 Skybox 与 UI Canvas 宿主约束，见 ED-14）以及 UI 契约单测（覆盖 V3b/V3c）：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target EditorUndoRedoTests UIContractTests RmlUiAppUITests
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     .\source\bin\Windows\Debug\UIContractTests.exe
+     .\source\bin\Windows\Debug\RmlUiAppUITests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证**：
+   - 直接打开 `D:\private\TestProj`（`SimpleScene.tscene` 已含 `Camera`+`Skybox`、`Ambient Light`、`Directional Light`、`Plane`、`Cube`，可直接测试重复添加 Skybox、给相机挂 UI Canvas、4 类光源及 `Center On Children` / `Create Empty Parent`；测毕不保存或还原）：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+     ```
+
+### 4.2 验收场景矩阵
+
 | 编号 | 验收场景 | 预期结果 |
 |------|----------|----------|
 | **V1** | 依次点击 `GameObject -> Light -> Directional / Point / Spot / Ambient Light` | 4 种光源均正常创建、自动命名去重、Inspector 显示完整 RTTR 参数、Scene 画面光照实时生效且可 `Ctrl+Z` 撤销 |

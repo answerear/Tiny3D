@@ -66,6 +66,23 @@ void onSaveCompleted(const SaveReceipt &receipt);
 
 ## 6. 分步验收
 
+### 6.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 副本实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 阶段 A 继续在 `EditorUndoRedoTests` 中验证多文档身份、保存点、旧会话回执失效与 dirty 投影；接入崩溃恢复与外部冲突后新增 `EditorDocumentRecoveryTests`（置于 `source/Tests/EditorDocumentRecovery/`），覆盖 `DocumentRecoveryStore` 定时快照、半写损坏回退上一版本、多文档 `TransitionPlan` 与 `Save All` 部分失败处理：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target EditorUndoRedoTests EditorDocumentRecoveryTests
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     .\source\bin\Windows\Debug\EditorDocumentRecoveryTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证（涉及保存/冲突/异常退出恢复，使用副本）**：
+   - 复制 `D:\private\TestProj` 为 `D:\private\TestProj_Verify` 后启动编辑器，实测主场景 + Prefab / 材质多文档脏状态、`File -> Save / Save All / Save Project`、外部覆盖冲突提示以及模拟异常终止后重启从 `<Project>/Library/EditorRecovery/` 恢复：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj_Verify -o
+     ```
+
+### 6.2 分步验收清单
+
 1. **阶段 A**：两个文档各有独立版本和保存点；Undo 回到保存点后仅对应文档清脏；未命名空场景仍为 `Untitled*`。旧会话同路径回执无效。
 2. **接入 ED-11/22**：主场景脏时进入 Prefab，连续 Ctrl+S 不退出；模拟磁盘写失败保留临时图。关闭时第二个文档取消，两个工作副本都可继续编辑。
 3. **接入 ED-18/20**：材质与场景都脏时 Save 只写目标，Save Project 只写设置。Save All 中途失败列明部分成功，重试不重复覆盖。

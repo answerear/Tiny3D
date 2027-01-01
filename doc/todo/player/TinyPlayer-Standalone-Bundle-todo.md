@@ -46,6 +46,24 @@
 
 ## 4. 验收与 ED-20 解锁条件
 
+### 4.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 开发与独立包双模式实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 构建并运行 Runtime 变体单测 `CoreObjectLifecycleTests`（确认 `T3DCore` Runtime 变体无编辑器符号泄漏），并新增/运行 `PlayerStandaloneTests`（置于 `source/Tests/PlayerStandalone/`，自动化覆盖缺/坏 `Tiny3D.cfg`、缺 `bundle.manifest`、越界路径、非法 UUID 等 §4.2 第 2 项失败分支返回非零退出码）：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target CoreObjectLifecycleTests PlayerStandaloneTests
+     .\source\bin\Windows\Debug\CoreObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\PlayerStandaloneTests.exe
+     ```
+2. **`D:\private\TestProj` 双模式实机验证**：
+   - **开发模式回归（第 3 项）**：直接以 `D:\private\TestProj` 实测 `--project` 参数路径与 Runtime 业务插件 `TestProj.dll` 加载：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyPlayer.exe --project D:\private\TestProj
+     ```
+   - **独立发布模式正例（第 1、2 项）**：经 ED-20（或命令行 `scc` + `bundlebuilder`）从 `D:\private\TestProj` 导出独立发布包至含空格/中文的隔离目录（如 `D:\private\TestProj 发布包`），关闭编辑器并隔离原工程/SDK 目录与环境变量后，在另一工作目录下**无 `--project` 参数**启动包内 `TinyPlayer.exe` 完成全量正反例验收。
+
+### 4.2 验收场景清单
+
 1. **独立正例**：用对应目标的 Runtime 发布包，关闭编辑器，把整个包复制到含空格和中文的新目录。让原工程、SDK、编辑器和构建目录不可访问，清除 SDK 环境变量及相关库搜索路径，从另一工作目录无参数启动。确认读取包内 cfg 的非默认窗口配置和渲染器，加载包内插件、只读 Bundle 和指定场景；验证相机首帧、材质与纹理、Shader 别名和业务脚本可观察行为。运行不生成工程 `.meta` 或依赖可写的包目录。
 2. **失败逐项验证**：分别移除或损坏 cfg、引导插件、渲染插件、业务库及其依赖、`bundle.manifest`、场景数据、必需 Shader；再试非法 UUID、错误类型、越界路径和无可用相机。均应报告具体阶段并失败退出，不出现空白成功窗口、不搜索工程、不遗留挂载。
 3. **开发回归**：显式传有效 `--project` 仍按工程配置、Runtime 业务库和三个 MetaFS 根加载；传空值、缺值或无效工程不静默使用发布包。此项通过不能替代独立正例。

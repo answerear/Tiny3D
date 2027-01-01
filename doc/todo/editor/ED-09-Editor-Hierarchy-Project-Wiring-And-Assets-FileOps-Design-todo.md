@@ -205,6 +205,25 @@ Project 右侧 `ImListItem` 的拖拽源回调、值捕获防悬垂规范、`ImA
 
 ## 7. 验收测试清单
 
+### 7.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 副本实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 新增无头单测目标 `EditorAssetFileOpsTests`（置于 `source/Tests/EditorAssetFileOps/`），覆盖 §5.0 文件事务、MetaFS 监控事件抑制与乱序/迟到去重、改名保 UUID、第二步移动失败回滚、受保护目录拦截及刷新稳定键恢复（V8–V11）；同时回归 Core 与 Undo 单测（覆盖 Hierarchy Reparent 与兄弟排序，V3、V12）：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target CoreEditorObjectLifecycleTests EditorUndoRedoTests EditorAssetFileOpsTests
+     .\source\bin\Windows\Debug\CoreEditorObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     .\source\bin\Windows\Debug\EditorAssetFileOpsTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证（涉及磁盘写删，建议用副本）**：
+   - 因本任务覆盖 Rename / Delete 回收站、父目录改名及外部删除测试，**先将 `D:\private\TestProj` 复制为临时副本 `D:\private\TestProj_Verify`**（可按需向副本 `Assets/` 放入 `.tmat`/`.tmesh`/`.tprefab` 测试样本），再启动编辑器逐项验证 V1–V12：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj_Verify -o
+     ```
+   - 仅验证非破坏性 Hierarchy 交互（搜索、拖拽 Reparent、兄弟排序且不保存）时，也可直接打开 `D:\private\TestProj`（`-n TestProj`）。
+
+### 7.2 验收场景矩阵
+
 | 编号 | 验收场景 | 预期结果 |
 |------|----------|----------|
 | **V1** | 拖材质、贴图、网格到合法与错误属性槽，再拖无效或已删除 UUID | 合法引用写入一次并可撤销；无效拖放不修改属性、脏状态或 Undo |

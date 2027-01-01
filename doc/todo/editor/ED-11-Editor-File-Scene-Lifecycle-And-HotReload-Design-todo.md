@@ -180,6 +180,25 @@ Stop 丢弃运行期修改，即使脚本换场景也按进入 Play 前的 UUID 
 
 ## 7. 验收测试清单
 
+### 7.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 副本实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 新增无头单测 `EditorSceneLifecycleTests`（置于 `source/Tests/EditorSceneLifecycle/`），覆盖场景切换预检与回退点恢复、Save As 独立 UUID 分配与缓存切换、Play/Stop 按捕获编辑 UUID 恢复、事件合并防抖与故障注入（V6–V9）；并回归 Core 生命周期、Core 资源热重载与 Undo 单测：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target CoreEditorObjectLifecycleTests CoreResourceHotReloadTests EditorUndoRedoTests EditorSceneLifecycleTests
+     .\source\bin\Windows\Debug\CoreEditorObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\CoreResourceHotReloadTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     .\source\bin\Windows\Debug\EditorSceneLifecycleTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证（涉及新建/另存/损坏场景/外部覆盖，使用副本）**：
+   - 复制 `D:\private\TestProj` 为 `D:\private\TestProj_Verify`，启动编辑器逐项验证 V1–V9（包含中文路径另存 `Assets/Scenes/测试关卡.tscene`、在 `SimpleScene.tscene` 与新场景间反复切换、Play 态菜单禁用及外部覆盖贴图/材质/Shader 热重载）：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj_Verify -o
+     ```
+
+### 7.2 验收场景矩阵
+
 | 编号 | 验收场景 | 预期结果 |
 |------|----------|----------|
 | **V1** | 修改后 New，选择 Don't Save；未做编辑立即退出 | 默认 `Untitled*` 有独立空栈且仍需守卫；取消首次另存不退出、不进入 Play |

@@ -101,6 +101,19 @@ AppKit 的 `NSOpenPanel` / `NSSavePanel` **必须在主线程运行**：
 
 ## 5. macOS 专项验收清单
 
+### 5.1 验证方式（`XXTests` 单测 + 示例工程实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 在 macOS 构建目录构建并运行 `PlatformDesktopTests`（自动覆盖 M2 废纸篓、M4 `.app` Bundle 路径解析、M6 `fork+execve` 参数/环境回显、M7 双流非阻塞 `poll` 与进程组回收）：
+     ```bash
+     cmake --build build --config Debug --target PlatformDesktopTests
+     ./source/bin/Darwin/Debug/PlatformDesktopTests
+     ```
+2. **编辑器实机交互验证**：
+   - 在 macOS 拷贝一套示例工程（结构同 `D:\private\TestProj`，如 `~/TestProj_Verify`），以 `./TinyEditor -p ~ -n TestProj_Verify -o` 启动实测 M1、M3、M5、M8（Finder 定位、NSOpenPanel/NSSavePanel、Finder 多文件拖入与 Bundle 内独立重启）。
+
+### 5.2 验收场景矩阵
+
 | 编号 | 测试项 | 预期结果 |
 |------|--------|----------|
 | **M1** | `T3D_SYSTEM_SERVICES.openUrl` / `openFile` / `revealInFileManager`（含中文文件名） | 默认浏览器打开 URL；默认应用打开文档；Finder 激活并准确选中目标文件 |

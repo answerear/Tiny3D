@@ -81,6 +81,25 @@
 
 `TinyEditor/Clipboard/EditorClipboard` 管值载荷与版本；`SubtreeClipboardUtil` 管剪枝、位置、去重命名和复制策略；`ClipboardActionRouter` 将只读复制交给快照服务，将文档写入交给 `EditorEditService`，不自行录制。`EditorApp` 管启停和失效，`UIMainWindow`、`UIHierarchyWindow`、`UIInspectorWindow` 只接 ED-01 回调。新增文件纳入 TinyEditor 构建，Core 的构造/登记测试在前置任务完成。
 
+### 8.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 新增无头单测 `EditorClipboardTests`（或在 `EditorUndoRedoTests` 中扩充剪贴板套件，置于 `source/Tests/EditorClipboard/`），自动化覆盖多根共享 `RemapIds`、跨根互引与组件引用重映射、资产/模板键原样保留、Cut/Paste/Duplicate 连续回放、组件 `Copy/Paste Values/Paste As New` 与故障回滚（V1–V7），并同步回归 Core 双变体与 Undo 单测：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target CoreObjectLifecycleTests CoreEditorObjectLifecycleTests EditorUndoRedoTests EditorClipboardTests
+     .\source\bin\Windows\Debug\CoreObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\CoreEditorObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     .\source\bin\Windows\Debug\EditorClipboardTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证**：
+   - 打开 `D:\private\TestProj`（`SimpleScene.tscene` 含 `Cube`、`Plane`、`Camera` 及 `NewBehaviour`），复测 Hierarchy/Scene/Project 焦点隔离下的 `Ctrl+X/C/V/D`、组件头右键粘贴、Prefab 实例复制及跨场景粘贴（测毕不保存或还原 `SimpleScene.tscene`）：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+     ```
+
+### 8.2 验收场景清单（V1–V7）
+
 - **V1** 同场景保留源对象，选中父子重叠和两个跨根互引对象，分别 Paste、Duplicate。规划期对象构造数为零；原表项仍指向原实例，副本内自引用、双向引用、组件引用和 Transform 子序都指向正确新目标。
 - **V2** 资产、模板键及普通 UUID 与某个源对象数值相同，复制后仅对象引用改写。跨场景粘贴无外部依赖的图成功；遇可空外部边置空并提示，必需边或未分类字段拒绝。不能误连目标场景同 UUID 对象。
 - **V3** Copy 后删源，连续成功 Paste 三次；三套不同 ID、三个独立事务、名称不冲突。改变剪贴板后逐步 Undo/Redo，校验三套 ID、同级顺序、材质、相机与后续属性历史。

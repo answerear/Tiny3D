@@ -173,6 +173,25 @@ Project 双击 `.tprefab`、Inspector `[Open Prefab]`、Hierarchy 实例根 `[>]
 
 ## 6. 验收测试清单
 
+### 6.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 副本实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 新增无头单测目标 `EditorPrefabModeTests`（置于 `source/Tests/EditorPrefabMode/`），覆盖 `SelectionManager` 多选/域切换/失效清理（V1、V9）、多选混合属性编辑单次 Undo（V2）、Prefab Mode 进出/保存/失败留场与实例同步/冲突拦截（V4–V8）；同步回归 Core 前置单测 `CorePrefabModeTests`、`CoreEditorObjectLifecycleTests` 与 `EditorUndoRedoTests`：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target CoreEditorObjectLifecycleTests CorePrefabModeTests EditorUndoRedoTests EditorPrefabModeTests
+     .\source\bin\Windows\Debug\CoreEditorObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\CorePrefabModeTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     .\source\bin\Windows\Debug\EditorPrefabModeTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证（涉及创建与修改 `.tprefab`，使用副本）**：
+   - 复制 `D:\private\TestProj` 为 `D:\private\TestProj_Verify`，启动编辑器在 `SimpleScene.tscene` 中选中 `Cube` 或新建层级对象制作至少 1 个 `.tprefab` 并实例化 2 个副本（用于验证 V4–V8），同时在 `SimpleScene.tscene` 中创建 3 个 `PointLight` 实测 V1–V3 多选混合编辑与 Inspector `Lock`：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj_Verify -o
+     ```
+
+### 6.2 验收场景矩阵
+
 | 编号 | 验收场景 | 预期结果 |
 |------|----------|----------|
 | **V1** | `Ctrl+A` 全选、`Shift+D` 取消、`Shift+C` 选子级、`Ctrl+I` 反选、Hierarchy 中 `Ctrl`/`Shift` 多选 | 选集与 Hierarchy 高亮、Scene 包围盒高亮 100% 同步 |

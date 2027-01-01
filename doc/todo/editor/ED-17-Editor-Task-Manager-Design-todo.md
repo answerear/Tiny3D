@@ -56,6 +56,24 @@ bool isDrained(ProjectEpoch epoch) const;
 
 ## 6. 验收
 
+### 6.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 副本实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 新增无头单测目标 `EditorTaskManagerTests`（置于 `source/Tests/EditorTaskManager/`），以假工具进程与可控并发任务覆盖 §6 第 1–5 项（带中文/空格/空参数工具并发输出防管道死锁、互斥/拒绝/合并规则、四时点取消、过期帧末回调拦截及 `beginDrain` 退出排空），并同步回归 `PlatformDesktopTests`（见 ED-00）与 `EditorUndoRedoTests`：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target EditorTaskManagerTests EditorUndoRedoTests PlatformDesktopTests
+     .\source\bin\Windows\Debug\EditorTaskManagerTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     .\source\bin\Windows\Debug\PlatformDesktopTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证（涉及 C++ 构建、目录操作与退出排空，建议用副本）**：
+   - 复制 `D:\private\TestProj` 为 `D:\private\TestProj_Verify` 后启动编辑器，利用其内置完整 C++ 业务插件（`Assets/Source/`）实测双击 `Assets -> Compile C++`、构建中执行 Undo/重命名/关闭工程的互斥与取消行为：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj_Verify -o
+     ```
+
+### 6.2 验收场景清单
+
 1. 带中文、空格、空参数的工具同时输出大量 stdout/stderr，不阻塞主循环；退出码非零或缺产物不会发布。
 2. 双击构建、重复 Undo、重导期间重命名父目录、发布时修改源资产，分别验证拒绝、合并或失效规则及具体原因。
 3. 在排队、运行、待提交、提交中四个时点取消，确认终态唯一、无残留子进程或锁，已提交组不被删除。

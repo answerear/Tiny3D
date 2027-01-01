@@ -587,6 +587,23 @@ struct EditorSettings
 
 ## 7. 验收自检清单
 
+### 7.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 构建并运行本专项无头单测 `EditorShortcutTests`（置于 `source/Tests/EditorShortcut/`，链接 `TinyImGui` 与 `EditorCommandID.h`），自动化覆盖 `ImKeyChordUtil` 解析/格式化、作用域分层仲裁（`Focused > Hovered > Global` / `kBlocked` 阻断回退）、冲突检测、`applyOverrides/collectOverrides`、哨兵 `ID_CMD_NONE/ID_CMD_COUNT` 拒绝与动态 ID 分配（V6、V11–V17）；同时回归现有核心测试：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target EditorShortcutTests EditorUndoRedoTests
+     .\source\bin\Windows\Debug\EditorShortcutTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证**：
+   - 直接打开 `D:\private\TestProj` 验证全部 V1–V16 真实键盘、焦点、文本输入、Play 隔离与改键重启持久化（涉及保存 `.tscene` 或改键配置的验证，测毕请还原 `SimpleScene.tscene` 并在 `Edit -> Shortcuts...` 点击 `Reset All to Defaults`）：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+     ```
+
+### 7.2 验收场景矩阵
+
 | 编号 | 验收场景 | 预期结果 |
 |:----:|----------|----------|
 | **V1** | 场景修改后按 `Ctrl+S` | 触发保存，`Hierarchy` 场景名 `*` 消失，磁盘 `.tscene` 更新；场景未修改时按 `Ctrl+S` 不报错不重复写盘 |

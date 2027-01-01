@@ -92,6 +92,21 @@
 
 ## 3. 验收标准
 
+### 3.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）
+
+1. **自动化单测（`XXTests`）**：与 [ED-12](editor/ED-12-Editor-Scene-Viewport-Interaction-Design-todo.md) 共用 `EditorSceneViewTests`（验证 `screenPointToRay`、Reversed-Z 与 Ray-AABB/OBB/Sphere 拾取排序）并回归 `EditorUndoRedoTests`：
+   ```powershell
+   cmake --build source/vs2019-x64 --config Debug --target EditorSceneViewTests EditorUndoRedoTests
+   .\source\bin\Windows\Debug\EditorSceneViewTests.exe
+   .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+   ```
+2. **`D:\private\TestProj` 实机交互验证**：启动编辑器打开 `D:\private\TestProj`（`SimpleScene.tscene` 中的 `Cube`/`Plane` 自带 `AabbBound`），实测右键飞行漫游、鼠标拾取与 `W/E/R` Gizmo 变换（测毕不保存或还原）：
+   ```powershell
+   .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+   ```
+
+### 3.2 验收条目
+
 1. 在 Scene 窗口中按住右键 + WASD 可自由飞行漫游，滚轮推拉、中键平移流畅；
 2. 左键点击场景中的 Cube / Sphere 可直接选中，Hierarchy 与 Inspector 同步切换；点击空白处取消选中；
 3. 按 `W / E / R` 切换平移/旋转/缩放手柄，拖拽三轴可实时改变物体变换，Inspector 中 `Transform3D` 数值同步跳动。

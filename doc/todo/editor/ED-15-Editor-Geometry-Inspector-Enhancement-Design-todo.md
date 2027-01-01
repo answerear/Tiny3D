@@ -104,6 +104,23 @@ TResult seedBoundFromGeometryMesh(const DocumentKey &docKey,
 
 ## 7. 验收测试清单
 
+### 7.1 验证方式（`XXTests` 单测 + `D:\private\TestProj` 实机验证）
+
+1. **自动化单测（`XXTests`）**：
+   - 在 `EditorUndoRedoTests` 中扩充 `seedBoundFromGeometryMesh` 复合事务与失败补偿、SubMesh 属性变更与 `prepareComponentResources` 同步用例，并回归 Core 编辑器生命周期单测（覆盖 V1、V3、V4）：
+     ```powershell
+     cmake --build source/vs2019-x64 --config Debug --target CoreEditorObjectLifecycleTests EditorUndoRedoTests
+     .\source\bin\Windows\Debug\CoreEditorObjectLifecycleTests.exe
+     .\source\bin\Windows\Debug\EditorUndoRedoTests.exe
+     ```
+2. **`D:\private\TestProj` 实机交互验证**：
+   - 直接打开 `D:\private\TestProj`（`SimpleScene.tscene` 已有 `Cube`/`Plane` 带 `Geometry`+`AabbBound`，`Temp/builtin/` 已有 `cube`/`sphere`/`test-cube.tmesh`），逐项验证 V1–V5（V1 可额外向 `Assets/` 放一份多 SubMesh 的 `.tmesh` 样本验证下拉列表，V5 可在未保存场景下临时构造缺失 UUID 验证诊断条，测毕不保存或还原）：
+     ```powershell
+     .\source\bin\Windows\Debug\TinyEditor.exe -p D:\private -n TestProj -o
+     ```
+
+### 7.2 验收场景矩阵
+
 | 编号 | 验收场景 | 预期结果 |
 |------|----------|----------|
 | **V1** | 选中已绑定多 SubMesh 网格的 `Geometry` → 点击 `SubMesh` 下拉框切换子网格 | 列出该 Mesh 全部合法 SubMesh；切换后视口几何与材质同步更新，可单步 `Ctrl+Z` 撤销 |
