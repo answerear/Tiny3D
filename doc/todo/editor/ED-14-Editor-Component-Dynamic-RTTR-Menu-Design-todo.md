@@ -1,7 +1,7 @@
-# ED-09 设计与实现计划：Component 主菜单与 RTTR 动态联动
+# ED-14 设计与实现计划：Component 主菜单与 RTTR 动态联动
 
-> **对应任务**：`ED-09`（动态组件菜单、Inspector 与专用创建入口共用目录）
-> **前置协同**：`ED-13`（清理静态空 Popup）、`ED-03`（添加组件走 `ComponentLifecycleOp`）、`ED-08`（宿主规则）
+> **对应任务**：`ED-14`（动态组件菜单、Inspector 与专用创建入口共用目录）
+> **前置协同**：`ED-03`（清理静态空 Popup）、`ED-02`（添加组件走 `ComponentLifecycleOp`）、`ED-16`（宿主规则）
 > **覆盖缺失菜单项**：
 > - `Component -> Add...`（控件 `ID_MENU_ITEM_ADD`，命令 `ID_CMD_COMPONENT_ADD`，`Ctrl+Shift+A`）
 > - `Component` 下按引擎实际组件体系动态生成的分组子菜单（`Transform`、`Camera`、`Light`、`Rendering`、`Bound`、`UI`、`Scripts`、`Miscellaneous`）  
@@ -51,7 +51,7 @@ enum class ComponentCategory : uint8_t
 - **先过滤**：必须是当前已注册的具体 `Component` 派生类且具备 UUID 构造器；排除框架基类及 `HIDE_IN_ADD_COMPONENT=true`。对 `PrefabInstance`、`Bone` 保留 Core 类型身份兜底，即使旧生成物缺标记也不开放。此规则同时用于菜单、搜索弹窗和执行端，不能靠自定义分类绕过；内部装载、撤销恢复不走用户添加入口。
 - **再分组**：优先识别有效 `CATEGORY`，内置分类按枚举顺序，扩展分类（如 `Physics`）使用独立分类名并稳定排序；无标记时按类型相等或继承关系归类。仅确认来自业务模块的 `Behaviour` 才进 Scripts，其他未知类型进 Misc。组内按显示名及反射全名排序，不生成空组。
 - **画布发现**：只有后端声明的 `CATEGORY=UI` 且 `UI_ROLE=Canvas` 才是画布。未提供用途时不开放专用入口；不按插件类名、命名空间或文件路径猜测。对已识别画布，三个入口均要求 `UISystem` 可用、候选唯一、同节点有 `Camera` 且没有同用途组件。目录仅用于场景编辑，不供业务按名创建画布。
-- **Skybox**：仅允许当前场景根或带 Camera 的节点，禁止重复。通用添加命令不重定向普通节点；ED-08 专用命令先明确选择相机或根，再复用同一校验与材质初始化。Camera 同节点只允许一个，添加时复用 ED-08 的视锥与 ED-07 的 RT 绑定流程。
+- **Skybox**：仅允许当前场景根或带 Camera 的节点，禁止重复。通用添加命令不重定向普通节点；ED-16 专用命令先明确选择相机或根，再复用同一校验与材质初始化。Camera 同节点只允许一个，添加时复用 ED-16 的视锥与 ED-13 的 RT 绑定流程。
 
 ### 2.3 动态刷新时机
 - 工程打开并加载业务插件后（`onProjectOpened`）；
@@ -74,10 +74,10 @@ enum class ComponentCategory : uint8_t
   - **单实例防呆**：若目标组件是 `TransformNode` 派生类，且当前 `GameObject` 已有 `TransformNode`，该项自动置灰（复用 `UIInspectorWindow` 现有 `isTransform` 判定规则，不破坏单 Transform 约束）；
   - 不满足 Skybox、Camera、Canvas 的宿主或数量限制时置灰并说明原因。
 - **点击回调**：
-  - 菜单、Inspector、ED-08 都提交同一个添加命令，参数为文档标识、宿主 UUID、候选全名及目录代次，无须打开 Inspector 才能执行：
-    1. 命令只调用 ED-03 `EditorEditService.addComponent`；服务在安全点校验文档和代次，重取对象、解析当前候选并复查全部准入与宿主限制；
+  - 菜单、Inspector、ED-16 都提交同一个添加命令，参数为文档标识、宿主 UUID、候选全名及目录代次，无须打开 Inspector 才能执行：
+    1. 命令只调用 ED-02 `EditorEditService.addComponent`；服务在安全点校验文档和代次，重取对象、解析当前候选并复查全部准入与宿主限制；
     2. 服务在一次编辑中通过 Core 受控挂载完成组件及配套初始化，自动生成 `ComponentLifecycleOp(kAdd)`（含初始化后属性）；失败撤回本次新增项，不记录撤销、不标脏；
-    3. ED-03 提交成功后报告 ED-19 `EditorDocumentManager`，通知 Inspector 展开新组件。菜单不直接创建实例或补录历史。
+    3. ED-02 提交成功后报告 ED-10 `EditorDocumentManager`，通知 Inspector 展开新组件。菜单不直接创建实例或补录历史。
 
 ### 3.3 `UIMainWindow` 动态菜单构建方式
 - `ID_MENU_COMPONENT` 和分类 Popup 只组织层级，不注册命令。固定入口通过 `toCommandID(EditorCommandID::ID_CMD_COMPONENT_ADD)` 关联打开选择器的命令。

@@ -1,6 +1,6 @@
 # Platform 系统服务、文件对话框、路径与回收站、受控进程与文件拖放设计
 
-> **任务编号**：`ED-00`（`ED-04` / `ED-06` / `ED-11` / `ED-12` / `ED-13` / `ED-14` / `ED-20` 的统一前置基础设施）
+> **任务编号**：`ED-00`（`ED-11` / `ED-09` / `ED-19` / `ED-20` / `ED-03` / `ED-21` / `ED-17` 的统一前置基础设施）
 > **归属模块**：`source/Platform/`（由 `platform-implementer` 落地）  
 > **文档分工**：
 > - **本文档（`doc/todo/platform/`）**：公共接口、门面、工厂接入、进程及事件生命周期、编辑器调用与验收的唯一契约；各桌面文档只补实现与专项测试。
@@ -41,15 +41,15 @@
 
 | 下沉能力 | Platform 门面 API | 主要消费场景（编辑器菜单/功能） | 顺带消除的现有泄漏 |
 |----------|-------------------|-------------------------------|-------------------|
-| 打开浏览器 URL | `T3D_SYSTEM_SERVICES.openUrl(url)` | `ED-13`：`Help -> User Manual`、`About` 仓库链接 | 新增 |
-| 系统默认关联打开文件/目录 | `T3D_SYSTEM_SERVICES.openFile(path)` | `ED-13`：`Help -> API Document`（`.chm`/`.html`）；`ED-06`：`Assets -> Open` | 消除 `ExternalIDELauncher.cpp` 的 `#include <shellapi.h>` / `ShellExecuteW` |
-| 文件管理器定位并高亮选中 | `T3D_SYSTEM_SERVICES.revealInFileManager(path)` | `ED-06`：`Assets -> Show in Explorer` | 新增 |
-| 安全移入系统回收站 | `Dir::moveToTrash(path)` | `ED-06`：`Assets -> Delete`（删除资产及 `.meta`） | 新增 |
-| 独立启动 | `Process::startDetached(exe, args, workDir)` | `ED-12` 启动 `TinyPlayer`；`ED-14` 启动 `TinyLauncher` / 新 `TinyEditor`；外部 IDE | 不再通过销毁临时 `Process` 模拟脱离；启动成功不表示工程就绪 |
-| 受控子进程 | `Process::start(const ProcessStartInfo &)` | `ED-20` 的 `EditorTaskManager` 调度 `ED-11` 转换、`ED-12` 构建及 CMake、vswhere 等工具 | 替换命令字符串、`CreateProcessA` / `popen` 和编辑器自管管道 |
-| 系统文件拖入 | 既有 `APP_DROPFILE` / `AppDropEvent` | `EditorApp::processEvents` 复制路径，交给 `ED-11` 导入 | 不新增平台专用拖放接口，平台统一释放 |
-| 系统打开/多选/保存/选目录对话框 | `T3D_FILE_DIALOG.openFile / openFiles / saveFile / openFolder` | `ED-04`：`Open Scene` / `Save As`；`ED-11`：`Import New Asset...` 多选导入；`ED-12`：`Build Settings` 选导出目录 | 彻底消除 `TinyImGui/Source/ImOpenFileDialog.cpp` 中所有 Win32 API、ANSI 260 字节上限与 CWD 篡改缺陷 |
-| 解析平台可执行文件路径 | `Dir::getExecutablePath(baseDir, appName)` | `ED-11`：调 `mconv`/`imgconv`/`scc`；`ED-12`：调 `TinyPlayer`；`ED-14`：调 `TinyLauncher` / `TinyEditor` | 消除 `ProjectManager.cpp` 拼平台后缀和 `LocalProjectsView.cpp` 写死 `TinyEditor.exe` |
+| 打开浏览器 URL | `T3D_SYSTEM_SERVICES.openUrl(url)` | `ED-03`：`Help -> User Manual`、`About` 仓库链接 | 新增 |
+| 系统默认关联打开文件/目录 | `T3D_SYSTEM_SERVICES.openFile(path)` | `ED-03`：`Help -> API Document`（`.chm`/`.html`）；`ED-09`：`Assets -> Open` | 消除 `ExternalIDELauncher.cpp` 的 `#include <shellapi.h>` / `ShellExecuteW` |
+| 文件管理器定位并高亮选中 | `T3D_SYSTEM_SERVICES.revealInFileManager(path)` | `ED-09`：`Assets -> Show in Explorer` | 新增 |
+| 安全移入系统回收站 | `Dir::moveToTrash(path)` | `ED-09`：`Assets -> Delete`（删除资产及 `.meta`） | 新增 |
+| 独立启动 | `Process::startDetached(exe, args, workDir)` | `ED-20` 启动 `TinyPlayer`；`ED-21` 启动 `TinyLauncher` / 新 `TinyEditor`；外部 IDE | 不再通过销毁临时 `Process` 模拟脱离；启动成功不表示工程就绪 |
+| 受控子进程 | `Process::start(const ProcessStartInfo &)` | `ED-17` 的 `EditorTaskManager` 调度 `ED-19` 转换、`ED-20` 构建及 CMake、vswhere 等工具 | 替换命令字符串、`CreateProcessA` / `popen` 和编辑器自管管道 |
+| 系统文件拖入 | 既有 `APP_DROPFILE` / `AppDropEvent` | `EditorApp::processEvents` 复制路径，交给 `ED-19` 导入 | 不新增平台专用拖放接口，平台统一释放 |
+| 系统打开/多选/保存/选目录对话框 | `T3D_FILE_DIALOG.openFile / openFiles / saveFile / openFolder` | `ED-11`：`Open Scene` / `Save As`；`ED-19`：`Import New Asset...` 多选导入；`ED-20`：`Build Settings` 选导出目录 | 彻底消除 `TinyImGui/Source/ImOpenFileDialog.cpp` 中所有 Win32 API、ANSI 260 字节上限与 CWD 篡改缺陷 |
+| 解析平台可执行文件路径 | `Dir::getExecutablePath(baseDir, appName)` | `ED-19`：调 `mconv`/`imgconv`/`scc`；`ED-20`：调 `TinyPlayer`；`ED-21`：调 `TinyLauncher` / `TinyEditor` | 消除 `ProjectManager.cpp` 拼平台后缀和 `LocalProjectsView.cpp` 写死 `TinyEditor.exe` |
 | 平台路径等价比较 | `Dir::pathsEqual(lhs, rhs)` / `Dir::isCaseSensitiveFileSystem()` | 外部 IDE 路径比较、资产路径去重 | 消除 `ExternalIDELauncher.cpp` 的大小写比较分支 |
 
 > **提示**：环境变量读取已由 `T3DPlatform` 现有 `Environment::get(name)` / `Environment::has(name)`（`source/Platform/Include/SharedLibrary/T3DEnvironment.h`）提供，`ExternalIDELauncher::findVswhere()` 应直接改用 `Environment::get("ProgramFiles(x86)")`，不再调用 Win32 `GetEnvironmentVariableA`。
@@ -389,9 +389,9 @@ uint32_t getExitCode() const;
    - `openWithShell()` 改调 `T3D_SYSTEM_SERVICES.openFile(slnPath)`；
    - `pathsEqual()` 改调 `Dir::pathsEqual(a, b)`；
    - `findVswhere()` 改调 `Environment::get("ProgramFiles(x86)")`，`discoverVisualStudio` 用受控进程逐项传参并读取 stdout；显式启动 IDE 用 `Process::startDetached(editorPath, {slnPath})`。
-3. **`ED-11` / `ED-12`**：`ProjectManager.cpp` 用 `Dir::getAppExecutablePath("scc")` 替换平台拼路径与命令字符串。`mconv` / `imgconv` / `scc`、构建与打包均走受控任务；仅在构建成功后用 `Process::startDetached` 运行 `TinyPlayer`。`EditorApp.cpp` 接收外部拖入按 §5.3 执行。
-4. **`ED-20` / `EditorTaskManager`**：工作线程持有每个任务的 `Process`，按 §5.2 轮询、取日志、处理取消/超时并回收，主线程只接收进度与终态。`CppBuildSystem.h/.cpp` 从生成 CMake 配置、构建参数开始就传 `ProcessStartInfo`，替换两套 `runCommand(cmdLine, ...)` 及其调用者，不再拼引号、`cd`、`2>&1` 或使用 `CreateProcessA` / `popen`；任一步失败不启动后续阶段。
-5. **`ED-14` 工程切换**：独立启动或唤起 `TinyLauncher`，由启动方通过 `Dir::getAppExecutablePath("TinyEditor")` 与 `Process::startDetached` 拉起新编辑器。保留解析器已有的 `{"-p", path, "-n", name, "-c" 或 "-o"}` 参数形式，扩展启动参数或现有 `NetworkManager` IPC 传递本次切换请求 ID。
+3. **`ED-19` / `ED-20`**：`ProjectManager.cpp` 用 `Dir::getAppExecutablePath("scc")` 替换平台拼路径与命令字符串。`mconv` / `imgconv` / `scc`、构建与打包均走受控任务；仅在构建成功后用 `Process::startDetached` 运行 `TinyPlayer`。`EditorApp.cpp` 接收外部拖入按 §5.3 执行。
+4. **`ED-17` / `EditorTaskManager`**：工作线程持有每个任务的 `Process`，按 §5.2 轮询、取日志、处理取消/超时并回收，主线程只接收进度与终态。`CppBuildSystem.h/.cpp` 从生成 CMake 配置、构建参数开始就传 `ProcessStartInfo`，替换两套 `runCommand(cmdLine, ...)` 及其调用者，不再拼引号、`cd`、`2>&1` 或使用 `CreateProcessA` / `popen`；任一步失败不启动后续阶段。
+5. **`ED-21` 工程切换**：独立启动或唤起 `TinyLauncher`，由启动方通过 `Dir::getAppExecutablePath("TinyEditor")` 与 `Process::startDetached` 拉起新编辑器。保留解析器已有的 `{"-p", path, "-n", name, "-c" 或 "-o"}` 参数形式，扩展启动参数或现有 `NetworkManager` IPC 传递本次切换请求 ID。
    - 原编辑器先处理未保存更改，在发起请求前登记等待状态，期间保持当前工程可用。新编辑器完成目标工程加载及主窗口初始化后，通过应用层 IPC 回报 `Ready(请求 ID, 目标工程, 新实例 ID)`；经 Launcher 中转时须将结果送回原实例。
    - 原编辑器仅在匹配本次请求、工程和新实例且确认可关闭后退出。创建进程、Launcher 应答、发现 PID 或建立连接均不等于就绪。启动失败、取消、加载失败、断连或超时均保留原工程并提示；忽略迟到、重复或不匹配的回执。Platform 不解释工程协议。
 
@@ -412,7 +412,7 @@ uint32_t getExitCode() const;
 | `source/Platform/Include/Adapter/T3DFactoryInterface.h`、`Include/T3DPlatform.h`、`Source/T3DPlatform.cpp`、`Include/T3DPlatformLib.h` | 修改 | 工厂接入、单例生命周期管理与统一导出 |
 | `source/Platform/{Include,Source}/Adapter/Android/T3DAndroidFactory.{h,cpp}`、`{Include,Source}/Adapter/iOS/T3DiOSFactory.{h,cpp}` | 修改 | 移动端工厂按 §6 降级 |
 | `source/Editor/TinyImGui/Source/ImOpenFileDialog.cpp`、`TinyEditor/ExternalIDELauncher.cpp`、`TinyEditor/ProjectManager.cpp`、`TinyEditor/CppBuildSystem.h/.cpp` | 迁移 | 对话框、路径、工具执行和 IDE 启动 |
-| `source/Editor/TinyEditor/EditorApp.cpp`、`TinyLauncher/LocalProjectsView.cpp`、两端 `NetworkManager.h/.cpp`、`ED-20` 的 `EditorTaskManager` | 编辑器配套 | 路径副本、启动参数、就绪握手及任务生命周期；不在 Platform 内实现业务逻辑 |
+| `source/Editor/TinyEditor/EditorApp.cpp`、`TinyLauncher/LocalProjectsView.cpp`、两端 `NetworkManager.h/.cpp`、`ED-17` 的 `EditorTaskManager` | 编辑器配套 | 路径副本、启动参数、就绪握手及任务生命周期；不在 Platform 内实现业务逻辑 |
 
 ### 通用验收标准
 - `TinyEditor` 与 `TinyImGui` 中检索 `<commdlg.h>` / `<shlobj.h>` / `<shellapi.h>` 零命中；
@@ -420,5 +420,5 @@ uint32_t getExitCode() const;
 - Android / iOS 新增系统服务和对话框工厂返回 `nullptr` 时相应门面返回 `T3D_ERR_NOT_SUPPORT` 或空值，`Dir::moveToTrash` 默认返回 `T3D_ERR_NOT_SUPPORT`；旧 `Process` 调用仍可编译；
 - 三端用同一测试子程序回显参数、CWD 与环境，覆盖中文、空格、空参数、引号、反斜杠、环境继承/清空/覆盖和父进程不变。双流并发输出远超管道容量且跨块拆分 UTF-8，慢消费者不死锁，尾部可取、截断可见；
 - 区分不存在、无权限、无效工作目录、正常退出 0 / 127；依次验证短等待超时后继续、取消、总超时、编辑器关闭及带后代进程的回收。独立应用在原编辑器退出后仍可运行；
-- `ED-14` 验证正确就绪、错误工程、过期回执和超时；只有匹配就绪才允许关闭原工程。多文件拖放在派发后异步使用副本仍有效，忽略、提前退出及文本拖放均无泄漏或二次释放；
+- `ED-21` 验证正确就绪、错误工程、过期回执和超时；只有匹配就绪才允许关闭原工程。多文件拖放在派发后异步使用副本仍有效，忽略、提前退出及文本拖放均无泄漏或二次释放；
 - 具体平台功能验收详见各平台实现文档（Windows / macOS / Linux）。

@@ -1,6 +1,6 @@
-# ED-13 设计与实现计划：主菜单瘦身清理、已有菜单缺陷修复与 Help 菜单实现
+# ED-03 设计与实现计划：主菜单瘦身清理、已有菜单缺陷修复与 Help 菜单实现
 
-> **对应任务**：`ED-13`（阶段 A 快速止血，建议作为整批编辑器改造的首个提交）  
+> **对应任务**：`ED-03`（阶段 A 快速止血，建议作为整批编辑器改造的首个提交）  
 > **前置依赖**：[ED-00 平台接口](../platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md)、[ED-01 统一命令与快捷键](ED-01-Editor-Shortcut-System-Design-todo.md)。
 > **覆盖缺失菜单项**：
 > - `Help -> About`（`ID_MENU_ITEM_ABOUT`）
@@ -36,8 +36,8 @@
 
 ### 2.0 清理菜单时的命令迁移规则
 
-- 宿主向 `ImShortcutManager` 注册 `ID_CMD_HELP_ABOUT`、`ID_CMD_HELP_USER_MANUAL`、`ID_CMD_HELP_API_DOCUMENT`，稳定键分别为 `Help.About`、`Help.UserManual`、`Help.ApiDocument`，默认 `ImGuiKey_None`。三个 Help 叶子项通过 `ImMenuItemData::commandID` 显式关联，菜单与 ED-17 搜索共用 `canExecute/execute`，不再派发旧点击事件。
-- 删除或重建菜单只改变展示关联。仅当行为本身下线时由注册者注销命令，保留仍由右键、工具栏、快捷键或搜索使用的行为。未实现占位项保持禁用且 `commandID` 为 `kNone`，隐藏功能不得从搜索或旧键位绕过。移除 `Window → Search` 空 Popup，保留 `Edit → Find` 和 `Edit → Search All...` 给 ED-17。
+- 宿主向 `ImShortcutManager` 注册 `ID_CMD_HELP_ABOUT`、`ID_CMD_HELP_USER_MANUAL`、`ID_CMD_HELP_API_DOCUMENT`，稳定键分别为 `Help.About`、`Help.UserManual`、`Help.ApiDocument`，默认 `ImGuiKey_None`。三个 Help 叶子项通过 `ImMenuItemData::commandID` 显式关联，菜单与 ED-23 搜索共用 `canExecute/execute`，不再派发旧点击事件。
+- 删除或重建菜单只改变展示关联。仅当行为本身下线时由注册者注销命令，保留仍由右键、工具栏、快捷键或搜索使用的行为。未实现占位项保持禁用且 `commandID` 为 `kNone`，隐藏功能不得从搜索或旧键位绕过。移除 `Window → Search` 空 Popup，保留 `Edit → Find` 和 `Edit → Search All...` 给 ED-23。
 - 修正控件枚举拼写不改变 `ID_CMD_*` 或持久化 `commandKey`，不为旧拼写登记第二条命令。`ID_MENU_ITEM_PREV_WINDOW`、`ID_MENU_ITEM_DELETE_ASSET`、`ID_MENU_ITEM_RENAME_ASSET` 仍是控件 ID。所有执行回调先复核业务状态，不能假定总有 `ImWidget*`。
 
 ### 2.1 缺失菜单项：`Help -> About`（`ID_MENU_ITEM_ABOUT`）
@@ -126,7 +126,7 @@
 |----------|-------------|----------|
 | **彻底移除（纯 Unity 历史壳子，与 Tiny3D 路线无关）** | • `Assets -> Create`：`Text Mesh Pro`、`UI Toolkit`、`Visual Scripting`、`Playables`、`Testing`、`Legacy`、`GUI Skin`、`Scene Template Pipeline`、`Scene Template From Scene`、`Dynamic Link Library Reference`、`Search`、`Custom Render Texture`<br/>• `Edit`：`Clear All PlayerPrefs`、`Selection -> Load/Save Selection 0..9`（20 项空条目）<br/>• `GameObject`：`UI Toolkit`、`Visual Scripting Scene Variables`<br/>• `Window`：`Text`、`Text Mesh Pro`、`UI Toolkit`、`Visual Scripting`、`Sequencing`、`Package Manager`、`Asset Management`、`Search`（空 Popup）<br/>• `File`：`Save As Scene Template` | 从 `create*MenuItemData`、`build*Menu` 与 `UIEditorWidgetID.h` 中删除（同步清理不再引用的多余 TXT key 或保留注释说明） |
 | **用 `#if T3D_EDITOR_SHOW_FUTURE_MENUS` 暂隐（待引擎子系统就绪后一键恢复）** | • `Assets -> Create`：`Type Script`、`2D -> Physics Material 2D`、`Audio Mixer`、`Animator*`、`Timeline/Signal`、`Brush`、`Terrain Layer`、`Lightmap/Lighting Settings`<br/>• `GameObject`：`Effects`、`Audio`、`Video`<br/>• `Window`：`Audio`、`AI` | 用宏包裹，默认界面清爽零干扰，不丢未来设计入口 |
-| **空 Popup 立即止血（保留入口但先置灰，供 `ED-09` / `ED-10` 填充）** | • `Component` 下 17 个静态空 Popup → **全部删除**，暂只留 `Component -> Add...`（置灰），由 `ED-09` 替换为 RTTR 动态分组菜单<br/>• `Assets -> Create -> Shader` → 改为普通 `kNormal` 菜单项（而非空 Popup），置灰待 `ED-10` 接通 | 彻底消灭所有悬停出现空白黑框的现象（**空 Popup 归零**） |
+| **空 Popup 立即止血（保留入口但先置灰，供 `ED-14` / `ED-18` 填充）** | • `Component` 下 17 个静态空 Popup → **全部删除**，暂只留 `Component -> Add...`（置灰），由 `ED-14` 替换为 RTTR 动态分组菜单<br/>• `Assets -> Create -> Shader` → 改为普通 `kNormal` 菜单项（而非空 Popup），置灰待 `ED-18` 接通 | 彻底消灭所有悬停出现空白黑框的现象（**空 Popup 归零**） |
 
 ---
 
@@ -155,7 +155,7 @@
 #### Bug 3：`GameObject -> Create Empty` 与 3D 几何体在无选中节点时无法创建（`UIHierarchyWindow.cpp:545-621`）
 - **现状**：未在 Hierarchy 选中任何节点时 `Create Empty` 与 `3D Object -> Cube...` 全部置灰；选中某物体时直接挂为子节点，与 `Create Empty Child` 语义冲突。
 - **修复**：
-  1. 复用 ED-08 的 `ID_CMD_SCENE_CREATE_EMPTY`，几何体各自关联独立命令（如 `ID_CMD_SCENE_CREATE_CUBE`）。启用条件改为 `PROJECT_MGR.isProjectOpened() && !PLAY_MODE_CTRL.isPlaying() && EDITOR_SCENE.getRootGameObject() != nullptr`（无须先选节点）；
+  1. 复用 ED-16 的 `ID_CMD_SCENE_CREATE_EMPTY`，几何体各自关联独立命令（如 `ID_CMD_SCENE_CREATE_CUBE`）。启用条件改为 `PROJECT_MGR.isProjectOpened() && !PLAY_MODE_CTRL.isPlaying() && EDITOR_SCENE.getRootGameObject() != nullptr`（无须先选节点）；
   2. `Create Empty` 与 `3D Object -> *`：若未选中或选中场景根，挂在场景根节点下；若选中了普通物体，默认挂到选中物体的**同级父节点**下（与 Unity 顶级 `Create Empty` 对齐，或保留右键菜单内为子节点，将“挂为子节点”明确归属 `Create Empty Child`）；
   3. 将 6 个几乎重复的 `onMenuItemCreateCube/Sphere/Capsule/Cylinder/Quad/Plane` 抽离为统一的私有辅助函数 `createPrimitiveObject(const String &name, const char *meshName, const char *subMeshName)`，减少约 200 行重复代码。
 
@@ -165,7 +165,7 @@
   - `TXT_QUAD` / `TXT_PLANE`（`UIMainWindow.cpp:659-661`）
   - `TXT_ABOUT_DIALOG_TITLE`、`TXT_COPY_INFO`、`TXT_CLOSE`、`TXT_DOC_NOT_FOUND`
   - `UIPreferencesWindow.cpp` 中的 `"Editor Theme"` / `"Playmode Tint"`
-- 统一修正 `UIEditorWidgetID.h` 与全仓引用中的拼写错误（一次性全局替换，防止后续 `ED-01` ~ `ED-16` 继续扩散错误拼写）：
+- 统一修正 `UIEditorWidgetID.h` 与全仓引用中的拼写错误（一次性全局替换，防止后续 `ED-01` ~ `ED-24` 继续扩散错误拼写）：
   - `ID_MEHU_ITEM_FRAME_SELECTED` → `ID_MENU_ITEM_FRAME_SELECTED`
   - `ID_MENU_ITEM_INSERT_SELECTION` → `ID_MENU_ITEM_INVERT_SELECTION`
   - `ID_MENU_IETM_VIEW_IN_IMPORT_ACTIVITY_WINDOW` → 移除或更正
@@ -201,4 +201,4 @@
 | **V4** | 选中普通 Cube（非 Prefab）时打开 `Assets -> Create` / `Edit` | `Prefab` 可点；`Prefab Variant`、`Select Prefab Root`、`Extract From Prefab` 均置灰 |
 | **V5** | 在 Project 左侧点击 `Favorites`，右键菜单或主菜单 `Assets -> Create -> Folder` | `Folder` 正确置灰；切回 `Assets` 连续点 3 次 `Create -> Folder` 依次生成不重名文件夹 |
 | **V6** | 取消选中 Hierarchy 中任何节点后点击 `GameObject -> Create Empty` 和 `3D Object -> Cube` | 正常可用并挂在场景根节点下 |
-| **V7** | 解绑 About、切换语言、重启后从 ED-17 搜索打开；查询已裁剪或隐藏项 | Help 只触发一次；已裁剪或隐藏项不能从搜索或旧键位执行 |
+| **V7** | 解绑 About、切换语言、重启后从 ED-23 搜索打开；查询已裁剪或隐藏项 | Help 只触发一次；已裁剪或隐藏项不能从搜索或旧键位执行 |

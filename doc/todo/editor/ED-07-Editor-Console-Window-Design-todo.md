@@ -1,10 +1,10 @@
-# ED-05 设计与实现计划：Console 日志面板（`UIConsoleWindow`）
+# ED-07 设计与实现计划：Console 日志面板（`UIConsoleWindow`）
 
-> **对应任务**：`ED-05`（深化旧草案 `doc/todo/T5-2-Editor-Console-Window-Plan-todo.md`）  
+> **对应任务**：`ED-07`（深化旧草案 `doc/todo/T5-2-Editor-Console-Window-Plan-todo.md`）  
 > **覆盖缺失菜单/窗口能力**：
 > - `Window -> Panels -> Console`（`ID_MENU_ITEM_CONSOLE_WINDOW`：菜单开关已存在，但面板内容完全为空壳，需补齐完整实时日志面板）  
 > **涉及模块**：`source/Log/`（轻量线程安全 Sink 扩展）、`source/Editor/TinyEditor/`  
-> **协同**：ED-01 统一菜单命令；ED-00 提供外部打开能力；ED-20 `EditorTaskManager` 协调后台任务退出，不接管日志队列。
+> **协同**：ED-01 统一菜单命令；ED-00 提供外部打开能力；ED-17 `EditorTaskManager` 协调后台任务退出，不接管日志队列。
 >
 > **文档状态**：待实施
 
@@ -20,7 +20,7 @@
    - 日志级别枚举为 `E_LEVEL_OFF`、`E_LEVEL_FATAL`、`E_LEVEL_CRITICAL`、`E_LEVEL_ERROR`、`E_LEVEL_WARNING`、`E_LEVEL_INFO`、`E_LEVEL_DEBUG`；
    - `T3DLogger.cpp:324-369` 中 `trace` 先按 `mIsForced` / `mStrategy.eLevel` 过滤，再 `vsnprintf` 到 2048 字节栈缓冲，取短文件名、构造 `LogItem`，可选打印控制台，再持 `mCSItemCache` 入异步刷盘链表。新面板接收通过过滤的日志，不绕过阈值，不承诺无截断、与文件逐行一致或回放注册前日志。
    - `CppBuildSystem`、主线程及 RHI 等可并发产生日志。构建失败可能是一次 `EDITOR_LOG_ERROR` 输出多行汇总，不是逐行编译器流；`filename` 是日志调用点，不保证是诊断涉及的源码或绝对路径。
-3. **窗口与命令**：`UIDockingWindow::onGUIBegin()` 在 `Begin` 返回 false 时跳过内容；面板隐藏或标签未激活时不能依赖 `onGUI()` 排空日志。`ID_MENU_ITEM_CONSOLE_WINDOW` 显式关联 `ID_CMD_WINDOW_CONSOLE`，复用 ED-14 的全局面板显隐命令，按 ED-01 调用 `canExecute/execute`；勾选读取实际可见状态，不二次注册、不重复切换。
+3. **窗口与命令**：`UIDockingWindow::onGUIBegin()` 在 `Begin` 返回 false 时跳过内容；面板隐藏或标签未激活时不能依赖 `onGUI()` 排空日志。`ID_MENU_ITEM_CONSOLE_WINDOW` 显式关联 `ID_CMD_WINDOW_CONSOLE`，复用 ED-21 的全局面板显隐命令，按 ED-01 调用 `canExecute/execute`；勾选读取实际可见状态，不二次注册、不重复切换。
 
 ---
 
@@ -38,7 +38,7 @@
 
 1. `trace` 在过滤、格式化后、进入 `mCSItemCache` 前派发，不依赖 `mIsOutputConsole`。在独立 `mCSSinks` 下发号并取强引用快照，释放锁后再调用；不在注册表锁内析构最后一个引用。只复制 `(cb, void* userData)` 再解锁不安全：另一线程可在回调开始前注销并析构目标，造成在途回调 UAF。
 2. 槽有关闭标志和在途计数。进入回调前在槽锁下检查开放并取得在途租约，离锁调用，RAII 归还并通知等待者。注销先禁入并移出注册表，不持注册表锁、槽锁或队列锁等待回调；回调内自注销只禁入、移除，不等待自己。需要销毁模块时由拥有者在回调外 `drain` 等待在途归零并让快照释放。禁止 Sink 回写日志，派发加线程局部重入保护；递归日志仅跳过 Sink，不破坏原输出。
-3. `EditorApp` 在引擎日志可用后、工程加载前建立模型并订阅一次，面板只访问主线程模型。关窗仅隐藏；正常 `shutdown()` 在 `mMainWindow->destroy()` 前、启动失败的 `go()` 清理路径在销毁引擎前，都要执行同一幂等关闭流程：队列锁下置 `closed` → 解锁注销并排空在途 → 丢弃剩余批次、释放订阅及模型。已取快照者不得再入队。后台任务由各拥有者及 ED-20 收尾，日志生产线程及快照退出后才能销毁 Logger 或卸载回调代码；不把刷盘线程池的 `shutdown()` 当作注销屏障。
+3. `EditorApp` 在引擎日志可用后、工程加载前建立模型并订阅一次，面板只访问主线程模型。关窗仅隐藏；正常 `shutdown()` 在 `mMainWindow->destroy()` 前、启动失败的 `go()` 清理路径在销毁引擎前，都要执行同一幂等关闭流程：队列锁下置 `closed` → 解锁注销并排空在途 → 丢弃剩余批次、释放订阅及模型。已取快照者不得再入队。后台任务由各拥有者及 ED-17 收尾，日志生产线程及快照退出后才能销毁 Logger 或卸载回调代码；不把刷盘线程池的 `shutdown()` 当作注销屏障。
 
 ---
 
@@ -94,7 +94,7 @@ struct CollapsedGroup
 - 每行展示：`[图标] [HH:MM:SS] [Tag] 第一行摘要` +（Collapse 模式右侧徽标 `count`）；
 - **交互**：
   - 单击：选中该行，底部详情区实时展示完整多行正文；
-  - 双击打开可解析且存在的源文件。`ExternalIDELauncher` 目前只公开 `openSolution` 等接口，需与 ED-06 共用新增的文件/行号打开入口；不支持行号时经 ED-00 按文件打开，路径缺失时禁用并说明；
+  - 双击打开可解析且存在的源文件。`ExternalIDELauncher` 目前只公开 `openSolution` 等接口，需与 ED-09 共用新增的文件/行号打开入口；不支持行号时经 ED-00 按文件打开，路径缺失时禁用并说明；
   - 右键日志行弹出菜单：`Copy Message`、`Copy Full Entry`、`Open Source File`、`Filter by Tag "<tag>"` 分别关联 `ID_CMD_CONSOLE_COPY_MESSAGE`、`ID_CMD_CONSOLE_COPY_ENTRY`、`ID_CMD_CONSOLE_OPEN_SOURCE`、`ID_CMD_CONSOLE_FILTER_TAG`。与工具栏 `ID_CMD_CONSOLE_CLEAR` 一样注册在 `ID_CONSOLE_WINDOW`。打开菜单时捕获日志序号，记录被清除或淘汰后拒绝旧请求。
 
 #### 3) 可拖拽分栏 + 底部详情区（Detail Pane）

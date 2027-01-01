@@ -1,7 +1,7 @@
-# ED-02 设计与实现计划：Scene 视口完整交互与视图对齐菜单项
+# ED-12 设计与实现计划：Scene 视口完整交互与视图对齐菜单项
 
-> **对应任务**：`ED-02`（深化并扩展旧草案 `doc/todo/T5-5-Editor-SceneView-Camera-Picking-Gizmo-Plan-todo.md`）  
-> **协同任务**：`ED-01`（快捷键路由 `F`/`Shift+F`/`Q`/`W`/`E`/`R`）、`ED-03`（Gizmo 复用 `EditorEditService` 连续编辑会话）
+> **对应任务**：`ED-12`（深化并扩展旧草案 `doc/todo/T5-5-Editor-SceneView-Camera-Picking-Gizmo-Plan-todo.md`）  
+> **协同任务**：`ED-01`（快捷键路由 `F`/`Shift+F`/`Q`/`W`/`E`/`R`）、`ED-02`（Gizmo 复用 `EditorEditService` 连续编辑会话）
 > **覆盖缺失菜单项**：
 > - `Edit -> Frame Selected`（`ID_MENU_ITEM_FRAME_SELECTED`，`F`）
 > - `Edit -> Lock View to Selected`（`ID_MENU_ITEM_LOCK_VIEW_TO_SELECTED`，`Shift+F`）
@@ -65,7 +65,7 @@
 
 ### 3.2 编辑器相机漫游控制（对齐 Unity Scene View）
 
-在 `UISceneWindow` 记录实际图像矩形 `mViewportMin`、`mViewportMax`、`mIsViewportHovered`。鼠标在视口内按下时置 `mActiveDragMode`，松开前即使鼠标移出视口也持续捕获。相机运动与聚焦插值使用未缩放时间，ED-07 暂停时仍可操作：
+在 `UISceneWindow` 记录实际图像矩形 `mViewportMin`、`mViewportMax`、`mIsViewportHovered`。鼠标在视口内按下时置 `mActiveDragMode`，松开前即使鼠标移出视口也持续捕获。相机运动与聚焦插值使用未缩放时间，ED-13 暂停时仍可操作：
 
 | 操作 | 触发条件 | 行为 |
 |------|----------|------|
@@ -94,9 +94,9 @@
      - 取区间内第一个非负边界（起点在体内取出口，相切计一次，出口在后方则舍弃），按相机前向深度过滤裁剪面外的交点，等距按 UUID 稳定排序。包围体空隙、透明和遮挡均可能与可见像素不同。
    - 对无 `Bound` 的节点（如空节点、`Camera`、`Light`），可按其屏幕图标半径做兜底球体求交（半径随相机距离缩放，便于点选光源和相机）；
    - 若多次在同一点点击且存在多个重叠命中，支持按命中距离循环切换（第二次点击切到后面被遮挡的物体）；
-   - 无候选时清空选择；通过现有选择事件同步 Hierarchy 与 Inspector，ED-15 接入后统一由 `SelectionManager` 更新选择并通知，不双发。
+   - 无候选时清空选择；通过现有选择事件同步 Hierarchy 与 Inspector，ED-22 接入后统一由 `SelectionManager` 更新选择并通知，不双发。
 
-### 3.4 3D 变换手柄（`ImGuizmo`）与 `ED-03` Undo 联动
+### 3.4 3D 变换手柄（`ImGuizmo`）与 `ED-02` Undo 联动
 
 1. **三方库集成**：
    - 将 MIT 协议的 `ImGuizmo.h` + `ImGuizmo.cpp`（与当前 Dear ImGui 1.90.6 兼容版本）放入 `source/External/imguizmo/`，并在 `source/Editor/TinyEditor/CMakeLists.txt` 中加入编译；
@@ -112,7 +112,7 @@
    - `buildGuizmoViewMatrix(camera, float outView[16])` 与 `buildGuizmoProjMatrix(camera, float outProj[16])`：输出列主序视图矩阵和对应的标准透视或正交投影；
    - 读取选中节点 `Transform3D` 的世界矩阵转成 `float worldMat[16]` 传入 `ImGuizmo::Manipulate(...)`；
    - 编辑态若返回值为 `true`：按 `local = inverse(parentWorld) * newWorld` 反算局部矩阵，分解为候选局部 TRS。Play（含暂停）只保留观察和选择。
-3. **按 ED-03 §5 处理 `ImGuizmo::IsUsing()` 边沿**：
+3. **按 ED-02 §5 处理 `ImGuizmo::IsUsing()` 边沿**：
    - 按下时通过 `EditorEditService` 开启会话，服务先捕获每个目标的旧局部 TRS，再接收首帧和后续预览值。
    - 松开时确认一次，有变化才生成一条历史，不重复写入或补录。Esc、父矩阵不可逆、目标失效或预览失败时取消并恢复全部旧值。
 
@@ -126,9 +126,9 @@
 
 ## 4. 对应缺失菜单项逐项实现指导
 
-按 ED-01 方式 A，下表的 ID 仅用于菜单展示，五项依次关联 `ID_CMD_SCENE_FRAME_SELECTED`、`ID_CMD_SCENE_LOCK_VIEW_TO_SELECTED`、`ID_CMD_SCENE_MOVE_TO_VIEW`、`ID_CMD_SCENE_ALIGN_WITH_VIEW`、`ID_CMD_SCENE_ALIGN_VIEW_TO_SELECTED`。ED-13 修正菜单枚举拼写不改变命令身份。
+按 ED-01 方式 A，下表的 ID 仅用于菜单展示，五项依次关联 `ID_CMD_SCENE_FRAME_SELECTED`、`ID_CMD_SCENE_LOCK_VIEW_TO_SELECTED`、`ID_CMD_SCENE_MOVE_TO_VIEW`、`ID_CMD_SCENE_ALIGN_WITH_VIEW`、`ID_CMD_SCENE_ALIGN_VIEW_TO_SELECTED`。ED-03 修正菜单枚举拼写不改变命令身份。
 
-Q/W/E/R 使用 ED-01 §6 的 `ID_CMD_SCENE_TOOL_*`，工具栏与快捷键共用启用条件和执行回调；右键飞行时屏蔽工具切换，不另注册全局按键监听。Gizmo 与菜单写入均遵守 ED-07 编辑守卫，事务成功后经 ED-19 `EditorDocumentManager` 标记对应文档已修改，纯视图操作不标脏。
+Q/W/E/R 使用 ED-01 §6 的 `ID_CMD_SCENE_TOOL_*`，工具栏与快捷键共用启用条件和执行回调；右键飞行时屏蔽工具切换，不另注册全局按键监听。Gizmo 与菜单写入均遵守 ED-13 编辑守卫，事务成功后经 ED-10 `EditorDocumentManager` 标记对应文档已修改，纯视图操作不标脏。
 
 | 菜单项 & ID | 启用条件 | 实现细节 | Undo 行为 |
 |-------------|----------|----------|-----------|

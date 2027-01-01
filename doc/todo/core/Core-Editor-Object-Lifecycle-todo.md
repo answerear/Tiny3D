@@ -1,6 +1,6 @@
 # Core 前置任务：精确对象操作与组件生命周期
 
-> **待实现** · [ED-03 结构撤销](../editor/ED-03-Editor-Undo-Redo-System-Design-todo.md) 和 [ED-03B 剪贴板写入](../editor/ED-03B-Editor-Clipboard-Cut-Copy-Paste-Duplicate-Design-todo.md) 的前置任务。下文代码标为“现状”或“拟改”，后者是设计示例。
+> **待实现** · [ED-02 结构撤销](../editor/ED-02-Editor-Undo-Redo-System-Design-todo.md) 和 [ED-08 剪贴板写入](../editor/ED-08-Editor-Clipboard-Cut-Copy-Paste-Duplicate-Design-todo.md) 的前置任务。下文代码标为“现状”或“拟改”，后者是设计示例。
 
 **例子：同一个 GameObject 上有三个同类型脚本，用户点了删除 B。**
 
@@ -46,7 +46,7 @@ flowchart TB
 
 - **读取 B**：TinyEditor 先校验文档及代次，`EditorObjectAccess` 在目标 Scene 按宿主 UUID 找到 GameObject，再按组件 UUID 解析 B。Core 复核宿主、登记及实际实例，提供只读的层级、组件顺序、更新槽和引用信息；不构造临时对象，不开放私表写权限。
 - **恢复 B**：TinyEditor 提供原 UUID，Core 在登记时复核占用与待销毁状态。冲突即失败，不换号、不覆盖。复制时由编辑器提供新 UUID。
-- **重接引用**：ED-03/03B 决定跨文档策略及哪些引用需要重写；Core 校验类型、归属和完整性。必需引用无法安全断开或恢复时拒绝操作。
+- **重接引用**：ED-02/08 决定跨文档策略及哪些引用需要重写；Core 校验类型、归属和完整性。必需引用无法安全断开或恢复时拒绝操作。
 
 ## 3. 接口分工：以删除 B 为例
 
@@ -86,7 +86,7 @@ TResult EditorObjectAccess::detachComponent(
 }
 ```
 
-`removeComponentByUUID` 是 TinyEditor 的单步封装，只有不再需要补偿时才可调用普通删除。**可撤销编辑在提交前使用 `detachComponent`**，由 ED-03 决定复挂或确认。Core 返回实际 `TResult` 和必要的刷新标志；编辑器补充操作阶段、UUID 和字段路径。排队成功不等于执行成功。
+`removeComponentByUUID` 是 TinyEditor 的单步封装，只有不再需要补偿时才可调用普通删除。**可撤销编辑在提交前使用 `detachComponent`**，由 ED-02 决定复挂或确认。Core 返回实际 `TResult` 和必要的刷新标志；编辑器补充操作阶段、UUID 和字段路径。排队成功不等于执行成功。
 
 <a id="removal"></a>
 
@@ -96,20 +96,20 @@ TResult EditorObjectAccess::detachComponent(
 
 ```mermaid
 flowchart TD
-    A["ED-03 保存 B 的值和位置"] --> B["EditorObjectAccess 调用 GameObject 摘除 B"]
+    A["ED-02 保存 B 的值和位置"] --> B["EditorObjectAccess 调用 GameObject 摘除 B"]
     B --> Q{"后续步骤全部成功？"}
     Q -->|"否或取消"| R["restoreDetached：复挂原 B"]
     R --> F["不重跑 Awake，不写历史"]
     Q -->|"是"| C["finalizeRemoval：确认删除并入销毁队列"]
-    C --> H["ED-03 发布一条删除历史"]
+    C --> H["ED-02 发布一条删除历史"]
     H -->|"用户按 Undo"| U{"旧登记已释放？"}
     U -->|"否"| W["报告忙，保留历史游标"]
     U -->|"是"| N["EditorObjectAccess 按记录调用 Core 重建 B"]
 ```
 
-- **何时执行**：ED-20 在主线程帧末调度。`endFrame()` 先销毁组件、再销毁节点、最后执行帧末任务。任务中新排队的销毁未必当帧完成，不强制冲刷无关队列。
+- **何时执行**：ED-17 在主线程帧末调度。`endFrame()` 先销毁组件、再销毁节点、最后执行帧末任务。任务中新排队的销毁未必当帧完成，不强制冲刷无关队列。
 - **提交之前**：恢复或复制时，显式指定 Scene 和最终身份，延迟登记、接线及启动。暂存对象不得污染活动场景、相机表或更新队列；互引对象必须一起可见时，只对该组依赖做受控挂载。
-- **失败归谁**：Core 清除单次操作的部分写入；TinyEditor 按 ED-03 §6 逆序补偿已完成步骤。无法恢复时返回严重错误。Core 不保存跨步骤日志。
+- **失败归谁**：Core 清除单次操作的部分写入；TinyEditor 按 ED-02 §6 逆序补偿已完成步骤。无法恢复时返回严重错误。Core 不保存跨步骤日志。
 - **不可逆边界**：全部可失败步骤完成后才派发生命周期、最终销毁或通知观察者。无法延迟且后续仍可能失败的组合须事先拒绝。提交后通知异常单独报告，不承诺撤回脚本的外部副作用。
 
 ## 5. 挂载与释放不变量
@@ -124,7 +124,7 @@ flowchart TD
 
 ## 6. 交付门槛与自动化测试
 
-Core 测试直接调用引擎公开接口，不编译或链接 `EditorObjectAccess`。文档寻址、整笔补偿、快照往返和历史验收归 ED-03 §9，跨根复制与引用映射归 ED-03B §8。
+Core 测试直接调用引擎公开接口，不编译或链接 `EditorObjectAccess`。文档寻址、整笔补偿、快照往返和历史验收归 ED-02 §9，跨根复制与引用映射归 ED-08 §8。
 
 <details>
 <summary>展开 6 组 Core 用例：精确删除、队列、身份、层级、故障注入、双构建</summary>
@@ -163,8 +163,8 @@ source/
 <summary>展开：拟增接口、句柄寿命与 CMake 接入</summary>
 
 - **查询**：`GameObject::readComponentLayout` 按序返回 `{componentId, componentIndex, slotKind, slotKey, indexInSlot}`。Scene 和 Component 的只读查询区分可用、已登记、待销毁。借用指针仅当前调用有效。
-- **创建**：`Scene::createDetachedNode` / `GameObject::createDetachedComponent` 接收最终身份。`GameObject::attachComponent` / `TransformNode::insertChildAt` 按指定位置接线。属性、层级、引用和资源齐备后 `finishAttachment` 启动，提交前可 `discardAttachment`。Core 只接收引擎类型和参数，恢复记录的拆解见 [ED-03 §3.2.3](../editor/ED-03-Editor-Undo-Redo-System-Design-todo.md)。
-- **摘除**：`GameObject::detachComponent` / `Scene::detachSubtree` 返回只移动、不可复制的局部句柄。句柄绑定原操作和宿主，必须在当前安全点内确认或复挂，拒绝错宿主、重复使用和跨帧使用。不得入历史或替代 ED-03 的纯值临时键。未确认退出须释放暂存或复挂原件，恢复失败必须上报。
+- **创建**：`Scene::createDetachedNode` / `GameObject::createDetachedComponent` 接收最终身份。`GameObject::attachComponent` / `TransformNode::insertChildAt` 按指定位置接线。属性、层级、引用和资源齐备后 `finishAttachment` 启动，提交前可 `discardAttachment`。Core 只接收引擎类型和参数，恢复记录的拆解见 [ED-02 §3.2.3](../editor/ED-02-Editor-Undo-Redo-System-Design-todo.md)。
+- **摘除**：`GameObject::detachComponent` / `Scene::detachSubtree` 返回只移动、不可复制的局部句柄。句柄绑定原操作和宿主，必须在当前安全点内确认或复挂，拒绝错宿主、重复使用和跨帧使用。不得入历史或替代 ED-02 的纯值临时键。未确认退出须释放暂存或复挂原件，恢复失败必须上报。
 - **构建**：[Tiny3D.h](../../../source/Core/Include/Tiny3D.h) 已聚合 `T3DGameObject.h`，无需包含 TinyEditor 头。仅 Core 的句柄及受控扩展按 `T3D_EDITOR` 成对隔离并正确导出。`EditorObjectAccess` 只加入 [TinyEditor/CMakeLists.txt](../../../source/Editor/TinyEditor/CMakeLists.txt)，不使用 `T3D_ENGINE_API`，不加入任何 Core 构建目标。不要手改反射生成文件。
 
 </details>
@@ -302,7 +302,7 @@ TResult Scene::removeCamera(Camera *camera)
 
 - [T3DAgent.cpp](../../../source/Core/Source/Kernel/T3DAgent.cpp)：保留 `endFrame()` 的 `destroyComponents → destroyGameObjects → runFrameEndTasks` 顺序。测试帧末新投递的销毁，不新增全局队列冲刷或 Core 事务调度器。
 - [T3DBehaviour.cpp](../../../source/Core/Source/Component/T3DBehaviour.cpp)、[T3DTransform3D.cpp](../../../source/Core/Source/Component/T3DTransform3D.cpp)：复用 `invokeAwake`、`refreshActiveState`、`invokeStart`、`invokeDisable` 及父级变化回调；不由编辑器写脚本状态位或模拟回调。
-- **另由 ED-03/09 接入**：[UIInspectorWindow.cpp](../../../source/Editor/TinyEditor/UIInspectorWindow.cpp) 当前通过 `getComponents<Component>()` 枚举，`applyPendingActions()` 又把选中的组件转成类型名再 `removeComponent(name)`。改为按有序布局绘制；点击时提交文档、宿主和组件 UUID 给 `EditorEditService`，执行时由 `EditorObjectAccess` 解析。创建及 Reset 同样走服务，不再自行 `notifySceneModified()`。[EditorSceneImpl.cpp](../../../source/Editor/TinyEditor/EditorSceneImpl.cpp) 仅核对宿主与 runtime 的转发边界。
+- **另由 ED-02/14 接入**：[UIInspectorWindow.cpp](../../../source/Editor/TinyEditor/UIInspectorWindow.cpp) 当前通过 `getComponents<Component>()` 枚举，`applyPendingActions()` 又把选中的组件转成类型名再 `removeComponent(name)`。改为按有序布局绘制；点击时提交文档、宿主和组件 UUID 给 `EditorEditService`，执行时由 `EditorObjectAccess` 解析。创建及 Reset 同样走服务，不再自行 `notifySceneModified()`。[EditorSceneImpl.cpp](../../../source/Editor/TinyEditor/EditorSceneImpl.cpp) 仅核对宿主与 runtime 的转发边界。
 
 <a id="delivery"></a>
 
@@ -310,7 +310,7 @@ TResult Scene::removeCamera(Camera *camera)
 
 1. **精确移除**：先补 §6 第 1、2 项的失败用例，再改双表按实例定位、重复注销、待 Start、Bound 与同 order Camera。验证普通增删不依赖编辑器，暂不开启保 ID 回放。
 2. **身份与保序**：接入 §7.1 只读查询、最终身份构造、顺序与更新槽位置；验证创建、克隆、加载及销毁后两表和队列一致。覆盖 §6 第 1、3 项。
-3. **受控挂载和层级**：补齐临时句柄、延迟启动、复挂、首中尾插入和跨父移动；覆盖 §6 第 3–5 项。Core 独立测试通过后，在 TinyEditor 接入 `EditorObjectAccess` 和 ED-03 结构命令。
+3. **受控挂载和层级**：补齐临时句柄、延迟启动、复挂、首中尾插入和跨父移动；覆盖 §6 第 3–5 项。Core 独立测试通过后，在 TinyEditor 接入 `EditorObjectAccess` 和 ED-02 结构命令。
 4. **资源与集成**：按 §7.6 逐类开放，验证 §6 第 5、6 项。未通过资源或引用恢复测试的类型明确拒绝，不能降级为直接写入。
 
 <details>
@@ -320,6 +320,6 @@ TResult Scene::removeCamera(Camera *camera)
 
 - `CoreObjectLifecycleTests` 链接 `T3DCore`，覆盖公共修复、旧接口、加载和销毁；若 `TARGET T3DCoreEditor` 存在，再建 `CoreEditorObjectLifecycleTests`，定义 `T3D_EDITOR`、链接 `T3DCoreEditor`，追加延迟挂载、保序及失败注入。两目标可共用测试源，不在一个进程混链两套 Core。
 - 测试夹具初始化 `Agent` 所需的组件顺序、RTTR 类型和测试 Scene，记录回调计数；每例收尾完成销毁并核对登记表、强引用和队列基线。通用树另测空前驱头插、同键异实例、已挂载节点、插入后移除与 `ImWidget` 使用场景。外部测试只经 `<Tiny3D.h>` 使用 Core。
-- 新目标接入后，分别构建并运行上述测试，回归原场景/Prefab 读写和插件加载。最后在 TinyEditor 验证“删除第二个同类型 Behaviour → Undo → Redo”，同时检查 UUID、顺序、更新次数与 Inspector 选中目标。这一步属于 ED-03 集成验收，不是 Core 单测。
+- 新目标接入后，分别构建并运行上述测试，回归原场景/Prefab 读写和插件加载。最后在 TinyEditor 验证“删除第二个同类型 Behaviour → Undo → Redo”，同时检查 UUID、顺序、更新次数与 Inspector 选中目标。这一步属于 ED-02 集成验收，不是 Core 单测。
 
 </details>

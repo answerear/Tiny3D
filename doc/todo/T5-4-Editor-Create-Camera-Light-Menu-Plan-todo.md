@@ -47,7 +47,7 @@
 
 1. `createGameObjectMenuItemData`（第 658–670 行）：
    - 将 `ID_MENU_ITEM_LIGHT` 的 query 回调设为 `nullptr`（作为 Popup 父菜单）；
-   - 按 [ED-01 方式 A](editor/ED-01-Editor-Shortcut-System-Design-todo.md)，使用 `IM_MENU_COMMAND_DATA` 将四个光源叶子项与 `ID_MENU_ITEM_CAMERA` 分别关联到 [ED-08 §2](editor/ED-08-Editor-GameObject-Create-Menu-Design-todo.md) 定义的 `ID_CMD_SCENE_CREATE_*`。父菜单不注册命令；下文 `IM_MENU_ITEM` 只负责建立展示层级。
+   - 按 [ED-01 方式 A](editor/ED-01-Editor-Shortcut-System-Design-todo.md)，使用 `IM_MENU_COMMAND_DATA` 将四个光源叶子项与 `ID_MENU_ITEM_CAMERA` 分别关联到 [ED-16 §2](editor/ED-16-Editor-GameObject-Create-Menu-Design-todo.md) 定义的 `ID_CMD_SCENE_CREATE_*`。父菜单不注册命令；下文 `IM_MENU_ITEM` 只负责建立展示层级。
 2. `buildGameObjectMenu`（第 1214–1225 行）：
    ```cpp
    IM_MENU_POPUP_BEGIN(ID_MENU_ITEM_LIGHT) // Light

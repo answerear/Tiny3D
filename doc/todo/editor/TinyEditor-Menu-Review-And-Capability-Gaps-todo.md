@@ -1,10 +1,12 @@
 # TinyEditor 菜单入口审查与编辑器能力缺口分析报告
 
-> **更新日期**：2026-12-24
+> **更新日期**：2027-01-01
 >
 > **阅读说明**：§1–3 为源码静态审查快照，§4–7 为待实现设计和验收要求。新增命令和拟议 API 不计入现有接线率。可从 §6 按依赖顺序进入各专项文档。
 >
-> **命令归属**：[ED-01](ED-01-Editor-Shortcut-System-Design-todo.md) 覆盖命令注册、启用、派发和键位；原拟 ED-18 已并入该文。各任务按方式 A 增量接入：`ID_MENU_ITEM_*` 只标识控件；内置行为在 `EditorCommandID.h` 的强类型枚举 `EditorCommandID` 中按分组加入 `ID_CMD_*`，自动递增。菜单通过 `toCommandID` 显式关联，改键配置只认稳定的 `commandKey`。未实现占位项不预分配命令。
+> **编号规则**：`ED-xx` 严格按实施优先级顺序编号，编号越小越先做。`ED-00` 仍为 Platform 前置；[ED-01 命令](ED-01-Editor-Shortcut-System-Design-todo.md)、[ED-02 Undo](ED-02-Editor-Undo-Redo-System-Design-todo.md) 与 [ED-03 菜单治理](ED-03-Editor-Menu-Cleanup-Fixes-And-Help-Menu-todo.md) 已落地。文档、任务、选择的阶段 A 已落地，但其剩余工作分别排在 [ED-10](ED-10-Editor-Document-State-And-Recovery-Design-todo.md)、[ED-17](ED-17-Editor-Task-Manager-Design-todo.md)、[ED-22](ED-22-Editor-Prefab-Mode-UI-And-Inspector-Advanced-Design-todo.md)。**当前下一项建议立即开工为 [ED-04 资产引用资源准备与空对象可见性修复](ED-04-Editor-AssetRef-ResourcePrep-And-Geometry-Visibility-Fix-todo.md)**，随后依次落地 [ED-05 Object Picker](ED-05-Editor-Asset-Picker-Window-Design-todo.md) 与 [ED-06 Project 到 Inspector 资产拖拽](ED-06-Editor-Project-To-Inspector-Asset-DragDrop-Design-todo.md)。原剪贴板任务现为 [ED-08](ED-08-Editor-Clipboard-Cut-Copy-Paste-Duplicate-Design-todo.md)。
+>
+> **命令归属**：[ED-01](ED-01-Editor-Shortcut-System-Design-todo.md) 覆盖命令注册、启用、派发和键位；原先单独规划、后并入该文的快捷键扩展任务不再占用独立编号。各任务按方式 A 增量接入：`ID_MENU_ITEM_*` 只标识控件；内置行为在 `EditorCommandID.h` 的强类型枚举 `EditorCommandID` 中按分组加入 `ID_CMD_*`，自动递增。菜单通过 `toCommandID` 显式关联，改键配置只认稳定的 `commandKey`。未实现占位项不预分配命令。
 >
 > **关联文档**：`doc/todo/Tiny3D-Capability-Status-todo.md`（§6.7 T5 批次）、`doc/todo/T5-2` ~ `T5-7` 实现计划  
 > **目标**：全面盘点 `TinyEditor` 当前主菜单、工具栏、上下文菜单与快捷键的真实接线状态，指出菜单体系本身的设计缺陷，系统梳理编辑器缺失的核心能力（区分「T5 已规划」与「T5 未覆盖的新增缺口」），并给出菜单瘦身与分阶段补齐路线图。
@@ -61,13 +63,13 @@
 |--------|------------|:----:|----------------|----------|
 | `New Scene` | `Ctrl+N` | ⬜ | `queryDisableDefault` | T5-7 |
 | `Open Scene` | `Ctrl+O` | ⬜ | `queryDisableDefault` | T5-7 |
-| `Open Recent Scene` | — | ⬜ | `queryDisableDefault` | ED-04 / ED-14 |
+| `Open Recent Scene` | — | ⬜ | `queryDisableDefault` | ED-11 / ED-21 |
 | `Save` | `Ctrl+S` | ✅ | `UIMainWindow::onMenuItemSave` → `PROJECT_MGR.saveProject()`（仅在场景脏时启用；Play 态未禁用） | 已实现（需补 Play 态保护与快捷键） |
 | `Save As` | `Ctrl+Shift+S` | ⬜ | `queryDisableDefault`（缺 SaveFileDialog） | T5-7 |
 | `Save As Scene Template` | — | ⬜ | `queryDisableDefault` | 建议裁剪 |
 | `New Project` | — | ⬜ | `queryDisableDefault` | 可联动 `TinyLauncher` |
 | `Open Project` | — | ⬜ | `queryDisableDefault` | 可联动 `TinyLauncher` |
-| `Save Project` | — | ⬜ | `queryDisableDefault`（`ProjectSettings` 保存未接） | ED-12 仅保存工程设置；ED-19 单独新增 Save All |
+| `Save Project` | — | ⬜ | `queryDisableDefault`（`ProjectSettings` 保存未接） | ED-20 仅保存工程设置；ED-10 单独新增 Save All |
 | `Build Settings...` | `Ctrl+Shift+B` | ⬜ | `queryDisableDefault` | **新增高优缺口** |
 | `Build And Run` | `Ctrl+B` | ⬜ | `queryDisableDefault` | **新增高优缺口** |
 | `Validate Runtime Build` | — | ✅ | Lambda → `PLAY_MODE_CTRL.validateRuntimeBuild()`（文案硬编码英文，未国际化） | 已实现 |
@@ -80,11 +82,11 @@
 | `Undo` / `Redo` | `Ctrl+Z` / `Ctrl+Y` | ⬜ | `queryDisableDefault` | T5-6 |
 | `Select All` / `Deselect All` / `Select Children` / `Insert Selection` | `Ctrl+A` / `Shift+D` / `Shift+C` / `Ctrl+I` | ⬜ | `queryDisableDefault`（注：`Insert Selection` 为 `Invert Selection` 拼写误植） | 待多选体系落地 |
 | `Select Prefab Root` | `Ctrl+Shift+R` | ✅ | `UIMainWindow::onMenuItemSelectPrefabRoot`（⚠️ 启用条件过宽：非 Prefab 对象也高亮） | 已实现（需收紧启用条件） |
-| `Cut` / `Copy` / `Paste` | `Ctrl+X` / `Ctrl+C` / `Ctrl+V` | ⬜ | `queryDisableDefault` | ED-03B；Project 不回退到场景 |
-| `Duplicate` / `Rename` | `Ctrl+D` / — | ⬜ | `queryDisableDefault` | ED-03B 对象复制；ED-06 按焦点绑定 F2 |
-| `Delete` | — | ✅ | `UIHierarchyView::onMenuItemDelete`（未标 `Del` 快捷键） | ED-01/06 按焦点分流；场景删除走 ED-03 |
+| `Cut` / `Copy` / `Paste` | `Ctrl+X` / `Ctrl+C` / `Ctrl+V` | ⬜ | `queryDisableDefault` | ED-08；Project 不回退到场景 |
+| `Duplicate` / `Rename` | `Ctrl+D` / — | ⬜ | `queryDisableDefault` | ED-08 对象复制；ED-09 按焦点绑定 F2 |
+| `Delete` | — | ✅ | `UIHierarchyView::onMenuItemDelete`（未标 `Del` 快捷键） | ED-01/09 按焦点分流；场景删除走 ED-02 |
 | `Frame Selected` / `Lock View to Selected` | `F` / `Shift+F` | ⬜ | `queryDisableDefault`（ID 拼写有误：`ID_MEHU_ITEM_FRAME_SELECTED`） | T5-5 / T5-6 |
-| `Find` / `Search All...` | `Ctrl+F` / — | ⬜ | `queryDisableDefault` | ED-17；命令结果复用 ED-01 |
+| `Find` / `Search All...` | `Ctrl+F` / — | ⬜ | `queryDisableDefault` | ED-23；命令结果复用 ED-01 |
 | `Play` | `Ctrl+P` | ✅ | Lambda → `PLAY_MODE_CTRL.play()` | 已实现 |
 | `Pause` | `Ctrl+Shift+P` | ⬜ | `queryDisableDefault` | T5-1 |
 | `Stop` | `Ctrl+Alt+P` | ✅ | Lambda → `PLAY_MODE_CTRL.stop()` | 已实现 |
@@ -105,11 +107,11 @@
 | `Create`（引擎已有能力但未接） | `Scene` / `Material` / `Shader` / `Render Texture` / `Animation` | ⬜ | `queryDisableDefault`（`Shader` 是空 Popup！） | **高优补齐**：补全 `Scene` / `Material` / `Shader` / `UI Document` 创建 |
 | `Create`（空 Popup 缺陷） | `Visual Scripting`、`Shader`、`Testing`、`Playables`、`Text`、`Text Mesh Pro`、`Legacy`、`UI Toolkit`、`Search` | ⚠️ | **9 个 Popup 的 `queryEnable` 为 `nullptr`，悬停弹出空白框** | 除 `Shader` 外建议全部移除 |
 | `Create`（引擎未具备/Unity 照搬） | `Type Script`、`2D -> Physics Material 2D`、`Shader Variant Collection`、`Dylib`、`Scene Template*`、`Audio Mixer`、`Lightmap/Lighting Settings`、`Animator*`、`Timeline/Signal`、`GUI Skin`、`Custom Font`、`Brush`、`Terrain Layer` | ⬜ | 全量置灰 | 按引擎路线图清理：保留远期规划或先隐藏，彻底移除纯 Unity 概念 |
-| 文件操作 | `Show in Explorer`、`Open`、`Delete`、`Rename`、`Copy Path`（`Alt+Ctrl+C`） | ⬜ | `ID_MENU_ITEM_DELETE_ASSET` / `ID_MENU_ITEM_RENAME_ASSET` 当前键位为空 | ED-06；与 Project 右键菜单共用 |
+| 文件操作 | `Show in Explorer`、`Open`、`Delete`、`Rename`、`Copy Path`（`Alt+Ctrl+C`） | ⬜ | `ID_MENU_ITEM_DELETE_ASSET` / `ID_MENU_ITEM_RENAME_ASSET` 当前键位为空 | ED-09；与 Project 右键菜单共用 |
 | 导入与刷新 | `Import New Asset...`、`Refresh` (`Ctrl+R`)、`Reimport`、`Reimport All` | ⬜ | 全量置灰（`Refresh` 底层 `PROJECT_MGR.refreshAssets()` 已有；导入可调 `mconv`/`imgconv`/`scc`） | **P1 补齐** |
 | 引用与依赖 | `Find References In Scene`、`Find References In Project`、`Select Dependencies` | ⬜ | 全量置灰 | P2 补齐 |
 | Prefab & C++ | `Extract From Prefab`、`Open C++ Project`、`Compile C++` | ✅ | 均已接通（`Extract From Prefab` 启用条件待收紧） | 已实现 |
-| 其他 | `Open Scene Additive`、`Import/Export Package`、`View in Package Manager`、`View in Import Activity Window`、`Properties` | ⬜ | 全量置灰（ID typo：`ID_MENU_IETM_...`） | `Properties` 交 ED-10，其他暂隐藏/清理 |
+| 其他 | `Open Scene Additive`、`Import/Export Package`、`View in Package Manager`、`View in Import Activity Window`、`Properties` | ⬜ | 全量置灰（ID typo：`ID_MENU_IETM_...`） | `Properties` 交 ED-18，其他暂隐藏/清理 |
 
 #### 1.2.4 `GameObject` 菜单（`UIMainWindow.cpp:637-701, 1203-1254`）
 
@@ -119,7 +121,7 @@
 | `Create Empty Child` / `Create Empty Parent` | ⬜ | `queryDisableDefault` | P1 补齐 |
 | `3D Object -> Cube / Sphere / Capsule / Cylinder / Quad / Plane` | ✅ | 6 项全通（`Quad`/`Plane` 硬编码英文未国际化；6 个 handler 代码大量复制粘贴，可抽公共方法） | 已实现（可重构去重） |
 | `Light` (Popup) / `Camera` | ⬜ | `queryDisableDefault`，引擎 4 种 Light + Camera 组件已完备 | **T5-4** |
-| `UI` (Popup) | ⬜ | `queryDisableDefault`，场景画布用途元数据待补 | **新增高优**：`UI -> Canvas` 为选中相机添加持久化组件，复用 ED-09 校验 |
+| `UI` (Popup) | ⬜ | `queryDisableDefault`，场景画布用途元数据待补 | **新增高优**：`UI -> Canvas` 为选中相机添加持久化组件，复用 ED-14 校验 |
 | `Effects` / `Audio` / `Video` / `UI Toolkit` / `Visual Scripting Scene Variables` | ⬜ | 置灰（ID typo：`GAMEOJECT`、`VARAIBLES`） | 隐藏/裁剪；可补充 `Skybox` 快捷创建入口 |
 | `Center On Children`、`Make Parent`、`Clear Parent`、`Set as first/last sibling` | ⬜ | `queryDisableDefault`（场景层级结构调整） | P1/P2 补齐 |
 | `Move To View`、`Align With View`、`Align View to Selected` | ⬜ | `queryDisableDefault`（依赖 Scene 相机交互） | 随 T5-5 补齐 |
@@ -136,9 +138,9 @@
 | 菜单项 | 状态 | 代码绑定与现状 | 关联计划 / 建议 |
 |--------|:----:|----------------|-----------------|
 | `Panels -> Console / Game / Hierarchy / Inspector / Project / Scene` | ✅ | Checkable 切换 6 个面板显隐（typo：`ID_MENU_ITEM_GAME_WIDNOW`；Console 面板本身为空壳） | 已实现（T5-2 补 Console 内容） |
-| `Next Window` / `Previous Window` | ⬜ | `queryDisableDefault`，后者为 `ID_MENU_ITEM_PREV_WINDOW` | ED-14 |
+| `Next Window` / `Previous Window` | ⬜ | `queryDisableDefault`，后者为 `ID_MENU_ITEM_PREV_WINDOW` | ED-21 |
 | `Layouts -> Reset All Layouts` | ⬜ | `Layouts` 可展开，内仅 1 个置灰项（`TinyEditorInitData.cpp` 默认 ini 数据已在仓库中但未启用） | **P1 补齐**（支持重置/保存布局） |
-| `Search` (Popup) | ⚠️ | `queryEnableDefault`，但无任何子项，**展开为空白框** | ED-13 移除空壳，ED-17 走 Edit 入口 |
+| `Search` (Popup) | ⚠️ | `queryEnableDefault`，但无任何子项，**展开为空白框** | ED-03 移除空壳，ED-23 走 Edit 入口 |
 | `Package Manager`、`Asset Management`、`Text`、`Text Mesh Pro`、`General`、`Rendering`、`Animation`、`Audio`、`Sequencing`、`Analysis`、`AI`、`UI Toolkit`、`Visual Scripting` | ⬜ | 全量置灰 | 裁剪无效项；按引擎演进逐步开放 `Rendering/Lighting`、`Animation`、`Profiler` |
 
 #### 1.2.7 `Help` 菜单（`UIMainWindow.cpp:836-849, 1375-1389`）
@@ -194,35 +196,38 @@
 
 ## 4. 编辑器缺失能力全景分类（附与 T5 计划对照）
 
-表内未重估的数字仅为旧版单项参考，不含新增前置、失败恢复和跨模块联调，不能直接相加作为排期。优先级描述交付价值，实际实现顺序以 §6 为准。
+表内未重估的数字仅为旧版单项参考，不含新增前置、失败恢复和跨模块联调，不能直接相加作为排期。P0 / P1 / P2 描述交付价值；实际排期优先级与依赖顺序统一见 **§6.2**。
 
 ```mermaid
 flowchart TB
     subgraph P0["P0 阻塞级：日常场景编辑不可缺少"]
+        S0["资产引用资源准备/原子联动/可见性修复 ED-04"]
+        S0B["Unity 风格 Object Picker ED-05 + 资产拖拽 ED-06"]
         S1["统一命令与快捷键 ED-01"]
-        S2["Scene 视口漫游/点选/Gizmo<br/>(T5-5)"]
-        S3["Undo/Redo ED-03 + 对象剪贴板 ED-03B"]
-        S4["场景新建/打开/另存为 + 热重载<br/>(T5-7)"]
-        S5["Console 日志面板<br/>(T5-2)"]
-        S6["Hierarchy/Project 交互与拖拽<br/>(T5-3 + 扩展)"]
-        S7["文档与恢复 ED-19 / 任务 ED-20 / 选择 ED-15 A"]
+        S2["Scene 视口漫游/点选/Gizmo ED-12<br/>(T5-5)"]
+        S3["Undo/Redo ED-02 + 对象剪贴板 ED-08"]
+        S4["场景新建/打开/另存为 + 热重载 ED-11<br/>(T5-7)"]
+        S5["Console 日志面板 ED-07<br/>(T5-2)"]
+        S6["Hierarchy/Project 交互与文件操作 ED-09<br/>(T5-3 + 扩展)"]
+        S7["文档与恢复 ED-10 / 任务 ED-17 / 选择 ED-22 A"]
     end
 
     subgraph P1["P1 关键工作流：打通完整内容生产与发布"]
-        M1["资产创建与材质/纹理 Inspector<br/>(新增，T5 未覆盖)"]
-        M2["资产导入与 Reimport 管线<br/>(对接 mconv/imgconv/scc，新增)"]
-        M3["GameObject 补 Camera/Light/Skybox/UI Canvas<br/>(T5-4 + 扩展)"]
-        M4["Component 菜单 RTTR 动态联动<br/>(新增，T5 未覆盖)"]
-        M5["Project Settings 与 Build/Export 闭环<br/>(对接 BundleBuilder + TinyPlayer，新增)"]
-        M6["Play Pause/Step + Game 视口分辨率/Stats<br/>(T5-1 + 扩展)"]
+        M0["Geometry Inspector 增强 ED-15<br/>(SubMesh 下拉/Bound 播种/诊断)"]
+        M1["资产创建与材质/纹理 Inspector ED-18<br/>(新增，T5 未覆盖)"]
+        M2["资产导入与 Reimport 管线 ED-19<br/>(对接 mconv/imgconv/scc，新增)"]
+        M3["GameObject 补 Camera/Light/Skybox/UI Canvas ED-16<br/>(T5-4 + 扩展)"]
+        M4["Component 菜单 RTTR 动态联动 ED-14<br/>(新增，T5 未覆盖)"]
+        M5["Project Settings 与 Build/Export 闭环 ED-20<br/>(对接 BundleBuilder + TinyPlayer，新增)"]
+        M6["Play Pause/Step + Game 视口分辨率/Stats ED-13<br/>(T5-1 + 扩展)"]
     end
 
     subgraph P2["P2 体验打磨与专业子工具"]
-        E1["菜单瘦身清理 + Help 文档/About"]
-        E2["Window 布局重置/保存 + Preferences 语言/后端"]
-        E3["Prefab 隔离编辑 + Inspector 多选"]
-        E4["资产依赖查询 + Rendering/Animation/Profiler 面板"]
-        E5["Find / Search All ED-17"]
+        E1["菜单瘦身清理 + Help 文档/About ED-03"]
+        E2["Window 布局重置/保存 + Preferences 语言/后端 ED-21"]
+        E3["Prefab 隔离编辑 + Inspector 多选 ED-22 B"]
+        E4["资产依赖查询 + Rendering/Animation/Profiler 面板 ED-24"]
+        E5["Find / Search All ED-23"]
     end
 
     P0 --> P1 --> P2
@@ -233,36 +238,40 @@ flowchart TB
 | 编号 | 缺失能力 | 核心交付物 | T5 覆盖情况 | 预估 |
 |------|----------|------------|:-----------:|:----:|
 | **ED-00** | **Platform 桌面能力** | Shell、对话框、路径、受控进程与拖放内存契约；公共接口只维护一份，具体实现分平台 | T5 未覆盖 | 待重估 |
-| **ED-01** | **统一命令与快捷键系统** | `ImShortcutManager` 唯一注册表，强类型命令 ID、菜单显式关联、公共查询/执行、键盘作用域、冲突检测与改键持久化 | T5 未覆盖 | 原估 3.0 d，首批迁移待复估 |
-| **ED-02** | **Scene 视口完整交互** | Scene RT 跟随窗口尺寸；编辑器相机漫游（Fly/Pan/Orbit/Zoom/`F` 聚焦）；射线点选；`ImGuizmo`（Translate/Rotate/Scale + Local/World）；地面网格与选中包围盒高亮 | ✅ T5-5（补 Grid/高亮） | **4.0 d** |
-| **ED-03** | **文档级 Undo / Redo** | 按实例精确增删、对象图恢复、连续编辑、失败补偿与保存点 | T5-6 | 待重估 |
-| **ED-03B** | **Cut / Copy / Paste / Duplicate** | 多根统一 UUID 映射，复制分配新身份、撤销恢复原身份；不支持 Project 磁盘剪贴板 | T5-6 扩展 | 单列估算 |
-| **ED-04** | **场景生命周期与热重载** | ED-00 对话框；切换回退、Save As 身份、Play/插件还原、监控合并与拟新增 `ResourceManager::reloadResource` | T5-7 | 待重估 |
-| **ED-19** | **文档状态与恢复** | 当前文档、保存点、Save All、关闭守卫、外部冲突、崩溃恢复 | T5-7 扩展 | 待估 |
-| **ED-20** | **编辑器任务管理** | 受理与完成分离、互斥、取消、帧末提交和退出回收 | 跨任务前置 | 待估 |
-| **ED-05** | **Console 日志面板** | `T3DLog` 增加线程安全 Sink 回调；实现分级过滤（Info/Warning/Error）、搜索、Clear、Collapse、详情面板、Clear on Play | ✅ T5-2 | **1.5 d** |
-| **ED-06** | **Hierarchy & Project 面板断点全面接线** | • Hierarchy：`+` 按钮、右键菜单、实时搜索、**拖拽 Reparent 与同级排序**、双击/F2 重命名；<br/>• Project：`+` 按钮、完整资产右键（Open/Rename/Delete/Show in Explorer/Copy Path/Refresh）、**`BeginDragDropSource` 拖拽到 Inspector**、双击打开 `.tscene`/源码/子目录、面包屑点击、Favorites 筛选、状态栏 | ⚠️ T5-3 仅覆盖部分，需补文件操作/Reparent/Favorites | **4.0 d** |
+| **ED-01** | **统一命令与快捷键系统** | `ImShortcutManager` 唯一注册表，强类型命令 ID、菜单显式关联、公共查询/执行、键盘作用域、冲突检测与改键持久化（已落地） | T5 未覆盖 | 已落地 |
+| **ED-02** | **文档级 Undo / Redo** | 按实例精确增删、对象图恢复、连续编辑、失败补偿与保存点（已落地） | T5-6 | 已落地 |
+| **ED-04** | **资产引用资源准备、`Geometry` 原子联动 Undo 与空对象可见性修复** | `EditorObjectAccess::prepareComponentResources` 回退 `T3D_ASSET_MGR.getArchive()` 及 `INVALID` 清空；`EditorEditService` 预加载 Mesh 解析 `SubMesh` 并走 `ComponentSnapshotOp` 原子提交；修复新建 `GameObject` 的 `cameraMask = 0x1` | **❌ 新增阻断修复** | **0.5~1.0 d** |
+| **ED-05** | **Unity 风格资产选择弹窗（Object Picker）与 ObjectField 重构** | 新增独立可缩放模态窗口 `ImAssetPickerWindow`（搜索、All/Assets/Built-in 分页、图标网格/列表切换、底栏相对路径与 UUID）；重构 Inspector ObjectField 槽位与 `Delete` 清空，统一覆盖全部资产引用槽 | **❌ 新增** | **1.5 d** |
+| **ED-06** | **Project 面板到 Inspector 的类型安全资产拖拽** | 统一 `T3D_ASSET_REF` POD Payload 协议；`ImListItem` 通用拖拽源回调；`UIProjectWindow` 值捕获拖拽发射与悬浮预览；`ImPropertyDrawer` 类型/代次/存在性三重校验接收（作为 ED-09 前导底座先行落地） | ⚠️ T5-3 仅提雏形，无类型校验与协议 | **1.0 d** |
+| **ED-07** | **Console 日志面板** | `T3DLog` 增加线程安全 Sink 回调；实现分级过滤（Info/Warning/Error）、搜索、Clear、Collapse、详情面板、Clear on Play | ✅ T5-2 | **1.5 d** |
+| **ED-08** | **Cut / Copy / Paste / Duplicate** | 多根统一 UUID 映射，复制分配新身份、撤销恢复原身份；不支持 Project 磁盘剪贴板 | T5-6 扩展 | 单列估算 |
+| **ED-09** | **Hierarchy & Project 面板断点全面接线** | • Hierarchy：`+` 按钮、右键菜单、实时搜索、**拖拽 Reparent 与同级排序**、双击/F2 重命名、接收 Project 拖入实例化（复用 ED-06 协议）；<br/>• Project：`+` 按钮、完整资产右键（Open/Rename/Delete/Show in Explorer/Copy Path/Refresh）、双击打开 `.tscene`/源码/子目录、面包屑点击、Favorites 筛选、状态栏 | ⚠️ T5-3 仅覆盖部分，需补文件操作/Reparent/Favorites | **4.0 d** |
+| **ED-10** | **文档状态与恢复** | 当前文档、保存点、Save All、关闭守卫、外部冲突、崩溃恢复 | T5-7 扩展 | 待估 |
+| **ED-11** | **场景生命周期与热重载** | ED-00 对话框；切换回退、Save As 身份、Play/插件还原、监控合并与拟新增 `ResourceManager::reloadResource` | T5-7 | 待重估 |
+| **ED-12** | **Scene 视口完整交互** | Scene RT 跟随窗口尺寸；编辑器相机漫游（Fly/Pan/Orbit/Zoom/`F` 聚焦）；射线点选；`ImGuizmo`（Translate/Rotate/Scale + Local/World）；地面网格与选中包围盒高亮 | ✅ T5-5（补 Grid/高亮） | **4.0 d** |
+| **ED-17** | **编辑器任务管理** | 受理与完成分离、互斥、取消、帧末提交和退出回收 | 跨任务前置 | 待估 |
 
 ### 4.2 P1 级：把引擎已有能力彻底接入编辑器（生产与发布闭环）
 
 | 编号 | 缺失能力 | 核心交付物 | 引擎已有基础 | T5 覆盖情况 | 预估 |
 |------|----------|------------|--------------|:-----------:|:----:|
-| **ED-07** | **Play 态 Pause / Step 与 Game 视口增强** | `PlayModeController` / `Agent` 支持暂停与单帧步进；Game 窗口增加分辨率/宽高比下拉框（解除 `1920x1080` 硬编码）、Stats 浮层（FPS/DrawCall/Triangles）及 Play 态编辑操作守卫 | `PlayModeController`、`ForwardRenderPipeline` | ⚠️ T5-1 仅含 Pause/Step | **2.5 d** |
-| **ED-08** | **GameObject 创建菜单补全** | 补齐 `Camera`、4 类 `Light`（Directional/Point/Spot/Ambient）、`Skybox`、`UI -> Canvas`；修复 `Create Empty` 与 `Create Empty Child` 语义；抽离 3D 几何体公共创建函数 | `Camera` / `Light*` / `Skybox` 已就绪；画布依赖 ED-09 候选与后端用途声明 | ⚠️ T5-4 仅含 Camera & Light | **1.5 d** |
-| **ED-09** | **`Component` 主菜单与 RTTR 动态联动** | 淘汰 17 个空静态 Popup；复⽤ `UIInspectorWindow::collectComponentCandidates()` 按组件基类分组（Transform/Camera/Light/Rendering/Bound/UI/Scripts）动态填充子菜单，`Add...` 聚焦 Inspector 弹窗 | RTTR 反射注册已完备 | **❌ T5 未覆盖** | **1.0 d** |
-| **ED-10** | **核心资产创建与资产 Inspector（材质 / 纹理 / 着色器 / UI 文档）** | 1) `Assets -> Create` 支持新建 `Scene (.tscene)`、`Material (.tmat)`、`Shader (.shader)`、`UI Document`（首个模板 `.rml/.rcss`）；<br/>2) **Inspector 支持选中资产对象**：可视化编辑 `.tmat` 的 Shader、颜色/数值参数、纹理槽、RenderQueue、Keyword；只读预览 `.ttex` 尺寸/格式/缩略图、`.tmesh` 顶点/SubMesh 信息 | `Material` / `Texture` / `Mesh` 序列化与加载已就绪，UI 模板按资源生成 | **❌ T5 未覆盖** | **4.5 d** |
-| **ED-11** | **外部资产导入与 Reimport** | `APP_DROPFILE`、工具参数数组、持久化源和产物清单、保护手工编辑材质、分组验证与回滚 | 现有工具 `mconv` / `imgconv` / `scc`，缺统一调度 | T5 未覆盖 | 待重估 |
-| **ED-12** | **Project Settings 与 Build And Run** | 工程设置、Runtime 插件、多后端 Shader 验证、`Data/bundle`、无工程独立启动验收 | TinyPlayer 当前仅开发模式可用，独立模式是前置任务 | T5 未覆盖 | 待重估 |
+| **ED-13** | **Play 态 Pause / Step 与 Game 视口增强** | `PlayModeController` / `Agent` 支持暂停与单帧步进；Game 窗口增加分辨率/宽高比下拉框（解除 `1920x1080` 硬编码）、Stats 浮层（FPS/DrawCall/Triangles）及 Play 态编辑操作守卫 | `PlayModeController`、`ForwardRenderPipeline` | ⚠️ T5-1 仅含 Pause/Step | **2.5 d** |
+| **ED-14** | **`Component` 主菜单与 RTTR 动态联动** | 淘汰 17 个空静态 Popup；复⽤ `UIInspectorWindow::collectComponentCandidates()` 按组件基类分组（Transform/Camera/Light/Rendering/Bound/UI/Scripts）动态填充子菜单，`Add...` 聚焦 Inspector 弹窗 | RTTR 反射注册已完备 | **❌ T5 未覆盖** | **1.0 d** |
+| **ED-15** | **`Geometry` Inspector 专项增强** | `Geometry.SubMesh` 动态下拉选择（枚举当前 `Mesh::getSubMeshes()`）；一键 `[Seed Bound from Mesh]` 经 `ED-02` 复合事务播种包围体；Mesh/SubMesh/Material 缺失内联诊断条 | `Mesh::getSubMeshes`、`getBoundSeed*`、`GameObject::seedBoundFromMesh` 已就绪 | **❌ 新增** | **1.0 d** |
+| **ED-16** | **GameObject 创建菜单补全** | 补齐 `Camera`、4 类 `Light`（Directional/Point/Spot/Ambient）、`Skybox`、`UI -> Canvas`；修复 `Create Empty` 与 `Create Empty Child` 语义；抽离 3D 几何体公共创建函数 | `Camera` / `Light*` / `Skybox` 已就绪；画布依赖 ED-14 候选与后端用途声明 | ⚠️ T5-4 仅含 Camera & Light | **1.5 d** |
+| **ED-18** | **核心资产创建与资产 Inspector（材质 / 纹理 / 着色器 / UI 文档）** | 1) `Assets -> Create` 支持新建 `Scene (.tscene)`、`Material (.tmat)`、`Shader (.shader)`、`UI Document`（首个模板 `.rml/.rcss`）；<br/>2) **Inspector 支持选中资产对象**：可视化编辑 `.tmat` 的 Shader、颜色/数值参数、纹理槽、RenderQueue、Keyword；只读预览 `.ttex` 尺寸/格式/缩略图、`.tmesh` 顶点/SubMesh 信息 | `Material` / `Texture` / `Mesh` 序列化与加载已就绪，UI 模板按资源生成 | **❌ T5 未覆盖** | **4.5 d** |
+| **ED-19** | **外部资产导入与 Reimport** | `APP_DROPFILE`、工具参数数组、持久化源和产物清单、保护手工编辑材质、分组验证与回滚 | 现有工具 `mconv` / `imgconv` / `scc`，缺统一调度 | T5 未覆盖 | 待重估 |
+| **ED-20** | **Project Settings 与 Build And Run** | 工程设置、Runtime 插件、多后端 Shader 验证、`Data/bundle`、无工程独立启动验收 | TinyPlayer 当前仅开发模式可用，独立模式是前置任务 | T5 未覆盖 | 待重估 |
 
 ### 4.3 P2 级：编辑器体验打磨、布局管理与专业子面板
 
 | 编号 | 缺失能力 | 核心交付物 | 预估 |
 |------|----------|------------|:----:|
-| **ED-13** | **菜单瘦身与细节缺陷清理** | 清理 27 个空 Popup 与纯 Unity 历史遗留项（见 §5）；修复 Prefab 菜单启用判断、Folder 创建命名冲突、未国际化文案与 ID 拼写错误；补齐 `Help -> About / User Manual / API Document` | **1.0 d** |
-| **ED-14** | **Window 布局管理与 Preferences 完善** | 接通 `Window -> Layouts -> Reset All Layouts`（启用 `kTinyEditorInitData`）及自定义布局保存/切换；`Preferences` 补齐界面语言切换（中/英）、渲染后端选择、编辑器字体大小；`File -> New/Open Project` 支持拉起/通知 `TinyLauncher` 切换工程 | **2.0 d** |
-| **ED-15** | **选择服务、Prefab 与 Inspector 进阶** | 选择服务提前到阶段 A；隔离编辑、保存不退出、恢复主场景、实例同步、多选属性和 Lock 后续接入 | 待重估 |
-| **ED-16** | **专业诊断与资产治理面板** | 1) `Assets -> Find References In Scene/Project` & `Select Dependencies`（基于 UUID 引用扫描）；<br/>2) `Window -> Rendering -> Lighting`（环境光、天空盒、阴影距离与分辨率设置）；<br/>3) `Window -> Analysis -> Profiler`（帧耗时、RHI DrawCall、对象/显存统计）；<br/>4) `Window -> Animation`（`AnimationPlayer` 动画片段预览与 CrossFade 调试） | **5.0+ d** |
-| **ED-17** | **Find / Search All** | 面板查找、对象/组件/资产定位；命令结果读取 ED-01 `getAllCommands()`，执行时重新校验 | 待估 |
+| **ED-03** | **菜单瘦身与细节缺陷清理** | 清理 27 个空 Popup 与纯 Unity 历史遗留项（见 §5）；修复 Prefab 菜单启用判断、Folder 创建命名冲突、未国际化文案与 ID 拼写错误；补齐 `Help -> About / User Manual / API Document`（已落地） | **已落地** |
+| **ED-21** | **Window 布局管理与 Preferences 完善** | 接通 `Window -> Layouts -> Reset All Layouts`（启用 `kTinyEditorInitData`）及自定义布局保存/切换；`Preferences` 补齐界面语言切换（中/英）、渲染后端选择、编辑器字体大小；`File -> New/Open Project` 支持拉起/通知 `TinyLauncher` 切换工程 | **2.0 d** |
+| **ED-22** | **选择服务、Prefab 与 Inspector 进阶** | 选择服务提前到阶段 A；隔离编辑、保存不退出、恢复主场景、实例同步、多选属性和 Lock 后续接入 | 待重估 |
+| **ED-23** | **Find / Search All** | 面板查找、对象/组件/资产定位；命令结果读取 ED-01 `getAllCommands()`，执行时重新校验 | 待估 |
+| **ED-24** | **专业诊断与资产治理面板** | 1) `Assets -> Find References In Scene/Project` & `Select Dependencies`（基于 UUID 引用扫描）；<br/>2) `Window -> Rendering -> Lighting`（环境光、天空盒、阴影距离与分辨率设置）；<br/>3) `Window -> Analysis -> Profiler`（帧耗时、RHI DrawCall、对象/显存统计）；<br/>4) `Window -> Animation`（`AnimationPlayer` 动画片段预览与 CrossFade 调试） | **5.0+ d** |
 
 ---
 
@@ -297,23 +306,28 @@ flowchart TB
 
 ### 6.1 模块前置任务
 
-- **ED-00**：[Platform 公共接口](../platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md) 统一定义平台无关契约；[Windows](../windows/Platform-Desktop-Shell-And-FileDialog-Win32-Implementation-todo.md)、[macOS](../osx/Platform-Desktop-Shell-And-FileDialog-OSX-Implementation-todo.md)、[Linux](../linux/Platform-Desktop-Shell-And-FileDialog-Linux-Implementation-todo.md) 各自实现。ED-20 用受控 `Process::start`，ED-12/14 启动独立应用用 `Process::startDetached`，两者不混用。
-- **Core**：[对象与组件生命周期](../core/Core-Editor-Object-Lifecycle-todo.md) 阻塞结构 Undo、粘贴与回退；[资源热重载](../core/Core-Resource-Hot-Reload-todo.md) 阻塞 ED-04/10/11 的运行中刷新；[Prefab 生命周期](../core/Core-Prefab-Mode-Lifecycle-todo.md) 阻塞 ED-15 隔离保存与退出。ED-07 另需同步改 `Agent` / `Time`，ED-09 需验证组件元数据。
+- **ED-00**：[Platform 公共接口](../platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md) 统一定义平台无关契约；[Windows](../windows/Platform-Desktop-Shell-And-FileDialog-Win32-Implementation-todo.md)、[macOS](../osx/Platform-Desktop-Shell-And-FileDialog-OSX-Implementation-todo.md)、[Linux](../linux/Platform-Desktop-Shell-And-FileDialog-Linux-Implementation-todo.md) 各自实现。ED-17 用受控 `Process::start`，ED-20/21 启动独立应用用 `Process::startDetached`，两者不混用。
+- **Core**：[对象与组件生命周期](../core/Core-Editor-Object-Lifecycle-todo.md) 阻塞结构 Undo、粘贴与回退；[资源热重载](../core/Core-Resource-Hot-Reload-todo.md) 阻塞 ED-11/18/19 的运行中刷新；[Prefab 生命周期](../core/Core-Prefab-Mode-Lifecycle-todo.md) 阻塞 ED-22 隔离保存与退出。ED-13 另需同步改 `Agent` / `Time`，ED-14 需验证组件元数据。
 - **Player**：[独立启动与 Bundle](../player/TinyPlayer-Standalone-Bundle-todo.md) 必须先脱离原始工程跑通，再开放独立发布。开发参数 `--project` 不能作为发布验收。
 
-### 6.2 交付顺序与专项索引
+### 6.2 交付顺序与专项索引（统一优先级编排）
 
-1. **A 基础协议**：ED-00 → [ED-01 命令](ED-01-Editor-Shortcut-System-Design-todo.md)；并行确定 [ED-19 文档](ED-19-Editor-Document-State-And-Recovery-Design-todo.md)、[ED-20 任务](ED-20-Editor-Task-Manager-Design-todo.md) 与 [ED-15 §2 选集](ED-15-Editor-Prefab-Mode-UI-And-Inspector-Advanced-Design-todo.md) 的值接口和生命周期。先接 [ED-13 菜单治理](ED-13-Editor-Menu-Cleanup-Fixes-And-Help-Menu-todo.md) 的静态清理和 Help，写操作等待对应事务。
-2. **B 可恢复编辑**：并行实现 Core 精确对象操作与 [ED-03 属性编辑、快照和历史](ED-03-Editor-Undo-Redo-System-Design-todo.md)；底层原语通过测试后，在 TinyEditor 接入结构事务与 [ED-03B 剪贴板](ED-03B-Editor-Clipboard-Cut-Copy-Paste-Duplicate-Design-todo.md)。先抽取 ED-06 §5.0 文件事务，再接 [ED-04 场景](ED-04-Editor-File-Scene-Lifecycle-And-HotReload-Design-todo.md)，避免双击打开与保存互相等待。并行接 [ED-05 Console](ED-05-Editor-Console-Window-Design-todo.md)。T5-2/6/7 按上述契约对齐。
-3. **C 面板与运行**：[ED-06 层级和工程](ED-06-Editor-Hierarchy-Project-Wiring-And-Assets-FileOps-Design-todo.md)、[ED-02 视口](ED-02-Editor-Scene-Viewport-Interaction-Design-todo.md)、[ED-07 播放](ED-07-Editor-Play-Pause-Step-And-Game-Viewport-Design-todo.md)；[ED-09 组件准入](ED-09-Editor-Component-Dynamic-RTTR-Menu-Design-todo.md) 完成后开启 [ED-08 创建菜单](ED-08-Editor-GameObject-Create-Menu-Design-todo.md) 中的 Canvas。对应 T5-1/3/4/5。
-4. **D 资产和发布**：[ED-10 资产编辑](ED-10-Editor-Asset-Creation-And-Asset-Inspector-Design-todo.md) → [ED-11 导入](ED-11-Editor-Asset-Import-And-Reimport-Pipeline-Design-todo.md) → [ED-12 设置与发布](ED-12-Editor-Project-Settings-And-Build-Run-Design-todo.md)。先交付资产草稿和设置，重导、热更、独立发布分别按前置验收解锁。
-5. **E 高级工具**：[ED-14 布局与切工程](ED-14-Editor-Window-Layouts-Preferences-And-Project-Switch-Design-todo.md)、ED-15 其余隔离编辑与多选 Inspector、[ED-17 搜索](ED-17-Editor-Find-And-Search-All-Design-todo.md)、[ED-16 诊断](ED-16-Editor-Diagnostics-References-Lighting-Profiler-Animation-Design-todo.md)。各专项内部阶段编号仅在本篇有效。
+1. **A 基础协议与 P0 紧急止血**（零 `ED-00` 阻塞项先行）：
+   - 已落地底座：[ED-01 命令](ED-01-Editor-Shortcut-System-Design-todo.md)、[ED-02 Undo](ED-02-Editor-Undo-Redo-System-Design-todo.md)、[ED-03 菜单治理与 Help](ED-03-Editor-Menu-Cleanup-Fixes-And-Help-Menu-todo.md) 以及文档/任务/选择阶段 A；
+   - **P0 第 1 顺位（立即开工）**：[ED-04 资产引用资源准备、`Geometry` 原子联动 Undo 与空对象可见性修复](ED-04-Editor-AssetRef-ResourcePrep-And-Geometry-Visibility-Fix-todo.md)（修复空物体挂 Geometry 选不上 Mesh 且不可见的阻断 Bug）；
+   - **P0 第 2 顺位（紧随 ED-04，可并行）**：[ED-05 Unity 风格 Object Picker 资产选择窗](ED-05-Editor-Asset-Picker-Window-Design-todo.md) + [ED-06 Project 到 Inspector 类型安全资产拖拽](ED-06-Editor-Project-To-Inspector-Asset-DragDrop-Design-todo.md)（均不依赖 `ED-00` 或 MetaFS 文件事务，直接闭环空物体 → 添加 Geometry → 弹窗选 Mesh / Project 拖 Mesh → 可见渲染 → Undo/Redo）；
+   - **平台前置**：[ED-00 平台桌面能力](../platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md)（为阶段 B/C 面板打开、文件对话框与受控进程提供底座）。
+2. **B 可恢复编辑**：先接 [ED-07 Console](ED-07-Editor-Console-Window-Design-todo.md)，再基于已落地的 [ED-02 Undo](ED-02-Editor-Undo-Redo-System-Design-todo.md) 接入 [ED-08 剪贴板](ED-08-Editor-Clipboard-Cut-Copy-Paste-Duplicate-Design-todo.md)（两者也可并行）。先抽取 ED-09 §5.0 文件事务，再补 [ED-10 文档剩余守卫与恢复](ED-10-Editor-Document-State-And-Recovery-Design-todo.md)，然后接 [ED-11 场景](ED-11-Editor-File-Scene-Lifecycle-And-HotReload-Design-todo.md)，避免双击打开与保存互相等待。T5-2/6/7 按上述契约对齐。
+3. **C 面板、组件与运行**：[ED-09 层级和工程](ED-09-Editor-Hierarchy-Project-Wiring-And-Assets-FileOps-Design-todo.md)（直接复用 `ED-06` 资产拖拽协议与 `ImListItem` 回调底座，补齐 Hierarchy Reparent/拖入实例化与完整资产文件操作）、[ED-12 视口](ED-12-Editor-Scene-Viewport-Interaction-Design-todo.md)、[ED-13 播放](ED-13-Editor-Play-Pause-Step-And-Game-Viewport-Design-todo.md)；[ED-14 组件准入](ED-14-Editor-Component-Dynamic-RTTR-Menu-Design-todo.md) 与 [ED-15 Geometry Inspector 增强](ED-15-Editor-Geometry-Inspector-Enhancement-Design-todo.md)（`SubMesh` 下拉、一键 `Seed Bound from Mesh` 与缺失诊断）协同完成后开启 [ED-16 创建菜单](ED-16-Editor-GameObject-Create-Menu-Design-todo.md) 中的 Canvas。对应 T5-1/3/4/5。
+4. **D 资产和发布**：先补 [ED-17 任务阶段 B](ED-17-Editor-Task-Manager-Design-todo.md)，再做 [ED-18 资产编辑](ED-18-Editor-Asset-Creation-And-Asset-Inspector-Design-todo.md)（材质 Shader/纹理槽直接复用 `ED-05` Object Picker 与 `ED-06` 拖拽协议）→ [ED-19 导入](ED-19-Editor-Asset-Import-And-Reimport-Pipeline-Design-todo.md) → [ED-20 设置与发布](ED-20-Editor-Project-Settings-And-Build-Run-Design-todo.md)。先交付资产草稿和设置，重导、热更、独立发布分别按前置验收解锁。
+5. **E 高级工具**：[ED-21 布局与切工程](ED-21-Editor-Window-Layouts-Preferences-And-Project-Switch-Design-todo.md)、[ED-22 其余隔离编辑与多选 Inspector](ED-22-Editor-Prefab-Mode-UI-And-Inspector-Advanced-Design-todo.md)、[ED-23 搜索](ED-23-Editor-Find-And-Search-All-Design-todo.md)、[ED-24 诊断](ED-24-Editor-Diagnostics-References-Lighting-Profiler-Animation-Design-todo.md)。各专项内部阶段编号仅在本篇有效。
 
 ## 7. 跨模块验收门槛
 
 1. 解绑 Save 后菜单、工具栏和命令搜索仍共享启用与执行；文本框 Delete 不删除物体，Project 焦点 Ctrl+D 不回退到 Scene。
-2. 复制两个相互引用的根并连续粘贴两次，原件仍能按 UUID 找到。撤销、重做保持各副本引用；删除第二个同类组件并撤销后只恢复该实例及位置。
-3. 启动场景 A，打开 B 并另存 C，再编译插件和 Play/Stop，仍回到 C；打开损坏场景时保留原文档、选集与历史。
-4. 主场景有未保存修改时进入 Prefab，模拟保存失败不退出；恢复后 Ctrl+S 不覆盖主场景。关闭途中取消不释放其他文档。
-5. 重命名资产或含场景的父目录，注入 `.meta` 操作失败并恢复；重导模型保留人工材质，坏 Shader 不替换旧资源；关闭工程后迟到任务不污染新工程。
-6. 工程切换未收到匹配 Ready 时原窗口可用；导出后移走原工程和工具目录，不带 `--project` 启动，验证启动场景、插件及每个声明支持的渲染后端。
+2. 新建空 `GameObject` 挂载 `Geometry` 后，分别通过 Object Picker 弹窗与 Project 拖拽绑定未载入的内置/工程 Mesh、`SubMesh` 自动填入且视口立即渲染，错类型拖拽不触发高亮或写入，选回 `None` 彻底清除模型，全部操作支持单步 Undo/Redo。
+3. 复制两个相互引用的根并连续粘贴两次，原件仍能按 UUID 找到。撤销、重做保持各副本引用；删除第二个同类组件并撤销后只恢复该实例及位置。
+4. 启动场景 A，打开 B 并另存 C，再编译插件和 Play/Stop，仍回到 C；打开损坏场景时保留原文档、选集与历史。
+5. 主场景有未保存修改时进入 Prefab，模拟保存失败不退出；恢复后 Ctrl+S 不覆盖主场景。关闭途中取消不释放其他文档。
+6. 重命名资产或含场景的父目录，注入 `.meta` 操作失败并恢复；重导模型保留人工材质，坏 Shader 不替换旧资源；关闭工程后迟到任务不污染新工程。
+7. 工程切换未收到匹配 Ready 时原窗口可用；导出后移走原工程和工具目录，不带 `--project` 启动，验证启动场景、插件及每个声明支持的渲染后端。

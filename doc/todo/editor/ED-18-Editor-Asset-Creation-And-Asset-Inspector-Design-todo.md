@@ -1,7 +1,7 @@
-# ED-10 设计与实现计划：核心资产创建与资产 Inspector
+# ED-18 设计与实现计划：核心资产创建与资产 Inspector
 
 > 状态：待实施。首期交付 Material、Shader、UI Document 创建，以及材质编辑、纹理导入设置、网格和文本预览。Render Texture 尚无本任务验证过的读写方案，保留禁用并说明原因。
-> 协同：ED-01 命令、ED-06 资产选择与文件操作、ED-19 脏文档、ED-20 后台任务；[ED-11](ED-11-Editor-Asset-Import-And-Reimport-Pipeline-Design-todo.md) 负责导入、编译与产物提交。
+> 协同：ED-01 命令、ED-09 资产选择与文件操作、ED-10 脏文档、ED-17 后台任务；[ED-19](ED-19-Editor-Asset-Import-And-Reimport-Pipeline-Design-todo.md) 负责导入、编译与产物提交。
 
 ## 1. 现有能力和改动边界
 
@@ -13,10 +13,10 @@
 
 按 ED-01 方式 A，Material、Shader、UI Document 三个菜单项分别关联 `ID_CMD_ASSET_CREATE_MATERIAL`、`ID_CMD_ASSET_CREATE_SHADER`、`ID_CMD_ASSET_CREATE_UI_DOCUMENT`，Properties 关联 `ID_CMD_ASSET_PROPERTIES`。下文 `ID_MENU_ITEM_*` 只标识控件。`UIMainWindow`、`UIProjectWindow` 和 Inspector 复用同一命令与启用条件，不为右键菜单、工具栏 `+` 或快捷键另写业务回调：
 
-- `Assets → Create → Material`（`ID_MENU_ITEM_MATERIAL`）、`Shader`（`ID_MENU_ITEM_SHADER`，按 ED-13 将空子菜单改为普通命令）、`UI Document`（新增 `ID_MENU_ITEM_UI_DOCUMENT`）：工程打开、处于编辑态、目标是可写 `Assets/` 文件夹且没有冲突任务时启用。按 ED-06 规则为整组资源及 `.meta` 去重，禁止覆盖已有文件。模板不可用时禁用相应命令。
+- `Assets → Create → Material`（`ID_MENU_ITEM_MATERIAL`）、`Shader`（`ID_MENU_ITEM_SHADER`，按 ED-03 将空子菜单改为普通命令）、`UI Document`（新增 `ID_MENU_ITEM_UI_DOCUMENT`）：工程打开、处于编辑态、目标是可写 `Assets/` 文件夹且没有冲突任务时启用。按 ED-09 规则为整组资源及 `.meta` 去重，禁止覆盖已有文件。模板不可用时禁用相应命令。
 - `Assets → Properties`（`ID_MENU_ITEM_PROPERTIES`，`Alt+P`）聚焦当前资产。Project 单击和创建成功后的自动选择使用同一选择事件。只读内置资源允许查看，禁止原地修改。
-- 复用 ED-15 `SelectionManager` 与 ED-06 的资产选择，`UIInspectorWindow` 订阅其变更，不另建选集。若需在 `EditorEventDefine.h` 增加 `kEvtAssetSelected`，仅作通知，传工程代次、资产 UUID 和工程相对路径；文件夹按路径处理。Inspector 的目标为无、GameObject 或资产，按最新选择切换。资产树重建后重新解析引用，删除或切换工程时清理失效选择，不跨帧或跨线程保留 `AssetNode*`。
-- `AssetInspectors/IAssetInspector` 按 Meta 类型分派；通用文件可再按扩展名选择预览器。编辑中的材质、纹理设置草稿交给 ED-19 `EditorDocumentManager`，以工程和资产 UUID 区分，切换选择不丢修改。`Save`、`Revert`、保存当前文档、关闭工程及外部覆盖都走同一脏文档检查；不在 Inspector 截获 `Ctrl+S`，也不在失焦时自动覆盖磁盘。
+- 复用 ED-22 `SelectionManager` 与 ED-09 的资产选择，`UIInspectorWindow` 订阅其变更，不另建选集。若需在 `EditorEventDefine.h` 增加 `kEvtAssetSelected`，仅作通知，传工程代次、资产 UUID 和工程相对路径；文件夹按路径处理。Inspector 的目标为无、GameObject 或资产，按最新选择切换。资产树重建后重新解析引用，删除或切换工程时清理失效选择，不跨帧或跨线程保留 `AssetNode*`。
+- `AssetInspectors/IAssetInspector` 按 Meta 类型分派；通用文件可再按扩展名选择预览器。编辑中的材质、纹理设置草稿交给 ED-10 `EditorDocumentManager`，以工程和资产 UUID 区分，切换选择不丢修改。`Save`、`Revert`、保存当前文档、关闭工程及外部覆盖都走同一脏文档检查；不在 Inspector 截获 `Ctrl+S`，也不在失焦时自动覆盖磁盘。
 
 ## 3. 创建与 Shader 标识
 
@@ -30,12 +30,12 @@
 
 1. 以规范化源路径串行处理，读回已有 `.shader.meta`。新源分配独立的源 UUID 和 `shaderUUID`；已有合法值原样复用。若只有 `shaderUUID` 为 `UUID::INVALID`，先查已登记的产物归属，无歧义时恢复原值，否则仅对确认为未分配的源调用 `setShaderUUID(UUID::generate())`。元数据损坏、历史映射不明或重复 UUID 均报冲突，不静默换号。
 2. **先持久化并回读 `.shader.meta`，再编译。** 新建事务先在隔离目录写入，随源文件一起提交；已落盘的源补齐后再触发编译。监控事件与显式操作按同一源合并，避免二次分配。重命名时随源移动 `.meta`，重编译不改变任一 UUID。
-3. `ProjectManager::compileShader` 当前按编辑器后端拼命令行。改由 ED-11 共享编译任务执行 `scc <源> -t <csv> -o <暂存目录> -u <shaderUUID>`，交给 ED-20 `EditorTaskManager` 和 ED-00 拟新增的 `Process::start(ProcessStartInfo)`（argv、工作目录、输出捕获、取消）。编辑预览至少覆盖当前后端；发布由 [ED-12](ED-12-Editor-Project-Settings-And-Build-Run-Design-todo.md) 按发布后端重新校验语言。
+3. `ProjectManager::compileShader` 当前按编辑器后端拼命令行。改由 ED-19 共享编译任务执行 `scc <源> -t <csv> -o <暂存目录> -u <shaderUUID>`，交给 ED-17 `EditorTaskManager` 和 ED-00 拟新增的 `Process::start(ProcessStartInfo)`（argv、工作目录、输出捕获、取消）。编辑预览至少覆盖当前后端；发布由 [ED-20](ED-20-Editor-Project-Settings-And-Build-Run-Design-todo.md) 按发布后端重新校验语言。
 4. 检查 `.tshader` 和 `.tshader.meta` 的 UUID 均为 `shaderUUID`，检查变体与输出归属，再发布到 `Temp/shaders`。失败保留上次可用产物，未编译成功的新源不得作为可用 Shader。选择 `.shader` 时保留其逻辑引用，解析到编译 UUID 验证加载；已有直接引用 `.tshader` 的材质不得因打开和保存被重写。验证 MetaFS 重定向及 BundleBuilder 写出的别名均能解析。
 
 ### 3.3 UI Document
 
-用同一去重基名生成 `.rml`、`.rcss` 及各自的 `.meta`，布局相对引用实际生成的样式文件。整组验证成功才刷新和选中布局。创建不改场景，不依赖运行时后端；参见 [ED-08](ED-08-Editor-GameObject-Create-Menu-Design-todo.md) 与 [UI 接口约定](../UI-System-Interface-Design-todo.md)。场景画布经反射配置；业务使用 `UISystem::createCanvas` 和 `UICanvas::loadDocument`，创建器不操作 DOM。
+用同一去重基名生成 `.rml`、`.rcss` 及各自的 `.meta`，布局相对引用实际生成的样式文件。整组验证成功才刷新和选中布局。创建不改场景，不依赖运行时后端；参见 [ED-16](ED-16-Editor-GameObject-Create-Menu-Design-todo.md) 与 [UI 接口约定](../UI-System-Interface-Design-todo.md)。场景画布经反射配置；业务使用 `UISystem::createCanvas` 和 `UICanvas::loadDocument`，创建器不操作 DOM。
 
 ## 4. 材质编辑与保存验证（首期门槛）
 
@@ -44,13 +44,13 @@
 1. **建立基线。** 记录最近一次成功保存的深拷贝和文件版本。预览可修改活动实例，但不得污染基线；`Revert` 应恢复材质参数、纹理绑定和所有引用处的显示。`Material` 部分 setter 只更新已存在的值表项，需验证新覆盖值也进入可序列化表，不能以视口变化判成功。
 2. **验证写入。** 新建使用 `saveMaterial(archive, filename, material)`，已有资源验证 `saveMaterial(archive, material)` 所需的 UUID 映射及 Archive 写权限。`ResourceManager::save` 的文件名重载会改资源文件名和查找表；暂存写入应隔离映射与活动对象，不能把活动实例重定向到临时文件。若当前 API 无法隔离，先补最小写出路径并验证，不直接截断原文件。
 3. **独立回读。** 检查返回码、文件及 `.meta`，绕开缓存反序列化并用新加载上下文验证。对比材质 UUID、Shader 引用、常量名称/类型/值、采样器纹理 UUID、混合常量和未编辑字段；实际绑定纹理、加载 Shader 并渲染。任何字段未能往返都阻止提交或禁用对应编辑，不能清脏。
-4. **提交与刷新。** 复核磁盘版本；ED-11 管理的伴生材质保存后应标记为用户修改，不能被下次重导无提示覆盖。按组替换文件并保留回滚副本，失败恢复原件并保留草稿。成功才更新基线与 ED-19 状态。由 ED-04 合并自写事件，帧末刷新资产索引；确需刷新已加载资源时走 [Core 热重载计划](../core/Core-Resource-Hot-Reload-todo.md) 拟新增的 `ResourceManager::reloadResource(uuid)`。接口未落地或刷新失败时明确提示需重新加载，不把磁盘保存与内存刷新混为一项结果。
+4. **提交与刷新。** 复核磁盘版本；ED-19 管理的伴生材质保存后应标记为用户修改，不能被下次重导无提示覆盖。按组替换文件并保留回滚副本，失败恢复原件并保留草稿。成功才更新基线与 ED-10 状态。由 ED-11 合并自写事件，帧末刷新资产索引；确需刷新已加载资源时走 [Core 热重载计划](../core/Core-Resource-Hot-Reload-todo.md) 拟新增的 `ResourceManager::reloadResource(uuid)`。接口未落地或刷新失败时明确提示需重新加载，不把磁盘保存与内存刷新混为一项结果。
 
 ## 5. 其余 Inspector 与接线
 
-- `TextureAssetInspector`：显示通道、尺寸、格式、mip 层数。编辑 `MetaTexture::getImportSettings()` 的副本，按 `TextureImportType::kDefault / kUI / kNormalMap` 和 `GenerateMipmaps`、`PremultipliedAlpha`、`FlipY`、`MaxSize`、`Compression`、`sRGB`、`Sampler` 映射工具实际支持的设置。`Apply & Reimport` 把草稿交给 ED-11，源缺失时重新定位或取消，不能先改正式 `.meta`。模型伴生纹理按归属处理，不冒充独立源图。
+- `TextureAssetInspector`：显示通道、尺寸、格式、mip 层数。编辑 `MetaTexture::getImportSettings()` 的副本，按 `TextureImportType::kDefault / kUI / kNormalMap` 和 `GenerateMipmaps`、`PremultipliedAlpha`、`FlipY`、`MaxSize`、`Compression`、`sRGB`、`Sampler` 映射工具实际支持的设置。`Apply & Reimport` 把草稿交给 ED-19，源缺失时重新定位或取消，不能先改正式 `.meta`。模型伴生纹理按归属处理，不冒充独立源图。
 - `MeshAssetInspector`：只读展示 SubMesh、顶点布局、三角形、包围盒及能解析的骨骼/动画；重导跳到所属导入记录，实例化走场景命令。
-- `ShaderAndTextAssetInspector`：展示源和产物 UUID、实际语言、LOD、属性及诊断，编译按钮定位源文件。`.rml`、`.rcss`、`.h`、`.cpp` 限量预览并经 ED-00 打开外部编辑器；`.tprefab` 显示摘要，实例化与打开交 ED-15。
+- `ShaderAndTextAssetInspector`：展示源和产物 UUID、实际语言、LOD、属性及诊断，编译按钮定位源文件。`.rml`、`.rcss`、`.h`、`.cpp` 限量预览并经 ED-00 打开外部编辑器；`.tprefab` 显示摘要，实例化与打开交 ED-22。
 - 在 `source/Editor/TinyEditor/` 接入上述 `AssetInspectors/`、`UIInspectorWindow`、`UIProjectWindow`、`UIMainWindow`、`EditorEventDefine.h`、`ProjectManager` 和 `CMakeLists.txt`。所有选择、预览及结果应用在主线程执行。
 
 ## 6. 验收

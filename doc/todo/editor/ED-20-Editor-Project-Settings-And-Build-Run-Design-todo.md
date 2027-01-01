@@ -1,4 +1,4 @@
-# ED-12 设计与实现计划：Project Settings 与独立发布
+# ED-20 设计与实现计划：Project Settings 与独立发布
 
 > 状态：待实施。工程设置、Runtime 编译检查和资产包验证可先独立完成；**可分发 Build 和 Build And Run 依赖 [TinyPlayer 独立模式](../player/TinyPlayer-Standalone-Bundle-todo.md) 实现并通过脱离工程验收**。`TinyPlayer --project <工程根>` 仅用于开发调试，不是发布或降级路径。
 
@@ -21,17 +21,17 @@
 
 `UIProjectSettingsWindow` 采用分类表单，编辑工程级草稿，不直接将编辑器当前 `Agent` 的全部设置当作游戏配置。
 
-- **General / Player**：选择工程内已保存的 `.tscene`，按 `.meta` 记录启动 UUID；提供 Use Current Scene，未命名场景先经 ED-04 另存。展示业务插件逻辑名与 C++ 源码相对路径；检查与实际构建目标一致，不能仅改字段就假设库名已变更。
+- **General / Player**：选择工程内已保存的 `.tscene`，按 `.meta` 记录启动 UUID；提供 Use Current Scene，未命名场景先经 ED-11 另存。展示业务插件逻辑名与 C++ 源码相对路径；检查与实际构建目标一致，不能仅改字段就假设库名已变更。
 - **Graphics / Quality**：按目标实际能力选择 `RenderSettings::renderer`，设置 `maxShaderLOD`、`enableDynamicBatch`、`defaultTransparentMode`、`useReversedZ`。Graphics Tier 与同一份草稿同步。区分预览可立即生效与下次启动生效的字段，标记后端能力限制。
 - **Window**：配置 `title`、正数 `width` / `height`、`fullscreen`、`resizable`、`vsync`。按 `source/Core/Include/Kernel/T3DSettings.h` 的真实字段序列化，不为未被运行时采用的选项承诺生效。
 
 ### 2.2 File → Save Project（`ID_MENU_ITEM_SAVE_PROJECT`）
 
-由 ED-19 `EditorDocumentManager` 管理工程设置、场景、Prefab 和资产的脏状态。Save Project 保存工程级设置文档；场景、Prefab、材质使用各自的保存命令和统一保存流程。拆清现有 `ProjectManager::saveProject()` 的场景职责并保留原调用方的保存保护，不能把旧函数直接接到新菜单，也不在这里遍历并强制写回所有材质。
+由 ED-10 `EditorDocumentManager` 管理工程设置、场景、Prefab 和资产的脏状态。Save Project 保存工程级设置文档；场景、Prefab、材质使用各自的保存命令和统一保存流程。拆清现有 `ProjectManager::saveProject()` 的场景职责并保留原调用方的保存保护，不能把旧函数直接接到新菜单，也不在这里遍历并强制写回所有材质。
 
 1. 保存 `ProjectSettings/ProjectSettings.tasset` 并同步派生开发期 `ProjectSettings/Game.tasset`；修正 `saveGameSettings()` 失败的传播和回读校验，避免重复调用或部分成功即清脏。
 2. 拟新增 `ProjectSettings/RenderSettings.tasset` 和 `ProjectSettings/BuildSettings.tasset`，为旧工程提供缺省值和版本迁移。临时路径与本机输出目录偏好不写入发布 cfg。所有设置保存失败均保留对应脏状态并提示具体文件。
-3. 构建前另由 ED-19 列出影响快照的脏文档，确认保存或取消；按 ED-04 场景、ED-10 材质及各文档的保存规则处理。存在保存失败、未解决外部冲突、待提交导入设置时不得继续使用旧磁盘内容。
+3. 构建前另由 ED-10 列出影响快照的脏文档，确认保存或取消；按 ED-11 场景、ED-18 材质及各文档的保存规则处理。存在保存失败、未解决外部冲突、待提交导入设置时不得继续使用旧磁盘内容。
 
 ### 2.3 File → Build Settings / Build And Run
 
@@ -41,7 +41,7 @@
 
 ## 3. 发布管线与失败边界
 
-拟新增 `source/Editor/TinyEditor/Build/ProjectBuildPipeline`，只负责构建计划和阶段依赖。ED-20 `EditorTaskManager` 统一管理互斥、进度、日志、超时、取消、收尾和工程代次，协调 Play、C++ 构建与 [ED-11 导入](ED-11-Editor-Asset-Import-And-Reimport-Pipeline-Design-todo.md)。主线程处理文档和 UI，工作线程仅操作快照、工具及暂存文件。`ImProgressDialog` 显示阶段和可取消状态，ED-05 Console 展示工具、工作目录、退出码与诊断。
+拟新增 `source/Editor/TinyEditor/Build/ProjectBuildPipeline`，只负责构建计划和阶段依赖。ED-17 `EditorTaskManager` 统一管理互斥、进度、日志、超时、取消、收尾和工程代次，协调 Play、C++ 构建与 [ED-19 导入](ED-19-Editor-Asset-Import-And-Reimport-Pipeline-Design-todo.md)。主线程处理文档和 UI，工作线程仅操作快照、工具及暂存文件。`ImProgressDialog` 显示阶段和可取消状态，ED-07 Console 展示工具、工作目录、退出码与诊断。
 
 受控的 CMake、构建器、`scc`、`bundlebuilder` 等统一走 ED-00 拟新增的 `Process::start(ProcessStartInfo)`，从参数生成开始使用独立 argv、显式工作目录、stdout/stderr 捕获与取消回收。用 `Dir::getAppExecutablePath` 等平台接口定位工具并检查存在性。迁移 `CppBuildSystem` 及 `ProjectManager` 的旧命令字符串调用，不另开等待线程或使用脱离启动执行工具。以下命令仅表示参数顺序，不是待拼接的 shell 字符串。
 
@@ -58,7 +58,7 @@
 ### 阶段 3：按发布后端编译并验证 Shader
 
 1. 从最终 `renderSettings.renderer` 及包内允许切换的后端推导必需语言，配置不得删掉必需项。按已验证能力映射，例如 Direct3D11 → `hlsl`、OpenGL4 → `glsl`、Vulkan → `spirv`、OpenGL ES → `essl`、macOS Metal → `msl_macos`。有语言枚举不代表有目标插件，无法部署或编译的组合直接报错。
-2. 按 [ED-10](ED-10-Editor-Asset-Creation-And-Asset-Inspector-Design-todo.md) 和 ED-11 校验工程 `Assets` 及 `Temp/builtin` 下全部待发布 `.shader` 及其 `MetaShaderLab`。监控自动创建的 `shaderUUID` 可为 `UUID::INVALID`，须在冻结前由资产流程分配、持久化并回读；快照中仍无效、重复或与已有产物冲突则停止。不得在构建副本中临时换号。
+2. 按 [ED-18](ED-18-Editor-Asset-Creation-And-Asset-Inspector-Design-todo.md) 和 ED-19 校验工程 `Assets` 及 `Temp/builtin` 下全部待发布 `.shader` 及其 `MetaShaderLab`。监控自动创建的 `shaderUUID` 可为 `UUID::INVALID`，须在冻结前由资产流程分配、持久化并回读；快照中仍无效、重复或与已有产物冲突则停止。不得在构建副本中临时换号。
 3. 每个源以一个 CSV 参数执行 `scc <源> -t <csv> -o <本次暂存/Temp/shaders> -u <shaderUUID>`，例如 `-t hlsl,glsl,spirv`。本次产物与编辑器缓存隔离，不按语言多次覆盖同名输出。检查基名碰撞、退出码、`.tshader` 和 `.tshader.meta` 的 UUID、实际需要的 Pass/阶段/变体是否逐一包含全部必需语言；工具未写出配对元数据时需由资产流程按已验证 UUID 补齐后回读。
 4. `T3DShaderCompiler.cpp` 要求 Metal 编译目标区分 `msl_macos` / `msl_ios`，不接受裸 `msl`；BundleBuilder 的保留语言名称则是 `msl`。分别生成编译 CSV 与保留 CSV，不能无条件复制同一字符串。裁剪前后都要检查真实语言覆盖，不能将 `--keep-languages` 当成编译开关。
 
@@ -83,7 +83,7 @@ bundlebuilder --assets <快照/Assets> --assets <本次暂存/Temp/shaders>
 
 ## 4. 接线和验收
 
-`ProjectSettings`、`ProjectManager` 处理配置及保存边界；`UIProjectSettingsWindow`、`UIBuildSettingsWindow` 和 `UIMainWindow` 接入命令；`Build/ProjectBuildPipeline`、`CppBuildSystem` 接入 ED-20。`EditorApp` 与 `CMakeLists.txt` 管理生命周期和编译。独立模式实现归 `source/Player/` 前置任务，不在编辑器里模拟加载。
+`ProjectSettings`、`ProjectManager` 处理配置及保存边界；`UIProjectSettingsWindow`、`UIBuildSettingsWindow` 和 `UIMainWindow` 接入命令；`Build/ProjectBuildPipeline`、`CppBuildSystem` 接入 ED-17。`EditorApp` 与 `CMakeLists.txt` 管理生命周期和编译。独立模式实现归 `source/Player/` 前置任务，不在编辑器里模拟加载。
 
 1. 保存并重开工程，核对启动场景、渲染设置及 BuildProfile。模拟 `Game.tasset` 写失败、材质保存失败或取消场景另存，脏状态与日志准确，构建不继续。
 2. 未实现独立模式的宿主只允许单项验证；Runtime 编译失败、插件架构不符、目标目录重叠或有未解决的导入冲突时不得产生新发布版本。

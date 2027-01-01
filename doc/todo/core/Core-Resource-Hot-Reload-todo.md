@@ -1,6 +1,6 @@
 # Core：已加载资源热重载契约
 
-> 待实施，配套 [ED-04 场景与热重载](../editor/ED-04-Editor-File-Scene-Lifecycle-And-HotReload-Design-todo.md) §5。只处理已加载、可追溯到工程档案的 Texture、Shader、Mesh、Material。场景、Prefab、脚本 DLL、未保存编辑文档、运行时生成资源不走本接口。
+> 待实施，配套 [ED-11 场景与热重载](../editor/ED-11-Editor-File-Scene-Lifecycle-And-HotReload-Design-todo.md) §5。只处理已加载、可追溯到工程档案的 Texture、Shader、Mesh、Material。场景、Prefab、脚本 DLL、未保存编辑文档、运行时生成资源不走本接口。
 
 ## 1. 现有能力与缺口
 
@@ -16,10 +16,10 @@
 TResult reloadResource(const UUID &uuid);
 ```
 
-统一调用 `ResourceManager::reloadResource(uuid)`，由现有具体管理器实例承接。ED-04 先用 `getResource(uuid)` 与 `getState()` 筛选，Core 在主线程帧末再次检查，持有缓存强引用直至结束。UUID 无效、未命中、状态不符、类型不支持、克隆无独立来源、档案不匹配或设备不可用均不得强制加载。返回 `T3D_OK` 表示受影响的可见版本和绑定已提交；失败返回相应 `TResult` 并保留旧版，不能用“已排队”代替成功。
+统一调用 `ResourceManager::reloadResource(uuid)`，由现有具体管理器实例承接。ED-11 先用 `getResource(uuid)` 与 `getState()` 筛选，Core 在主线程帧末再次检查，持有缓存强引用直至结束。UUID 无效、未命中、状态不符、类型不支持、克隆无独立来源、档案不匹配或设备不可用均不得强制加载。返回 `T3D_OK` 表示受影响的可见版本和绑定已提交；失败返回相应 `TResult` 并保留旧版，不能用“已排队”代替成功。
 
-- **文件层**：ED-06 文件事务覆盖资产与 `.meta`、映射和路径变化，在删除旧 meta 前截获内部操作。ED-04 合并监控、焦点恢复、手动刷新和 ED-11 导入通知；按工程代次、档案、UUID 和最终指纹消重。区分移动、删除、替换、身份冲突。纯移动只更新来源及 LUT，删除保留活引用并标缺失，身份冲突交 ED-19；不将这些事件冒充内容重载。
-- **调度层**：ED-20 `EditorTaskManager` 管控任务、版本与取消。源 `.shader` 先编译并验证目标 `.tshader` 及其 Shader UUID；稳定读取、编译可放后台，不在文件线程进入 Core 管理器。工程切换/卸载使旧代次结果失效，Play/插件更换/隔离编辑期间合并延后。ED-19 `EditorDocumentManager` 判定本地 dirty 或版本冲突，未经决策不替换。
+- **文件层**：ED-09 文件事务覆盖资产与 `.meta`、映射和路径变化，在删除旧 meta 前截获内部操作。ED-11 合并监控、焦点恢复、手动刷新和 ED-19 导入通知；按工程代次、档案、UUID 和最终指纹消重。区分移动、删除、替换、身份冲突。纯移动只更新来源及 LUT，删除保留活引用并标缺失，身份冲突交 ED-10；不将这些事件冒充内容重载。
+- **调度层**：ED-17 `EditorTaskManager` 管控任务、版本与取消。源 `.shader` 先编译并验证目标 `.tshader` 及其 Shader UUID；稳定读取、编译可放后台，不在文件线程进入 Core 管理器。工程切换/卸载使旧代次结果失效，Play/插件更换/隔离编辑期间合并延后。ED-10 `EditorDocumentManager` 判定本地 dirty 或版本冲突，未经决策不替换。
 - **Core 层**：保存可校验的来源（挂载代次、档案身份、规范路径、UUID、类型）和版本，按 `T3D_ASSET_MGR.getArchive()` 对应搜索链核对真实来源。对从不同档案加载且不能确定原始来源的对象拒绝重载，避免错误命中同名 builtin。管理器内部负责候选构建、依赖校验、绑定切换、回退和旧版本退役。
 
 ## 3. 一次提交的边界
@@ -35,7 +35,7 @@ TResult reloadResource(const UUID &uuid);
 
 先修缓存移除/别名一致性并加入档案来源校验，再打通单 Texture 的稳定外壳、失败回滚和 GPU 退役，最后开放 Shader、Material、Mesh 联动。各后端按验证结果启用；Editor 与 Runtime 两种宏配置都需构建。
 
-- 连续保存、临时文件覆盖、ED-06 移动、回滚及导入回声：只处理最终有效版本；未加载资源不新增缓存；旧工程迟到回调无效。
+- 连续保存、临时文件覆盖、ED-09 移动、回滚及导入回声：只处理最终有效版本；未加载资源不新增缓存；旧工程迟到回调无效。
 - 保留加载前取得的 `ResourcePtr`、材质实例和两个视口，反复替换后验证地址/UUID、路径索引、可见结果、实例覆盖与引用计数；移动后旧路径不命中，卸载后无反向悬项。
 - 注入截断文件、错误 UUID、编译失败、依赖环、子网格缺失、GPU 创建和绑定提交失败：整组继续绘制旧版，修复后可重试，独立资源不受阻。
 - RHI 单/多线程、GPU 多帧在途、设备丢失及关闭工程时验证未提前释放、无重复回收、无旧代次发布；提交日志可区分 CPU 帧末、GPU 完成和资源回收。

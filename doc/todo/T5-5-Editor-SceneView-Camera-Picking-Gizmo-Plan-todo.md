@@ -54,7 +54,7 @@
 4. **鼠标滚轮（Zoom 推拉）**：
    - 沿相机前向推拉相机位置。
 5. **快捷键 `F`（Frame Selected 聚焦选中物体）**：
-   - 按 [ED-01 方式 A](editor/ED-01-Editor-Shortcut-System-Design-todo.md)，`F` 与 Edit 菜单共用 ED-02 的 `ID_CMD_SCENE_FRAME_SELECTED`，仅在 Scene 上下文处理快捷键。
+   - 按 [ED-01 方式 A](editor/ED-01-Editor-Shortcut-System-Design-todo.md)，`F` 与 Edit 菜单共用 ED-12 的 `ID_CMD_SCENE_FRAME_SELECTED`，仅在 Scene 上下文处理快捷键。
    - 将 `mPivotPoint` 设为当前选中 `GameObject` 的世界坐标（若有 `Bound` 则取包围球半径 $R$），将编辑器相机平滑或立即移动到 `center - forward * (R * 2.5f)`。
 
 ### 2.3 第三步：视口鼠标左键射线点选（Ray Picking）（1.0 d）

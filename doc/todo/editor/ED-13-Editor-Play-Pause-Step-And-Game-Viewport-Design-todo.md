@@ -1,12 +1,12 @@
-# ED-07 设计与实现计划：Play 态 Pause / Step、Game 视口增强与 Play 态编辑守卫
+# ED-13 设计与实现计划：Play 态 Pause / Step、Game 视口增强与 Play 态编辑守卫
 
-> **对应任务**：`ED-07`（覆盖并大幅扩展原 `T5-1`）  
+> **对应任务**：`ED-13`（覆盖并大幅扩展原 `T5-1`）  
 > **覆盖缺失菜单项与工具栏**：
 > - `Edit -> Pause`（`ID_MENU_ITEM_PAUSE`，`Ctrl+Shift+P`）
 > - `Game` 工具栏 `Pause`（`ID_GAME_WINDOW_TOOL_BTN_PAUSE`）与 `Step`（`ID_GAME_WINDOW_TOOL_BTN_NEXT`）
 > - `Game` 视口分辨率/宽高比选择器、Scale 缩放、`Maximize on Play`、`Stats` 性能浮层
 > - 全局 Play 态编辑操作守卫（防止 Play 态误保存或破坏工程资产）  
-> **涉及模块**：`source/Core/`（`Agent`、`Time` 与动画时钟）、`source/Editor/TinyEditor/`（控制器、视口、与 ED-16 共用的统计快照）
+> **涉及模块**：`source/Core/`（`Agent`、`Time` 与动画时钟）、`source/Editor/TinyEditor/`（控制器、视口、与 ED-24 共用的统计快照）
 > **预估工作量**：2.5 人日  
 > **文档状态**：待实施
 
@@ -54,7 +54,7 @@ private:
 
 ### 2.3 场景、动画及 UI 分界
 - `Agent::update()` 保留 `T3D_EVENT_MGR.dispatchEvent()` 与 `mUISystem->update()`，仅对场景模拟段设门：暂停不执行 `flushPendingStart`、固定步和场景更新；Step 执行一次 `flushPendingStart`、一次 `fixedUpdate` 和一次 `scene->update()`（已含 LateUpdate），不再调用正常固定步循环或额外更新 runtime 子树。`mIsPaused` 全程为真，队列耗尽即停。
-- 编辑器 Play 下，动画的推进、切换混合、暂停/恢复等计算时间差的路径统一用模拟时钟 `Time::time()`，切换时钟来源时重设基线；不让墙钟差值绕过暂停或在恢复时跳帧。保留 `SkinnedGeometry` 单一推进入口和帧末蒙皮、移除队列；ED-16 离线预览进入 Play 前必须退出。
+- 编辑器 Play 下，动画的推进、切换混合、暂停/恢复等计算时间差的路径统一用模拟时钟 `Time::time()`，切换时钟来源时重设基线；不让墙钟差值绕过暂停或在恢复时跳帧。保留 `SkinnedGeometry` 单一推进入口和帧末蒙皮、移除队列；ED-24 离线预览进入 Play 前必须退出。
 - 系统事件、输入收尾、渲染、RHI 同步、延迟销毁、帧末任务与编辑器 ImGui 继续运行。Scene 相机与工具 UI 用 `Time::unscaledDeltaTime()` 或 ImGui 自身帧间隔，运行时 UI 布局/绘制沿用未缩放时间（当前后端已取 `Time::unscaledTime()`）。`EditorApp::engineUpdate()` 现有输入门控还需检查暂停态，阻止向业务转发交互动作且不在恢复时重放；直接读墙钟或自建线程的业务逻辑不在场景调度保证内。
 
 ---
@@ -86,10 +86,10 @@ void stepFrame();
   - `ID_GAME_WINDOW_TOOL_BTN_NEXT`：拟新增 `ID_CMD_GAME_STEP`（`Game.Step`，默认无键位），仅 `isPlaying()` 且运行场景有效时可用，由命令回调调用 `stepFrame()`。首期不允许穿透 Game 键盘捕获。
 
 ### 3.3 全局 Play 态编辑守卫（防破坏工程数据）
-进入前由 ED-19 `EditorDocumentManager` 处理未保存文档；保存失败或取消不得进入 Play。当前 Stop 从磁盘重载运行场景。Play（含暂停、单步）及切换期间，命令查询与实际执行均须守卫，并与 ED-20 `EditorTaskManager` 的互斥任务状态一致：
+进入前由 ED-10 `EditorDocumentManager` 处理未保存文档；保存失败或取消不得进入 Play。当前 Stop 从磁盘重载运行场景。Play（含暂停、单步）及切换期间，命令查询与实际执行均须守卫，并与 ED-17 `EditorTaskManager` 的互斥任务状态一致：
 - 禁用 `File -> Save` / `Save As` / `Save All` / `Save Project` / `New Scene` / `Open Scene` / `Open Recent Scene`；
 - 禁用 `Assets -> Create -> *` / `Rename` / `Delete` / `Import` / `Reimport` / `Compile C++`；
-- 禁用 `Edit -> Undo / Redo`（已在 `ED-03` 约定：保留编辑态栈、Play 期置灰）；
+- 禁用 `Edit -> Undo / Redo`（已在 `ED-02` 约定：保留编辑态栈、Play 期置灰）；
 - 禁止增删组件、创建节点、重挂层级与编辑资产。仅允许在 Inspector 临时调试运行对象的非持久数值或在 Hierarchy 检视；不进编辑态 Undo、不标记文档脏，提示 `"Play Mode — Changes will not be saved"`。重载场景不能回滚外部文件写入。
 
 ---
@@ -112,7 +112,7 @@ void stepFrame();
 
 **RT 重建安全红线**：
 - 在 `EditorSceneImpl` 中新增 `requestGameRenderTargetResize(uint32_t width, uint32_t height)`；
-- 与 ED-02 一致：按帧合并尺寸请求，经 `T3D_AGENT.postFrameEndTask` 在帧末安全重建颜色与深度纹理并更新 `mGameRT`。现有 `bindGameRenderTarget()` 只设 RT，需扩展为对运行相机同时设置 `setAspectRatio(Real(width) / height)`；首次创建、换场景与新增相机也走该路径。以实际图像矩形和已生效 RT 刷新 `T3D_INPUT.setPointerMapping(view, target)`，考虑缩放、滚动、黑边。游戏与运行时 UI 共用映射，视口不直接操作后端 Context。
+- 与 ED-12 一致：按帧合并尺寸请求，经 `T3D_AGENT.postFrameEndTask` 在帧末安全重建颜色与深度纹理并更新 `mGameRT`。现有 `bindGameRenderTarget()` 只设 RT，需扩展为对运行相机同时设置 `setAspectRatio(Real(width) / height)`；首次创建、换场景与新增相机也走该路径。以实际图像矩形和已生效 RT 刷新 `T3D_INPUT.setPointerMapping(view, target)`，考虑缩放、滚动、黑边。游戏与运行时 UI 共用映射，视口不直接操作后端 Context。
 
 ### 4.2 `Scale` 缩放滑条、`Maximize on Play` 与 `Stats` 性能浮层
 1. **`Scale` 缩放滑条**（`0.25x ~ 2.0x`）：在固定高分（如 1920×1080）超出小窗口时自动 Fit，并允许手动放大检视像素细节（带滚动条）。
@@ -124,7 +124,7 @@ void stepFrame();
      - **Resolution**：当前 Game RT 分辨率与缩放比
      - **Rendering**：复用 `RenderPipeline::getFrameStats()` 的 `totalDrawCalls`、`shadowDrawCalls`、`forwardDrawCalls`、`dynamicBatchCount`、`batchedObjects`。这是最近一次 `cull` 起的管线统计，并非 Game 单相机计数；合批顶点数不是总顶点或三角形数。
      - **Scene Objects**：低频统计运行场景对象和活跃相机，标明采样范围。
-   - 与 ED-16 共用一份只读快照：在下一帧 `EditorApp::engineUpdate()` 入口（绘制面板和下一次 `cull` 前）按值复制上个完整帧的计时和管线统计，关联上一渲染帧号。缺失或未产生有效样本显示 `N/A`；Stats 不依赖 Profiler 窗口或 Record，不建第二套计数器。
+   - 与 ED-24 共用一份只读快照：在下一帧 `EditorApp::engineUpdate()` 入口（绘制面板和下一次 `cull` 前）按值复制上个完整帧的计时和管线统计，关联上一渲染帧号。缺失或未产生有效样本显示 `N/A`；Stats 不依赖 Profiler 窗口或 Record，不建第二套计数器。
 
 ---
 
@@ -134,7 +134,7 @@ void stepFrame();
 |----------|----------|------|
 | `source/Core/{Include,Source}/Kernel/T3DAgent.*`、`T3DTime.*` | 修改 | 同帧锁定模式、时钟与固定步余量、场景调度和退出复位 |
 | `source/Core/{Include,Source}/Animation/T3DAnimationPlayer.*` | 修改 | 编辑器 Play 动画统一模拟时钟，避免墙钟追帧 |
-| `source/Editor/TinyEditor/EditorApp.*`、ED-16 共享采样层 | 修改 | 按帧复制已完成的 `FrameTimingStats` 与 `FrameStats` |
+| `source/Editor/TinyEditor/EditorApp.*`、ED-24 共享采样层 | 修改 | 按帧复制已完成的 `FrameTimingStats` 与 `FrameStats` |
 | `source/Editor/TinyEditor/PlayModeController.h` / `.cpp` | 修改 | 实现 `togglePause`、`setPaused`、`stepFrame` 与 `mPrePlayPaused` |
 | `source/Editor/TinyEditor/EditorSceneImpl.h` / `.cpp` | 修改 | 解除 `1920x1080` 硬编码，增加帧末安全 `requestGameRenderTargetResize` |
 | `source/Editor/TinyEditor/UIGameWindow.h` / `.cpp` | 修改 | 接通 Pause/Step 按钮，增加分辨率下拉、Scale、Maximize on Play、Stats 浮层 |
@@ -151,6 +151,6 @@ void stepFrame();
 | **V2a** | 暂停 30 秒后恢复；观察普通动画、混合动画、输入与时钟 | 暂停 `deltaTime=0`、`time` 不变，未缩放时间与 UI 继续；恢复只计新间隔，不补帧、不跳动画、不回放业务输入 |
 | **V3** | 预暂停再 Play，排入多步后 Stop 并重新 Play；再试取消进入和关闭工程 | 首次 Awake / Start 各一次并只运行首个模拟帧；后续会话无旧请求或预暂停残留 |
 | **V4** | 切换 Game 视口分辨率（`Free Aspect` ↔ `16:9` ↔ `1080x1920`） | RT 帧末重建无 RHI 报错，相机宽高比正确；有运行时 UI 时按钮命中位置与显示一致，无后端时游戏输入仍正常 |
-| **V5** | 开 Stats 并切换 ED-16 Record，暂停后对照同一帧 | FPS 仍更新；CPU 帧耗时、管线 DrawCall 与合批字段一致；关闭 Profiler 不影响浮层 |
+| **V5** | 开 Stats 并切换 ED-24 Record，暂停后对照同一帧 | FPS 仍更新；CPU 帧耗时、管线 DrawCall 与合批字段一致；关闭 Profiler 不影响浮层 |
 | **V6** | Play、暂停及切换时经菜单、快捷键和 Inspector 尝试保存、建资产、Undo 和增删组件 | 统一拒绝，不落盘、不改编辑态撤销栈；临时运行值不污染文档 |
 | **V7** | 分别构建编辑器与 Runtime，运行原有非编辑器样例 | 编辑态仍更新视口，Runtime 不依赖编辑器接口，原有固定步与动画行为不变 |

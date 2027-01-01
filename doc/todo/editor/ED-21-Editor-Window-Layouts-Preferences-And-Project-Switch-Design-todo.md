@@ -1,10 +1,10 @@
-# ED-14 设计与实现计划：Window 布局管理、Preferences 完善与工程切换
+# ED-21 设计与实现计划：Window 布局管理、Preferences 完善与工程切换
 
-> **对应任务**：`ED-14`（P2 编辑器日常体验打磨）
+> **对应任务**：`ED-21`（P2 编辑器日常体验打磨）
 >
 > **前置依赖**：
 > - `ED-00`（`doc/todo/platform/Platform-Desktop-Shell-And-FileDialog-Interface-Design-todo.md`：`Process::startDetached`、`T3D_FILE_DIALOG.openFolder`、`Dir::getAppExecutablePath`）
-> - ED-01 统一命令与面板焦点；ED-02 Scene 相机设置；ED-04 场景守卫适配 ED-19 `EditorDocumentManager`；ED-20 `EditorTaskManager` 协调互斥、取消与退出。
+> - ED-01 统一命令与面板焦点；ED-12 Scene 相机设置；ED-11 场景守卫适配 ED-10 `EditorDocumentManager`；ED-17 `EditorTaskManager` 协调互斥、取消与退出。
 >
 > **覆盖缺失菜单项**：
 > - `Window -> Layouts -> Reset All Layouts`（`ID_MENU_ITEM_RESET_ALL_LAYOUTS`）+ 自定义布局保存/切换/删除
@@ -33,7 +33,7 @@
    - `UIMainWindow.cpp` 的 New / Open Project、Reset、Next / Previous 仍禁用；Preferences 已有处理器。`EditorApp::parseCommandLine()` 接收 `-p <父目录> -n <工程名> -o`（打开）或 `-c`（新建），`ProjectManager::openProject` 自己拼接父目录和名称。`TinyLauncher/LocalProjectsView.cpp:616-638` 仍硬编码 `TinyEditor.exe` 并拼命令串。
    - `LauncherApp::startup()` 检测到已有实例时唤醒它，**目前不支持 `--new-project`**。编辑器的 `NetworkManager` 连接 Launcher 的 `127.0.0.1:5327`；`EditorApp::startup()` 在创建主窗口之前就上报 `createProject` / `openProject`。现有应答只更新发送方状态，不是旧编辑器可用的目标就绪握手。
 
-**统一命令**：按 ED-01 方式 A，原菜单 ID 只标识控件。菜单、快捷键及其他入口按 `ImCommandID` 和上下文调用 `canExecute/execute`。Preferences 和面板显隐保留已有业务处理器，分别由 `ID_CMD_EDIT_PREFERENCES` 和各面板的 `ID_CMD_WINDOW_*` 调用，Console 与 ED-05 共用 `ID_CMD_WINDOW_CONSOLE`。
+**统一命令**：按 ED-01 方式 A，原菜单 ID 只标识控件。菜单、快捷键及其他入口按 `ImCommandID` 和上下文调用 `canExecute/execute`。Preferences 和面板显隐保留已有业务处理器，分别由 `ID_CMD_EDIT_PREFERENCES` 和各面板的 `ID_CMD_WINDOW_*` 调用，Console 与 ED-07 共用 `ID_CMD_WINDOW_CONSOLE`。
 
 - Reset、Save、Delete、切换布局分别关联 `ID_CMD_LAYOUT_RESET`、`ID_CMD_LAYOUT_SAVE`、`ID_CMD_LAYOUT_DELETE`、`ID_CMD_LAYOUT_APPLY`。动态布局叶子项共用切换命令，捕获并复核稳定布局键，不以菜单 ID 或下标定位。
 - Next / Previous Window 关联 `ID_CMD_WINDOW_NEXT` / `ID_CMD_WINDOW_PREV`；New / Open Project 关联 `ID_CMD_FILE_NEW_PROJECT` / `ID_CMD_FILE_OPEN_PROJECT`。
@@ -81,14 +81,14 @@ struct EditorSettings
     TPROPERTY() int32_t   themeId            {0};
     TPROPERTY() ColorRGBA playModeTint       {0.80f, 0.80f, 0.80f, 1.00f};
 
-    // --- ED-14 新增字段 ---
+    // --- ED-21 新增字段 ---
     /// 界面语言代码："zh-hans" | "en-us"
     TPROPERTY() String    language           {"zh-hans"};
 
     /// 16 / 20 已预载；14 / 18 / 24 需在启动时额外加载
     TPROPERTY() int32_t   fontSize           {20};
 
-    /// Scene 视口相机默认飞行速度（联动 ED-02 SceneCameraController）
+    /// Scene 视口相机默认飞行速度（联动 ED-12 SceneCameraController）
     TPROPERTY() float     sceneCameraSpeed   {5.0f};
 
     /// Scene 视口鼠标灵敏度
@@ -108,7 +108,7 @@ struct EditorSettings
    - **Editor Font Size**（14 / 16 / 18 / 20 / 24）：已加载的有效字体下一帧前切换 `io.FontDefault`；未加载字号提示重启，在字体纹理建立前补载。保留搜索控件等显式字号，校验空字体和回退；UI 缩放按基准样式重算尺寸，禁止连续乘算累计放大。
    - **Preferred Renderer**：只列出当前构建有插件且与 ImGui 后端兼容的项。`EditorSettings` 保存选择，同时原子生成引擎启动前可读的最小本机引导记录；`createEngine()` 在 `mEngine->init()` 前校验并映射至 `settings.renderSettings.renderer`，不依靠启动后反序列化更改已创建的 RHI。失效值回退可用默认项并提示；写入失败明确告知未应用，禁止声称只写 `Tiny3D.cfg` 即生效。
 2. **Scene View 页（新增左侧分类）**：
-   - **Fly Speed**、**Mouse Sensitivity** 校验范围后与 **Invert Mouse Y** 同步 ED-02 相机控制器；**Grid Visible by Default** 应用于新视图，不覆盖已有视图的手动开关。
+   - **Fly Speed**、**Mouse Sensitivity** 校验范围后与 **Invert Mouse Y** 同步 ED-12 相机控制器；**Grid Visible by Default** 应用于新视图，不覆盖已有视图的手动开关。
 3. **External Tools 页**：保留既有 VS 探测与 IDE 选择器，底层浏览按钮改用 `ED-00` 的 `T3D_FILE_DIALOG.openFile`。
 
 ---
@@ -117,11 +117,11 @@ struct EditorSettings
 
 采用新进程接手，保留当前工程直到就绪确认。以下请求关联与回执均为**待扩展**的应用层协议，不能用现有 Launcher 应答代替。
 
-1. **入口和守卫**。Play、已有切换或冲突任务期间禁用。Open 通过 ED-00 `T3D_FILE_DIALOG.openFolder()` 选择工程根，校验实际目录、`Assets/`、`ProjectSettings/ProjectSettings.tasset`；取消、无效目录或同一工程不发起切换。New 委托 Launcher 选模板、父目录与工程名，禁止覆盖现有目录。启动切换前经 ED-19 统一处理全部未保存文档，ED-04 `guardUnsavedScene` 只作适配；取消或任一保存失败立即停止。“放弃”只授权最终关闭，等待期间保留旧内容与 Undo。
+1. **入口和守卫**。Play、已有切换或冲突任务期间禁用。Open 通过 ED-00 `T3D_FILE_DIALOG.openFolder()` 选择工程根，校验实际目录、`Assets/`、`ProjectSettings/ProjectSettings.tasset`；取消、无效目录或同一工程不发起切换。New 委托 Launcher 选模板、父目录与工程名，禁止覆盖现有目录。启动切换前经 ED-10 统一处理全部未保存文档，ED-11 `guardUnsavedScene` 只作适配；取消或任一保存失败立即停止。“放弃”只授权最终关闭，等待期间保留旧内容与 Undo。
 2. **登记与启动**。原实例先登记唯一请求 ID、来源实例、工程代次、文档版本和超时，再发起请求。New 通过 ED-00 `Process::startDetached(Dir::getAppExecutablePath("TinyLauncher"), {}, Dir::getAppPath())` 启动或唤起 Launcher，连接后通过新增 IPC 请求进入新建向导；向导确认后把规范目标回传并绑定请求，再拉起编辑器。未实现该协议时只可打开 Launcher 供用户手动新建，原实例不退出。Open 可请求 Launcher 中转或在通道就绪后直接启动新编辑器。
 3. **参数契约**。将规范目标根拆成父目录 `parent` 与末级工程名 `name`，保留空格、中文和点号，不能把整个工程目录传给 `-p`。使用 `Process::startDetached(Dir::getAppExecutablePath("TinyEditor"), {"-p", parent, "-n", name, "-o"}, Dir::getAppPath())`，新建仅将末项换成 `"-c"`；Launcher 的 `startTinyEditor` 也改用参数数组。例：打开 `D:/Work Dir/Demo.1` 时 `-p` 值为 `D:/Work Dir`，`-n` 值为 `Demo.1`。不用 `--project`，不手工拼命令行。为关联回执，由启动方预分配新实例 ID，并同步扩展 `parseCommandLine` 和启动参数传递请求 ID、新实例 ID，或由等价 IPC 握手传递；这些字段不是现有解析器能力。
 4. **等待就绪**。`Process::startDetached` 成功、进程出现、TCP 连接、心跳、Launcher 确认以及原 `MSGID_CREATE_PROJECT` / `MSGID_OPEN_PROJECT` 应答均不算 Ready。新实例须完成目标工程、启动场景和主窗口初始化后回送 `Ready(请求 ID, 规范目标工程, 新实例 ID)`，启动失败尽可能返回带原因的失败回执。Launcher 维护来源实例路由并转发，旧实例在 `engineUpdate()` 轮询中非阻塞处理，等待时当前工程仍可用。两实例共存时协调 `Settings.dat` 和活动 ini 的写入权，旧实例退出不得用旧快照覆盖新实例设置。
-5. **提交或取消**。只接受当前请求、目标、预期新实例及来源工程代次全部匹配的一次 Ready。重查等待期间的编辑和任务变化，有新修改重新守卫；ED-20 确认任务可安全收尾后才允许走正常 `EditorApp::shutdown()` 清理。统一关闭路径，改掉现有 `exitApp()` 保存未检查结果即设 `mExitApp` 的分支，不重复弹窗、不提前调用 `closeProject()` 或重复执行 PlayMode 生命周期。
+5. **提交或取消**。只接受当前请求、目标、预期新实例及来源工程代次全部匹配的一次 Ready。重查等待期间的编辑和任务变化，有新修改重新守卫；ED-17 确认任务可安全收尾后才允许走正常 `EditorApp::shutdown()` 清理。统一关闭路径，改掉现有 `exitApp()` 保存未检查结果即设 `mExitApp` 的分支，不重复弹窗、不提前调用 `closeProject()` 或重复执行 PlayMode 生命周期。
 6. **失败保留原工程**。启动失败、向导取消、加载失败、协议不支持、断连、超时或最终关闭被拒绝均结束本次等待并提示，保留旧窗口、文档、选择、任务上下文与 Undo；失配回执不提交，重复和迟到回执忽略。允许重试，新请求使用新 ID；独立启动的进程不按受控任务强制终止。未能建立握手时不得自动退出。
 
 ---
