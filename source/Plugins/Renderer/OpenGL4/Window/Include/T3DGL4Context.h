@@ -413,6 +413,8 @@ namespace Tiny3D
             bool        needsScratchFbo {false};
             /// isWindow 时所属的窗口
             GL4RenderWindow *window {nullptr};
+            /// 指向底层 2D 渲染纹理 RHI 对象（仅 RHI 线程使用，供按需 MSAA Resolve 与脏标记）
+            GL4PixelBuffer2D *pixelBuffer {nullptr};
         };
 
         void attachScratchFBO(GLuint fbo, const BlitEndpoint &ep, GLint layer, GLint mipLevel);
@@ -653,6 +655,19 @@ namespace Tiny3D
 
         /// 按深度模板状态与渲染目标的只读位下发深度 / 模板写掩码，RHI 线程调用
         void applyDepthStencilWriteMasks();
+
+        /// 标记指定 MSAA 颜色渲染纹理的 Resolve 副本已过期（仅 RHI 线程）
+        void markResolveDirty(GL4PixelBuffer2D *buffer);
+        /// 标记当前 FBO 上全部绑定颜色附件的 MSAA Resolve 副本已过期（仅 RHI 线程）
+        void markBoundColorBuffersResolveDirty();
+        /// 判断指定颜色渲染纹理是否正绑定在当前活跃 FBO 颜色附件上（仅 RHI 线程）
+        bool isBoundAsActiveColorTarget(const GL4PixelBuffer2D *buffer) const;
+        /// 若 MSAA 颜色渲染纹理的 Resolve 副本过期，挂起谓词并隔离 GL 状态按需 Resolve 一次（仅 RHI 线程）
+        void ensureResolveUpToDate(GL4PixelBuffer2D *buffer);
+
+        /// RHI 线程：当前 FBO 绑定的可写颜色附件列表（与 glDrawBuffers 槽位对齐）
+        GL4PixelBuffer2D *mBoundColorBuffers[T3D_MAX_RENDER_TARGET] {nullptr};
+        uint32_t          mBoundColorBufferCount {0};
 
         /// 当前绑定的各阶段 ShaderVariant（用于 setupSamplerBindings 查找 slot）
         ShaderVariantPtr mCurrentVSVariant {nullptr};
