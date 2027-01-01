@@ -66,6 +66,12 @@ namespace Tiny3D
         mPendingQueries.clear();
         mActiveOcclusionQuery = nullptr;
         mCurrentRenderTarget = nullptr;
+        for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
+        {
+            mBoundColorBuffers[i] = nullptr;
+        }
+        mBoundColorBufferCount = 0;
+        mBoundMSAATexUnits.clear();
         mPendingVertexDecl = nullptr;
         mCurrentVSVariant = nullptr;
         mCurrentPSVariant = nullptr;
@@ -555,11 +561,23 @@ namespace Tiny3D
             return;
         }
 
+        untrackMSAABuffer(pb);
+        for (uint32_t i = 0; i < mBoundColorBufferCount; ++i)
+        {
+            if (mBoundColorBuffers[i] == pb)
+            {
+                mBoundColorBuffers[i] = nullptr;
+            }
+        }
+
         GL_SAFE_DELETE_FBO(pb->GLResolveFBO);
         GL_SAFE_DELETE_TEXTURE(pb->GLResolveTex);
         GL_SAFE_DELETE_FBO(pb->GLFBO);
         GL_SAFE_DELETE_TEXTURE(pb->GLTexture);
         pb->GLMSAACount = 1;
+        pb->GLWidth = 0;
+        pb->GLHeight = 0;
+        pb->ResolveDirty = false;
     }
 
     //--------------------------------------------------------------------------
@@ -583,6 +601,9 @@ namespace Tiny3D
             const GLenum pixelType = GLES3Mapping::getPixelType(desc.format);
             const bool hasStencil = PixelFormatUtil::hasStencil(desc.format);
             glPixelBuffer->GLInternalFormat = internalFmt;
+            glPixelBuffer->GLWidth = width;
+            glPixelBuffer->GLHeight = height;
+            glPixelBuffer->ResolveDirty = false;
 
             if (isColorRT)
             {
@@ -756,6 +777,12 @@ namespace Tiny3D
                 mDepthStencilReadOnly = depthReadOnly;
                 applyDepthStencilWriteMasks();
 
+                for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
+                {
+                    mBoundColorBuffers[i] = nullptr;
+                }
+                mBoundColorBufferCount = 0;
+
                 switch (renderTarget->getType())
                 {
                 case RenderTarget::Type::E_RT_WINDOW:
@@ -795,21 +822,33 @@ namespace Tiny3D
                                 }
 
                                 uint32_t numRT = renderTarget->getNumOfRenderTextures();
-                                if (numRT > 1)
+                                const uint32_t activeRTs = std::min<uint32_t>(numRT, T3D_MAX_RENDER_TARGET);
+                                for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
                                 {
-                                    GLenum drawBuffers[8];
-                                    for (uint32_t i = 0; i < numRT && i < 8; ++i)
+                                    mBoundColorBuffers[i] = nullptr;
+                                }
+                                mBoundColorBuffers[0] = glPB;
+                                mBoundColorBufferCount = activeRTs;
+                                if (activeRTs > 1)
+                                {
+                                    GLenum drawBuffers[T3D_MAX_RENDER_TARGET];
+                                    for (uint32_t i = 0; i < activeRTs; ++i)
                                     {
                                         drawBuffers[i] = GL_COLOR_ATTACHMENT0 + i;
                                         if (i > 0)
                                         {
                                             GLES3PixelBuffer2D *pb = static_cast<GLES3PixelBuffer2D*>(
                                                 renderTarget->getRenderTexture(i)->getPixelBuffer()->getRHIResource().get());
-                                            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i,
-                                                GL_TEXTURE_2D, pb->GLTexture, 0);
+                                            mBoundColorBuffers[i] = pb;
+                                            if (pb != nullptr)
+                                            {
+                                                const GLenum attTarget = (pb->GLMSAACount > 1) ? GL_TEXTURE_2D_MULTISAMPLE : GL_TEXTURE_2D;
+                                                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i,
+                                                    attTarget, pb->GLTexture, 0);
+                                            }
                                         }
                                     }
-                                    glDrawBuffers(numRT, drawBuffers);
+                                    glDrawBuffers(static_cast<GLsizei>(activeRTs), drawBuffers);
                                 }
                             }
                         }
@@ -873,6 +912,11 @@ namespace Tiny3D
             do
             {
                 glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
+                {
+                    mBoundColorBuffers[i] = nullptr;
+                }
+                mBoundColorBufferCount = 0;
                 mRenderingToFBO = false;
                 mDepthStencilReadOnly = kDepthStencilWritable;
                 applyDepthStencilWriteMasks();
@@ -984,6 +1028,9 @@ namespace Tiny3D
             glPixelBuffer->GLResolveTex = tempBuffer->GLResolveTex;
             glPixelBuffer->GLResolveFBO = tempBuffer->GLResolveFBO;
             glPixelBuffer->GLMSAACount = tempBuffer->GLMSAACount;
+            glPixelBuffer->GLWidth = tempBuffer->GLWidth;
+            glPixelBuffer->GLHeight = tempBuffer->GLHeight;
+            glPixelBuffer->ResolveDirty = false;
 
             tempBuffer->GLTexture = 0;
             tempBuffer->GLFBO = 0;
@@ -1418,6 +1465,7 @@ namespace Tiny3D
                     continue;
                 clearGLES3ColorBuffer(static_cast<GLint>(i), formats[i], color);
             }
+            markBoundColorBuffersResolveDirty();
             GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::clearColor");
             return T3D_OK;
         };
@@ -1445,6 +1493,10 @@ namespace Tiny3D
         {
             ClearMaskGuard guard(GL_COLOR_BUFFER_BIT, indexedBlend);
             clearGLES3ColorBuffer(drawBuffer, format, color);
+            if (drawBuffer >= 0 && static_cast<uint32_t>(drawBuffer) < mBoundColorBufferCount)
+            {
+                markResolveDirty(mBoundColorBuffers[drawBuffer]);
+            }
             GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::clearColor(attachment)");
             return T3D_OK;
         };
@@ -1485,6 +1537,10 @@ namespace Tiny3D
             for (uint32_t i = 0; i < static_cast<uint32_t>(formats.size()); ++i)
             {
                 clearGLES3ColorBuffer(static_cast<GLint>(i), formats[i], colors[i]);
+                if (i < mBoundColorBufferCount)
+                {
+                    markResolveDirty(mBoundColorBuffers[i]);
+                }
             }
             GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::clearColor(array)");
             return T3D_OK;
@@ -1526,6 +1582,10 @@ namespace Tiny3D
         {
             ClearMaskGuard guard(GL_COLOR_BUFFER_BIT, indexedBlend, glX, glY, glW, glH);
             clearGLES3ColorBuffer(drawBuffer, format, color);
+            if (drawBuffer >= 0 && static_cast<uint32_t>(drawBuffer) < mBoundColorBufferCount)
+            {
+                markResolveDirty(mBoundColorBuffers[drawBuffer]);
+            }
             GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::clearColorRect");
             return T3D_OK;
         };
@@ -3338,6 +3398,7 @@ namespace Tiny3D
                     break;
                 }
 
+                resolveBoundMSAATextures("render");
                 if (baseVertex != 0 && (mGLESMinor >= 2 || GLES3Mapping::isBaseVertexExtSupported()))
                 {
                     glDrawElementsBaseVertex(mPrimitiveType, indexCount, mIndexType, offset, baseVertex);
@@ -3346,6 +3407,7 @@ namespace Tiny3D
                 {
                     glDrawElements(mPrimitiveType, indexCount, mIndexType, offset);
                 }
+                markBoundColorBuffersResolveDirty();
 
                 GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::render(indexed)");
             } while (false);
@@ -3376,7 +3438,9 @@ namespace Tiny3D
                 if (T3D_FAILED(ret))
                     break;
 
+                resolveBoundMSAATextures("render");
                 glDrawArrays(mPrimitiveType, startVertex, vertexCount);
+                markBoundColorBuffersResolveDirty();
 
                 GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::render(non-indexed)");
             } while (false);
@@ -3427,6 +3491,7 @@ namespace Tiny3D
                     break;
                 }
 
+                resolveBoundMSAATextures("renderIndexedInstanced");
                 if (baseVertex != 0 && (mGLESMinor >= 2 || GLES3Mapping::isBaseVertexExtSupported()))
                 {
                     glDrawElementsInstancedBaseVertex(mPrimitiveType, indexCount, mIndexType,
@@ -3441,6 +3506,7 @@ namespace Tiny3D
                     }
                     glDrawElementsInstanced(mPrimitiveType, indexCount, mIndexType, offset, instanceCount);
                 }
+                markBoundColorBuffersResolveDirty();
 
                 GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::renderIndexedInstanced");
             } while (false);
@@ -3479,7 +3545,9 @@ namespace Tiny3D
                 if (T3D_FAILED(ret))
                     break;
 
+                resolveBoundMSAATextures("renderInstanced");
                 glDrawArraysInstanced(mPrimitiveType, startVertex, vertexCount, instanceCount);
+                markBoundColorBuffersResolveDirty();
 
                 GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::renderInstanced");
             } while (false);
@@ -3754,6 +3822,7 @@ namespace Tiny3D
                 return ret;
             }
 
+            resolveBoundMSAATextures("dispatch");
             glDispatchCompute(groupCountX, groupCountY, groupCountZ);
 
             if (mCurrentProgram != 0)
@@ -3796,6 +3865,7 @@ namespace Tiny3D
                 return T3D_ERR_INVALID_POINTER;
             }
 
+            resolveBoundMSAATextures("dispatchIndirect");
             glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, glBuf);
             glDispatchComputeIndirect(argsOffset);
             glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, 0);
@@ -4127,9 +4197,11 @@ namespace Tiny3D
                 return T3D_ERR_INVALID_POINTER;
             }
 
+            resolveBoundMSAATextures("renderIndexedIndirect");
             glBindBuffer(GL_DRAW_INDIRECT_BUFFER, glBuf);
             glDrawElementsIndirect(mPrimitiveType, mIndexType, reinterpret_cast<const void *>(argsOffset));
             glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
+            markBoundColorBuffersResolveDirty();
             GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::renderIndexedIndirect");
             return T3D_OK;
         };
@@ -4171,9 +4243,11 @@ namespace Tiny3D
                 return T3D_ERR_INVALID_POINTER;
             }
 
+            resolveBoundMSAATextures("renderIndirect");
             glBindBuffer(GL_DRAW_INDIRECT_BUFFER, glBuf);
             glDrawArraysIndirect(mPrimitiveType, reinterpret_cast<const void *>(argsOffset));
             glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
+            markBoundColorBuffersResolveDirty();
             GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::renderIndirect");
             return T3D_OK;
         };
@@ -4202,6 +4276,12 @@ namespace Tiny3D
                 mCurrentDSVariant = nullptr;
                 mCurrentGSVariant = nullptr;
                 mCurrentCSVariant = nullptr;
+                for (uint32_t i = 0; i < T3D_MAX_RENDER_TARGET; ++i)
+                {
+                    mBoundColorBuffers[i] = nullptr;
+                }
+                mBoundColorBufferCount = 0;
+                mBoundMSAATexUnits.clear();
 
                 for (const auto &kv : mBoundCSImages)
                 {
@@ -4534,6 +4614,11 @@ namespace Tiny3D
 
             glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(prevRead));
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(prevDraw));
+            if (pDst != nullptr && pDst->getRHIResource() != nullptr
+                && pDst->getRHIResource()->getResourceType() == RHIResource::ResourceType::kPixelBuffer2D)
+            {
+                markResolveDirty(static_cast<GLES3PixelBuffer2D *>(pDst->getRHIResource().get()));
+            }
             GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::copyTexture");
             return T3D_OK;
         };
@@ -4736,15 +4821,7 @@ namespace Tiny3D
             GLuint tex = glPB->GLTexture;
             if (glPB->GLMSAACount > 1 && glPB->GLResolveTex != 0)
             {
-                if (glPB->GLFBO != 0 && glPB->GLResolveFBO != 0)
-                {
-                    glBindFramebuffer(GL_READ_FRAMEBUFFER, glPB->GLFBO);
-                    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, glPB->GLResolveFBO);
-                    glBlitFramebuffer(0, 0, (GLint)desc.width, (GLint)desc.height,
-                        0, 0, (GLint)desc.width, (GLint)desc.height,
-                        GL_COLOR_BUFFER_BIT, GL_NEAREST);
-                    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-                }
+                ensureResolveUpToDate(glPB);
                 tex = glPB->GLResolveTex;
             }
 
@@ -5284,6 +5361,164 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    void GLES3Context::markResolveDirty(GLES3PixelBuffer2D *buffer)
+    {
+        if (buffer != nullptr && buffer->GLResolveTex != 0)
+        {
+            buffer->ResolveDirty = true;
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void GLES3Context::markBoundColorBuffersResolveDirty()
+    {
+        for (uint32_t i = 0; i < mBoundColorBufferCount; ++i)
+        {
+            markResolveDirty(mBoundColorBuffers[i]);
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool GLES3Context::isBoundAsActiveColorTarget(const GLES3PixelBuffer2D *buffer) const
+    {
+        if (buffer == nullptr)
+        {
+            return false;
+        }
+        for (uint32_t i = 0; i < mBoundColorBufferCount; ++i)
+        {
+            if (mBoundColorBuffers[i] == buffer)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void GLES3Context::ensureResolveUpToDate(GLES3PixelBuffer2D *pb)
+    {
+        if (pb == nullptr || pb->GLResolveTex == 0 || pb->GLResolveFBO == 0
+            || pb->GLTexture == 0 || !pb->ResolveDirty
+            || pb->GLWidth == 0 || pb->GLHeight == 0)
+        {
+            return;
+        }
+
+        GLint prevReadFBO = 0;
+        GLint prevDrawFBO = 0;
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prevReadFBO);
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prevDrawFBO);
+
+        {
+            ClearMaskGuard maskGuard(GL_COLOR_BUFFER_BIT, supportsIndexedBlend());
+
+            if (mScratchReadFBO == 0)
+            {
+                glGenFramebuffers(1, &mScratchReadFBO);
+            }
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, mScratchReadFBO);
+            glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
+            glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D_MULTISAMPLE, pb->GLTexture, 0);
+            glReadBuffer(GL_COLOR_ATTACHMENT0);
+
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, pb->GLResolveFBO);
+            const GLenum drawBuf = GL_COLOR_ATTACHMENT0;
+            glDrawBuffers(1, &drawBuf);
+
+            glBlitFramebuffer(0, 0, static_cast<GLint>(pb->GLWidth), static_cast<GLint>(pb->GLHeight),
+                0, 0, static_cast<GLint>(pb->GLWidth), static_cast<GLint>(pb->GLHeight),
+                GL_COLOR_BUFFER_BIT, GL_NEAREST);
+
+            glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D_MULTISAMPLE, 0, 0);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(prevReadFBO));
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(prevDrawFBO));
+        }
+
+        pb->ResolveDirty = false;
+        GL_CHECK_ERROR(LOG_TAG_GLES3RENDERER, "GLES3Context::ensureResolveUpToDate");
+    }
+
+    //--------------------------------------------------------------------------
+
+    void GLES3Context::untrackMSAABuffer(const GLES3PixelBuffer2D *buffer)
+    {
+        if (buffer == nullptr || mBoundMSAATexUnits.empty())
+        {
+            return;
+        }
+        size_t writeIdx = 0;
+        for (size_t i = 0; i < mBoundMSAATexUnits.size(); ++i)
+        {
+            if (mBoundMSAATexUnits[i].buffer.get() == buffer)
+            {
+                continue;
+            }
+            if (writeIdx != i)
+            {
+                mBoundMSAATexUnits[writeIdx] = mBoundMSAATexUnits[i];
+            }
+            ++writeIdx;
+        }
+        mBoundMSAATexUnits.resize(writeIdx);
+    }
+
+    //--------------------------------------------------------------------------
+
+    void GLES3Context::resolveBoundMSAATextures(const char *caller)
+    {
+        if (mBoundMSAATexUnits.empty())
+        {
+            return;
+        }
+
+        bool touchedActiveTexture = false;
+        for (size_t i = 0; i < mBoundMSAATexUnits.size(); ++i)
+        {
+            BoundMSAATexUnit &entry = mBoundMSAATexUnits[i];
+            GLES3PixelBuffer2D *glPB = entry.buffer.get();
+            if (glPB == nullptr || glPB->GLResolveTex == 0)
+            {
+                continue;
+            }
+
+            if (isBoundAsActiveColorTarget(glPB))
+            {
+                if (!entry.temporarilyUnbound)
+                {
+                    T3D_LOG_WARNING(LOG_TAG_GLES3RENDERER,
+                        "%s : MSAA render texture is bound as both active color render target and texture unit [%u]; temporarily unbinding texture unit during this write pass !",
+                        caller, entry.unit);
+                    glActiveTexture(GL_TEXTURE0 + entry.unit);
+                    glBindTexture(GL_TEXTURE_2D, 0);
+                    entry.temporarilyUnbound = true;
+                    touchedActiveTexture = true;
+                }
+                continue;
+            }
+
+            if (entry.temporarilyUnbound)
+            {
+                glActiveTexture(GL_TEXTURE0 + entry.unit);
+                glBindTexture(GL_TEXTURE_2D, glPB->GLResolveTex);
+                entry.temporarilyUnbound = false;
+                touchedActiveTexture = true;
+            }
+
+            ensureResolveUpToDate(glPB);
+        }
+
+        if (touchedActiveTexture)
+        {
+            glActiveTexture(GL_TEXTURE0);
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
     TResult GLES3Context::bindPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers)
     {
         T3D_LOG_DEBUG(LOG_TAG_GLES3RENDERER, "bindPixelBuffers: startSlot=%d bufferCount=%d",
@@ -5295,6 +5530,25 @@ namespace Tiny3D
 
             do
             {
+                const uint32_t endSlot = startSlot + static_cast<uint32_t>(buffers.size());
+                if (!mBoundMSAATexUnits.empty() && !buffers.empty())
+                {
+                    size_t writeIdx = 0;
+                    for (size_t i = 0; i < mBoundMSAATexUnits.size(); ++i)
+                    {
+                        if (mBoundMSAATexUnits[i].unit >= startSlot && mBoundMSAATexUnits[i].unit < endSlot)
+                        {
+                            continue;
+                        }
+                        if (writeIdx != i)
+                        {
+                            mBoundMSAATexUnits[writeIdx] = mBoundMSAATexUnits[i];
+                        }
+                        ++writeIdx;
+                    }
+                    mBoundMSAATexUnits.resize(writeIdx);
+                }
+
                 for (uint32_t i = 0; i < buffers.size(); ++i)
                 {
                     GLuint texHandle = 0;
@@ -5315,6 +5569,11 @@ namespace Tiny3D
                                 {
                                     texHandle = glPB->GLResolveTex;
                                     texTarget = GL_TEXTURE_2D;
+                                    BoundMSAATexUnit entry;
+                                    entry.unit = startSlot + i;
+                                    entry.buffer = glPB;
+                                    entry.temporarilyUnbound = false;
+                                    mBoundMSAATexUnits.push_back(entry);
                                 }
                                 else if (glPB->GLMSAACount > 1)
                                 {
@@ -5760,6 +6019,7 @@ namespace Tiny3D
             out.fbo = glPB->GLFBO;
             out.resolveFbo = glPB->GLResolveFBO;
             out.resolveTex = glPB->GLResolveTex;
+            out.pixelBuffer = glPB;
             out.width = tex2D->getWidth();
             out.height = tex2D->getHeight();
             out.mipLevels = std::max<uint32_t>(1u, desc.mipmaps);
@@ -5927,11 +6187,18 @@ namespace Tiny3D
                     break;
                 }
 
-                glBindFramebuffer(GL_READ_FRAMEBUFFER, src.fbo);
-                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, src.resolveFbo);
-                glBlitFramebuffer(0, 0, (GLint)src.width, (GLint)src.height,
-                    0, 0, (GLint)src.width, (GLint)src.height,
-                    GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                if (src.pixelBuffer != nullptr)
+                {
+                    ensureResolveUpToDate(src.pixelBuffer);
+                }
+                else
+                {
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER, src.fbo);
+                    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, src.resolveFbo);
+                    glBlitFramebuffer(0, 0, (GLint)src.width, (GLint)src.height,
+                        0, 0, (GLint)src.width, (GLint)src.height,
+                        GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                }
                 readFBO = src.resolveFbo;
             }
 
@@ -6043,6 +6310,11 @@ namespace Tiny3D
 
                     glBlitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter);
                 }
+            }
+
+            if (T3D_SUCCEEDED(ret))
+            {
+                markResolveDirty(dst.pixelBuffer);
             }
 
             if (readFBO != 0)

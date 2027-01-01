@@ -306,6 +306,8 @@ namespace Tiny3D
             bool        isWindow {false};
             bool        isDepth {false};
             bool        needsScratchFbo {false};
+            /// 指向底层 2D 渲染纹理 RHI 对象（仅 RHI 线程使用，供按需 MSAA Resolve 与脏标记）
+            GLES3PixelBuffer2D *pixelBuffer {nullptr};
         };
 
         TResult resolveBlitEndpoint(Texture *tex, bool asSource, BlitEndpoint &out);
@@ -365,6 +367,32 @@ namespace Tiny3D
 
         /// 按深度模板状态与渲染目标的只读位下发深度 / 模板写掩码，RHI 线程调用
         void applyDepthStencilWriteMasks();
+
+        struct BoundMSAATexUnit
+        {
+            uint32_t               unit {0};
+            GLES3PixelBuffer2DPtr  buffer {nullptr};
+            bool                   temporarilyUnbound {false};
+        };
+
+        /// 标记指定 MSAA 颜色渲染纹理的 Resolve 副本已过期（仅 RHI 线程）
+        void markResolveDirty(GLES3PixelBuffer2D *buffer);
+        /// 标记当前 FBO 上全部绑定颜色附件的 MSAA Resolve 副本已过期（仅 RHI 线程）
+        void markBoundColorBuffersResolveDirty();
+        /// 判断指定颜色渲染纹理是否正绑定在当前活跃 FBO 颜色附件上（仅 RHI 线程）
+        bool isBoundAsActiveColorTarget(const GLES3PixelBuffer2D *buffer) const;
+        /// 若 MSAA 颜色渲染纹理的 Resolve 副本过期，隔离 GL 状态按需 Resolve 一次（仅 RHI 线程）
+        void ensureResolveUpToDate(GLES3PixelBuffer2D *buffer);
+        /// 从绑定跟踪表移除即将释放或重建的 MSAA 渲染纹理（仅 RHI 线程）
+        void untrackMSAABuffer(const GLES3PixelBuffer2D *buffer);
+        /// 在 Draw / Dispatch 消费前按需同步已绑定 MSAA 颜色纹理，并防护活跃 FBO/纹理自采样 Hazard（仅 RHI 线程）
+        void resolveBoundMSAATextures(const char *caller);
+
+        /// RHI 线程：当前 FBO 绑定的可写颜色附件列表
+        GLES3PixelBuffer2D      *mBoundColorBuffers[T3D_MAX_RENDER_TARGET] {nullptr};
+        uint32_t                 mBoundColorBufferCount {0};
+        /// RHI 线程：已绑定在纹理单元上的可 Resolve MSAA 颜色纹理列表
+        TArray<BoundMSAATexUnit> mBoundMSAATexUnits;
 
         ShaderVariantPtr mCurrentVSVariant {nullptr};
         ShaderVariantPtr mCurrentPSVariant {nullptr};
