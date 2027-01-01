@@ -108,20 +108,23 @@ namespace Tiny3D
         /// 解析当前操作目标资产文件夹节点
         AssetNode *resolveTargetAssetNode() const;
 
+        /// 在 parent 文件夹下生成不重名的子项名称（baseName / baseName 1 / baseName 2 ...）
+        static String generateUniqueChildName(AssetNode *parent, const String &baseName);
+
         bool canCreateFolder() const;
         void executeCreateFolder();
 
         bool canCreateCppClass() const;
         void executeCreateCppClass();
 
-        /// 查询删除选中资产是否可执行（ED-06 落地前保持禁用）
+        /// 查询删除选中资产是否可执行（ED-09 落地前保持禁用）
         bool canDeleteAsset() const;
-        /// 执行删除选中资产（ED-06 落地前为空操作）
+        /// 执行删除选中资产（ED-09 落地前为空操作）
         void executeDeleteAsset();
 
-        /// 查询重命名选中资产是否可执行（ED-06 落地前保持禁用）
+        /// 查询重命名选中资产是否可执行（ED-09 落地前保持禁用）
         bool canRenameAsset() const;
-        /// 执行重命名选中资产（ED-06 落地前为空操作）
+        /// 执行重命名选中资产（ED-09 落地前为空操作）
         void executeRenameAsset();
         
     protected:

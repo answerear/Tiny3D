@@ -104,6 +104,11 @@ namespace Tiny3D
         ID_CMD_WINDOW_PROJECT,
         ID_CMD_WINDOW_SCENE,
 
+        // Help
+        ID_CMD_HELP_ABOUT,
+        ID_CMD_HELP_USER_MANUAL,
+        ID_CMD_HELP_API_DOCUMENT,
+
         ID_CMD_COUNT
     };
 

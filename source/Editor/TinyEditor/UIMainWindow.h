@@ -57,6 +57,8 @@ namespace Tiny3D
 
         bool onGUIBegin() override;
 
+        void onGUI() override;
+
         void onGUIEnd() override;
 
         TResult createMenuItemData();
@@ -86,10 +88,26 @@ namespace Tiny3D
         bool canSelectPrefabRoot() const;
         void executeSelectPrefabRoot();
 
-        bool onMenuItemCreatePrefab(uint32_t id, ImWidget *menuItem);
-        bool onMenuItemCreatePrefabVariant(uint32_t id, ImWidget *menuItem);
-        bool onMenuItemExtractFromPrefab(uint32_t id, ImWidget *menuItem);
-        bool onMenuItemEnabledPrefabOps(uint32_t id, ImWidget *menuItem);
+        bool canCreatePrefab() const;
+        void executeCreatePrefab();
+
+        bool canCreatePrefabVariant() const;
+        void executeCreatePrefabVariant();
+
+        bool canExtractFromPrefab() const;
+        void executeExtractFromPrefab();
+
+        void onMenuItemAbout();
+        void onMenuItemUserManual();
+        void onMenuItemApiDocument();
+
+        void drawAboutModal();
+
+        static String getActiveRendererName();
+        static const char *getBuildConfigName();
+        static const char *getTargetArchName();
+        static String buildSystemInfoText();
+        static String findExistingLocalDoc(const TArray<String> &relativeCandidates);
 
         bool onMenuItemPreferences(uint32_t id, ImWidget *menuItem);
         bool onMenuItemOpenCppProject(uint32_t id, ImWidget *menuItem);
@@ -121,6 +139,8 @@ namespace Tiny3D
         ImProgressDialog *mCppBuildProgressDlg {nullptr};
         /// 进度对话框当前是否显示中
         bool mCppBuildProgressShown {false};
+        /// 是否请求打开 Help -> About 模态对话框
+        bool mShowAboutModal {false};
     };
 
     NS_END

@@ -139,7 +139,7 @@ namespace Tiny3D
             };
             
             ImSearchInputText *inputText = new ImSearchInputText();
-            ret = inputText->create(ID_PROEJCT_TOOLBAR_SEARCH_INPUT, ImVec2(400, 20), 1024, inputTextCallback,  true, this);
+            ret = inputText->create(ID_PROJECT_TOOLBAR_SEARCH_INPUT, ImVec2(400, 20), 1024, inputTextCallback,  true, this);
             if (T3D_FAILED(ret))
             {
                 T3D_SAFE_DELETE(inputText);
@@ -723,6 +723,62 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
+    String UIAssetHierarchyView::generateUniqueChildName(AssetNode *parent, const String &baseName)
+    {
+        const String effectiveBase = baseName.empty() ? String("New Folder") : baseName;
+        if (parent == nullptr)
+        {
+            return effectiveBase;
+        }
+
+        const String parentFullPath = parent->getFullPath();
+        const char sep = Dir::getNativeSeparator();
+
+        auto childExists = [&](const String &candidate) -> bool
+        {
+            for (const AssetNode *child : parent->getChildren())
+            {
+                if (child == nullptr)
+                {
+                    continue;
+                }
+                if (child->getTitle() == candidate || child->getFilename() == candidate)
+                {
+                    return true;
+                }
+            }
+
+            if (!parentFullPath.empty())
+            {
+                const String candidatePath = parentFullPath + sep + candidate;
+                if (Dir::exists(candidatePath))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+
+        if (!childExists(effectiveBase))
+        {
+            return effectiveBase;
+        }
+
+        for (uint32_t suffix = 1; suffix < 10000; ++suffix)
+        {
+            const String candidate = effectiveBase + " " + std::to_string(suffix);
+            if (!childExists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return effectiveBase;
+    }
+
+    //--------------------------------------------------------------------------
+
     bool UIAssetHierarchyView::canCreateFolder() const
     {
         if (!PROJECT_MGR.isProjectOpened() || PLAY_MODE_CTRL.isPlaying())
@@ -730,14 +786,17 @@ namespace Tiny3D
             return false;
         }
 
-        return resolveTargetAssetNode() != nullptr;
+        AssetNode *target = resolveTargetAssetNode();
+        return (target != nullptr
+            && target->getMeta() != nullptr
+            && target->getMeta()->getType() == Meta::Type::kFolder);
     }
 
     //--------------------------------------------------------------------------
 
     void UIAssetHierarchyView::executeCreateFolder()
     {
-        if (mTreeWidget == nullptr)
+        if (mTreeWidget == nullptr || !canCreateFolder())
         {
             return;
         }
@@ -749,7 +808,9 @@ namespace Tiny3D
             return;
         }
 
-        String path = parent->getFullPath() + Dir::getNativeSeparator() + u8"新建文件夹";
+        const String baseName = ESTR(TXT_NEW_FOLDER_DEFAULT_NAME, "New Folder");
+        const String folderName = generateUniqueChildName(parent, baseName);
+        const String path = parent->getFullPath() + Dir::getNativeSeparator() + folderName;
         AssetNode *node = nullptr;
         TResult makeRet = PROJECT_MGR.makeFolder(parent, path, node);
         if (T3D_FAILED(makeRet) || node == nullptr)
@@ -819,7 +880,7 @@ namespace Tiny3D
 
     bool UIAssetHierarchyView::canDeleteAsset() const
     {
-        // ED-06 资产删除尚未落地；仍注册 Delete 占用 Project 焦点，避免回退到 Hierarchy
+        // ED-09 资产删除尚未落地；仍注册 Delete 占用 Project 焦点，避免回退到 Hierarchy
         return false;
     }
 
@@ -833,7 +894,7 @@ namespace Tiny3D
 
     bool UIAssetHierarchyView::canRenameAsset() const
     {
-        // ED-06 资产重命名尚未落地；仍注册 F2 占用 Project 焦点，避免回退到其他面板
+        // ED-09 资产重命名尚未落地；仍注册 F2 占用 Project 焦点，避免回退到其他面板
         return false;
     }
 

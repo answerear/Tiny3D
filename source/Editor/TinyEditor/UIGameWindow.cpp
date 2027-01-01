@@ -241,7 +241,7 @@ namespace Tiny3D
                     }
                 };
 
-            ret = mToolBar->addPushImageButtonEx(ID_GAME_WIDNOW_TOOL_BTN_PLAY, "Editor/icons/d_PlayButton On@2x.png", queryCanPlay, queryPlaying, togglePlay, "Run Game", "");
+            ret = mToolBar->addPushImageButtonEx(ID_GAME_WINDOW_TOOL_BTN_PLAY, "Editor/icons/d_PlayButton On@2x.png", queryCanPlay, queryPlaying, togglePlay, "Run Game", "");
             if (T3D_FAILED(ret))
             {
                 break;
