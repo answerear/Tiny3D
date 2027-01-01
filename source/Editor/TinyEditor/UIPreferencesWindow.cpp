@@ -145,7 +145,7 @@ namespace Tiny3D
             }
         }
 
-        ImGui::TextUnformatted("Editor Theme");
+        ImGui::TextUnformatted(ESTR(TXT_EDITOR_THEME, "Editor Theme"));
         ImGui::Spacing();
 
         ImGui::PushItemWidth(-120.0f);
@@ -173,7 +173,7 @@ namespace Tiny3D
         ImGui::Separator();
         ImGui::Spacing();
 
-        ImGui::TextUnformatted("Playmode Tint");
+        ImGui::TextUnformatted(ESTR(TXT_PLAYMODE_TINT, "Playmode Tint"));
         ImGui::Spacing();
 
         float tint[4] =
