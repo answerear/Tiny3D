@@ -104,6 +104,10 @@ namespace Tiny3D
         /// 属于 prefab 实例的节点用 prefab 文本色显示，否则恢复默认色
         void updatePrefabDecoration(TransformNode *node, ImTreeNode *uiNode);
 
+        /// 解析顶级创建命令（Create Empty / 3D Object）的目标父节点：
+        /// 未选中或选中场景根时返回场景根；选中普通物体时返回其同级父节点
+        TransformNode *resolveCreateParentNode() const;
+
         /// 查询创建空 game object 是否可执行
         bool canCreateEmptyGameObject() const;
         /// 执行创建空 game object
@@ -111,6 +115,7 @@ namespace Tiny3D
 
         /// 查询创建 3D 基础几何体是否可执行
         bool canCreatePrimitive() const;
+        void createPrimitiveObject(const String &name, const char *meshName, const char *subMeshName);
         void executeCreateCube();
         void executeCreateSphere();
         void executeCreateCapsule();
@@ -123,19 +128,14 @@ namespace Tiny3D
         /// 执行删除选中 game object
         void executeDeleteSelection();
 
-        /// 查询重命名选中 game object 是否可执行（ED-06 落地前保持禁用）
+        /// 查询重命名选中 game object 是否可执行（ED-09 落地前保持禁用）
         bool canRenameSelection() const;
-        /// 执行重命名选中 game object（ED-06 落地前为空操作）
+        /// 执行重命名选中 game object（ED-09 落地前为空操作）
         void executeRenameSelection();
 
         TResult createTreeNode(TransformNode *node, const ImTreeNode::CallbackData &callbacks, const ImTreeNodeDestroyCallback &onDestroy);
 
-        TResult createCube(GameObject *go);
-        TResult createSphere(GameObject *go);
-        TResult createCapsule(GameObject *go);
-        TResult createCylinder(GameObject *go);
-        TResult createQuad(GameObject *go);
-        TResult createPlane(GameObject *go);
+        TResult attachPrimitiveGeometry(GameObject *go, const char *meshName, const char *subMeshName);
 
         /// 按 mesh 里的包围体种子创建 Bound 组件，种子缺失时回退到遍历顶点计算 AABB
         TResult createBound(GameObject *go, Geometry *geometry, Mesh *mesh, SubMesh *submesh);

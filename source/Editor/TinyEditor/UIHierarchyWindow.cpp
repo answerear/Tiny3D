@@ -30,6 +30,7 @@
 #include "UIEditorWidgetID.h"
 #include "EditorCommandID.h"
 #include "ProjectManager.h"
+#include "PlayModeController.h"
 #include "Documents/EditorDocumentManager.h"
 #include "SelectionManager.h"
 #include "Undo/UndoManager.h"
@@ -610,7 +611,7 @@ namespace Tiny3D
             }
         }
 
-        // 优先走 ED-15 SelectionManager（由 EditorApp 统一单向桥接 kEvtGameObjectSelected，零重复派发）
+        // 优先走 ED-22 SelectionManager（由 EditorApp 统一单向桥接 kEvtGameObjectSelected，零重复派发）
         if (SelectionManager::getInstancePtr() != nullptr
             && EditorDocumentManager::getInstancePtr() != nullptr)
         {
@@ -702,14 +703,45 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    bool UIHierarchyView::canCreateEmptyGameObject() const
+    TransformNode *UIHierarchyView::resolveCreateParentNode() const
     {
-        if (mTreeWidget != nullptr && mTreeWidget->getSelection() != nullptr)
+        TransformNode *sceneRoot = (mScene != nullptr) ? mScene->getRootTransform() : nullptr;
+        if (mTreeWidget == nullptr)
         {
-            return true;
+            return sceneRoot;
         }
 
-        return false;
+        ImTreeNode *selection = mTreeWidget->getSelection();
+        if (selection == nullptr)
+        {
+            return sceneRoot;
+        }
+
+        TransformNode *selected = static_cast<TransformNode *>(selection->getUserData());
+        if (selected == nullptr || EDITOR_SCENE.isSceneRoot(selected))
+        {
+            return sceneRoot;
+        }
+
+        TransformNode *parent = static_cast<TransformNode *>(selected->getParent());
+        return (parent != nullptr) ? parent : sceneRoot;
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool UIHierarchyView::canCreateEmptyGameObject() const
+    {
+        if (mTreeWidget == nullptr || mScene == nullptr
+            || ProjectManager::getInstancePtr() == nullptr
+            || PlayModeController::getInstancePtr() == nullptr
+            || EditorScene::getInstancePtr() == nullptr)
+        {
+            return false;
+        }
+
+        return PROJECT_MGR.isProjectOpened()
+            && !PLAY_MODE_CTRL.isPlaying()
+            && EDITOR_SCENE.getRootGameObject() != nullptr;
     }
 
     //--------------------------------------------------------------------------
@@ -718,24 +750,15 @@ namespace Tiny3D
     {
         do
         {
-            if (mTreeWidget == nullptr)
+            if (!canCreateEmptyGameObject())
             {
-                EDITOR_LOG_WARNING("Tree widget has not created !");
                 break;
             }
 
-            ImTreeNode *selection = mTreeWidget->getSelection();
-
-            if (selection == nullptr)
-            {
-                EDITOR_LOG_WARNING("There was no selection !");
-                break;
-            }
-
-            TransformNode *parent = static_cast<TransformNode*>(selection->getUserData());
+            TransformNode *parent = resolveCreateParentNode();
             if (parent == nullptr)
             {
-                EDITOR_LOG_WARNING("The parent of selection is nullptr !");
+                EDITOR_LOG_WARNING("Failed to resolve parent node for Create Empty !");
                 break;
             }
 
@@ -783,9 +806,10 @@ namespace Tiny3D
             createTreeNode(node, callbacks, treeNodeDestroy);
 
             // 展开上层节点，聚焦到该节点
-            ImTreeNode *uiNode = static_cast<ImTreeNode*>(parent->getUserData());
-            T3D_ASSERT(uiNode != nullptr);
-            uiNode->expand(false);
+            if (ImTreeNode *uiNode = static_cast<ImTreeNode *>(parent->getUserData()))
+            {
+                uiNode->expand(false);
+            }
 
             // 新建的节点已成为当前选中项，同步通知 inspector
             postSelectionChanged(mTreeWidget->getSelection());
@@ -805,36 +829,27 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    void UIHierarchyView::executeCreateCube()
+    void UIHierarchyView::createPrimitiveObject(const String &name, const char *meshName, const char *subMeshName)
     {
         do
         {
-            if (mTreeWidget == nullptr)
+            if (!canCreatePrimitive())
             {
-                EDITOR_LOG_WARNING("Tree widget has not created !");
                 break;
             }
 
-            ImTreeNode *selection = mTreeWidget->getSelection();
-
-            if (selection == nullptr)
-            {
-                EDITOR_LOG_WARNING("There was no selection !");
-                break;
-            }
-
-            TransformNode *parent = static_cast<TransformNode*>(selection->getUserData());
+            TransformNode *parent = resolveCreateParentNode();
             if (parent == nullptr)
             {
-                EDITOR_LOG_WARNING("The parent of selection is nullptr !");
+                EDITOR_LOG_WARNING("Failed to resolve parent node for primitive [%s] !", name.c_str());
                 break;
             }
 
             // 创建 game object
-            GameObjectPtr go = GameObject::create("Cube");
+            GameObjectPtr go = GameObject::create(name);
             if (go == nullptr)
             {
-                EDITOR_LOG_ERROR("Failed to create GameObject !");
+                EDITOR_LOG_ERROR("Failed to create GameObject [%s] !", name.c_str());
                 break;
             }
 
@@ -843,16 +858,19 @@ namespace Tiny3D
             if (node == nullptr)
             {
                 EDITOR_LOG_WARNING("Failed to add Transform3D component !");
+                GameObject::destroy(go);
                 break;
             }
             
             parent->addChild(node);
 
-            // 加载立方体相关的 geometry 组件
-            TResult ret = createCube(go);
+            // 加载几何体相关的 geometry 与 bound 组件
+            TResult ret = attachPrimitiveGeometry(go, meshName, subMeshName);
             if (T3D_FAILED(ret))
             {
-                EDITOR_LOG_WARNING("Failed to create cube ! ERROR [%d]", ret);
+                EDITOR_LOG_WARNING("Failed to create primitive [%s] ! ERROR [%d]", name.c_str(), ret);
+                parent->removeChild(node);
+                GameObject::destroy(go);
                 break;
             }
 
@@ -866,9 +884,10 @@ namespace Tiny3D
             createTreeNode(node, callbacks, treeNodeDestroy);
 
             // 展开上层节点，聚焦到该节点
-            ImTreeNode *uiNode = static_cast<ImTreeNode*>(parent->getUserData());
-            T3D_ASSERT(uiNode != nullptr);
-            uiNode->expand(false);
+            if (ImTreeNode *uiNode = static_cast<ImTreeNode *>(parent->getUserData()))
+            {
+                uiNode->expand(false);
+            }
 
             // 新建的节点已成为当前选中项，同步通知 inspector
             postSelectionChanged(mTreeWidget->getSelection());
@@ -881,32 +900,38 @@ namespace Tiny3D
 
     //--------------------------------------------------------------------------
 
-    TResult UIHierarchyView::createCube(GameObject *go)
+    TResult UIHierarchyView::attachPrimitiveGeometry(GameObject *go, const char *meshName, const char *subMeshName)
     {
         TResult ret = T3D_OK;
 
         do
         {
+            if (go == nullptr || meshName == nullptr || subMeshName == nullptr)
+            {
+                ret = T3D_ERR_INVALID_POINTER;
+                break;
+            }
+
             // geometry component
             GeometryPtr geometry = go->addComponent<Geometry>();
 
             // 资源门面已挂载工程搜索链（含 builtin），按名字一步加载内置网格
-            MeshPtr mesh = T3D_ASSET_MGR.loadMesh(ProjectManager::BUILTIN_CUBE_MESH_NAME);
+            MeshPtr mesh = T3D_ASSET_MGR.loadMesh(meshName);
             if (mesh == nullptr)
             {
-                EDITOR_LOG_ERROR("Failed to load cube mesh assets !");
+                EDITOR_LOG_ERROR("Failed to load mesh asset [%s] !", meshName);
                 ret = T3D_ERR_RES_LOAD_FAILED;
                 break;
             }
             
-            StringArray enableKeywrods;
-            enableKeywrods.push_back("");
+            StringArray enableKeywords;
+            enableKeywords.push_back("");
             StringArray disableKeywords;
             for (auto submesh : mesh->getSubMeshes())
             {
                 Material *material = static_cast<Material *>(T3D_MATERIAL_MGR.getResource(submesh.second->getMaterialUUID()));
                 T3D_ASSERT(material != nullptr);
-                ret = material->switchKeywords(enableKeywrods, disableKeywords);
+                ret = material->switchKeywords(enableKeywords, disableKeywords);
                 if (T3D_FAILED(ret))
                 {
                     EDITOR_LOG_ERROR("Failed to switch keywords (submesh : %s) ! ERROR [%d]", submesh.second->getName().c_str(), ret);
@@ -920,7 +945,7 @@ namespace Tiny3D
                 break;
             }
             
-            SubMesh *submesh = mesh->getSubMesh(ProjectManager::BUILTIN_CUBE_SUBMESH_NAME);
+            SubMesh *submesh = mesh->getSubMesh(subMeshName);
             geometry->setMeshObject(mesh, submesh);
 
             // bound component（按 mesh 里的包围体种子创建）
@@ -928,6 +953,60 @@ namespace Tiny3D
         } while (false);
 
         return ret;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void UIHierarchyView::executeCreateCube()
+    {
+        createPrimitiveObject("Cube",
+            ProjectManager::BUILTIN_CUBE_MESH_NAME,
+            ProjectManager::BUILTIN_CUBE_SUBMESH_NAME);
+    }
+
+    //--------------------------------------------------------------------------
+
+    void UIHierarchyView::executeCreateSphere()
+    {
+        createPrimitiveObject("Sphere",
+            ProjectManager::BUILTIN_SPHERE_MESH_NAME,
+            ProjectManager::BUILTIN_SPHERE_SUBMESH_NAME);
+    }
+
+    //--------------------------------------------------------------------------
+
+    void UIHierarchyView::executeCreateCapsule()
+    {
+        createPrimitiveObject("Capsule",
+            ProjectManager::BUILTIN_CAPSULE_MESH_NAME,
+            ProjectManager::BUILTIN_CAPSULE_SUBMESH_NAME);
+    }
+
+    //--------------------------------------------------------------------------
+
+    void UIHierarchyView::executeCreateCylinder()
+    {
+        createPrimitiveObject("Cylinder",
+            ProjectManager::BUILTIN_CYLINDER_MESH_NAME,
+            ProjectManager::BUILTIN_CYLINDER_SUBMESH_NAME);
+    }
+
+    //--------------------------------------------------------------------------
+
+    void UIHierarchyView::executeCreateQuad()
+    {
+        createPrimitiveObject("Quad",
+            ProjectManager::BUILTIN_QUAD_MESH_NAME,
+            ProjectManager::BUILTIN_QUAD_SUBMESH_NAME);
+    }
+
+    //--------------------------------------------------------------------------
+
+    void UIHierarchyView::executeCreatePlane()
+    {
+        createPrimitiveObject("Plane",
+            ProjectManager::BUILTIN_PLANE_MESH_NAME,
+            ProjectManager::BUILTIN_PLANE_SUBMESH_NAME);
     }
 
     //--------------------------------------------------------------------------
@@ -1024,641 +1103,6 @@ namespace Tiny3D
         bound->setParams(aabb.getMinX(), aabb.getMaxX(), aabb.getMinY(), aabb.getMaxY(), aabb.getMinZ(), aabb.getMaxZ());
 
         return T3D_OK;
-    }
-
-    //--------------------------------------------------------------------------
-
-    void UIHierarchyView::executeCreateSphere()
-    {
-        do
-        {
-            if (mTreeWidget == nullptr)
-            {
-                EDITOR_LOG_WARNING("Tree widget has not created !");
-                break;
-            }
-
-            ImTreeNode *selection = mTreeWidget->getSelection();
-
-            if (selection == nullptr)
-            {
-                EDITOR_LOG_WARNING("There was no selection !");
-                break;
-            }
-
-            TransformNode *parent = static_cast<TransformNode*>(selection->getUserData());
-            if (parent == nullptr)
-            {
-                EDITOR_LOG_WARNING("The parent of selection is nullptr !");
-                break;
-            }
-
-            // 创建 game object
-            GameObjectPtr go = GameObject::create("Sphere");
-            if (go == nullptr)
-            {
-                EDITOR_LOG_ERROR("Failed to create GameObject !");
-                break;
-            }
-
-            // 创建 transform node 组件
-            Transform3DPtr node = go->addComponent<Transform3D>();
-            if (node == nullptr)
-            {
-                EDITOR_LOG_WARNING("Failed to add Transform3D component !");
-                break;
-            }
-            
-            parent->addChild(node);
-
-            // 加载球体相关的 geometry 组件
-            TResult ret = createSphere(go);
-            if (T3D_FAILED(ret))
-            {
-                EDITOR_LOG_WARNING("Failed to create sphere ! ERROR [%d]", ret);
-                break;
-            }
-
-            // 创建层次结构树节点
-            const auto treeNodeClicked = std::bind(&UIHierarchyView::treeNodeClicked, this, std::placeholders::_1);
-            const auto treeNodeRClicked = std::bind(&UIHierarchyView::treeNodeRClicked, this, std::placeholders::_1);
-            const auto treeNodeDestroy = std::bind(&UIHierarchyView::onTreeNodeDestroy, this, std::placeholders::_1);
-
-            ImTreeNode::CallbackData callbacks(treeNodeClicked, treeNodeRClicked);
-
-            createTreeNode(node, callbacks, treeNodeDestroy);
-
-            // 展开上层节点，聚焦到该节点
-            ImTreeNode *uiNode = static_cast<ImTreeNode*>(parent->getUserData());
-            T3D_ASSERT(uiNode != nullptr);
-            uiNode->expand(false);
-
-            // 新建的节点已成为当前选中项，同步通知 inspector
-            postSelectionChanged(mTreeWidget->getSelection());
-
-            // 通知修改了场景
-            EventParamModifyScene param(true);
-            sendEvent(kEvtModifyScene, &param);
-        } while (false);
-    }
-
-    //--------------------------------------------------------------------------
-
-    TResult UIHierarchyView::createSphere(GameObject *go)
-    {
-        TResult ret = T3D_OK;
-
-        do
-        {
-            // geometry component
-            GeometryPtr geometry = go->addComponent<Geometry>();
-
-            // 资源门面已挂载工程搜索链（含 builtin），按名字一步加载内置网格
-            MeshPtr mesh = T3D_ASSET_MGR.loadMesh(ProjectManager::BUILTIN_SPHERE_MESH_NAME);
-            if (mesh == nullptr)
-            {
-                EDITOR_LOG_ERROR("Failed to load sphere mesh assets !");
-                ret = T3D_ERR_RES_LOAD_FAILED;
-                break;
-            }
-            
-            StringArray enableKeywrods;
-            enableKeywrods.push_back("");
-            StringArray disableKeywords;
-            for (auto submesh : mesh->getSubMeshes())
-            {
-                Material *material = static_cast<Material *>(T3D_MATERIAL_MGR.getResource(submesh.second->getMaterialUUID()));
-                T3D_ASSERT(material != nullptr);
-                ret = material->switchKeywords(enableKeywrods, disableKeywords);
-                if (T3D_FAILED(ret))
-                {
-                    EDITOR_LOG_ERROR("Failed to switch keywords (submesh : %s) ! ERROR [%d]", submesh.second->getName().c_str(), ret);
-                    break;
-                }
-            }
-
-            if (T3D_FAILED(ret))
-            {
-                EDITOR_LOG_ERROR("Failed to switch keywords ! ERROR [%d]", ret);
-                break;
-            }
-            
-            SubMesh *submesh = mesh->getSubMesh(ProjectManager::BUILTIN_SPHERE_SUBMESH_NAME);
-            geometry->setMeshObject(mesh, submesh);
-
-            // bound component（按 mesh 里的包围体种子创建）
-            createBound(go, geometry, mesh, submesh);
-        } while (false);
-
-        return ret;
-    }
-
-    //--------------------------------------------------------------------------
-
-    void UIHierarchyView::executeCreateCapsule()
-    {
-        do
-        {
-            if (mTreeWidget == nullptr)
-            {
-                EDITOR_LOG_WARNING("Tree widget has not created !");
-                break;
-            }
-
-            ImTreeNode *selection = mTreeWidget->getSelection();
-
-            if (selection == nullptr)
-            {
-                EDITOR_LOG_WARNING("There was no selection !");
-                break;
-            }
-
-            TransformNode *parent = static_cast<TransformNode*>(selection->getUserData());
-            if (parent == nullptr)
-            {
-                EDITOR_LOG_WARNING("The parent of selection is nullptr !");
-                break;
-            }
-
-            // 创建 game object
-            GameObjectPtr go = GameObject::create("Capsule");
-            if (go == nullptr)
-            {
-                EDITOR_LOG_ERROR("Failed to create GameObject !");
-                break;
-            }
-
-            // 创建 transform node 组件
-            Transform3DPtr node = go->addComponent<Transform3D>();
-            if (node == nullptr)
-            {
-                EDITOR_LOG_WARNING("Failed to add Transform3D component !");
-                break;
-            }
-            
-            parent->addChild(node);
-
-            // 加载胶囊体相关的 geometry 组件
-            TResult ret = createCapsule(go);
-            if (T3D_FAILED(ret))
-            {
-                EDITOR_LOG_WARNING("Failed to create capsule ! ERROR [%d]", ret);
-                break;
-            }
-
-            // 创建层次结构树节点
-            const auto treeNodeClicked = std::bind(&UIHierarchyView::treeNodeClicked, this, std::placeholders::_1);
-            const auto treeNodeRClicked = std::bind(&UIHierarchyView::treeNodeRClicked, this, std::placeholders::_1);
-            const auto treeNodeDestroy = std::bind(&UIHierarchyView::onTreeNodeDestroy, this, std::placeholders::_1);
-
-            ImTreeNode::CallbackData callbacks(treeNodeClicked, treeNodeRClicked);
-
-            createTreeNode(node, callbacks, treeNodeDestroy);
-
-            // 展开上层节点，聚焦到该节点
-            ImTreeNode *uiNode = static_cast<ImTreeNode*>(parent->getUserData());
-            T3D_ASSERT(uiNode != nullptr);
-            uiNode->expand(false);
-
-            // 新建的节点已成为当前选中项，同步通知 inspector
-            postSelectionChanged(mTreeWidget->getSelection());
-
-            // 通知修改了场景
-            EventParamModifyScene param(true);
-            sendEvent(kEvtModifyScene, &param);
-        } while (false);
-    }
-
-    //--------------------------------------------------------------------------
-
-    TResult UIHierarchyView::createCapsule(GameObject *go)
-    {
-        TResult ret = T3D_OK;
-
-        do
-        {
-            // geometry component
-            GeometryPtr geometry = go->addComponent<Geometry>();
-
-            // 资源门面已挂载工程搜索链（含 builtin），按名字一步加载内置网格
-            MeshPtr mesh = T3D_ASSET_MGR.loadMesh(ProjectManager::BUILTIN_CAPSULE_MESH_NAME);
-            if (mesh == nullptr)
-            {
-                EDITOR_LOG_ERROR("Failed to load capsule mesh assets !");
-                ret = T3D_ERR_RES_LOAD_FAILED;
-                break;
-            }
-            
-            StringArray enableKeywrods;
-            enableKeywrods.push_back("");
-            StringArray disableKeywords;
-            for (auto submesh : mesh->getSubMeshes())
-            {
-                Material *material = static_cast<Material *>(T3D_MATERIAL_MGR.getResource(submesh.second->getMaterialUUID()));
-                T3D_ASSERT(material != nullptr);
-                ret = material->switchKeywords(enableKeywrods, disableKeywords);
-                if (T3D_FAILED(ret))
-                {
-                    EDITOR_LOG_ERROR("Failed to switch keywords (submesh : %s) ! ERROR [%d]", submesh.second->getName().c_str(), ret);
-                    break;
-                }
-            }
-
-            if (T3D_FAILED(ret))
-            {
-                EDITOR_LOG_ERROR("Failed to switch keywords ! ERROR [%d]", ret);
-                break;
-            }
-            
-            SubMesh *submesh = mesh->getSubMesh(ProjectManager::BUILTIN_CAPSULE_SUBMESH_NAME);
-            geometry->setMeshObject(mesh, submesh);
-
-            // bound component（按 mesh 里的包围体种子创建）
-            createBound(go, geometry, mesh, submesh);
-        } while (false);
-
-        return ret;
-    }
-
-    //--------------------------------------------------------------------------
-
-    void UIHierarchyView::executeCreateCylinder()
-    {
-        do
-        {
-            if (mTreeWidget == nullptr)
-            {
-                EDITOR_LOG_WARNING("Tree widget has not created !");
-                break;
-            }
-
-            ImTreeNode *selection = mTreeWidget->getSelection();
-
-            if (selection == nullptr)
-            {
-                EDITOR_LOG_WARNING("There was no selection !");
-                break;
-            }
-
-            TransformNode *parent = static_cast<TransformNode*>(selection->getUserData());
-            if (parent == nullptr)
-            {
-                EDITOR_LOG_WARNING("The parent of selection is nullptr !");
-                break;
-            }
-
-            // 创建 game object
-            GameObjectPtr go = GameObject::create("Cylinder");
-            if (go == nullptr)
-            {
-                EDITOR_LOG_ERROR("Failed to create GameObject !");
-                break;
-            }
-
-            // 创建 transform node 组件
-            Transform3DPtr node = go->addComponent<Transform3D>();
-            if (node == nullptr)
-            {
-                EDITOR_LOG_WARNING("Failed to add Transform3D component !");
-                break;
-            }
-            
-            parent->addChild(node);
-
-            // 加载圆柱体相关的 geometry 组件
-            TResult ret = createCylinder(go);
-            if (T3D_FAILED(ret))
-            {
-                EDITOR_LOG_WARNING("Failed to create cylinder ! ERROR [%d]", ret);
-                break;
-            }
-
-            // 创建层次结构树节点
-            const auto treeNodeClicked = std::bind(&UIHierarchyView::treeNodeClicked, this, std::placeholders::_1);
-            const auto treeNodeRClicked = std::bind(&UIHierarchyView::treeNodeRClicked, this, std::placeholders::_1);
-            const auto treeNodeDestroy = std::bind(&UIHierarchyView::onTreeNodeDestroy, this, std::placeholders::_1);
-
-            ImTreeNode::CallbackData callbacks(treeNodeClicked, treeNodeRClicked);
-
-            createTreeNode(node, callbacks, treeNodeDestroy);
-
-            // 展开上层节点，聚焦到该节点
-            ImTreeNode *uiNode = static_cast<ImTreeNode*>(parent->getUserData());
-            T3D_ASSERT(uiNode != nullptr);
-            uiNode->expand(false);
-
-            // 新建的节点已成为当前选中项，同步通知 inspector
-            postSelectionChanged(mTreeWidget->getSelection());
-
-            // 通知修改了场景
-            EventParamModifyScene param(true);
-            sendEvent(kEvtModifyScene, &param);
-        } while (false);
-    }
-
-    //--------------------------------------------------------------------------
-
-    TResult UIHierarchyView::createCylinder(GameObject *go)
-    {
-        TResult ret = T3D_OK;
-
-        do
-        {
-            // geometry component
-            GeometryPtr geometry = go->addComponent<Geometry>();
-
-            // 资源门面已挂载工程搜索链（含 builtin），按名字一步加载内置网格
-            MeshPtr mesh = T3D_ASSET_MGR.loadMesh(ProjectManager::BUILTIN_CYLINDER_MESH_NAME);
-            if (mesh == nullptr)
-            {
-                EDITOR_LOG_ERROR("Failed to load cylinder mesh assets !");
-                ret = T3D_ERR_RES_LOAD_FAILED;
-                break;
-            }
-            
-            StringArray enableKeywrods;
-            enableKeywrods.push_back("");
-            StringArray disableKeywords;
-            for (auto submesh : mesh->getSubMeshes())
-            {
-                Material *material = static_cast<Material *>(T3D_MATERIAL_MGR.getResource(submesh.second->getMaterialUUID()));
-                T3D_ASSERT(material != nullptr);
-                ret = material->switchKeywords(enableKeywrods, disableKeywords);
-                if (T3D_FAILED(ret))
-                {
-                    EDITOR_LOG_ERROR("Failed to switch keywords (submesh : %s) ! ERROR [%d]", submesh.second->getName().c_str(), ret);
-                    break;
-                }
-            }
-
-            if (T3D_FAILED(ret))
-            {
-                EDITOR_LOG_ERROR("Failed to switch keywords ! ERROR [%d]", ret);
-                break;
-            }
-            
-            SubMesh *submesh = mesh->getSubMesh(ProjectManager::BUILTIN_CYLINDER_SUBMESH_NAME);
-            geometry->setMeshObject(mesh, submesh);
-
-            // bound component（按 mesh 里的包围体种子创建）
-            createBound(go, geometry, mesh, submesh);
-        } while (false);
-
-        return ret;
-    }
-
-    //--------------------------------------------------------------------------
-
-    void UIHierarchyView::executeCreateQuad()
-    {
-        do
-        {
-            if (mTreeWidget == nullptr)
-            {
-                EDITOR_LOG_WARNING("Tree widget has not created !");
-                break;
-            }
-
-            ImTreeNode *selection = mTreeWidget->getSelection();
-
-            if (selection == nullptr)
-            {
-                EDITOR_LOG_WARNING("There was no selection !");
-                break;
-            }
-
-            TransformNode *parent = static_cast<TransformNode*>(selection->getUserData());
-            if (parent == nullptr)
-            {
-                EDITOR_LOG_WARNING("The parent of selection is nullptr !");
-                break;
-            }
-
-            // 创建 game object
-            GameObjectPtr go = GameObject::create("Quad");
-            if (go == nullptr)
-            {
-                EDITOR_LOG_ERROR("Failed to create GameObject !");
-                break;
-            }
-
-            // 创建 transform node 组件
-            Transform3DPtr node = go->addComponent<Transform3D>();
-            if (node == nullptr)
-            {
-                EDITOR_LOG_WARNING("Failed to add Transform3D component !");
-                break;
-            }
-            
-            parent->addChild(node);
-
-            // 加载四边形相关的 geometry 组件
-            TResult ret = createQuad(go);
-            if (T3D_FAILED(ret))
-            {
-                EDITOR_LOG_WARNING("Failed to create quad ! ERROR [%d]", ret);
-                break;
-            }
-
-            // 创建层次结构树节点
-            const auto treeNodeClicked = std::bind(&UIHierarchyView::treeNodeClicked, this, std::placeholders::_1);
-            const auto treeNodeRClicked = std::bind(&UIHierarchyView::treeNodeRClicked, this, std::placeholders::_1);
-            const auto treeNodeDestroy = std::bind(&UIHierarchyView::onTreeNodeDestroy, this, std::placeholders::_1);
-
-            ImTreeNode::CallbackData callbacks(treeNodeClicked, treeNodeRClicked);
-
-            createTreeNode(node, callbacks, treeNodeDestroy);
-
-            // 展开上层节点，聚焦到该节点
-            ImTreeNode *uiNode = static_cast<ImTreeNode*>(parent->getUserData());
-            T3D_ASSERT(uiNode != nullptr);
-            uiNode->expand(false);
-
-            // 新建的节点已成为当前选中项，同步通知 inspector
-            postSelectionChanged(mTreeWidget->getSelection());
-
-            // 通知修改了场景
-            EventParamModifyScene param(true);
-            sendEvent(kEvtModifyScene, &param);
-        } while (false);
-    }
-
-    //--------------------------------------------------------------------------
-
-    TResult UIHierarchyView::createQuad(GameObject *go)
-    {
-        TResult ret = T3D_OK;
-
-        do
-        {
-            // geometry component
-            GeometryPtr geometry = go->addComponent<Geometry>();
-
-            // 资源门面已挂载工程搜索链（含 builtin），按名字一步加载内置网格
-            MeshPtr mesh = T3D_ASSET_MGR.loadMesh(ProjectManager::BUILTIN_QUAD_MESH_NAME);
-            if (mesh == nullptr)
-            {
-                EDITOR_LOG_ERROR("Failed to load quad mesh assets !");
-                ret = T3D_ERR_RES_LOAD_FAILED;
-                break;
-            }
-            
-            StringArray enableKeywrods;
-            enableKeywrods.push_back("");
-            StringArray disableKeywords;
-            for (auto submesh : mesh->getSubMeshes())
-            {
-                Material *material = static_cast<Material *>(T3D_MATERIAL_MGR.getResource(submesh.second->getMaterialUUID()));
-                T3D_ASSERT(material != nullptr);
-                ret = material->switchKeywords(enableKeywrods, disableKeywords);
-                if (T3D_FAILED(ret))
-                {
-                    EDITOR_LOG_ERROR("Failed to switch keywords (submesh : %s) ! ERROR [%d]", submesh.second->getName().c_str(), ret);
-                    break;
-                }
-            }
-
-            if (T3D_FAILED(ret))
-            {
-                EDITOR_LOG_ERROR("Failed to switch keywords ! ERROR [%d]", ret);
-                break;
-            }
-            
-            SubMesh *submesh = mesh->getSubMesh(ProjectManager::BUILTIN_QUAD_SUBMESH_NAME);
-            geometry->setMeshObject(mesh, submesh);
-
-            // bound component（按 mesh 里的包围体种子创建）
-            createBound(go, geometry, mesh, submesh);
-        } while (false);
-
-        return ret;
-    }
-
-    //--------------------------------------------------------------------------
-
-    void UIHierarchyView::executeCreatePlane()
-    {
-        do
-        {
-            if (mTreeWidget == nullptr)
-            {
-                EDITOR_LOG_WARNING("Tree widget has not created !");
-                break;
-            }
-
-            ImTreeNode *selection = mTreeWidget->getSelection();
-
-            if (selection == nullptr)
-            {
-                EDITOR_LOG_WARNING("There was no selection !");
-                break;
-            }
-
-            TransformNode *parent = static_cast<TransformNode*>(selection->getUserData());
-            if (parent == nullptr)
-            {
-                EDITOR_LOG_WARNING("The parent of selection is nullptr !");
-                break;
-            }
-
-            // 创建 game object
-            GameObjectPtr go = GameObject::create("Plane");
-            if (go == nullptr)
-            {
-                EDITOR_LOG_ERROR("Failed to create GameObject !");
-                break;
-            }
-
-            // 创建 transform node 组件
-            Transform3DPtr node = go->addComponent<Transform3D>();
-            if (node == nullptr)
-            {
-                EDITOR_LOG_WARNING("Failed to add Transform3D component !");
-                break;
-            }
-            
-            parent->addChild(node);
-
-            // 加载平面相关的 geometry 组件
-            TResult ret = createPlane(go);
-            if (T3D_FAILED(ret))
-            {
-                EDITOR_LOG_WARNING("Failed to create plane ! ERROR [%d]", ret);
-                break;
-            }
-
-            // 创建层次结构树节点
-            const auto treeNodeClicked = std::bind(&UIHierarchyView::treeNodeClicked, this, std::placeholders::_1);
-            const auto treeNodeRClicked = std::bind(&UIHierarchyView::treeNodeRClicked, this, std::placeholders::_1);
-            const auto treeNodeDestroy = std::bind(&UIHierarchyView::onTreeNodeDestroy, this, std::placeholders::_1);
-
-            ImTreeNode::CallbackData callbacks(treeNodeClicked, treeNodeRClicked);
-
-            createTreeNode(node, callbacks, treeNodeDestroy);
-
-            // 展开上层节点，聚焦到该节点
-            ImTreeNode *uiNode = static_cast<ImTreeNode*>(parent->getUserData());
-            T3D_ASSERT(uiNode != nullptr);
-            uiNode->expand(false);
-
-            // 新建的节点已成为当前选中项，同步通知 inspector
-            postSelectionChanged(mTreeWidget->getSelection());
-
-            // 通知修改了场景
-            EventParamModifyScene param(true);
-            sendEvent(kEvtModifyScene, &param);
-        } while (false);
-    }
-
-    //--------------------------------------------------------------------------
-
-    TResult UIHierarchyView::createPlane(GameObject *go)
-    {
-        TResult ret = T3D_OK;
-
-        do
-        {
-            // geometry component
-            GeometryPtr geometry = go->addComponent<Geometry>();
-
-            // 资源门面已挂载工程搜索链（含 builtin），按名字一步加载内置网格
-            MeshPtr mesh = T3D_ASSET_MGR.loadMesh(ProjectManager::BUILTIN_PLANE_MESH_NAME);
-            if (mesh == nullptr)
-            {
-                EDITOR_LOG_ERROR("Failed to load plane mesh assets !");
-                ret = T3D_ERR_RES_LOAD_FAILED;
-                break;
-            }
-            
-            StringArray enableKeywrods;
-            enableKeywrods.push_back("");
-            StringArray disableKeywords;
-            for (auto submesh : mesh->getSubMeshes())
-            {
-                Material *material = static_cast<Material *>(T3D_MATERIAL_MGR.getResource(submesh.second->getMaterialUUID()));
-                T3D_ASSERT(material != nullptr);
-                ret = material->switchKeywords(enableKeywrods, disableKeywords);
-                if (T3D_FAILED(ret))
-                {
-                    EDITOR_LOG_ERROR("Failed to switch keywords (submesh : %s) ! ERROR [%d]", submesh.second->getName().c_str(), ret);
-                    break;
-                }
-            }
-
-            if (T3D_FAILED(ret))
-            {
-                EDITOR_LOG_ERROR("Failed to switch keywords ! ERROR [%d]", ret);
-                break;
-            }
-            
-            SubMesh *submesh = mesh->getSubMesh(ProjectManager::BUILTIN_PLANE_SUBMESH_NAME);
-            geometry->setMeshObject(mesh, submesh);
-
-            // bound component（按 mesh 里的包围体种子创建）
-            createBound(go, geometry, mesh, submesh);
-        } while (false);
-
-        return ret;
     }
 
     //--------------------------------------------------------------------------
@@ -1769,7 +1213,7 @@ namespace Tiny3D
 
     bool UIHierarchyView::canRenameSelection() const
     {
-        // ED-06 原地重命名尚未落地；仍注册 F2 占用 Hierarchy 焦点，避免回退到其他面板
+        // ED-09 原地重命名尚未落地；仍注册 F2 占用 Hierarchy 焦点，避免回退到其他面板
         return false;
     }
 
