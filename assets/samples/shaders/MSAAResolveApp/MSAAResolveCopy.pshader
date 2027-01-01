@@ -1,0 +1,31 @@
+// MSAAResolveApp authoritative HLSL fragment shader for direct RT-to-RT material sampling.
+// Samples an offscreen 4x MSAA RenderTexture directly with no explicit blit inserted.
+// Cross-compiled offline by source/Tools/SampleShaderEmbedder/generate_sample_shaders.py via scc.
+
+#pragma fragment frag
+#pragma target 4.0
+
+cbuffer CopyParams : register(b2)
+{
+    float4 gCopyParams; // x = flipV(0/1)
+};
+
+Texture2D<float4> gSourceTex : register(t0);
+SamplerState samplergSourceTex : register(s0);
+
+struct PixelInput
+{
+    float2 uv          : TEXCOORD0;
+    float3 worldPos    : TEXCOORD1;
+    float3 worldNormal : TEXCOORD2;
+};
+
+float4 frag(PixelInput input) : SV_Target
+{
+    float2 uv = input.uv;
+    if (gCopyParams.x > 0.5f)
+    {
+        uv.y = 1.0f - uv.y;
+    }
+    return gSourceTex.Sample(samplergSourceTex, uv);
+}

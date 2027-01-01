@@ -163,6 +163,12 @@ namespace Tiny3D
     D3D11Context::~D3D11Context()
     {
         mCurrentRenderTarget = nullptr;
+        for (uint32_t i = 0; i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i)
+        {
+            mBoundColorBuffers[i] = nullptr;
+        }
+        mBoundColorBufferCount = 0;
+        mBoundMSAASRVs.clear();
 
         // 没被 unmap 认领的请求直接丢掉，staging 由池子统一 Release
         mPendingReadbacks.clear();
@@ -1516,6 +1522,13 @@ namespace Tiny3D
                             static_cast<unsigned long>(hr));
                         break;
                     }
+                    d3dPixelBuffer->D3DResolveFormat = viewFormat;
+                    d3dPixelBuffer->ResolveDirty = false;
+                }
+                else
+                {
+                    d3dPixelBuffer->D3DResolveFormat = DXGI_FORMAT_UNKNOWN;
+                    d3dPixelBuffer->ResolveDirty = false;
                 }
                 
                 // 创建渲染目标视图
@@ -1725,6 +1738,12 @@ namespace Tiny3D
         {
             clearPSUAVs();
         }
+        untrackMSAABuffer(d3dBuffer);
+        for (uint32_t i = 0; i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i)
+        {
+            mBoundColorBuffers[i] = nullptr;
+        }
+        mBoundColorBufferCount = 0;
         bindOutputMerger(0, nullptr, nullptr);
 
         ID3D11ShaderResourceView *nullSRViews[D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT] = {};
@@ -1747,6 +1766,8 @@ namespace Tiny3D
         D3D_SAFE_RELEASE(d3dBuffer->D3DDSView);
         D3D_SAFE_RELEASE(d3dBuffer->D3DResolveTex);
         D3D_SAFE_RELEASE(d3dBuffer->D3DTexture);
+        d3dBuffer->D3DResolveFormat = DXGI_FORMAT_UNKNOWN;
+        d3dBuffer->ResolveDirty = false;
     }
     
     //--------------------------------------------------------------------------
@@ -2001,12 +2022,16 @@ namespace Tiny3D
             d3dPixelBuffer->D3DSRView = tempBuffer->D3DSRView;
             d3dPixelBuffer->D3DRTView = tempBuffer->D3DRTView;
             d3dPixelBuffer->D3DResolveTex = tempBuffer->D3DResolveTex;
+            d3dPixelBuffer->D3DResolveFormat = tempBuffer->D3DResolveFormat;
+            d3dPixelBuffer->ResolveDirty = false;
             d3dPixelBuffer->D3DDSView = tempBuffer->D3DDSView;
             d3dPixelBuffer->D3DUAView = tempBuffer->D3DUAView;
             tempBuffer->D3DTexture = nullptr;
             tempBuffer->D3DSRView = nullptr;
             tempBuffer->D3DRTView = nullptr;
             tempBuffer->D3DResolveTex = nullptr;
+            tempBuffer->D3DResolveFormat = DXGI_FORMAT_UNKNOWN;
+            tempBuffer->ResolveDirty = false;
             tempBuffer->D3DDSView = nullptr;
             tempBuffer->D3DUAView = nullptr;
 
@@ -2339,6 +2364,11 @@ namespace Tiny3D
             const TextureSubresource &depthSub, uint32_t depthReadOnly)
         {
             backupRenderState();
+            for (uint32_t i = 0; i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i)
+            {
+                mBoundColorBuffers[i] = nullptr;
+            }
+            mBoundColorBufferCount = 0;
             // 外挂的 RenderTexture 优先，没有时退回窗口自带的深度模板附件
             ID3D11DepthStencilView *pD3DDSView = (pD3DDepthStencil != nullptr)
                 ? getD3DDSView(pD3DDepthStencil.get(), depthSub, depthReadOnly, "setRenderTarget") : pD3DRenderWindow->D3DDSView;
@@ -2394,6 +2424,11 @@ namespace Tiny3D
             const D3D11PixelBuffer2DPtr &pD3DDepthStencil, const TextureSubresource &depthSub, uint32_t depthReadOnly)
         {
             backupRenderState();
+            for (uint32_t i = 0; i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i)
+            {
+                mBoundColorBuffers[i] = (i < colorBuffers.size()) ? colorBuffers[i] : nullptr;
+            }
+            mBoundColorBufferCount = static_cast<uint32_t>(colorBuffers.size());
             TArray<ID3D11RenderTargetView*> pD3DRTViews(colorBuffers.size(), nullptr);
    
             for (size_t i = 0; i < colorBuffers.size(); ++i)
@@ -2479,6 +2514,11 @@ namespace Tiny3D
 
         auto lambda = [this]()
         { 
+            for (uint32_t i = 0; i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i)
+            {
+                mBoundColorBuffers[i] = nullptr;
+            }
+            mBoundColorBufferCount = 0;
             bindOutputMerger(0, nullptr, nullptr);
             return T3D_OK;
         };
@@ -2607,6 +2647,7 @@ namespace Tiny3D
             if (rtv != nullptr)
             {
                 mD3DDeviceContext->ClearRenderTargetView(rtv, clr);
+                markResolveDirty(pD3DPixelBuffer.get());
             }
             return T3D_OK;
         };
@@ -2660,6 +2701,7 @@ namespace Tiny3D
                 {
                     const float clr[4] = { colors[i].red(), colors[i].green(), colors[i].blue(), colors[i].alpha() };
                     mD3DDeviceContext->ClearRenderTargetView(rtv, clr);
+                    markResolveDirty(pD3DPixelBuffers[i].get());
                 }
             }
             return T3D_OK;
@@ -2723,6 +2765,7 @@ namespace Tiny3D
             {
                 const float clr[4] = { color.red(), color.green(), color.blue(), color.alpha() };
                 mD3DDeviceContext1->ClearView(rtv, clr, &d3dRect, 1);
+                markResolveDirty(pD3DPixelBuffer.get());
             }
             return T3D_OK;
         };
@@ -2773,6 +2816,7 @@ namespace Tiny3D
                 if (rtv != nullptr)
                 {
                     mD3DDeviceContext->ClearRenderTargetView(rtv, clr);
+                    markResolveDirty(pD3DPixelBuffers[i].get());
                 }
             }
             return T3D_OK;
@@ -4729,14 +4773,14 @@ namespace Tiny3D
 
     TResult D3D11Context::setVSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
     {
-        return setPixelBuffers(&ID3D11DeviceContext::VSSetShaderResources, startSlot, buffers, subresources, "setVSPixelBuffers");
+        return setPixelBuffers(SRVStage::kVS, &ID3D11DeviceContext::VSSetShaderResources, startSlot, buffers, subresources, "setVSPixelBuffers");
     }
 
     //--------------------------------------------------------------------------
 
     TResult D3D11Context::setVSStructuredBuffers(uint32_t startSlot, const ShaderResourceBuffers &buffers)
     {
-        return setStructuredBuffers(&ID3D11DeviceContext::VSSetShaderResources, startSlot, buffers);
+        return setStructuredBuffers(SRVStage::kVS, &ID3D11DeviceContext::VSSetShaderResources, startSlot, buffers);
     }
     
     //--------------------------------------------------------------------------
@@ -4833,14 +4877,14 @@ namespace Tiny3D
 
     TResult D3D11Context::setPSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
     {
-        return setPixelBuffers(&ID3D11DeviceContext::PSSetShaderResources, startSlot, buffers, subresources, "setPSPixelBuffers");
+        return setPixelBuffers(SRVStage::kPS, &ID3D11DeviceContext::PSSetShaderResources, startSlot, buffers, subresources, "setPSPixelBuffers");
     }
 
     //--------------------------------------------------------------------------
 
     TResult D3D11Context::setPSStructuredBuffers(uint32_t startSlot, const ShaderResourceBuffers &buffers)
     {
-        return setStructuredBuffers(&ID3D11DeviceContext::PSSetShaderResources, startSlot, buffers);
+        return setStructuredBuffers(SRVStage::kPS, &ID3D11DeviceContext::PSSetShaderResources, startSlot, buffers);
     }
     
     //--------------------------------------------------------------------------
@@ -4936,7 +4980,7 @@ namespace Tiny3D
 
     TResult D3D11Context::setHSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
     {
-        return setPixelBuffers(&ID3D11DeviceContext::HSSetShaderResources, startSlot, buffers, subresources, "setHSPixelBuffers");
+        return setPixelBuffers(SRVStage::kHS, &ID3D11DeviceContext::HSSetShaderResources, startSlot, buffers, subresources, "setHSPixelBuffers");
     }
     
     //--------------------------------------------------------------------------
@@ -5033,7 +5077,7 @@ namespace Tiny3D
 
     TResult D3D11Context::setDSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
     {
-        return setPixelBuffers(&ID3D11DeviceContext::DSSetShaderResources, startSlot, buffers, subresources, "setDSPixelBuffers");
+        return setPixelBuffers(SRVStage::kDS, &ID3D11DeviceContext::DSSetShaderResources, startSlot, buffers, subresources, "setDSPixelBuffers");
     }
     
     //--------------------------------------------------------------------------
@@ -5130,7 +5174,7 @@ namespace Tiny3D
 
     TResult D3D11Context::setGSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
     {
-        return setPixelBuffers(&ID3D11DeviceContext::GSSetShaderResources, startSlot, buffers, subresources, "setGSPixelBuffers");
+        return setPixelBuffers(SRVStage::kGS, &ID3D11DeviceContext::GSSetShaderResources, startSlot, buffers, subresources, "setGSPixelBuffers");
     }
     
     //--------------------------------------------------------------------------
@@ -5227,7 +5271,7 @@ namespace Tiny3D
 
     TResult D3D11Context::setCSPixelBuffers(uint32_t startSlot, const PixelBuffers &buffers, const TextureSubresources &subresources)
     {
-        return setPixelBuffers(&ID3D11DeviceContext::CSSetShaderResources, startSlot, buffers, subresources, "setCSPixelBuffers");
+        return setPixelBuffers(SRVStage::kCS, &ID3D11DeviceContext::CSSetShaderResources, startSlot, buffers, subresources, "setCSPixelBuffers");
     }
     
     //--------------------------------------------------------------------------
@@ -5241,7 +5285,7 @@ namespace Tiny3D
 
     TResult D3D11Context::setCSStructuredBuffers(uint32_t startSlot, const ShaderResourceBuffers &buffers)
     {
-        return setStructuredBuffers(&ID3D11DeviceContext::CSSetShaderResources, startSlot, buffers);
+        return setStructuredBuffers(SRVStage::kCS, &ID3D11DeviceContext::CSSetShaderResources, startSlot, buffers);
     }
 
     //--------------------------------------------------------------------------
@@ -5396,6 +5440,7 @@ namespace Tiny3D
 
         auto lambda = [this](uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ)
         {
+            resolveBoundMSAASRVs(true, "dispatch");
             mD3DDeviceContext->Dispatch(groupCountX, groupCountY, groupCountZ);
             return T3D_OK;
         };
@@ -5416,6 +5461,7 @@ namespace Tiny3D
         // 参数缓冲的引用要活到命令真正执行，靠智能指针而不是裸 COM 指针延寿
         auto lambda = [this](const RenderBufferPtr &argsBuffer, UINT argsOffset)
         {
+            resolveBoundMSAASRVs(true, "dispatchIndirect");
             ID3D11Buffer *pD3DArgs = static_cast<ID3D11Buffer*>(getD3DResource(argsBuffer.get()));
             mD3DDeviceContext->DispatchIndirect(pD3DArgs, argsOffset);
             return T3D_OK;
@@ -5713,7 +5759,9 @@ namespace Tiny3D
 
         auto lambda = [this](uint32_t indexCount, uint32_t startIndex, uint32_t baseVertex)
         {
+            resolveBoundMSAASRVs(false, "render");
             mD3DDeviceContext->DrawIndexed(indexCount, startIndex, baseVertex);
+            markBoundColorBuffersResolveDirty();
             return T3D_OK;
         };
         
@@ -5732,7 +5780,9 @@ namespace Tiny3D
 
         auto lambda = [this](uint32_t vertexCount, uint32_t startVertex)
         {
+            resolveBoundMSAASRVs(false, "render");
             mD3DDeviceContext->Draw(vertexCount, startVertex);
+            markBoundColorBuffersResolveDirty();
             return T3D_OK;
         };
         
@@ -5757,7 +5807,9 @@ namespace Tiny3D
 
         auto lambda = [this](uint32_t indexCount, uint32_t instanceCount, uint32_t startIndex, int32_t baseVertex, uint32_t startInstance)
         {
+            resolveBoundMSAASRVs(false, "renderIndexedInstanced");
             mD3DDeviceContext->DrawIndexedInstanced(indexCount, instanceCount, startIndex, baseVertex, startInstance);
+            markBoundColorBuffersResolveDirty();
             return T3D_OK;
         };
 
@@ -5781,7 +5833,9 @@ namespace Tiny3D
 
         auto lambda = [this](uint32_t vertexCount, uint32_t instanceCount, uint32_t startVertex, uint32_t startInstance)
         {
+            resolveBoundMSAASRVs(false, "renderInstanced");
             mD3DDeviceContext->DrawInstanced(vertexCount, instanceCount, startVertex, startInstance);
+            markBoundColorBuffersResolveDirty();
             return T3D_OK;
         };
 
@@ -5806,8 +5860,10 @@ namespace Tiny3D
 
         auto lambda = [this](const RenderBufferPtr &argsBuffer, UINT argsOffset)
         {
+            resolveBoundMSAASRVs(false, "renderIndexedIndirect");
             ID3D11Buffer *pD3DArgs = static_cast<ID3D11Buffer*>(getD3DResource(argsBuffer.get()));
             mD3DDeviceContext->DrawIndexedInstancedIndirect(pD3DArgs, argsOffset);
+            markBoundColorBuffersResolveDirty();
             return T3D_OK;
         };
 
@@ -5832,8 +5888,10 @@ namespace Tiny3D
 
         auto lambda = [this](const RenderBufferPtr &argsBuffer, UINT argsOffset)
         {
+            resolveBoundMSAASRVs(false, "renderIndirect");
             ID3D11Buffer *pD3DArgs = static_cast<ID3D11Buffer*>(getD3DResource(argsBuffer.get()));
             mD3DDeviceContext->DrawInstancedIndirect(pD3DArgs, argsOffset);
+            markBoundColorBuffersResolveDirty();
             return T3D_OK;
         };
 
@@ -5863,6 +5921,12 @@ namespace Tiny3D
             mD3DDeviceContext->RSSetViewports(mBackupState.ViewportsCount, mBackupState.Viewports);
 
             // 还原所有渲染目标和深度模板。PS UAV 不跨 reset 保留，先清掉再提交
+            for (uint32_t i = 0; i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i)
+            {
+                mBoundColorBuffers[i] = nullptr;
+            }
+            mBoundColorBufferCount = 0;
+            mBoundMSAASRVs.clear();
             clearPSUAVs();
             bindOutputMerger(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, mBackupState.RenderTargetViews, mBackupState.DepthStencilView);
             D3D_SAFE_RELEASE_ARRAY(mBackupState.RenderTargetViews);
@@ -6261,9 +6325,19 @@ namespace Tiny3D
                 return T3D_ERR_INVALID_POINTER;
             }
 
+            auto markCopyDstDirty = [this, &pDst]()
+            {
+                if (pDst != nullptr && pDst->getRHIResource() != nullptr
+                    && pDst->getRHIResource()->getResourceType() == RHIResource::ResourceType::kPixelBuffer2D)
+                {
+                    markResolveDirty(static_cast<D3D11PixelBuffer2D *>(pDst->getRHIResource().get()));
+                }
+            };
+
             if (info.isWholeResource)
             {
                 mD3DDeviceContext->CopyResource(pDstRes, pSrcRes);
+                markCopyDstDirty();
                 return T3D_OK;
             }
 
@@ -6305,6 +6379,7 @@ namespace Tiny3D
                 }
             }
 
+            markCopyDstDirty();
             return T3D_OK;
         };
 
@@ -7048,19 +7123,34 @@ namespace Tiny3D
 
             if (desc.SampleCount > 1)
             {
-                // ResolveSubresource 的目标不能是 STAGING，先落到一张 DEFAULT 上。
-                // MSAA 纹理没有 mip，Resolve 之后子资源恒为 0
-                resolved = acquireResolveTexture(desc.Format, desc.Width, desc.Height);
-                if (resolved == nullptr)
+                D3D11PixelBuffer2D *d3dPB2D = (src->getRHIResource() != nullptr
+                    && src->getRHIResource()->getResourceType() == RHIResource::ResourceType::kPixelBuffer2D)
+                    ? static_cast<D3D11PixelBuffer2D *>(src->getRHIResource().get())
+                    : nullptr;
+                if (d3dPB2D != nullptr && d3dPB2D->D3DResolveTex != nullptr)
                 {
-                    request->CopyResult = T3D_ERR_D3D11_CREATE_TEXTURE2D;
-                    return request->CopyResult;
+                    // 具备内部单采样 Resolve 副本的 MSAA 颜色渲染纹理：按需同步后直接拷贝，避免重复 Resolve 与额外临时分配
+                    ensureResolveUpToDate(d3dPB2D);
+                    srcResource = d3dPB2D->D3DResolveTex;
+                    srcSubresource = 0;
                 }
+                else
+                {
+                    // ResolveSubresource 的目标不能是 STAGING，先落到一张 DEFAULT 上。
+                    // MSAA 纹理没有 mip，Resolve 之后子资源恒为 0
+                    resolved = acquireResolveTexture(desc.Format, desc.Width, desc.Height);
+                    if (resolved == nullptr)
+                    {
+                        request->CopyResult = T3D_ERR_D3D11_CREATE_TEXTURE2D;
+                        return request->CopyResult;
+                    }
 
-                mD3DDeviceContext->ResolveSubresource(resolved, 0, srcResource, srcSubresource, desc.Format);
+                    ScopedD3D11BlitPredicationGuard predGuard(mD3DDeviceContext);
+                    mD3DDeviceContext->ResolveSubresource(resolved, 0, srcResource, srcSubresource, desc.Format);
 
-                srcResource = resolved;
-                srcSubresource = 0;
+                    srcResource = resolved;
+                    srcSubresource = 0;
+                }
             }
 
             ID3D11Resource *staging = acquireStagingTexture(dimension, desc.Format, boxWidth, boxHeight, copyDepth);
@@ -8087,10 +8177,8 @@ namespace Tiny3D
 
                 if (asSource && d3dBuffer->D3DResolveTex != nullptr)
                 {
-                    // MSAA 渲染纹理作为源时先解析到非 MSAA 副本，后续路径按普通纹理处理
-                    D3D11_TEXTURE2D_DESC msaaDesc;
-                    d3dBuffer->D3DTexture->GetDesc(&msaaDesc);
-                    mD3DDeviceContext->ResolveSubresource(d3dBuffer->D3DResolveTex, 0, d3dBuffer->D3DTexture, 0, msaaDesc.Format);
+                    // MSAA 渲染纹理作为源时按需解析到非 MSAA 副本（已同步时跳过重复 Resolve），后续路径按普通纹理处理
+                    ensureResolveUpToDate(d3dBuffer);
                     out.Resource = d3dBuffer->D3DResolveTex;
                 }
                 else
@@ -8318,6 +8406,7 @@ namespace Tiny3D
             && !sameResource && isDirectCopyCompatible(src, dst, false))
         {
             mD3DDeviceContext->CopyResource(dst.Resource, src.Resource);
+            markResolveDirty(dst.RenderTexBuf);
             return T3D_OK;
         }
 
@@ -8389,6 +8478,7 @@ namespace Tiny3D
                         src.Resource, srcSubIdx, pBox);
                 }
             }
+            markResolveDirty(dst.RenderTexBuf);
             return T3D_OK;
         }
 
@@ -8400,6 +8490,7 @@ namespace Tiny3D
             const UINT srcSubIdx = D3D11CalcSubresource(resolvedSrc.mipLevel, resolvedSrc.firstSlice, src.MipLevels);
             const UINT dstSubIdx = D3D11CalcSubresource(resolvedDst.mipLevel, resolvedDst.firstSlice, dst.MipLevels);
             mD3DDeviceContext->ResolveSubresource(dst.Resource, dstSubIdx, src.Resource, srcSubIdx, dst.Format);
+            markResolveDirty(dst.RenderTexBuf);
             return T3D_OK;
         }
 
@@ -8464,6 +8555,7 @@ namespace Tiny3D
                 }
             }
 
+            markResolveDirty(dst.RenderTexBuf);
             return T3D_OK;
         }
 
@@ -8985,7 +9077,7 @@ namespace Tiny3D
     
     //--------------------------------------------------------------------------
 
-    TResult D3D11Context::setPixelBuffers(SetShaderResources setShaderResources, uint32_t startSlot, const PixelBuffers &buffers,
+    TResult D3D11Context::setPixelBuffers(SRVStage stage, SetShaderResources setShaderResources, uint32_t startSlot, const PixelBuffers &buffers,
         const TextureSubresources &subresources, const char *func)
     {
         if (!subresources.empty() && subresources.size() != buffers.size())
@@ -9005,12 +9097,12 @@ namespace Tiny3D
             }
         }
 
-        auto lambda = [this](SetShaderResources setShaderResources, uint32_t startSlot, const PixelBuffers &buffers,
+        auto lambda = [this](SRVStage stage, SetShaderResources setShaderResources, uint32_t startSlot, const PixelBuffers &buffers,
             const TextureSubresources &subresources, const char *func)
         {
             TArray<ID3D11ShaderResourceView*> d3dSRViews(buffers.size(), nullptr);
-        
-            for (uint32_t i = 0 ; i < buffers.size(); ++i)
+
+            for (uint32_t i = 0; i < buffers.size(); ++i)
             {
                 if (subresources.empty())
                 {
@@ -9021,19 +9113,20 @@ namespace Tiny3D
                     d3dSRViews[i] = getD3DSRView(buffers[i].get(), subresources[i], func);
                 }
             }
-            
+
+            trackBoundMSAASRVs(stage, startSlot, static_cast<uint32_t>(buffers.size()), &buffers, d3dSRViews.data());
             (mD3DDeviceContext->*setShaderResources)(startSlot, (UINT)d3dSRViews.size(), d3dSRViews.data());
             return T3D_OK;
         };
-        
-        return ENQUEUE_UNIQUE_COMMAND(lambda, setShaderResources, startSlot, buffers, subresources, func);
+
+        return ENQUEUE_UNIQUE_COMMAND(lambda, stage, setShaderResources, startSlot, buffers, subresources, func);
     }
 
     //--------------------------------------------------------------------------
 
-    TResult D3D11Context::setStructuredBuffers(SetShaderResources setShaderResources, uint32_t startSlot, const ShaderResourceBuffers &buffers)
+    TResult D3D11Context::setStructuredBuffers(SRVStage stage, SetShaderResources setShaderResources, uint32_t startSlot, const ShaderResourceBuffers &buffers)
     {
-        auto lambda = [this](SetShaderResources setShaderResources, uint32_t startSlot, const ShaderResourceBuffers &buffers)
+        auto lambda = [this](SRVStage stage, SetShaderResources setShaderResources, uint32_t startSlot, const ShaderResourceBuffers &buffers)
         {
             TArray<ID3D11ShaderResourceView*> d3dSRViews(buffers.size(), nullptr);
 
@@ -9054,11 +9147,227 @@ namespace Tiny3D
                 }
             }
 
+            // 结构化缓冲区覆盖对应 SRV 槽位时，移除该槽位旧的 MSAA 颜色 RT 追踪记录
+            trackBoundMSAASRVs(stage, startSlot, static_cast<uint32_t>(buffers.size()), nullptr, nullptr);
+
             (mD3DDeviceContext->*setShaderResources)(startSlot, (UINT)d3dSRViews.size(), d3dSRViews.data());
             return T3D_OK;
         };
 
-        return ENQUEUE_UNIQUE_COMMAND(lambda, setShaderResources, startSlot, buffers);
+        return ENQUEUE_UNIQUE_COMMAND(lambda, stage, setShaderResources, startSlot, buffers);
+    }
+
+    //--------------------------------------------------------------------------
+
+    void D3D11Context::markResolveDirty(D3D11PixelBuffer2D *buffer)
+    {
+        if (buffer != nullptr && buffer->D3DResolveTex != nullptr)
+        {
+            buffer->ResolveDirty = true;
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void D3D11Context::markBoundColorBuffersResolveDirty()
+    {
+        for (uint32_t i = 0; i < mBoundColorBufferCount; ++i)
+        {
+            markResolveDirty(mBoundColorBuffers[i]);
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    bool D3D11Context::isBoundAsActiveColorTarget(const D3D11PixelBuffer2D *buffer) const
+    {
+        if (buffer == nullptr)
+        {
+            return false;
+        }
+        for (uint32_t i = 0; i < mBoundColorBufferCount; ++i)
+        {
+            if (mBoundColorBuffers[i] == buffer)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void D3D11Context::ensureResolveUpToDate(D3D11PixelBuffer2D *buffer)
+    {
+        if (buffer == nullptr || buffer->D3DResolveTex == nullptr || buffer->D3DTexture == nullptr
+            || !buffer->ResolveDirty)
+        {
+            return;
+        }
+
+        // 挂起可能处于活跃状态的条件渲染谓词，确保假谓词下不会吞掉按需 Resolve
+        ScopedD3D11BlitPredicationGuard predGuard(mD3DDeviceContext);
+        DXGI_FORMAT resolveFormat = buffer->D3DResolveFormat;
+        if (resolveFormat == DXGI_FORMAT_UNKNOWN)
+        {
+            D3D11_TEXTURE2D_DESC msaaDesc;
+            buffer->D3DTexture->GetDesc(&msaaDesc);
+            resolveFormat = msaaDesc.Format;
+        }
+        mD3DDeviceContext->ResolveSubresource(buffer->D3DResolveTex, 0, buffer->D3DTexture, 0, resolveFormat);
+        buffer->ResolveDirty = false;
+    }
+
+    //--------------------------------------------------------------------------
+
+    void D3D11Context::trackBoundMSAASRVs(SRVStage stage, uint32_t startSlot, uint32_t count,
+        const PixelBuffers *buffers, ID3D11ShaderResourceView * const *srvs)
+    {
+        if (count == 0)
+        {
+            return;
+        }
+
+        const uint32_t endSlot = startSlot + count;
+        if (!mBoundMSAASRVs.empty())
+        {
+            size_t writeIdx = 0;
+            for (size_t i = 0; i < mBoundMSAASRVs.size(); ++i)
+            {
+                const BoundMSAASRV &entry = mBoundMSAASRVs[i];
+                if (entry.stage == stage && entry.slot >= startSlot && entry.slot < endSlot)
+                {
+                    continue;
+                }
+                if (writeIdx != i)
+                {
+                    mBoundMSAASRVs[writeIdx] = entry;
+                }
+                ++writeIdx;
+            }
+            mBoundMSAASRVs.resize(writeIdx);
+        }
+
+        if (buffers == nullptr)
+        {
+            return;
+        }
+
+        for (uint32_t i = 0; i < count && i < buffers->size(); ++i)
+        {
+            PixelBuffer *pb = (*buffers)[i].get();
+            if (pb == nullptr || pb->getRHIResource() == nullptr
+                || pb->getRHIResource()->getResourceType() != RHIResource::ResourceType::kPixelBuffer2D)
+            {
+                continue;
+            }
+            D3D11PixelBuffer2D *d3dBuf = static_cast<D3D11PixelBuffer2D *>(pb->getRHIResource().get());
+            if (d3dBuf->D3DResolveTex != nullptr)
+            {
+                BoundMSAASRV entry;
+                entry.stage = stage;
+                entry.slot = startSlot + i;
+                entry.buffer = d3dBuf;
+                entry.srv = (srvs != nullptr) ? srvs[i] : d3dBuf->D3DSRView;
+                entry.temporarilyUnbound = false;
+                mBoundMSAASRVs.push_back(entry);
+            }
+        }
+    }
+
+    //--------------------------------------------------------------------------
+
+    void D3D11Context::untrackMSAABuffer(const D3D11PixelBuffer2D *buffer)
+    {
+        if (buffer == nullptr || mBoundMSAASRVs.empty())
+        {
+            return;
+        }
+
+        size_t writeIdx = 0;
+        for (size_t i = 0; i < mBoundMSAASRVs.size(); ++i)
+        {
+            if (mBoundMSAASRVs[i].buffer == buffer)
+            {
+                continue;
+            }
+            if (writeIdx != i)
+            {
+                mBoundMSAASRVs[writeIdx] = mBoundMSAASRVs[i];
+            }
+            ++writeIdx;
+        }
+        mBoundMSAASRVs.resize(writeIdx);
+    }
+
+    //--------------------------------------------------------------------------
+
+    void D3D11Context::resolveBoundMSAASRVs(bool isCompute, const char *caller)
+    {
+        if (mBoundMSAASRVs.empty())
+        {
+            return;
+        }
+
+        auto bindStageSlot = [this](SRVStage stage, uint32_t slot, ID3D11ShaderResourceView *srv)
+        {
+            switch (stage)
+            {
+            case SRVStage::kVS: mD3DDeviceContext->VSSetShaderResources(slot, 1, &srv); break;
+            case SRVStage::kHS: mD3DDeviceContext->HSSetShaderResources(slot, 1, &srv); break;
+            case SRVStage::kDS: mD3DDeviceContext->DSSetShaderResources(slot, 1, &srv); break;
+            case SRVStage::kGS: mD3DDeviceContext->GSSetShaderResources(slot, 1, &srv); break;
+            case SRVStage::kPS: mD3DDeviceContext->PSSetShaderResources(slot, 1, &srv); break;
+            case SRVStage::kCS: mD3DDeviceContext->CSSetShaderResources(slot, 1, &srv); break;
+            default: break;
+            }
+        };
+
+        for (size_t i = 0; i < mBoundMSAASRVs.size(); ++i)
+        {
+            BoundMSAASRV &entry = mBoundMSAASRVs[i];
+            if (isCompute)
+            {
+                if (entry.stage != SRVStage::kCS)
+                {
+                    continue;
+                }
+            }
+            else
+            {
+                if (entry.stage == SRVStage::kCS)
+                {
+                    continue;
+                }
+            }
+
+            D3D11PixelBuffer2D *d3dBuf = entry.buffer.get();
+            if (d3dBuf == nullptr || d3dBuf->D3DResolveTex == nullptr)
+            {
+                continue;
+            }
+
+            if (isBoundAsActiveColorTarget(d3dBuf))
+            {
+                if (!entry.temporarilyUnbound)
+                {
+                    T3D_LOG_WARNING(LOG_TAG_D3D11RENDERER,
+                        "%s : MSAA render texture is bound as both active color render target and SRV slot [%u]; temporarily unbinding SRV during this write pass !",
+                        caller, entry.slot);
+                    bindStageSlot(entry.stage, entry.slot, nullptr);
+                    entry.temporarilyUnbound = true;
+                }
+                continue;
+            }
+
+            if (entry.temporarilyUnbound)
+            {
+                bindStageSlot(entry.stage, entry.slot, entry.srv);
+                entry.temporarilyUnbound = false;
+            }
+
+            ensureResolveUpToDate(d3dBuf);
+        }
     }
     
     //--------------------------------------------------------------------------

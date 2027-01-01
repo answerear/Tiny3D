@@ -1,0 +1,126 @@
+#-------------------------------------------------------------------------------
+# This file is part of Tiny3D (Tiny 3D Graphic Rendering Engine)
+#-------------------------------------------------------------------------------
+
+set_project_name(MSAAResolveApp)
+
+if (MSVC)
+    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} /ENTRY:mainCRTStartup ")
+endif (MSVC)
+
+# Setup project include files path
+include_directories(
+    "${TINY3D_PLATFORM_INC_DIR}"
+    "${TINY3D_SYSTEM_INC_DIR}"
+    "${TINY3D_MATH_INC_DIR}"
+    "${TINY3D_FRAMEWORK_INC_DIR}"
+    "${TINY3D_LOG_INC_DIR}"
+    "${TINY3D_UTILS_INC_DIR}"
+    "${TINY3D_CORE_INC_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${SDL2_INCLUDE_DIR}"
+    "${RTTR_INCLUDE_DIR}"
+    )
+
+# Setup project header files
+set_project_files(include ${CMAKE_CURRENT_SOURCE_DIR}/ .h)
+set_project_files(common ${CMAKE_CURRENT_SOURCE_DIR}/../Common/ .h)
+
+# Filter shader header files by platform
+tiny3d_filter_common_sample_shaders(SOURCE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/../Common")
+
+# Setup project source files
+set_project_files(source ${CMAKE_CURRENT_SOURCE_DIR}/ .cpp)
+set_project_files(common ${CMAKE_CURRENT_SOURCE_DIR}/../Common/ .cpp)
+
+if (TINY3D_OS_WINDOWS)
+    add_executable(
+        ${BIN_NAME} WIN32
+        ${SOURCE_FILES}
+        )
+
+    target_link_libraries(
+        ${LIB_NAME}
+        T3DPlatform
+        T3DSystem
+        T3DLog
+        T3DUtils
+        T3DMath
+        T3DFramework
+        T3DCore
+        rttr_core
+        )
+
+    install(TARGETS ${BIN_NAME}
+        RUNTIME DESTINATION bin/debug CONFIGURATIONS Debug
+        LIBRARY DESTINATION bin/debug CONFIGURATIONS Debug
+        ARCHIVE DESTINATION lib/debug CONFIGURATIONS Debug
+        )
+elseif (TINY3D_OS_ANDROID)
+    add_library(${LIB_NAME} SHARED ${SOURCE_FILES})
+
+    target_link_libraries(
+        ${LIB_NAME}
+        T3DPlatform
+        T3DSystem
+        T3DLog
+        T3DUtils
+        T3DMath
+        T3DFramework
+        T3DCore
+        rttr_core
+        )
+elseif (TINY3D_OS_LINUX)
+    add_executable(
+        ${BIN_NAME}
+        ${SOURCE_FILES}
+        )
+
+    target_link_libraries(
+        ${LIB_NAME}
+        T3DPlatform
+        T3DSystem
+        T3DLog
+        T3DUtils
+        T3DMath
+        T3DFramework
+        T3DCore
+        rttr_core
+        )
+elseif (TINY3D_OS_MACOSX)
+    add_executable(
+        ${BIN_NAME}
+        MACOSX_BUNDLE
+        ${SOURCE_FILES}
+        )
+
+    target_link_libraries(
+        ${LIB_NAME}
+        T3DPlatform
+        T3DSystem
+        T3DLog
+        T3DUtils
+        T3DMath
+        T3DFramework
+        T3DCore
+        rttr_core
+        )
+
+    set_target_properties(${BIN_NAME}
+        PROPERTIES
+        XCODE_ATTRIBUTE_LD_RUNPATH_SEARCH_PATHS "@executable_path"
+        )
+
+    tiny3d_setup_macos_sample(${BIN_NAME})
+endif ()
+
+set_property(TARGET ${BIN_NAME} PROPERTY FOLDER "Samples")
+tiny3d_deploy_sample(${BIN_NAME})
+
+tiny3d_enable_reflection(${BIN_NAME}
+    SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}
+    GENERATED_DIR ${TINY3D_GENERATED_BASE_DIR}/Samples/37-MSAAResolveApp/Generated
+    SETTINGS_DIR ${CMAKE_CURRENT_BINARY_DIR}/Reflect
+    BASE_SETTINGS ${CMAKE_SOURCE_DIR}/nmake/Core/Runtime/ReflectionSettings.json
+    EXTRA_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}
+    )

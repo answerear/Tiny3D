@@ -2,7 +2,7 @@
 
 > **登记日期**：2026-11-24
 >
-> **最近复查**：2026-12-31。G-25 已按 RGB24 布局转换、按格式自动 mip 能力、深度 / BC / 整数 / 多 mip blit 契约落地，并经 D3D11 / GL4 的 `20-ComputeApp` K44 与回归 Sample 验证。
+> **最近复查**：2027-01-01。G-24 离屏 MSAA Resolve 与跨 Pass 采样已按「首次读取按需解析（Dirty-Tracked On-Demand Resolve）」契约落地，并经 D3D11 / GL4 的 `20-ComputeApp` K45（44/44）、独立可视化 Sample `37-MSAAResolveApp`（6/6 与双后端截图验收）及 `19-PostProcessingApp` / `23-HDRApp` 回归验证。
 >
 > **定位**：[D3D11 后端接口清单](D3D11-Renderer-Backend-todo.md) 核对接口实现。本文记录支撑 PBR / HDR 的能力、使用限制、跨后端差异和影响这些能力的正确性问题。**决定后续工作时先看 §6，问题证据与验收条件见 §4.2。**
 >
@@ -20,8 +20,8 @@
 
 **G-01～G-19 已有主体实现，但不能整体标为完成。** D3D11 / GL4 的主要场景已有历史验收记录；窗口 Flip 交换链是 D3D11 专项。单项 Sample 通过，并不覆盖错误输入、异步执行、跨 Pass 状态和资源重建。
 
-- **已确认项均已修复**：MRT 附件边界与绑定校验 G-21、纹理失败传播与 resize 回滚 G-22、blit 状态隔离与提交时子资源快照 G-23、动态 CB 写入能力校验 G-13、GL4 重置通知能力判断 G-17、纹理数据布局 / 自动 mip / blit 格式契约 G-25，均已修复并经 D3D11 / GL4 验证。
-- **需专项验证**：离屏 MSAA 直接采样（G-24）、真实受控环境设备重置（G-17）、非主力后端的无效果降级。G-26 / G-27 仅是调研候选，不作为已确认缺陷。
+- **已确认项均已修复**：MRT 附件边界与绑定校验 G-21、纹理失败传播与 resize 回滚 G-22、blit 状态隔离与提交时子资源快照 G-23、动态 CB 写入能力校验 G-13、GL4 重置通知能力判断 G-17、纹理数据布局 / 自动 mip / blit 格式契约 G-25、离屏 MSAA 首次读取按需解析与跨 Pass 直接采样 G-24，均已修复并经 D3D11 / GL4 验证。
+- **需专项验证**：真实受控环境设备重置（G-17）、非主力后端的无效果降级。G-26 / G-27 仅是调研候选，不作为已确认缺陷。
 - **原有功能待办**：sRGB 后缓冲、HDRI / BC6H、普通纹理运行时 mip、SampleMask、G-20 各项、`CascadedShadowApp` 与 RenderDoc 抓帧。内置材质与延迟管线另见 [引擎能力清单](Tiny3D-Capability-Status-todo.md)。
 - **已完成的迁移**：§7.1 所列六个 Sample 已迁至 Core；G-16 由 `30-ClearColorMRTApp` 与 `20-ComputeApp` K38 分工。旧版性能及验收数字只作历史基线。
 
@@ -41,7 +41,7 @@
 | 软粒子、贴花（边测深度边采样深度） | ✅ 可用（D3D11、GL4） | — |
 | GPU 性能分析、RenderDoc 分组、遮挡剔除原语 | ✅ D3D11 / GL4 可用，Core 已利用历史可见性 | G-08 缺抓帧记录；G-13 旧版耗时不可直接套用 |
 | 字体 / 图集 / 流式纹理 CPU 更新 | ⚠️ G-15 常用格式与行距已有验证；RGB24 创建 / 更新 / 读回已在 G-25 做 3↔4 字节转换 | 流式驻留控制见 G-20 |
-| 离屏 MSAA RT 直接采样 | 🔍 后处理有显式解析路径 | 材质与多相机跨 Pass 采样见 G-24 |
+| 离屏 MSAA RT 直接采样 | ✅ 可用（37-MSAAResolveApp、20-ComputeApp K45，D3D11 / GL4） | GLES3 代码已同步但本机未编译未运行；深度 MSAA 不走颜色 Resolve 路径 |
 | 大场景深度精度（Reversed-Z） | ✅ 可用（33-ReversedZApp，D3D11 / GL4；Vulkan / GLES3 / Metal 已实现） | — |
 | 显存 / 带宽效率 | ⚠️ BC 已可用 | 移动端 ETC2 / ASTC 见 GAP-10；显存预算查询见 G-20 |
 | 设备丢失 / 驱动重置 | ⚠️ D3D11 / GL4 检测与 Core 上报均已实现（GL4 已核对 WGL 扩展与 `GL_LOSE_CONTEXT_ON_RESET` 一致策略并实机验证） | K39 覆盖健康态与 Mock，未覆盖受控环境真实 TDR 重置；在线重建另立专题（G-17） |
@@ -424,11 +424,34 @@
 
 ### G-24 离屏 MSAA Resolve 与跨 Pass 采样（P1）
 
-**🔍 已有部分路径，直接采样待实机验证。关联 G-09 / G-14 / G-19。**
+**✅ 已修复并验证（D3D11 / GL4 RHI 线程模式均通过；GLES3 已同步代码但本机未编译未运行；Vulkan / Metal 本次未改动未运行）。关联 G-09 / G-14 / G-19。**
 
-- D3D11 的 `buildRenderTextureResources` 将 MSAA 颜色 RT 的普通 SRV 建在 `D3DResolveTex` 上。`resolveBlitEndpoint` 作源时会解析，`ForwardRenderPipeline::resolveIfMultisampled` 也有后处理路径；`getD3DSRView` 本身只取视图。窗口 Present、显式 blit 或 staging 读回正确，不能证明普通材质读到了最新副本。
-- **先验证再决定**：相机 A 每帧交替写不同颜色，相机 B 直接在材质中采样，不插入会隐式解析的 blit；读回 B 的输出，与显式解析对照。再测同帧「写 → 读 → 再写 → 再读」、1× / 4× 及 resize，记录 D3D11 / GL4 差异。
-- **决策点**：根据结果选择 Pass 结束解析、首次读取按需解析或显式接口；明确格式与采样数支持、重复解析开销。深度解析需另定采样或归约规则，不沿用颜色解析假设。
+- **修改前实机基线（2027-01-01，`20-ComputeApp` 新增 `K45_OffscreenMSAAResolveContract`）**：
+  - 在未修改后端前，先跑纯 RHI 契约用例 `K45`（无 blit 跨 Pass 直接材质采样、同帧「写 1→读 1→再写 2→再读 2」、1× vs 4× 斜边抗锯齿、2-MRT 4× MSAA、假谓词、Resize 等）：
+    - **D3D11 修改前**：`43 passed, 1 failed`（K45 17 项子检查失败）；因普通 SRV 建在 `D3DResolveTex` 上而仅在 `resolveBlitEndpoint` / `map` 中解析，未先 `blit` 直接采样导致 **Round1 读出全黑 `(0,0,0)`、Round2 读出 1 帧滞后旧值**，同帧二次写入读回仍停留在上一轮数据；
+    - **GL4 修改前**：`43 passed, 1 failed`（K45 17 项子检查失败）；因普通着色器采样绑定在 `GLResolveTex` 上而没有任何自动 Resolve 路径，不先 `blit` 直接采样时 **恒全黑 `(0,0,0)`**。
+- **架构决策（首次读取按需解析 / Dirty-Tracked On-Demand Resolve）**：
+  - 不新增冗余 RHI 虚函数；保持 `RHIContext` 对上层透明语义（与 Metal 既有自动解析目标对齐），显式解析到独立目标继续沿用 `T3D_GRAPHICS.blit` / `RHIContext::blit`。
+  - **脏标记语义**：每个具备内部单采样 Resolve 副本的 MSAA 颜色 RT（非深度、非整数、`sampleCount > 1`）维护 `ResolveDirty` 布尔位（仅 RHI 线程访问）。
+    - **置脏（写入点）**：`clearColor*`、`render*`（对当前绑定的全部可写颜色附件统一置脏）、`blit` 作目标、`copyTexture` 作目标；`resizeRenderTexture` 成功重建后重置为 `false`，失败回滚保留原状态。
+    - **清脏（按需读取点）**：在 `render*` / `dispatch*` 执行前检查当前着色器阶段绑定的可 Resolve MSAA 颜色 RT；若该 RT 正挂在当前可写颜色附件上则临时解绑该 SRV / 纹理单元以防止读写自采样 Hazard（切走 RT 后自动恢复，无需调用方重绑 SRV），否则当 `ResolveDirty == true` 时挂起条件渲染谓词并在完整状态隔离下执行一次硬件 Resolve 并清脏；`blit` 作源与 `map` 读回复用同一 `ensureResolveUpToDate`，连续多次读取零重复 Resolve。
+  - **格式、采样数与深度边界**：整数格式不支持 MSAA 颜色 Resolve（沿用 G-01 在 `checkRenderTextureFormat` 拒绝）；浮点（如 `RGBA16F`）与 `sRGB`（如 `RGBA8_SRGB`）按对应线性 / sRGB 视图格式硬件解析；深度 MSAA 不走颜色 Resolve 路径（保持深度测试与显式深度读取语义独立，待深度采样专题另定）。
+- **后端实现**：
+  - **D3D11**（`T3DD3D11RenderBuffer.h`、`T3DD3D11Context.h/.cpp`）：`D3D11PixelBuffer2D` 新增 `D3DResolveFormat` / `ResolveDirty`；`D3D11Context` 追踪 `mBoundColorBuffers` 与全着色器阶段（VS / HS / DS / GS / PS / CS）`mBoundMSAASRVs`（含 `temporarilyUnbound` 以在切走 RTV 后自动恢复），覆盖 `clearColor*`、6 个 `render*`、`dispatch*`、`doBlit`、`copyTexture`、`resolveBlitEndpoint` 与 `map`，解析过程用 `ScopedD3D11BlitPredicationGuard` 挂起谓词。
+  - **GL4**（`T3DGL4RenderBuffer.h`、`T3DGL4Context.h/.cpp`）：`GL4PixelBuffer2D` 新增 `GLWidth` / `GLHeight` / `ResolveDirty`；`ensureResolveUpToDate` 使用 `mScratchReadFBO` 挂 `GLTexture` 通过 `glBlitFramebuffer` 解析到 `GLResolveFBO`，挂起 `mCurrentPredicate` 并通过 `ClearMaskGuard(GL_COLOR_BUFFER_BIT)` 与 `syncFramebufferSRGB()` 完整隔离和恢复 FBO / scissor / colorMask / sRGB / 谓词；在 `bindPendingTextures(program)` 早退之前按 `mProgramSamplerUnits[program]` 触发按需解析或拦截自采样 Hazard，覆盖 `clearColor*`、6 个 `glDraw*`、`copyTexture`、`map` 与 `doBlit`。
+  - **GLES3**（`T3DGLES3RenderBuffer.h`、`T3DGLES3Context.h/.cpp`）：按与 GL4 相同模式补齐 `GLWidth` / `GLHeight` / `ResolveDirty`、`mBoundColorBuffers`、`mBoundMSAATexUnits`、`ensureResolveUpToDate` 及全部写/读触发点，并修正 `setRenderTarget` 多附件 MSAA 挂载。
+- **验证（2027-01-01）**：
+  - 编译通过（0 error）：`T3DCore`、`T3DCoreEditor`、`D3D11Renderer`、`D3D11RendererEditor`、`GL4Renderer`、`GL4RendererEditor`、`VKRenderer`、`20-ComputeApp`、`37-MSAAResolveApp`。
+  - **纯 RHI 契约验证（`20-ComputeApp` 新增 `K45_OffscreenMSAAResolveContract`，RHI 线程模式）**：
+    - 覆盖 10 项子验证：帧间交替写无 blit 直采 vs 显式 blit 对照、同帧「写 1→读 1→再写 2→再读 2」（不重绑 PS SRV）、1× vs 4× 中心斜边亚像素灰阶、连续多次读一致、RGBA16F / RGBA8_SRGB / UINT 拒绝、2-MRT 4× MSAA、动态 resize 与非法 resize 回滚、假谓词不吞 Resolve、活跃 RTV+SRV Hazard 隔离与切走后自动恢复、4× 深度+颜色 RT。
+    - **D3D11**：`44 passed, 0 failed, 0 skipped`（`Round1 direct=(217,51,25,255) explicit=(217,51,25,255)`、`Round2 direct=(25,204,178,255)`、`SameFrame pass1=(255,0,0) pass2=(0,255,0)`、`Diagonal center 1x=(0,0,0) 4x=(127,127,127)`、`RGBA16F=(2.500,0.500,0.250)`、`RGBA8_SRGB=(128,64,192)`、`2-MRT att0=(229,25,204) att1=(242,191,25)`，D3D11 Debug Layer 零新增错误）；
+    - **OpenGL 4**：`44 passed, 0 failed, 0 skipped`（全部读回像素与 D3D11 逐通道完全一致，零 GL Error）。
+  - **独立可视化 Sample 验收（新建 `37-MSAAResolveApp`，纯 Core 门面 + 离线跨编译 Shader）**：
+    - **Direct3D11**：`6 passed, 0 failed, 0 skipped`（`C02 meanAbsDiff=0.000 brightPixels=27023`、`C03 frame3=(224,61,36) frame4=(31,209,143)`、`C04 pass1Corner=(15,51,112) pass2Corner=(97,36,13)`、`C05 edgeDiffPixels=3742`、`C06 resized=48x32 center=(61,143,240)`），0 error；
+    - **OpenGL 4**：`6 passed, 0 failed, 0 skipped`（`C02 meanAbsDiff=0.000 brightPixels=26960`、`C03 frame3=(224,61,36) frame4=(31,209,143)`、`C04 pass1Corner=(15,51,112) pass2Corner=(97,36,13)`、`C05 edgeDiffPixels=3733`、`C06 resized=48x32 center=(61,143,240)`），0 error；
+    - 双后端人眼截图验收：上排高架三联大屏（翡翠绿 4× 直采 = 天蓝 4× 显式 Blit，相对橙红 1× 单采样斜杆与斜条纹锯齿明显平滑）与下排导播台双联小屏（左冷蓝广角写 1→读 1、右暖橙特写再写 2→再读 2）画面完整居中、方向正向、双后端一致。
+  - **回归验证**：`19-PostProcessingApp`、`23-HDRApp` 在 D3D11 与 OpenGL 4 下均正常启动渲染与退出（`ExitCode=0, Errors=0`）。
+  - **未验证 / 剩余限制**：单线程模式（`T3D_ENABLE_RHI_THREAD=0`）未重跑；GLES3 代码已同步但本机无 Android 工具链未编译未运行；Vulkan / Metal 本次未改动未实机运行；深度 MSAA 采样与自定义归约不在本条范围。
 
 ### G-25 纹理数据布局、自动 mip 与 blit 格式契约（P1）
 
@@ -504,7 +527,7 @@
 | P1-1a | G-13 | ✅ 已完成（D3D11 / GL4 单线程与 RHI 线程双模式验证；Vulkan 仅编译，GLES3 / Metal 已同步代码但未编未跑） | `20-ComputeApp` K43（42/42 × 单/多线程 × D3D11/GL4）、`26-OcclusionCullingApp --check-culling`（D3D11 0/102、GL4 0/107） |
 | P1-1b | G-17 | ✅ GL4 重置通知策略与能力判断已修复（D3D11 / GL4 单线程与 RHI 线程双模式验证；真实受控 TDR 与在线重建另立专题） | `20-ComputeApp` K39（42/42 × 单/多线程 × D3D11/GL4）、GL4 dummy/window 实测 `GL_LOSE_CONTEXT_ON_RESET` 一致性、`29-TextureUpdateApp`（GL4 17/17） |
 | P1-2 | G-25 | ✅ 已完成（D3D11 / GL4 RHI 线程模式验证；单线程与 Vulkan / GLES3 / Metal 未实机跑） | `20-ComputeApp` K44（43/43 × D3D11/GL4）、`29-TextureUpdateApp`（D3D11 18/18、GL4 17/17）、`25-PointLightShadowApp`、`32-HiZOcclusionApp`（提交/负向 11 PASS，读回因 map 时序 SKIP） |
-| P1-3 | G-24 | 先验证直接采样，再决定是否新增 Resolve 契约 | 多相机、材质直采、显式解析对照 |
+| P1-3 | G-24 | ✅ 已完成（D3D11 / GL4 RHI 线程模式验证；GLES3 代码已同步但未编未跑，单线程与 Vulkan / Metal 未实机跑） | `20-ComputeApp` K45（44/44 × D3D11/GL4）、`37-MSAAResolveApp`（6/6 + 双后端截图验收）、`19-PostProcessingApp`、`23-HDRApp` |
 | 按需 | G-20、既有未完项 | 保守光栅化等七项分别决策；另保留 sRGB 输出、HDRI / BC6H、SampleMask、普通纹理 mip | `CascadedShadowApp`、RenderDoc 记录、跨后端降级仍待补验 |
 | 调研 | G-26、G-27 | 先整理现有语义、收益与未覆盖场景，再决定是否立项 | 不以调研候选阻塞已确认的问题 |
 
@@ -559,6 +582,7 @@
 | `29-TextureUpdateApp` | 6 展台动态纹理数字展厅（2D 动态看板、多 Mip 局部画布、BC3 块更新、2DArray 切页、3D 体积切片、Cubemap 双反射球） | G-15（+ GPU 读回冒烟） | ✅ 已有（D3D11 / GL4 实机与读回自检通过） |
 | `32-HiZOcclusionApp` | 黄昏海港码头与集装箱货场（龙门吊、红白灯塔、穿梭巡检无人机、指挥中心高架双路实时监控巨幕） | G-19（`copyTexture` 子资源/子区域拷贝 + 硬件 Min/Max 归约采样器 Hi-Z 金字塔） | ✅ 已有（D3D11 / GL4 实机画面一致与读回自检 23/23 通过） |
 | `33-ReversedZApp` | 高空海峡大桥与远山航空观测站（0.05m～50km 百万级近远比、双塔斜拉大桥、3.5km 空港跑道与摩天大楼幕墙、11km 雪山、高架双联实时望远对比巨幕） | G-18（Reversed-Z 跨后端统一、`glClipControl(GL_ZERO_TO_ONE)`、浮点深度与大场景远距精度） | ✅ 已有（D3D11 / GL4 实机画面一致与读回自检 9/9 通过） |
+| `37-MSAAResolveApp` | 广播导播室与虚拟演播厅（上排高架三联大屏 4× 直采 / 4× 显式 Blit / 1× 单采样实时对比 + 下排双联小屏共享同一张 4× MSAA RT 同帧「写 1→读 1→再写 2→再读 2」） | G-24（离屏 MSAA 首次读取按需解析、零 blit 跨 Pass 材质直接采样、同帧反复读写与 Resize） | ✅ 已有（D3D11 / GL4 实机画面一致与读回自检 6/6 通过） |
 
 ### 7.3 各 Sample 的场景与检查点
 
@@ -813,6 +837,24 @@
 
 **当前进度（覆盖 G-18）**：`source/Samples/33-ReversedZApp` 已实现并接入 `source/Samples/CMakeLists.txt`，D3D11 与 GL4 实机运行并多视角人眼截图验收上述 4 项检查点全部成立且双后端画面一致；第 3 帧触发、第 6 帧完成 9 项契约与 GPU 读回自检，D3D11 与 GL4 均 `PASS=9, FAIL=0, SKIP=0`（`C07` 3500 m 处相距 0.20 m 双板读回：Reversed-Z `green=576/576, redBleed=0` vs Standard-Z D24 `green=0, redBleed=576`；`C08` 天空盒远平面遮挡 `centerOccluded=576/576, cornersSky=4/4`；`C09` 主相机自动选用 `E_PF_D32_FLOAT_S8X24_UINT`）。回归验证：`12-ShadowApp`、`25-PointLightShadowApp`、`27-SoftParticleApp`、`16-SkyboxApp` 在 D3D11 与 GL4 截图无回归，`20-ComputeApp` 均 `38 passed, 0 failed, 0 skipped`。
 
+#### `37-MSAAResolveApp`：广播导播室与虚拟演播厅（G-24）
+
+**场景**：一座设有高架金属龙门架与导播控制台的广播导播室，实时监看隔离层中的两座旋转虚拟演播厅（演播厅 A 为高对比白/金星轨旋转雕塑、珊瑚红细针阵列与高频斜条纹标定板；演播厅 B 为暖橙琥珀特写雕塑）。主相机首 4 秒停留在全景正中机位完整展现五块监视器屏幕，随后沿 4 路点 Catmull-Rom 路径平滑推近左/中大屏、中/右大屏与下排导播台双联小屏。全程仅使用 Core 门面（`Camera` + `RenderTexture` + `RenderTarget` + `Material` + `T3D_GRAPHICS.blit`，零直调 `RHIContext`），Shader 离线跨编译覆盖 `hlsl` / `gl4` / `gles3` / `msl_osx` / `msl_ios`。
+
+**功能怎么用上**：
+
+- 上排三联高架大屏同机位渲染演播厅 A：左大屏（翡翠绿顶条）直接将 4× MSAA 颜色 RT `Studio_MSAA4x_DirectSrc` 绑给监视器材质（**全程零 `blit`**，靠 RHI 首次读取按需解析自动同步最新像素）；中大屏（天蓝顶条）在 `onPostRender` 中显式调用 `T3D_GRAPHICS.blit` 解析到单采样 RT 作严格逐像素对照；右大屏（橙红顶条）使用 1× 单采样 RT 凸显抗锯齿差异；
+- 下排导播台双联小屏共用**同一张** 4× MSAA RT `Shared_Dynamic_MSAA4x`，按相机顺序在同帧内执行「Order 14 写 1（冷蓝广角）→ Order 15 材质直采读 1 → Order 16 再写 2（覆写暖橙特写）→ Order 17 材质直采读 2」。
+
+| 检查点 | 正确的效果 | 出错时通常看到 |
+|---|---|---|
+| 4× MSAA 零 blit 材质直采 vs 显式 blit（G-24） | 上排左屏（翡翠绿）与中屏（天蓝）画面亮度、动态旋转节奏与边缘平滑度完全一致，无黑屏、无静止卡帧、无 1 帧滞后 | 左屏全黑（GL4 未解析）或比中屏慢 1 帧 / 停留在旧画面（D3D11 脏副本未按需解析） |
+| 4× MSAA vs 1× 抗锯齿差异（G-24） | 上排左/中屏（4×）的细长星轨杆与高频斜条纹边缘柔和连贯，右屏（1×）明显出现阶梯锯齿与闪烁 | 三块大屏锯齿完全一致（MSAA 未生效或 Resolve 回退成单采样点取） |
+| 同帧共享 4× RT 双写双读（G-24） | 下排左屏（青色）实时显示冷蓝广角星轨、右屏（琥珀橙）同帧实时显示暖橙特写雕塑，互不串色、同步旋转 | 下排双屏内容相同（二次写入未置脏导致读 2 命中陈旧 Resolve 缓存）或其中一屏全黑 |
+| 跨后端一致性（D3D11 / GL4） | D3D11 与 GL4 五块监视器朝向、色彩与动态表现完全一致，日志 0 error | GL4 监视器画面倒置、黑屏或报错 |
+
+**当前进度（覆盖 G-24）**：`source/Samples/37-MSAAResolveApp` 已实现并接入 `source/Samples/CMakeLists.txt`，D3D11 与 GL4 实机运行（~220 FPS）并人眼截图验收上述 4 项检查点全部成立且双后端一致；第 2～6 帧完成 6 项纯 Core 门面 GPU 读回自检，D3D11 与 GL4 均 `6 passed, 0 failed, 0 skipped`（`C02` 4× 直采 vs 显式 Blit `meanAbsDiff=0.000`、`C03` 帧 3/4 交替写无滞后、`C04` 同帧冷蓝/暖橙双写双读、`C05` 4× vs 1× 边缘差异像素 `3742` / `3733`、`C06` `resize(48, 32)` 后直采读回精确匹配）。
+
 ### 7.4 补充的数据校验
 
 > 本节为历史验收记录，数值校验只补充画面。新增可视化能力按 §7.1 / §7.2 独立建样例；纯 RHI 负向契约与无画面的状态机按 §7.1 第 11 条例外处理。`20-ComputeApp` 的 36 / 37 / 38 是不同时点全套用例统计，不是 K37 / K38 / K39 各自的断言数。
@@ -833,6 +875,7 @@
 | G-22 | `20-ComputeApp` K41 | 非法 Cube/CubeArray 与 1D/2D/3D/RT 超长 mip 链同步拒绝与同名重试；`65536×65536` 真实后端创建失败（单线程直接返回 `nullptr`；RHI 线程 `kPending → kFailed / isInvalidated()`、失败通知、`getResource` 屏蔽、7 类消费 API 拒绝、同名自动驱逐缓存重试并渲染读回）；自动完整 mip 链 `1024²→256²→1024²`（`11→9→11` 级 + 底级 mip 读回）；显式 mip 超限拒绝且不提前返回；Cube 非正方形及 `65536×65536` 真实后端 `resize` 失败事务性回滚（原尺寸、原 GPU 像素内容、原 SRV 缩放 blit、原 RTV 继续绘制全验证，合法重试成功）。**已实现（单线程与 RHI 线程双模式）**：D3D11 与 GL4 四组组合均 `40/40` PASS；回归 `29-TextureUpdateApp`（D3D11 18/18、GL4 17/17）与 `25-PointLightShadowApp` 均通过 |
 | G-23 | `20-ComputeApp` K42 | 3-MRT + 非零偏移（256B 对齐）PS b0 + 缩放/跨格式 blit（含独立目标与直接 blit 到当前绑定 MRT attachment 0）后不重绑直接绘制逐附件读回；GS 隔离 + 跨阶段/高槽位冲突 SRV（VS `t0` / PS `t0` / PS `t9`）暂清与恢复；PS UAV `u1` 保留 + 冲突 CS UAV `u0` 暂清与恢复；假谓词下缩放与直接拷贝 blit 均无条件执行且原谓词保持生效；提交时子资源快照（目标 RT / 源 RT 连续换面及全零 `{0,0,0,0}` 6 面 Cube 默认态快照后立刻改单面，未选面与未选 mip 不被污染）。**已实现（单线程与 RHI 线程双模式）**：D3D11 与 GL4 四组组合均 `41/41` PASS，K42 期间 D3D11 Debug Layer 与 GL4 Debug Context 均 0 新增警告；回归 `31-ReflectionProbeApp` D3D11 与 GL4 均 `8/8` PASS |
 | G-25 | `20-ComputeApp` K44 | RGB24 / BGR24 奇数宽、padding 行距与局部上传逐字节往返；RGBA8 自动 mip 成功、无标志调用失败、UINT 格式创建失败；深度整面成功 / 局部失败；BC 对齐成功 / 非对齐失败 / 边缘 mip 整面成功；整数同尺寸 blit 读回成功、缩放失败；默认整资源与显式 `mipCount > 1` 逐级拷贝，局部多 mip 拒绝。**已实现（RHI 线程模式）**：D3D11 与 GL4 全套均 `43/43` PASS；回归 `29-TextureUpdateApp`（D3D11 18/18、GL4 17/17）、`25-PointLightShadowApp` Cube mip 0 / mip 2 读回 `[PASS]`；`32-HiZOcclusionApp` 提交与负向 11 PASS，GPU 读回因 `map()` 时序 SKIP |
+| G-24 | `37-MSAAResolveApp` / `20-ComputeApp` K45 | `37-MSAAResolveApp` 第 2～6 帧纯 Core 门面 6 项自检（`C01` 4× 能力位、`C02` 4× 无 blit 直采 vs 显式 blit `meanAbsDiff=0.000`、`C03` 帧间交替写无 1 帧滞后、`C04` 同帧共享 4× RT 写 1 读 1 再写 2 再读 2、`C05` 4× vs 1× 边缘抗锯齿差异、`C06` `resize(48,32)` 后直采）；`20-ComputeApp` K45 补充 10 项纯 RHI 契约（含不重绑 SRV 同帧二次写入、中心斜边亚像素灰阶 `1x=(0,0,0)` vs `4x=(127,127,127)`、`RGBA16F` / `RGBA8_SRGB` / `UINT` 拒绝、2-MRT 4× MSAA、假谓词、活跃 RTV+SRV Hazard 隔离与切走后自动恢复、非法 resize 回滚、4× 深度+颜色 RT）。**已实现（RHI 线程模式）**：D3D11 与 GL4 下 `37-MSAAResolveApp` 均 `6/6` PASS（双后端截图验收一致），`20-ComputeApp` 全套均 `44/44` PASS；回归 `19-PostProcessingApp` 与 `23-HDRApp` 均 0 error |
 
 ### 7.5 场景资源从哪来
 

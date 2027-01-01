@@ -137,6 +137,15 @@
       "managedPattern": "ReversedZShaders_*.h"
     },
     {
+      "id": "MSAAResolveApp",
+      "sample": "MSAAResolveApp",
+      "outputDir": "source/Samples/37-MSAAResolveApp/Generated",
+      "filePrefix": "MSAAResolveShaders",
+      "linkage": "internal",
+      "namespace": "Tiny3D::MSAAResolveGenerated",
+      "managedPattern": "MSAAResolveShaders_*.h"
+    },
+    {
       "id": "HiZOcclusionApp",
       "sample": "HiZOcclusionApp",
       "outputDir": "source/Samples/32-HiZOcclusionApp/Generated",
@@ -2459,6 +2468,70 @@
         "spirv": { "status": "unsupported", "reason": "Vulkan renderer lacks compute shader support (createComputeShader unimplemented, compute=0); HDRApp falls back to pixel shader bloom." },
         "msl_macos": { "status": "unsupported", "reason": "Metal compute UAV reflection is not yet implemented; HDRApp falls back to pixel shader bloom." },
         "msl_ios": { "status": "unsupported", "reason": "Metal compute UAV reflection is not yet implemented; HDRApp falls back to pixel shader bloom." }
+      }
+    },
+    {
+      "sample": "MSAAResolveApp",
+      "output": "MSAAResolveApp",
+      "id": "msaa_resolve_scene_vs",
+      "source": "assets/samples/shaders/MSAAResolveApp/MSAAResolveScene.vshader",
+      "stage": "vertex",
+      "entry": "vert",
+      "symbol": "MSAA_RESOLVE_SCENE_VS",
+      "targets": ["hlsl", "glsl", "essl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "spirv": { "status": "unsupported", "reason": "Vulkan backend currently forces VK_SAMPLE_COUNT_1_BIT and does not support offscreen MSAA render textures yet." },
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 device in current Windows environment." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current Windows environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current Windows environment." }
+      }
+    },
+    {
+      "sample": "MSAAResolveApp",
+      "output": "MSAAResolveApp",
+      "id": "msaa_resolve_surface_ps",
+      "source": "assets/samples/shaders/MSAAResolveApp/MSAAResolveSurface.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "MSAA_RESOLVE_SURFACE_PS",
+      "targets": ["hlsl", "glsl", "essl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "spirv": { "status": "unsupported", "reason": "Vulkan backend currently forces VK_SAMPLE_COUNT_1_BIT and does not support offscreen MSAA render textures yet." },
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 device in current Windows environment." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current Windows environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current Windows environment." }
+      }
+    },
+    {
+      "sample": "MSAAResolveApp",
+      "output": "MSAAResolveApp",
+      "id": "msaa_resolve_monitor_ps",
+      "source": "assets/samples/shaders/MSAAResolveApp/MSAAResolveMonitor.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "MSAA_RESOLVE_MONITOR_PS",
+      "targets": ["hlsl", "glsl", "essl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "spirv": { "status": "unsupported", "reason": "Vulkan backend currently forces VK_SAMPLE_COUNT_1_BIT and does not support offscreen MSAA render textures yet." },
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 device in current Windows environment." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current Windows environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current Windows environment." }
+      }
+    },
+    {
+      "sample": "MSAAResolveApp",
+      "output": "MSAAResolveApp",
+      "id": "msaa_resolve_copy_ps",
+      "source": "assets/samples/shaders/MSAAResolveApp/MSAAResolveCopy.pshader",
+      "stage": "fragment",
+      "entry": "frag",
+      "symbol": "MSAA_RESOLVE_COPY_PS",
+      "targets": ["hlsl", "glsl", "essl", "msl_macos", "msl_ios"],
+      "exceptions": {
+        "spirv": { "status": "unsupported", "reason": "Vulkan backend currently forces VK_SAMPLE_COUNT_1_BIT and does not support offscreen MSAA render textures yet." },
+        "essl": { "status": "unverified", "reason": "No Android/GLES3 device in current Windows environment." },
+        "msl_macos": { "status": "unverified", "reason": "No macOS hardware in current Windows environment." },
+        "msl_ios": { "status": "unverified", "reason": "No iOS hardware in current Windows environment." }
       }
     }
   ]

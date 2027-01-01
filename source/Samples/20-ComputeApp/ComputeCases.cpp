@@ -8753,6 +8753,799 @@ namespace
     private:
         uint32_t mFailures {0};
     };
+
+    //--------------------------------------------------------------------------
+    // K45 : G-24 离屏 MSAA Resolve 与跨 Pass 直接采样契约
+    //       1. 交替写 4x MSAA 颜色 RT + 直接材质/PS 采样（无隐式 blit） vs 显式 blit 对照；
+    //       2. 同帧「写 1 -> 读 1 -> 再写 2 -> 再读 2」（含不重绑 PS SRV 直接复用旧槽位）；
+    //       3. 1x vs 4x MSAA 中心斜边亚像素覆盖对比（点采样验证真实 4x 多采样混合）；
+    //       4. 连续多次读（PS + blit + map）一致性；
+    //       5. 多格式覆盖（RGBA8 / RGBA16F HDR > 1.0 / RGBA8_SRGB）与整数 MSAA 拒绝；
+    //       6. 2-MRT + 4x MSAA 跨 Pass 各自直接采样；
+    //       7. resize（31x31 -> 47x25）后直接采样及非法 resize 回滚后仍可读原内容；
+    //       8. 假谓词（0 样本遮挡）期间与取消后直接采样不丢 Resolve；
+    //       9. 活跃 RTV 同时绑作 PS SRV 的 Hazard 拦截与恢复；
+    //      10. 4x MSAA 深度 RT 正常深度测试且不走颜色 Resolve。
+    //--------------------------------------------------------------------------
+    class CaseOffscreenMSAAResolveContract : public ComputeCase
+    {
+    public:
+        const char *getName() const override { return "K45_OffscreenMSAAResolveContract"; }
+        uint32_t getBackendMask() const override { return kBackendD3D11 | kBackendGL4; }
+        uint32_t getRequiredCaps() const override { return kNeedReadback; }
+
+        ~CaseOffscreenMSAAResolveContract() override
+        {
+            cleanup();
+        }
+
+        TResult setup() override
+        {
+            if (T3D_FAILED(mDraw.setup()))
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            mSampleCenterPS = ComputeKernel::compileGraphics("K45-SampleCenterPS", SHADER_STAGE::kPixel,
+                sampleCenterPSSource(), mDummySamplePS);
+            mRedPS = ComputeKernel::compileGraphics("K45-RedPS", SHADER_STAGE::kPixel,
+                solidRedPSSource(), mDummyRedPS);
+            mPosColorVS = ComputeKernel::compileGraphics("K45-PosColorVS", SHADER_STAGE::kVertex,
+                semanticPositionColorVSSource(), mDummyPosColorVS);
+            mPosColorPS = ComputeKernel::compileGraphics("K45-PosColorPS", SHADER_STAGE::kPixel,
+                vertexColorPSSource(), mDummyPosColorPS);
+            mMrtCBPS = ComputeKernel::compileGraphics("K45-MrtCBPS", SHADER_STAGE::kPixel,
+                mrtCBColorsPSSource(), mDummyMrtCBPS);
+            if (mSampleCenterPS == nullptr || mRedPS == nullptr || mPosColorVS == nullptr
+                || mPosColorPS == nullptr || mMrtCBPS == nullptr)
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            VertexAttributes attribs;
+            attribs.push_back(VertexAttribute(0, 0, VertexAttribute::Type::E_VAT_FLOAT3,
+                VertexAttribute::Semantic::E_VAS_POSITION, 0));
+            attribs.push_back(VertexAttribute(0, sizeof(float) * 3, VertexAttribute::Type::E_VAT_FLOAT4,
+                VertexAttribute::Semantic::E_VAS_DIFFUSE, 0));
+            mPosColorDecl = T3D_RENDER_BUFFER_MGR.addVertexDeclaration(attribs, mPosColorVS.get());
+            if (mPosColorDecl == nullptr)
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            SamplerDesc pointDesc;
+            pointDesc.MinFilter = FilterOptions::kPoint;
+            pointDesc.MagFilter = FilterOptions::kPoint;
+            pointDesc.MipFilter = FilterOptions::kNone;
+            pointDesc.AddressU = TextureAddressMode::kClamp;
+            pointDesc.AddressV = TextureAddressMode::kClamp;
+            mPointSampler = T3D_RENDER_STATE_MGR.loadSamplerState(pointDesc);
+
+            DepthStencilDesc depthOnDesc;
+            depthOnDesc.DepthTestEnable = true;
+            depthOnDesc.DepthWriteEnable = true;
+            depthOnDesc.DepthFunc = CompareFunction::kLessEqual;
+            mDepthWriteState = T3D_RENDER_STATE_MGR.loadDepthStencilState(depthOnDesc);
+
+            RasterizerDesc rasterDesc;
+            rasterDesc.CullMode = CullingMode::kNone;
+            rasterDesc.MultisampleEnable = true;
+            mMsaaRasterState = T3D_RENDER_STATE_MGR.loadRasterizerState(rasterDesc);
+
+            if (mPointSampler == nullptr || mDepthWriteState == nullptr || mMsaaRasterState == nullptr)
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            // 构造经过 NDC (0,0) 的 45° 斜边白色三角形：(-1,-1) -> (1,1) -> (-1,1)
+            const PosColorVert diagVerts[3] = {
+                { -1.0f, -1.0f, 0.5f,  1.0f, 1.0f, 1.0f, 1.0f },
+                {  1.0f,  1.0f, 0.5f,  1.0f, 1.0f, 1.0f, 1.0f },
+                { -1.0f,  1.0f, 0.5f,  1.0f, 1.0f, 1.0f, 1.0f },
+            };
+            Buffer diagBuf = allocBytes(sizeof(diagVerts));
+            memcpy(diagBuf.Data, diagVerts, sizeof(diagVerts));
+            mDiagWhiteVB = T3D_RENDER_BUFFER_MGR.loadVertexBuffer(sizeof(PosColorVert), 3, diagBuf,
+                MemoryType::kBoth, Usage::kImmutable, kCPUNone);
+            diagBuf.release();
+
+            // 构造 HDR 浮点全屏三角形：颜色 (2.5, 0.5, 0.25, 1.0)
+            const PosColorVert hdrVerts[3] = {
+                { -1.0f, -1.0f, 0.5f,  2.5f, 0.5f, 0.25f, 1.0f },
+                {  3.0f, -1.0f, 0.5f,  2.5f, 0.5f, 0.25f, 1.0f },
+                { -1.0f,  3.0f, 0.5f,  2.5f, 0.5f, 0.25f, 1.0f },
+            };
+            Buffer hdrBuf = allocBytes(sizeof(hdrVerts));
+            memcpy(hdrBuf.Data, hdrVerts, sizeof(hdrVerts));
+            mHdrColorVB = T3D_RENDER_BUFFER_MGR.loadVertexBuffer(sizeof(PosColorVert), 3, hdrBuf,
+                MemoryType::kBoth, Usage::kImmutable, kCPUNone);
+            hdrBuf.release();
+
+            // 构造深度测试用双全屏板：近绿 z=0.25，远红 z=0.75
+            const PosColorVert nearGreenVerts[3] = {
+                { -1.0f, -1.0f, 0.25f,  0.0f, 1.0f, 0.0f, 1.0f },
+                {  3.0f, -1.0f, 0.25f,  0.0f, 1.0f, 0.0f, 1.0f },
+                { -1.0f,  3.0f, 0.25f,  0.0f, 1.0f, 0.0f, 1.0f },
+            };
+            Buffer nearBuf = allocBytes(sizeof(nearGreenVerts));
+            memcpy(nearBuf.Data, nearGreenVerts, sizeof(nearGreenVerts));
+            mNearGreenVB = T3D_RENDER_BUFFER_MGR.loadVertexBuffer(sizeof(PosColorVert), 3, nearBuf,
+                MemoryType::kBoth, Usage::kImmutable, kCPUNone);
+            nearBuf.release();
+
+            const PosColorVert farRedVerts[3] = {
+                { -1.0f, -1.0f, 0.75f,  1.0f, 0.0f, 0.0f, 1.0f },
+                {  3.0f, -1.0f, 0.75f,  1.0f, 0.0f, 0.0f, 1.0f },
+                { -1.0f,  3.0f, 0.75f,  1.0f, 0.0f, 0.0f, 1.0f },
+            };
+            Buffer farBuf = allocBytes(sizeof(farRedVerts));
+            memcpy(farBuf.Data, farRedVerts, sizeof(farRedVerts));
+            mFarRedVB = T3D_RENDER_BUFFER_MGR.loadVertexBuffer(sizeof(PosColorVert), 3, farBuf,
+                MemoryType::kBoth, Usage::kImmutable, kCPUNone);
+            farBuf.release();
+
+            // 构造 MRT 颜色 CB：c0 = 洋红 (0.9, 0.1, 0.8, 1.0), c1 = 金黄 (0.95, 0.75, 0.1, 1.0)
+            const float mrtData[12] = {
+                0.90f, 0.10f, 0.80f, 1.0f,
+                0.95f, 0.75f, 0.10f, 1.0f,
+                0.00f, 0.00f, 0.00f, 1.0f
+            };
+            Buffer mrtBuf = allocBytes(sizeof(mrtData));
+            memcpy(mrtBuf.Data, mrtData, sizeof(mrtData));
+            mMrtCB = T3D_RENDER_BUFFER_MGR.loadConstantBuffer("BlitMRTColors", 0, mrtBuf,
+                MemoryType::kBoth, Usage::kStatic, kCPUNone);
+            mrtBuf.release();
+
+            if (mDiagWhiteVB == nullptr || mHdrColorVB == nullptr
+                || mNearGreenVB == nullptr || mFarRedVB == nullptr || mMrtCB == nullptr)
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            return T3D_OK;
+        }
+
+        TResult record() override
+        {
+            RHIContext *ctx = T3D_AGENT.getActiveRHIContext();
+            if (ctx == nullptr)
+            {
+                return T3D_ERR_FAIL;
+            }
+
+            mFailures = 0;
+            const RHICapabilities &caps = T3D_AGENT.getRenderCapabilities();
+
+            auto check = [&](const char *label, bool cond)
+            {
+                if (!cond)
+                {
+                    APP_LOG_DEBUG("[%s] FAILED : %s", getName(), label);
+                    ++mFailures;
+                }
+            };
+
+            auto unloadRT = [](RenderTexturePtr &tex)
+            {
+                if (tex != nullptr)
+                {
+                    T3D_TEXTURE_MGR.unload(tex);
+                    tex = nullptr;
+                }
+            };
+
+            auto readCenterRGBA8 = [&](RenderTexture *rt, uint8_t outRGBA[4]) -> bool
+            {
+                ReadbackHandle h = mapColorRT(rt);
+                if (!h.isValid()) return false;
+                Buffer data;
+                if (T3D_FAILED(unmapColorRT(rt, h, data))) return false;
+                const uint8_t *p = pixelAt(data, rt->getWidth(), rt->getHeight(),
+                    rt->getWidth() / 2, rt->getHeight() / 2);
+                if (p == nullptr)
+                {
+                    data.release();
+                    return false;
+                }
+                for (int c = 0; c < 4; ++c) outRGBA[c] = p[c];
+                data.release();
+                return true;
+            };
+
+            auto nearU8 = [](const uint8_t got[4], uint8_t er, uint8_t eg, uint8_t eb, int tol = 4) -> bool
+            {
+                return std::abs(int(got[0]) - int(er)) <= tol
+                    && std::abs(int(got[1]) - int(eg)) <= tol
+                    && std::abs(int(got[2]) - int(eb)) <= tol;
+            };
+
+            auto sampleToTarget = [&](RenderTexture *srcTex, RenderTexture *dstTex, bool rebindSRV)
+            {
+                RenderTargetPtr dstRT = RenderTarget::create(dstTex);
+                ctx->setRenderTarget(dstRT.get());
+                mDraw.bindStates(ctx);
+                ctx->setViewport(kFullViewport);
+                ctx->clearColor(ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
+                ctx->beginPass();
+                ctx->setVertexShader(mDraw.vs());
+                ctx->setPixelShader(mSampleCenterPS.get());
+                if (rebindSRV)
+                {
+                    PixelBuffers pbs;
+                    pbs.push_back(PixelBufferPtr(srcTex->getPixelBuffer()));
+                    ctx->setPSPixelBuffers(0, pbs);
+                    Samplers samps;
+                    samps.push_back(mPointSampler);
+                    ctx->setPSSamplers(0, samps);
+                }
+                mDraw.draw(ctx);
+                ctx->endPass();
+            };
+
+            if (!caps.supportsFormat(PixelFormat::E_PF_R8G8B8A8,
+                kFormatSupportTexture | kFormatSupportRenderTarget | kFormatSupportMultisample))
+            {
+                APP_LOG_DEBUG("[%s] RGBA8 4x MSAA unsupported on active backend, skipping", getName());
+                return T3D_OK;
+            }
+
+            // -----------------------------------------------------------------
+            // 1. 交替写 4x MSAA 颜色 RT + 直接材质/PS 采样（无隐式 blit）vs 显式 blit 对照
+            // -----------------------------------------------------------------
+            {
+                const uint32_t kSize = 31;
+                RenderTexturePtr msaaRT = createColorRT("K45-RGBA8-4x", kSize, kSize, PixelFormat::E_PF_R8G8B8A8, 4, kCPURead);
+                RenderTexturePtr directOut = createColorRT("K45-DirectOut", kSize, kSize, PixelFormat::E_PF_R8G8B8A8, 1, kCPURead);
+                RenderTexturePtr explicitOut = createColorRT("K45-ExplicitOut", kSize, kSize, PixelFormat::E_PF_R8G8B8A8, 1, kCPURead);
+                check("create 4x MSAA RGBA8 RT", msaaRT != nullptr && directOut != nullptr && explicitOut != nullptr);
+
+                if (msaaRT != nullptr && directOut != nullptr && explicitOut != nullptr)
+                {
+                    RenderTargetPtr msaaTarget = RenderTarget::create(msaaRT);
+
+                    // Round 1：清红橙色 (0.85, 0.20, 0.10) -> 直接采样（无 blit）-> 再显式 blit 对照
+                    ctx->setRenderTarget(msaaTarget.get());
+                    ctx->setViewport(kFullViewport);
+                    ctx->clearColor(ColorRGBA(0.85f, 0.20f, 0.10f, 1.0f));
+                    ctx->beginPass();
+                    ctx->endPass();
+
+                    sampleToTarget(msaaRT.get(), directOut.get(), true);
+                    ctx->blit(msaaRT.get(), explicitOut.get());
+
+                    uint8_t d1[4] = {}, e1[4] = {};
+                    const bool okD1 = readCenterRGBA8(directOut.get(), d1);
+                    const bool okE1 = readCenterRGBA8(explicitOut.get(), e1);
+                    APP_LOG_DEBUG("[%s] Round1 direct=(%u,%u,%u,%u) explicit=(%u,%u,%u,%u)",
+                        getName(), d1[0], d1[1], d1[2], d1[3], e1[0], e1[1], e1[2], e1[3]);
+                    check("Round1 direct sample matches expected color (217,51,26)", okD1 && nearU8(d1, 217, 51, 26));
+                    check("Round1 direct sample matches explicit blit", okD1 && okE1 && nearU8(d1, e1[0], e1[1], e1[2], 2));
+
+                    // Round 2：立刻交替写青绿色 (0.10, 0.80, 0.70) -> 直接采样（无 blit）-> 显式 blit 对照
+                    ctx->setRenderTarget(msaaTarget.get());
+                    ctx->setViewport(kFullViewport);
+                    ctx->clearColor(ColorRGBA(0.10f, 0.80f, 0.70f, 1.0f));
+                    ctx->beginPass();
+                    ctx->endPass();
+
+                    sampleToTarget(msaaRT.get(), directOut.get(), true);
+                    ctx->blit(msaaRT.get(), explicitOut.get());
+
+                    uint8_t d2[4] = {}, e2[4] = {};
+                    const bool okD2 = readCenterRGBA8(directOut.get(), d2);
+                    const bool okE2 = readCenterRGBA8(explicitOut.get(), e2);
+                    APP_LOG_DEBUG("[%s] Round2 direct=(%u,%u,%u,%u) explicit=(%u,%u,%u,%u)",
+                        getName(), d2[0], d2[1], d2[2], d2[3], e2[0], e2[1], e2[2], e2[3]);
+                    check("Round2 direct sample updated to (26,204,179)", okD2 && nearU8(d2, 26, 204, 179));
+                    check("Round2 direct sample matches explicit blit", okD2 && okE2 && nearU8(d2, e2[0], e2[1], e2[2], 2));
+
+                    // ---------------------------------------------------------
+                    // 2. 同帧「写 1 -> 读 1 -> 再写 2 -> 再读 2」（第二次读故意不重绑 PS SRV）
+                    // ---------------------------------------------------------
+                    RenderTexturePtr outPass1 = createColorRT("K45-SameFrameOut1", kSize, kSize, PixelFormat::E_PF_R8G8B8A8, 1, kCPURead);
+                    RenderTexturePtr outPass2 = createColorRT("K45-SameFrameOut2", kSize, kSize, PixelFormat::E_PF_R8G8B8A8, 1, kCPURead);
+                    if (outPass1 != nullptr && outPass2 != nullptr)
+                    {
+                        // 写 1：纯红（通过 draw 写入，不只测试 clearColor）
+                        ctx->setRenderTarget(msaaTarget.get());
+                        mDraw.bindStates(ctx);
+                        ctx->setViewport(kFullViewport);
+                        ctx->clearColor(ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
+                        ctx->beginPass();
+                        ctx->setVertexShader(mDraw.vs());
+                        ctx->setPixelShader(mRedPS.get());
+                        mDraw.draw(ctx);
+                        ctx->endPass();
+
+                        // 读 1（绑定 PS t0）
+                        sampleToTarget(msaaRT.get(), outPass1.get(), true);
+
+                        // 再写 2：纯绿（draw 写入）
+                        ctx->setRenderTarget(msaaTarget.get());
+                        mDraw.bindStates(ctx);
+                        ctx->setViewport(kFullViewport);
+                        ctx->beginPass();
+                        ctx->setVertexShader(mDraw.vs());
+                        ctx->setPixelShader(mDraw.greenPS());
+                        mDraw.draw(ctx);
+                        ctx->endPass();
+
+                        // 再读 2（故意 rebindSRV = false，验证未重绑 PS SRV 也能触发按需 Resolve）
+                        sampleToTarget(msaaRT.get(), outPass2.get(), false);
+
+                        uint8_t p1[4] = {}, p2[4] = {};
+                        const bool okP1 = readCenterRGBA8(outPass1.get(), p1);
+                        const bool okP2 = readCenterRGBA8(outPass2.get(), p2);
+                        APP_LOG_DEBUG("[%s] SameFrame pass1=(%u,%u,%u) pass2=(%u,%u,%u)",
+                            getName(), p1[0], p1[1], p1[2], p2[0], p2[1], p2[2]);
+                        check("SameFrame write1->read1 gets red", okP1 && nearU8(p1, 255, 0, 0));
+                        check("SameFrame write2->read2 (no SRV rebind) gets green", okP2 && nearU8(p2, 0, 255, 0));
+                    }
+                    unloadRT(outPass1);
+                    unloadRT(outPass2);
+
+                    // ---------------------------------------------------------
+                    // 3. 1x vs 4x MSAA 中心斜边亚像素覆盖对比（点采样验证真实 4x 抗锯齿混合）
+                    // ---------------------------------------------------------
+                    RenderTexturePtr singleRT = createColorRT("K45-RGBA8-1x", kSize, kSize, PixelFormat::E_PF_R8G8B8A8, 1, kCPURead);
+                    if (singleRT != nullptr)
+                    {
+                        auto drawDiagonal = [&](RenderTexture *targetTex)
+                        {
+                            RenderTargetPtr target = RenderTarget::create(targetTex);
+                            ctx->setRenderTarget(target.get());
+                            mDraw.bindStates(ctx);
+                            ctx->setRasterizerState(mMsaaRasterState.get());
+                            ctx->setViewport(kFullViewport);
+                            ctx->clearColor(ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
+                            ctx->beginPass();
+                            ctx->setVertexShader(mPosColorVS.get());
+                            ctx->setPixelShader(mPosColorPS.get());
+                            ctx->setVertexDeclaration(mPosColorDecl.get());
+                            VertexBuffers vbs;
+                            vbs.push_back(mDiagWhiteVB);
+                            VertexStrides strides = { sizeof(PosColorVert) };
+                            VertexOffsets offsets = { 0 };
+                            ctx->setVertexBuffers(0, vbs, strides, offsets);
+                            ctx->setPrimitiveType(PrimitiveType::kTriangleList);
+                            ctx->render(3, 0);
+                            ctx->endPass();
+                        };
+
+                        drawDiagonal(singleRT.get());
+                        drawDiagonal(msaaRT.get());
+
+                        sampleToTarget(singleRT.get(), directOut.get(), true);
+                        uint8_t s1x[4] = {};
+                        const bool ok1x = readCenterRGBA8(directOut.get(), s1x);
+
+                        sampleToTarget(msaaRT.get(), explicitOut.get(), true);
+                        uint8_t s4x[4] = {};
+                        const bool ok4x = readCenterRGBA8(explicitOut.get(), s4x);
+
+                        APP_LOG_DEBUG("[%s] Diagonal center 1x=(%u,%u,%u) 4x=(%u,%u,%u)",
+                            getName(), s1x[0], s1x[1], s1x[2], s4x[0], s4x[1], s4x[2]);
+                        check("1x diagonal center is binary (0 or 255)", ok1x && (s1x[0] <= 2 || s1x[0] >= 253));
+                        check("4x MSAA diagonal center is antialiased intermediate gray", ok4x && s4x[0] >= 32 && s4x[0] <= 224);
+                    }
+                    unloadRT(singleRT);
+
+                    // ---------------------------------------------------------
+                    // 4. 连续多次读（PS + blit + map）一致性
+                    // ---------------------------------------------------------
+                    {
+                        ctx->setRenderTarget(msaaTarget.get());
+                        ctx->setViewport(kFullViewport);
+                        ctx->clearColor(ColorRGBA(0.30f, 0.50f, 0.90f, 1.0f));
+                        ctx->beginPass();
+                        ctx->endPass();
+
+                        sampleToTarget(msaaRT.get(), directOut.get(), true);
+                        ctx->blit(msaaRT.get(), explicitOut.get());
+
+                        uint8_t rPS[4] = {}, rBlit[4] = {}, rMap[4] = {};
+                        const bool okPS = readCenterRGBA8(directOut.get(), rPS);
+                        const bool okBlit = readCenterRGBA8(explicitOut.get(), rBlit);
+                        const bool okMap = readCenterRGBA8(msaaRT.get(), rMap);
+                        check("Multi-read PS / blit / map all match (77,128,230)",
+                            okPS && okBlit && okMap
+                            && nearU8(rPS, 77, 128, 230)
+                            && nearU8(rBlit, rPS[0], rPS[1], rPS[2], 2)
+                            && nearU8(rMap, rPS[0], rPS[1], rPS[2], 2));
+                    }
+
+                    // ---------------------------------------------------------
+                    // 7. resize 后直接采样与非法 resize 回滚后仍可读原内容
+                    // ---------------------------------------------------------
+                    {
+                        const TResult resizeOk = msaaRT->resize(47, 25);
+                        check("4x MSAA RT resize(47,25) succeeds", T3D_SUCCEEDED(resizeOk)
+                            && msaaRT->getWidth() == 47 && msaaRT->getHeight() == 25);
+                        if (T3D_SUCCEEDED(resizeOk))
+                        {
+                            RenderTargetPtr resizedTarget = RenderTarget::create(msaaRT);
+                            ctx->setRenderTarget(resizedTarget.get());
+                            ctx->setViewport(kFullViewport);
+                            ctx->clearColor(ColorRGBA(0.60f, 0.30f, 0.85f, 1.0f));
+                            ctx->beginPass();
+                            ctx->endPass();
+
+                            sampleToTarget(msaaRT.get(), directOut.get(), true);
+                            uint8_t rAfter[4] = {};
+                            const bool okAfter = readCenterRGBA8(directOut.get(), rAfter);
+                            check("After resize(47,25), direct sample gets (153,77,217)",
+                                okAfter && nearU8(rAfter, 153, 77, 217));
+
+                            // 非法超大 resize 回滚后仍能正确采样原内容
+                            const TResult badResize = msaaRT->resize(65536, 65536);
+                            check("Invalid resize(65536,65536) fails and rolls back size",
+                                T3D_FAILED(badResize) && msaaRT->getWidth() == 47 && msaaRT->getHeight() == 25);
+
+                            sampleToTarget(msaaRT.get(), directOut.get(), true);
+                            uint8_t rRollback[4] = {};
+                            const bool okRollback = readCenterRGBA8(directOut.get(), rRollback);
+                            check("After failed resize rollback, direct sample still gets (153,77,217)",
+                                okRollback && nearU8(rRollback, 153, 77, 217));
+                        }
+                    }
+
+                    // ---------------------------------------------------------
+                    // 8. 假谓词（0 样本通过）期间不阻塞按需 Resolve，取消后仍可读最新值
+                    // ---------------------------------------------------------
+                    if (caps.supportsBinaryOcclusionQuery && caps.supportsPredication)
+                    {
+                        RHIQueryPtr occQuery = ctx->createQuery(QueryType::kBinaryOcclusion);
+                        if (occQuery != nullptr)
+                        {
+                            RenderTargetPtr target = RenderTarget::create(msaaRT);
+                            ctx->setRenderTarget(target.get());
+                            ctx->setViewport(kFullViewport);
+                            ctx->clearColor(ColorRGBA(0.25f, 0.75f, 0.45f, 1.0f));
+                            ctx->beginPass();
+                            ctx->beginQuery(occQuery.get());
+                            // 空查询：0 样本通过 -> 假谓词
+                            ctx->endQuery(occQuery.get());
+                            ctx->endPass();
+
+                            // 在假谓词下尝试用 msaaRT 采样绘制（绘制应被谓词跳过，但不应破坏 Resolve 语义）
+                            RenderTargetPtr outTarget = RenderTarget::create(directOut);
+                            ctx->setRenderTarget(outTarget.get());
+                            mDraw.bindStates(ctx);
+                            ctx->setViewport(kFullViewport);
+                            ctx->clearColor(ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
+                            ctx->beginPass();
+                            ctx->setPredication(occQuery.get());
+                            ctx->setVertexShader(mDraw.vs());
+                            ctx->setPixelShader(mSampleCenterPS.get());
+                            PixelBuffers pbs;
+                            pbs.push_back(PixelBufferPtr(msaaRT->getPixelBuffer()));
+                            ctx->setPSPixelBuffers(0, pbs);
+                            Samplers samps;
+                            samps.push_back(mPointSampler);
+                            ctx->setPSSamplers(0, samps);
+                            mDraw.draw(ctx);
+                            ctx->setPredication(nullptr);
+                            // 取消谓词后立即不重绑 SRV 直接绘制，必须读到最新值 (64,191,115)
+                            mDraw.draw(ctx);
+                            ctx->endPass();
+
+                            uint8_t rPred[4] = {};
+                            const bool okPred = readCenterRGBA8(directOut.get(), rPred);
+                            check("Predication does not swallow on-demand MSAA resolve",
+                                okPred && nearU8(rPred, 64, 191, 115));
+                        }
+                    }
+
+                    // ---------------------------------------------------------
+                    // 9. 活跃 RTV 同时绑作 PS SRV 的 Hazard 保护与恢复
+                    // ---------------------------------------------------------
+                    {
+                        RenderTargetPtr target = RenderTarget::create(msaaRT);
+                        ctx->setRenderTarget(target.get());
+                        mDraw.bindStates(ctx);
+                        ctx->setViewport(kFullViewport);
+                        ctx->clearColor(ColorRGBA(0.50f, 0.25f, 0.75f, 1.0f));
+                        ctx->beginPass();
+                        ctx->setVertexShader(mDraw.vs());
+                        ctx->setPixelShader(mSampleCenterPS.get());
+                        PixelBuffers pbs;
+                        pbs.push_back(PixelBufferPtr(msaaRT->getPixelBuffer()));
+                        ctx->setPSPixelBuffers(0, pbs);
+                        Samplers samps;
+                        samps.push_back(mPointSampler);
+                        ctx->setPSSamplers(0, samps);
+                        // 自采样 hazard 调用不应崩溃
+                        mDraw.draw(ctx);
+                        ctx->endPass();
+
+                        // 恢复正常：清成新颜色并跨 Pass 采样
+                        ctx->setRenderTarget(target.get());
+                        ctx->setViewport(kFullViewport);
+                        ctx->clearColor(ColorRGBA(0.15f, 0.65f, 0.95f, 1.0f));
+                        ctx->beginPass();
+                        ctx->endPass();
+
+                        sampleToTarget(msaaRT.get(), directOut.get(), true);
+                        uint8_t rRec[4] = {};
+                        const bool okRec = readCenterRGBA8(directOut.get(), rRec);
+                        check("After RTV/SRV hazard attempt, subsequent normal resolve succeeds (38,166,242)",
+                            okRec && nearU8(rRec, 38, 166, 242));
+                    }
+                }
+
+                unloadRT(msaaRT);
+                unloadRT(directOut);
+                unloadRT(explicitOut);
+            }
+
+            // -----------------------------------------------------------------
+            // 5. 多格式覆盖：RGBA16F HDR (>1.0) / RGBA8_SRGB / 整数格式 MSAA 拒绝
+            // -----------------------------------------------------------------
+            if (caps.supportsFormat(PixelFormat::E_PF_R16G16B16A16_FLOAT,
+                kFormatSupportTexture | kFormatSupportRenderTarget | kFormatSupportMultisample))
+            {
+                RenderTexturePtr hdrMsaa = createColorRT("K45-RGBA16F-4x", 16, 16, PixelFormat::E_PF_R16G16B16A16_FLOAT, 4, kCPUNone);
+                RenderTexturePtr hdrOut = createColorRT("K45-RGBA16F-Out", 16, 16, PixelFormat::E_PF_R16G16B16A16_FLOAT, 1, kCPURead);
+                check("create 4x MSAA RGBA16F RT", hdrMsaa != nullptr && hdrOut != nullptr);
+                if (hdrMsaa != nullptr && hdrOut != nullptr)
+                {
+                    RenderTargetPtr hdrTarget = RenderTarget::create(hdrMsaa);
+                    ctx->setRenderTarget(hdrTarget.get());
+                    mDraw.bindStates(ctx);
+                    ctx->setViewport(kFullViewport);
+                    ctx->clearColor(ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
+                    ctx->beginPass();
+                    ctx->setVertexShader(mPosColorVS.get());
+                    ctx->setPixelShader(mPosColorPS.get());
+                    ctx->setVertexDeclaration(mPosColorDecl.get());
+                    VertexBuffers vbs;
+                    vbs.push_back(mHdrColorVB);
+                    VertexStrides strides = { sizeof(PosColorVert) };
+                    VertexOffsets offsets = { 0 };
+                    ctx->setVertexBuffers(0, vbs, strides, offsets);
+                    ctx->setPrimitiveType(PrimitiveType::kTriangleList);
+                    ctx->render(3, 0);
+                    ctx->endPass();
+
+                    sampleToTarget(hdrMsaa.get(), hdrOut.get(), true);
+
+                    ReadbackRegion region;
+                    region.size = Vector3(16.0f, 16.0f, 1.0f);
+                    ReadbackHandle h = ctx->map(hdrOut->getPixelBuffer(), region);
+                    Buffer data;
+                    bool hdrOk = false;
+                    if (h.isValid() && T3D_SUCCEEDED(ctx->unmap(h, data)) && data.Data != nullptr && data.DataSize >= 16u * 16u * 8u)
+                    {
+                        const size_t pitch = data.DataSize / 16u;
+                        const uint16_t *halfPx = reinterpret_cast<const uint16_t *>(data.Data + 8u * pitch + 8u * 8u);
+                        auto halfToFloat = [](uint16_t h16) -> float
+                        {
+                            const uint32_t sign = (uint32_t(h16) & 0x8000u) << 16;
+                            const uint32_t exp = (uint32_t(h16) >> 10) & 0x1Fu;
+                            const uint32_t frac = uint32_t(h16) & 0x03FFu;
+                            uint32_t bits = 0;
+                            if (exp == 0)
+                            {
+                                bits = sign;
+                            }
+                            else if (exp == 31)
+                            {
+                                bits = sign | 0x7F800000u | (frac << 13);
+                            }
+                            else
+                            {
+                                bits = sign | ((exp + 112u) << 23) | (frac << 13);
+                            }
+                            float f = 0.0f;
+                            memcpy(&f, &bits, sizeof(float));
+                            return f;
+                        };
+                        const float r = halfToFloat(halfPx[0]);
+                        const float g = halfToFloat(halfPx[1]);
+                        const float b = halfToFloat(halfPx[2]);
+                        APP_LOG_DEBUG("[%s] RGBA16F 4x direct sample = (%.3f, %.3f, %.3f)", getName(), r, g, b);
+                        hdrOk = (std::fabs(r - 2.5f) < 0.05f && std::fabs(g - 0.5f) < 0.05f && std::fabs(b - 0.25f) < 0.05f);
+                    }
+                    data.release();
+                    check("RGBA16F 4x MSAA HDR (>1.0) direct sample preserves (2.5, 0.5, 0.25)", hdrOk);
+                }
+                unloadRT(hdrMsaa);
+                unloadRT(hdrOut);
+            }
+
+            if (caps.supportsFormat(PixelFormat::E_PF_R8G8B8A8_SRGB,
+                kFormatSupportTexture | kFormatSupportRenderTarget | kFormatSupportMultisample))
+            {
+                RenderTexturePtr srgbMsaa = createColorRT("K45-SRGB-4x", 16, 16, PixelFormat::E_PF_R8G8B8A8_SRGB, 4, kCPUNone);
+                RenderTexturePtr linOut = createColorRT("K45-SRGB-LinOut", 16, 16, PixelFormat::E_PF_R8G8B8A8, 1, kCPURead);
+                check("create 4x MSAA RGBA8_SRGB RT", srgbMsaa != nullptr && linOut != nullptr);
+                if (srgbMsaa != nullptr && linOut != nullptr)
+                {
+                    RenderTargetPtr srgbTarget = RenderTarget::create(srgbMsaa);
+                    ctx->setRenderTarget(srgbTarget.get());
+                    ctx->setViewport(kFullViewport);
+                    // 线性 0.5 写入 sRGB RT 后编码为 ~188，再作为 sRGB 纹理采样解码回线性 ~0.5 (~128)
+                    ctx->clearColor(ColorRGBA(0.5f, 0.25f, 0.75f, 1.0f));
+                    ctx->beginPass();
+                    ctx->endPass();
+
+                    sampleToTarget(srgbMsaa.get(), linOut.get(), true);
+                    uint8_t srgbPx[4] = {};
+                    const bool okSrgb = readCenterRGBA8(linOut.get(), srgbPx);
+                    APP_LOG_DEBUG("[%s] RGBA8_SRGB 4x direct sample (linearized) = (%u,%u,%u)",
+                        getName(), srgbPx[0], srgbPx[1], srgbPx[2]);
+                    check("RGBA8_SRGB 4x MSAA direct sample round-trips linear (128,64,191)",
+                        okSrgb && nearU8(srgbPx, 128, 64, 191, 6));
+                }
+                unloadRT(srgbMsaa);
+                unloadRT(linOut);
+            }
+
+            {
+                // 整数格式不支持 MSAA Resolve，创建必须被拒绝
+                RenderTexturePtr uintMsaa = createColorRT("K45-UINT-4x-Reject", 16, 16, PixelFormat::E_PF_R8G8B8A8_UINT, 4, kCPUNone);
+                const bool uintRejected = (uintMsaa == nullptr
+                    || uintMsaa->getPixelBuffer() == nullptr
+                    || !uintMsaa->getPixelBuffer()->hasValidRHIResource());
+                check("Integer format (R8G8B8A8_UINT) 4x MSAA RT is rejected", uintRejected);
+                unloadRT(uintMsaa);
+            }
+
+            // -----------------------------------------------------------------
+            // 6. 2-MRT + 4x MSAA 跨 Pass 各自直接采样
+            // -----------------------------------------------------------------
+            {
+                RenderTexturePtr mrt0 = createColorRT("K45-MRT0-4x", 16, 16, PixelFormat::E_PF_R8G8B8A8, 4, kCPUNone);
+                RenderTexturePtr mrt1 = createColorRT("K45-MRT1-4x", 16, 16, PixelFormat::E_PF_R8G8B8A8, 4, kCPUNone);
+                RenderTexturePtr mrtOut0 = createColorRT("K45-MRTOut0", 16, 16, PixelFormat::E_PF_R8G8B8A8, 1, kCPURead);
+                RenderTexturePtr mrtOut1 = createColorRT("K45-MRTOut1", 16, 16, PixelFormat::E_PF_R8G8B8A8, 1, kCPURead);
+                if (mrt0 != nullptr && mrt1 != nullptr && mrtOut0 != nullptr && mrtOut1 != nullptr)
+                {
+                    RenderTextures mrtColors = { mrt0, mrt1 };
+                    RenderTargetPtr mrtTarget = RenderTarget::create(mrtColors, nullptr);
+                    ctx->setRenderTarget(mrtTarget.get());
+                    mDraw.bindStates(ctx);
+                    ctx->setViewport(kFullViewport);
+                    ctx->clearColor(ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
+                    ctx->beginPass();
+                    ctx->setVertexShader(mDraw.vs());
+                    ctx->setPixelShader(mMrtCBPS.get());
+                    ConstantBuffers cbs = { mMrtCB };
+                    ctx->setPSConstantBuffers(0, cbs);
+                    mDraw.draw(ctx);
+                    ctx->endPass();
+
+                    sampleToTarget(mrt0.get(), mrtOut0.get(), true);
+                    sampleToTarget(mrt1.get(), mrtOut1.get(), true);
+
+                    uint8_t m0[4] = {}, m1[4] = {};
+                    const bool okM0 = readCenterRGBA8(mrtOut0.get(), m0);
+                    const bool okM1 = readCenterRGBA8(mrtOut1.get(), m1);
+                    APP_LOG_DEBUG("[%s] 2-MRT 4x direct sample att0=(%u,%u,%u) att1=(%u,%u,%u)",
+                        getName(), m0[0], m0[1], m0[2], m1[0], m1[1], m1[2]);
+                    check("2-MRT 4x attachment 0 direct sample matches (230,26,204)", okM0 && nearU8(m0, 230, 26, 204));
+                    check("2-MRT 4x attachment 1 direct sample matches (242,191,26)", okM1 && nearU8(m1, 242, 191, 26));
+                }
+                unloadRT(mrt0);
+                unloadRT(mrt1);
+                unloadRT(mrtOut0);
+                unloadRT(mrtOut1);
+            }
+
+            // -----------------------------------------------------------------
+            // 10. 4x MSAA 深度 RT 正常深度测试且颜色 Resolve 正确
+            // -----------------------------------------------------------------
+            if (caps.supportsFormat(PixelFormat::E_PF_D24_UNORM_S8_UINT,
+                kFormatSupportDepthStencil | kFormatSupportMultisample))
+            {
+                RenderTexturePtr color4x = createColorRT("K45-DepthColor-4x", 16, 16, PixelFormat::E_PF_R8G8B8A8, 4, kCPUNone);
+                RenderTexturePtr depth4x = createColorRT("K45-Depth-4x", 16, 16, PixelFormat::E_PF_D24_UNORM_S8_UINT, 4, kCPUNone, true);
+                RenderTexturePtr depthColorOut = createColorRT("K45-DepthColorOut", 16, 16, PixelFormat::E_PF_R8G8B8A8, 1, kCPURead);
+                if (color4x != nullptr && depth4x != nullptr && depthColorOut != nullptr)
+                {
+                    RenderTargetPtr rt = RenderTarget::create(color4x, depth4x);
+                    ctx->setRenderTarget(rt.get());
+                    mDraw.bindStates(ctx);
+                    ctx->setDepthStencilState(mDepthWriteState.get());
+                    ctx->setViewport(kFullViewport);
+                    ctx->clearColor(ColorRGBA(0.0f, 0.0f, 0.0f, 1.0f));
+                    ctx->clearDepthStencil(1.0f, 0);
+                    ctx->beginPass();
+                    ctx->setVertexShader(mPosColorVS.get());
+                    ctx->setPixelShader(mPosColorPS.get());
+                    ctx->setVertexDeclaration(mPosColorDecl.get());
+                    ctx->setPrimitiveType(PrimitiveType::kTriangleList);
+
+                    // 先画近绿 (z=0.25)，再画远红 (z=0.75)，深度测试必须让绿色胜出
+                    VertexStrides strides = { sizeof(PosColorVert) };
+                    VertexOffsets offsets = { 0 };
+                    VertexBuffers vbsNear = { mNearGreenVB };
+                    ctx->setVertexBuffers(0, vbsNear, strides, offsets);
+                    ctx->render(3, 0);
+
+                    VertexBuffers vbsFar = { mFarRedVB };
+                    ctx->setVertexBuffers(0, vbsFar, strides, offsets);
+                    ctx->render(3, 0);
+                    ctx->endPass();
+
+                    sampleToTarget(color4x.get(), depthColorOut.get(), true);
+                    uint8_t dCol[4] = {};
+                    const bool okDCol = readCenterRGBA8(depthColorOut.get(), dCol);
+                    check("4x MSAA color + 4x MSAA depth test preserves near green on direct sample",
+                        okDCol && nearU8(dCol, 0, 255, 0));
+                }
+                unloadRT(color4x);
+                unloadRT(depth4x);
+                unloadRT(depthColorOut);
+            }
+
+            ctx->reset();
+            return T3D_OK;
+        }
+
+        TResult verify() override
+        {
+            if (mFailures > 0)
+            {
+                APP_LOG_DEBUG("[%s] FAILED : total %u sub-checks failed", getName(), mFailures);
+                return T3D_ERR_FAIL;
+            }
+            return T3D_OK;
+        }
+
+    private:
+        struct PosColorVert
+        {
+            float x, y, z;
+            float r, g, b, a;
+        };
+
+        void cleanup()
+        {
+            mSampleCenterPS = nullptr;
+            mDummySamplePS = nullptr;
+            mRedPS = nullptr;
+            mDummyRedPS = nullptr;
+            mPosColorVS = nullptr;
+            mDummyPosColorVS = nullptr;
+            mPosColorPS = nullptr;
+            mDummyPosColorPS = nullptr;
+            mMrtCBPS = nullptr;
+            mDummyMrtCBPS = nullptr;
+            mDummyRedPS = nullptr;
+            mPosColorDecl = nullptr;
+            mPointSampler = nullptr;
+            mDepthWriteState = nullptr;
+            mMsaaRasterState = nullptr;
+            mDiagWhiteVB = nullptr;
+            mHdrColorVB = nullptr;
+            mNearGreenVB = nullptr;
+            mFarRedVB = nullptr;
+            mMrtCB = nullptr;
+        }
+
+        FullscreenDraw          mDraw;
+        ShaderVariantPtr        mSampleCenterPS;
+        ShaderPtr               mDummySamplePS;
+        ShaderVariantPtr        mPosColorVS;
+        ShaderPtr               mDummyPosColorVS;
+        ShaderVariantPtr        mPosColorPS;
+        ShaderPtr               mDummyPosColorPS;
+        ShaderVariantPtr        mMrtCBPS;
+        ShaderPtr               mDummyMrtCBPS;
+        ShaderVariantPtr        mRedPS;
+        ShaderPtr               mDummyRedPS;
+        VertexDeclarationPtr    mPosColorDecl;
+        SamplerStatePtr         mPointSampler;
+        DepthStencilStatePtr    mDepthWriteState;
+        RasterizerStatePtr      mMsaaRasterState;
+        VertexBufferPtr         mDiagWhiteVB;
+        VertexBufferPtr         mHdrColorVB;
+        VertexBufferPtr         mNearGreenVB;
+        VertexBufferPtr         mFarRedVB;
+        ConstantBufferPtr       mMrtCB;
+        uint32_t                mFailures {0};
+    };
 }
 
 
@@ -8802,6 +9595,7 @@ void buildComputeCases(std::vector<ComputeCasePtr> &cases)
     cases.emplace_back(new CaseBlitStateIsolationContract());
     cases.emplace_back(new CaseDynamicCBWriteCapabilityContract());
     cases.emplace_back(new CaseTextureLayoutMipBlitContract());
+    cases.emplace_back(new CaseOffscreenMSAAResolveContract());
 }
 
 uint32_t currentBackendBit()

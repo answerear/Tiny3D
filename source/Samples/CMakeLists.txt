@@ -148,6 +148,7 @@ add_subdirectory(22-DynamicBatchApp)
 add_subdirectory(34-ResizeWindowApp)
 add_subdirectory(35-ReadbackApp)
 add_subdirectory(36-GPUQueryApp)
+add_subdirectory(37-MSAAResolveApp)
 
 if (TINY3D_BUILD_RMLUI)
     add_subdirectory(21-RmlUiApp)

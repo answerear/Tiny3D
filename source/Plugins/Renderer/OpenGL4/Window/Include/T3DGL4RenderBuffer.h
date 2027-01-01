@@ -122,6 +122,11 @@ namespace Tiny3D
         GLuint GLResolveFBO {0};
         /// MSAA 采样数（1 = 无 MSAA）
         uint32_t GLMSAACount {1};
+        /// 渲染纹理当前像素尺寸（仅 RHI 线程访问，供按需 MSAA Resolve 使用）
+        uint32_t GLWidth {0};
+        uint32_t GLHeight {0};
+        /// MSAA 颜色渲染纹理是否自上次 Resolve 后被写入（仅 RHI 线程访问）
+        bool ResolveDirty {false};
         /// mip 级数
         uint32_t GLMipLevels {1};
         /// 数组层数，Cube 为 6 * 立方体个数
