@@ -2,9 +2,9 @@
 
 > **登记日期**：2026-11-24
 >
-> **最近复查**：2027-01-01。G-24 离屏 MSAA Resolve 与跨 Pass 采样已按「首次读取按需解析（Dirty-Tracked On-Demand Resolve）」契约落地，并经 D3D11 / GL4 的 `20-ComputeApp` K45（44/44）、独立可视化 Sample `37-MSAAResolveApp`（6/6 与双后端截图验收）及 `19-PostProcessingApp` / `23-HDRApp` 回归验证。
+> **最近复查**：2027-01-01。G-24 离屏 MSAA Resolve 与跨 Pass 采样已按「首次读取按需解析（Dirty-Tracked On-Demand Resolve）」契约落地，并经 D3D11 / GL4 的 `20-ComputeApp` K45（44/44）、独立可视化 Sample `37-MSAAResolveApp`（6/6 与双后端截图验收）及 `19-PostProcessingApp` / `23-HDRApp` 回归验证。同日完成文档与代码全量复查，已将 **Core / RHI / D3D11 / GL4 / 工具链 / Sample** 的全部剩余未实现项补充入对应章节，并在文末 **§8** 给出按优先级排序的逐项实现清单（Vulkan / Metal / GLES3 跨后端对齐项单列，不纳入 §8 排期）。
 >
-> **定位**：[D3D11 后端接口清单](D3D11-Renderer-Backend-todo.md) 核对接口实现。本文记录支撑 PBR / HDR 的能力、使用限制、跨后端差异和影响这些能力的正确性问题。**决定后续工作时先看 §6，问题证据与验收条件见 §4.2。**
+> **定位**：[D3D11 后端接口清单](D3D11-Renderer-Backend-todo.md) 核对接口实现。本文记录支撑 PBR / HDR 的能力、使用限制、跨后端差异和影响这些能力的正确性问题。**后续逐项实现直接看 §8；已闭环历史排期看 §6，问题证据与验收条件见 §4.2。**
 >
 > - **接口定义**：`source/Core/Include/RHI/T3DRHIContext.h`
 > - **能力集**：`source/Core/Include/RHI/T3DRHICapabilities.h`
@@ -21,8 +21,8 @@
 **G-01～G-19 已有主体实现，但不能整体标为完成。** D3D11 / GL4 的主要场景已有历史验收记录；窗口 Flip 交换链是 D3D11 专项。单项 Sample 通过，并不覆盖错误输入、异步执行、跨 Pass 状态和资源重建。
 
 - **已确认项均已修复**：MRT 附件边界与绑定校验 G-21、纹理失败传播与 resize 回滚 G-22、blit 状态隔离与提交时子资源快照 G-23、动态 CB 写入能力校验 G-13、GL4 重置通知能力判断 G-17、纹理数据布局 / 自动 mip / blit 格式契约 G-25、离屏 MSAA 首次读取按需解析与跨 Pass 直接采样 G-24，均已修复并经 D3D11 / GL4 验证。
-- **需专项验证**：真实受控环境设备重置（G-17）、非主力后端的无效果降级。G-26 / G-27 仅是调研候选，不作为已确认缺陷。
-- **原有功能待办**：sRGB 后缓冲、HDRI / BC6H、普通纹理运行时 mip、SampleMask、G-20 各项、`CascadedShadowApp` 与 RenderDoc 抓帧。内置材质与延迟管线另见 [引擎能力清单](Tiny3D-Capability-Status-todo.md)。
+- **需专项验证**：真实受控环境设备重置（G-17）、G-21 / G-24 / G-25 单线程模式（`T3D_ENABLE_RHI_THREAD=0`）回归、G-09 窗口作源 blit 缩放 / 独占全屏 / 兜底交换链、以及 `28-OITApp` 缺 shader 无效果降级。G-26 / G-27 仅是调研候选，不作为已确认缺陷。
+- **剩余未实现项（完整排期见 §8）**：sRGB 后缓冲、HDRI / BC6H、普通纹理运行时 mip、`SampleMask`、G-20 全部七项、GL4 剩余缺口（sRGB UAV / 压缩纹理缩放跨格式 blit / Linux GLX robustness 验证）、D3D11 资源型 Cubemap 默认 UAV、材质系统 CB 子偏移分配器、着色器/采样器/状态对象调试名、RmlUi/字体迁移 `Texture::update()`、`CascadedShadowApp`、`25-PointLightShadowApp` 监控屏幕、`26-OcclusionCullingApp` 运行时 GPU 性能面板与规范清理、`32-HiZOcclusionApp` 读回时机修复、RenderDoc 抓帧记录、`SampleMeshes.cpp` 与素材 Git LFS 规则。内置材质与延迟管线另见 [引擎能力清单](Tiny3D-Capability-Status-todo.md)。
 - **已完成的迁移**：§7.1 所列六个 Sample 已迁至 Core；G-16 由 `30-ClearColorMRTApp` 与 `20-ComputeApp` K38 分工。旧版性能及验收数字只作历史基线。
 
 ### 按引擎功能对照
@@ -33,18 +33,18 @@
 | GPU 剔除、Indirect Draw、Compute 粒子 | ✅ 可用 | — |
 | 曲面细分、几何着色器 | ✅ 可用 | — |
 | HDR + Bloom + 色调映射 | ✅ RHI 可用（23-HDRApp） | 内置材质仍是 Blinn-Phong；sRGB 后缓冲见 G-09；HDRI 导入见 G-01 / G-02 待做 |
-| sRGB / BC 纹理 | ✅ RHI 可用（24-SRGBApp、imgconv） | sRGB 后缓冲（G-09）；BC6H / `.hdr`·`.exr`；23-HDRApp 场景贴图尚未切到 sRGB + BC |
-| 点光源阴影 + 渲染纹理 mip | ⚠️ 六面相机与 VSM mip 已可用（25-PointLightShadowApp）；按格式自动生成能力已在 G-25 落地 | 监控屏幕未做；无阴影回退已有代码，跨后端待实测 |
+| sRGB / BC 纹理 | ✅ RHI 可用（24-SRGBApp、imgconv） | sRGB 后缓冲（G-09）；BC6H / `.hdr`·`.exr`；GL4 sRGB UAV 与压缩纹理缩放/跨格式 blit；23-HDRApp 场景贴图尚未切到 sRGB + BC |
+| 点光源阴影 + 渲染纹理 mip | ⚠️ 六面相机与 VSM mip 已可用（25-PointLightShadowApp）；按格式自动生成能力已在 G-25 落地 | 普通纹理运行时 `generateMips()` 未开放（G-04）；`25-PointLightShadowApp` 监控屏幕未做；无阴影回退跨后端待实测 |
 | CSM / 反射探针 / IBL | ⚠️ 反射探针与 Cube 缩放已有场景验收（31-ReflectionProbeApp，D3D11 / GL4），blit 状态隔离与提交时快照见 G-23（已修复）；blit 格式与多 mip 限制已在 G-25 落地 | `CascadedShadowApp` 与分层渲染验证未做 |
-| SSAO / SSR / TAA / 运动模糊 / Hi-Z | ✅ Hi-Z 硬件 Min/Max 归约与子资源拷贝可用（32-HiZOcclusionApp，D3D11 / GL4）；⚠️ SSAO / SSR / TAA 待实现 | 缺效果管线实现 |
+| SSAO / SSR / TAA / 运动模糊 / Hi-Z | ✅ Hi-Z 硬件 Min/Max 归约与子资源拷贝可用（32-HiZOcclusionApp，D3D11 / GL4）；⚠️ SSAO / SSR / TAA 待实现 | 缺效果管线实现；`32-HiZOcclusionApp` `scheduleReadbacks()` 触发时机落在帧外导致 11 项读回 SKIP，待修 |
 | 延迟渲染 G-Buffer | ⚠️ 已支持 MRT、附件校验（G-21）、按附件清颜色（G-16）与 blit 状态恢复（G-23） | 缺延迟管线 |
-| 软粒子、贴花（边测深度边采样深度） | ✅ 可用（D3D11、GL4） | — |
-| GPU 性能分析、RenderDoc 分组、遮挡剔除原语 | ✅ D3D11 / GL4 可用，Core 已利用历史可见性 | G-08 缺抓帧记录；G-13 旧版耗时不可直接套用 |
-| 字体 / 图集 / 流式纹理 CPU 更新 | ⚠️ G-15 常用格式与行距已有验证；RGB24 创建 / 更新 / 读回已在 G-25 做 3↔4 字节转换 | 流式驻留控制见 G-20 |
-| 离屏 MSAA RT 直接采样 | ✅ 可用（37-MSAAResolveApp、20-ComputeApp K45，D3D11 / GL4） | GLES3 代码已同步但本机未编译未运行；深度 MSAA 不走颜色 Resolve 路径 |
-| 大场景深度精度（Reversed-Z） | ✅ 可用（33-ReversedZApp，D3D11 / GL4；Vulkan / GLES3 / Metal 已实现） | — |
+| 软粒子、贴花（边测深度边采样深度） | ✅ 可用（D3D11、GL4） | 窗口自带深度不支持只读 |
+| GPU 性能分析、RenderDoc 分组、遮挡剔除原语 | ✅ D3D11 / GL4 可用，Core 已利用历史可见性 | G-08 缺 RenderDoc 抓帧记录且着色器/采样器/状态对象无调试名；`26-OcclusionCullingApp` 缺运行时性能面板且存在直引 `T3DForwardRenderPipeline.h` 偏差；`PassInstance` 未接入 G-13 常量缓冲子偏移分配器 |
+| 字体 / 图集 / 流式纹理 CPU 更新 | ⚠️ G-15 常用格式与行距已有验证；RGB24 创建 / 更新 / 读回已在 G-25 做 3↔4 字节转换 | RmlUi（`T3DRmlRenderInterface`）/ 字体图集尚未迁移至 `Texture::update()`；流式驻留控制见 G-20 |
+| 离屏 MSAA RT 直接采样 | ✅ 可用（37-MSAAResolveApp、20-ComputeApp K45，D3D11 / GL4） | 单线程模式未重跑；深度 MSAA 不走颜色 Resolve 路径 |
+| 大场景深度精度（Reversed-Z） | ✅ 可用（33-ReversedZApp，D3D11 / GL4） | — |
 | 显存 / 带宽效率 | ⚠️ BC 已可用 | 移动端 ETC2 / ASTC 见 GAP-10；显存预算查询见 G-20 |
-| 设备丢失 / 驱动重置 | ⚠️ D3D11 / GL4 检测与 Core 上报均已实现（GL4 已核对 WGL 扩展与 `GL_LOSE_CONTEXT_ON_RESET` 一致策略并实机验证） | K39 覆盖健康态与 Mock，未覆盖受控环境真实 TDR 重置；在线重建另立专题（G-17） |
+| 设备丢失 / 驱动重置 | ⚠️ D3D11 / GL4 检测与 Core 上报均已实现（GL4 已核对 WGL 扩展与 `GL_LOSE_CONTEXT_ON_RESET` 一致策略并实机验证） | K39 覆盖健康态与 Mock，未覆盖受控环境真实 TDR 重置；GL4 Linux GLX 路径待验证；在线重建另立专题（G-17） |
 
 ---
 
@@ -113,6 +113,7 @@
 | **实现** | `RenderTexture::generateMips()` 转发 `RHIContext::generateMips(PixelBuffer *)`。`checkGenerateMips` 要求有效 RHI 资源、渲染纹理、`kGPUGenerateMips`、`mipmaps > 1` 以及格式具备 `kFormatSupportGenerateMips`。`checkRenderTextureLayout` 要求非深度、可过滤且可作 RT，请求自动 mip 时还要求该格式能力位 |
 | **后端** | D3D11 创建时设置 `D3D11_BIND_RENDER_TARGET`、`D3D11_BIND_SHADER_RESOURCE` 和 `D3D11_RESOURCE_MISC_GENERATE_MIPS`，对整链 SRV 调用 `GenerateMips`；GL4 用 `glGenerateTextureMipmap`；Vulkan 在 render pass 外逐级 `vkCmdBlitImage`；GLES3 / Metal 当前拒绝多级 RT 和生成请求 |
 | **历史验证** | `25-PointLightShadowApp` 的六面 VSM 与 `31-ReflectionProbeApp` 的探针 mip 链覆盖 D3D11 / GL4 常用路径，不代表所有格式、普通纹理和 resize 均已验收 |
+| **待做** | 开放普通非 RT `Texture` / `PixelBuffer` 的运行时 `generateMips()` 接口（放宽 `checkGenerateMips` 的 `isRenderTexture()` 限制并补齐 D3D11 / GL4 创建标志与格式能力校验）；补齐 `25-PointLightShadowApp` 的监控屏幕逐帧动态 mip 检查点 |
 | **原状** | D3D11 后端没有调用 `GenerateMips`，也没有设置 `D3D11_RESOURCE_MISC_GENERATE_MIPS`。运行时纹理的 mip 只能靠离线工具预先生成 |
 | **原影响** | 渲染纹理、运行时生成的纹理（程序化纹理、RmlUi 动态纹理、反射探针）没有 mip，远处采样出现闪烁和锯齿，IBL 预过滤也无从谈起 |
 | **原目标** | 通过统一 RHI 接口为具备渲染目标、着色器读取和自动 mip 生成能力的纹理生成 mip 链 |
@@ -275,7 +276,7 @@
 | **状态** | ⚠️ D3D11 / GL4 常用格式及非紧凑行距已有验证；RGB24 上传 / 读回布局已在 G-25 转换。普通更新不代表任意流式 mip 均可安全采样 |
 | **实现** | 1) **RHI 与上层接口**：`T3DRenderConstant.h` 新增 `TextureBox { x, y, z, width, height, depth; isFullSubresource(); }`（全 0 表示目标 mip / slice 的完整子资源）。`T3DRHIContext.h` 新增纯虚接口 `updateTexture(PixelBuffer *buffer, uint32_t mipLevel, uint32_t arraySlice, const TextureBox &box, const void *data, uint32_t rowPitch = 0, uint32_t depthPitch = 0)`，并明确 `writeBuffer` 仅支持线性缓冲，纹理必须走 `updateTexture()`；`PixelBuffer::update(...)` 与 `Texture::update(...)` 同步新增并转发到当前 `RHIContext::updateTexture`。 2) **Core 能力上收**（详见 [`Texture-Update-Core-And-Sample-Design-todo.md`](Texture-Update-Core-And-Sample-Design-todo.md)）：`Texture` / `TextureManager` 全部纹理类型（`Texture1D`/`Texture2D`/`Texture2DArray`/`Texture3D`/`Cubemap`/`CubemapArray`）统一透传 `Usage usage = Usage::kImmutable, uint32_t accMode = kCPUNone`，新增 `Texture::getUsage()` / `isUpdatable()` / `supportsPartialUpdate()` / `blitTo(...)` 与 `Agent::getRenderCapabilities()`，修复 `Texture3D` 像素缓冲创建与 1D/2D/3D 默认采样器补建；<br>3) **统一校验与数据打包**：`T3DRHICapabilities.h/.cpp` 新增 `TextureUpdateInfo`、`RHICapabilities::checkUpdateTexture()` 与 `packTextureUpdateData()`。统一拦截空指针、`Usage::kImmutable`、MSAA、深度/未知格式、`mipLevel`/`arraySlice` 越界、`TextureBox` 维度与边界越界、压缩纹理非 4×4 块对齐（起始坐标及非边界末尾必须为块大小整数倍）、以及 `rowPitch`/`depthPitch` 小于紧凑行/切片字节数的情况；并将调用方任意 `rowPitch`/`depthPitch` 源数据在入队前打包为紧凑拷贝缓冲，保证异步 RHI 线程安全；<br>4) **D3D11**：`writeBuffer` 显式拒绝 `kPixelBuffer1D/2D/3D/Cubemap`（返回 `T3D_ERR_D3D11_UNSUPPORTED_OPERATION`）。`updateTexture` 在 `Usage::kDynamic && (CPUAccess & kCPUWrite)` 且 `mipLevel != 0 \|\| arraySlice != 0 \|\| !isFullSubresource` 时直接拒绝（`Map(WRITE_DISCARD)` 语义限制）；在 RHI 线程分别处理：`D3D11_USAGE_DYNAMIC` / `STAGING` 走 `Map(WRITE_DISCARD / WRITE)` 并按 `mapped.RowPitch` 逐行、`mapped.DepthPitch` 逐片拷贝；`D3D11_USAGE_DEFAULT` 走 `UpdateSubresource`（整张传 `nullptr`，局部传块对齐 `D3D11_BOX`）；<br>5) **GL4**：`writeBuffer` 移除原纹理分支，改为拒绝纹理并返回 `T3D_ERR_GL4_UNSUPPORTED_OPERATION`；`updateTexture` 临时设置 `GL_UNPACK_ALIGNMENT = 1`，对非 immutable 且缺失对应 mip 存储的纹理先用 `glTexImage*` 分配，再按 target 上传：`GL_TEXTURE_1D/1D_ARRAY/2D/2D_ARRAY/3D/CUBE_MAP_ARRAY` 走 `glTextureSubImage*` / `glCompressedTextureSubImage*`，`GL_TEXTURE_CUBE_MAP` 走 `glTexSubImage2D` / `glCompressedTexSubImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + arraySlice, ...)`，必要时提升 `GL_TEXTURE_MAX_LEVEL`；<br>6) **Vulkan / GLES3 / Metal / Console / Null**：实际渲染后端与占位接口需分开统计。Vulkan 创建 host-visible staging buffer 并通过 `beginSingleTimeCommands()` + `TRANSFER_DST_OPTIMAL` barrier + `vkCmdCopyBufferToImage` 上传 2D/Array/Cubemap（render pass 内及 1D/3D 返回错误）；GLES3 用 `glTexSubImage2D/3D` 上传（带 BGRA R/B 交换，拒绝压缩纹理与非 Cube 数组）；Metal 调 `replaceRegion:mipmapLevel:slice:withBytes:bytesPerRow:bytesPerImage:`；D3D11 / GL4 Console 的 `updateTexture` 为成功空操作，Metal Console 返回不支持；不能计为 GPU 上传。 |
 | **历史验证** | `T3DCore`、`T3DCoreEditor`、`D3D11Renderer`、`D3D11RendererConsole`、`GL4Renderer`、`GL4RendererConsole`、`VKRenderer`、`VKRendererConsole`、`NullRenderer`、`06-TextureApp`、`24-SRGBApp`、`29-TextureUpdateApp`、`20-ComputeApp` Debug 编译通过。独立可视化验证 Sample `29-TextureUpdateApp`（见 §7.2 / §7.3，零直调 `RHIContext`）在 D3D11 与 GL4 实机运行并截图验收 6 个动态展台渲染一致，且启动第 2 帧引擎层自检全绿（D3D11 `PASS=18, FAIL=0, SKIP=0`；GL4 `PASS=17, FAIL=0, SKIP=0`）：覆盖 6 个展台（Booth 1 `kDynamic \| kCPUWrite` 61×37 `rowPitch=300` 经 `blitTo` 读回；Booth 2 `kStatic` 2D mip 0/1 局部 + 非紧凑 `rowPitch`；Booth 3 `kStatic` BC3 mip 0/1 块对齐局部；Booth 4 `Texture2DArray` 3 层多 mip；Booth 5 `Texture3D` 32×32×16 自定义 `rowPitch`/`depthPitch`；Booth 6 `Cubemap` face 4 mip 0 局部 + face 2 mip 1 整面）+ 读回冒烟（含 `kCPUNone` 拒绝与 consumed handle）+ 引擎层负向校验（`kImmutable`、`kDynamic` 局部盒、越界/过小 `rowPitch`、BC3 未对齐）均 `mismatched=0`。纯 RHI 负向契约（含 `writeBuffer` 拒绝 `PixelBuffer`）已归位 `20-ComputeApp` 的 `K37 texture update RHI contract`，D3D11 与 GL4 均 `36 passed, 0 failed, 0 skipped`；`06-TextureApp` 已还原为加载 `blocks.ttex` 显示立方体的最小示例并验证正常运行。 |
-| **待做** | Vulkan 仅编译通过未运行验证（且暂未实现 1D/3D 纹理更新）；GLES3 与 Metal 本机未编译、未运行；上层系统（如 RmlUi 动态纹理、字体图集、流式加载）按需逐步迁移至 `Texture::update()` |
+| **待做** | Vulkan 仅编译通过未运行验证（且暂未实现 1D/3D 纹理更新）；GLES3 与 Metal 本机未编译、未运行；上层系统（如 `T3DRmlRenderInterface` 动态纹理、字体图集、流式加载）尚未迁移至 `Texture::update()` |
 | **原状** | `RHIContext::writeBuffer` 的 D3D11 实现对所有资源统一做 `Map(子资源 0)` + 一次 `memcpy`（`D3D11Context::writeBuffer`）。`T3DD3D11Mapping` 注释写明 `kStatic` 的 CPU 写应走 `UpdateSubresource`，但整个 D3D11 后端没有调用 `UpdateSubresource` |
 | **缺少 / 问题** | 1) **不按 `RowPitch` 逐行拷贝**：宽度未按硬件行距对齐的动态纹理会错行； 2) 只能整张写 mip 0，不能更新子矩形、其它 mip 或数组层； 3) 要求目标是 `Usage::kDynamic`，`kStatic` 纹理写不进去； 4) 没有「纹理局部更新」专用接口 |
 | **原影响** | 字体图集增量更新、纹理流式按 mip 上传、虚拟纹理页更新、RmlUi 动态纹理、程序化纹理局部刷新都不可靠或不可用 |
@@ -528,8 +529,8 @@
 | P1-1b | G-17 | ✅ GL4 重置通知策略与能力判断已修复（D3D11 / GL4 单线程与 RHI 线程双模式验证；真实受控 TDR 与在线重建另立专题） | `20-ComputeApp` K39（42/42 × 单/多线程 × D3D11/GL4）、GL4 dummy/window 实测 `GL_LOSE_CONTEXT_ON_RESET` 一致性、`29-TextureUpdateApp`（GL4 17/17） |
 | P1-2 | G-25 | ✅ 已完成（D3D11 / GL4 RHI 线程模式验证；单线程与 Vulkan / GLES3 / Metal 未实机跑） | `20-ComputeApp` K44（43/43 × D3D11/GL4）、`29-TextureUpdateApp`（D3D11 18/18、GL4 17/17）、`25-PointLightShadowApp`、`32-HiZOcclusionApp`（提交/负向 11 PASS，读回因 map 时序 SKIP） |
 | P1-3 | G-24 | ✅ 已完成（D3D11 / GL4 RHI 线程模式验证；GLES3 代码已同步但未编未跑，单线程与 Vulkan / Metal 未实机跑） | `20-ComputeApp` K45（44/44 × D3D11/GL4）、`37-MSAAResolveApp`（6/6 + 双后端截图验收）、`19-PostProcessingApp`、`23-HDRApp` |
-| 按需 | G-20、既有未完项 | 保守光栅化等七项分别决策；另保留 sRGB 输出、HDRI / BC6H、SampleMask、普通纹理 mip | `CascadedShadowApp`、RenderDoc 记录、跨后端降级仍待补验 |
-| 调研 | G-26、G-27 | 先整理现有语义、收益与未覆盖场景，再决定是否立项 | 不以调研候选阻塞已确认的问题 |
+| 按需 | G-20、既有未完项 | 保守光栅化等七项分别决策；另保留 sRGB 输出、HDRI / BC6H、SampleMask、普通纹理 mip、GL4 剩余缺口与工具链/Sample 残余项（**逐项实现优先级排期见 §8**） | `CascadedShadowApp`、RenderDoc 记录、单线程模式回归与 Sample 修复仍待补验 |
+| 调研 | G-26、G-27 | 先整理现有语义、收益与未覆盖场景，再决定是否立项（见 §8 P3） | 不以调研候选阻塞已确认的问题 |
 
 **关闭条件**：记录实际提交、后端、线程模式、通过 / 跳过 / 未验证范围及剩余限制。已有 Sample 仅作回归基线；新增可视化能力仍按 §7.1 独立建样例，纯底层负向契约单独验证。
 
@@ -722,7 +723,7 @@
 
 调试分组本身不产生画面，这一项以 RenderDoc 截图作为验证记录。
 
-**当前进度（G-07、G-08、G-09 窗口 MSAA、G-13）**：`26-OcclusionCullingApp` 建立标准场景并调用 `Camera::setOcclusionCullingEnabled(true)`。`OcclusionCuller` 在 Core 内利用历史可见性分类、代理查询和条件渲染，并管理环形常量缓冲；使用 `supportsConstantBufferNoOverwrite` 决定写入策略。默认开启 GPU profiling，`--no-gpu-profiling` 可禁用；穿帮验证默认关闭，需 `--check-culling`。运行时性能面板与 RenderDoc 截图待补。
+**当前进度（G-07、G-08、G-09 窗口 MSAA、G-13）**：`26-OcclusionCullingApp` 建立标准场景并调用 `Camera::setOcclusionCullingEnabled(true)`。`OcclusionCuller` 在 Core 内利用历史可见性分类、代理查询和条件渲染，并管理环形常量缓冲；使用 `supportsConstantBufferNoOverwrite` 决定写入策略。默认开启 GPU profiling，`--no-gpu-profiling` 可禁用；穿帮验证默认关闭，需 `--check-culling`。**2027-01-01 复查待补**：① 画面角落的运行时 GPU 性能面板（`UISystem::createCanvas` + `UICanvas::setValue`）尚未实现，目前仅日志输出；② RenderDoc 抓帧截图记录待补；③ `OcclusionCullingBehaviour.cpp` 仍直接 `#include "Render/T3DForwardRenderPipeline.h"` 并 `dynamic_cast<ForwardRenderPipeline *>` 强转具体管线子类（且零散包含 Core 内部子头），违背 §7.1 第 11 条与统一包含规则，需通过 `RenderPipeline` 抽象门面清理。
 
 当前实现及性能基线见 [管线遮挡剔除设计](Pipeline-OcclusionCulling-Design-todo.md) 与 [性能优化记录](OcclusionCullingApp-Performance-Optimization-Plan-todo.md)。旧版同帧对比不覆盖 G-13 的低能力设备或 G-23 的 blit 状态恢复。
 
@@ -761,7 +762,7 @@
 | 彩色玻璃窗（G-10） | 透过红色玻璃看到的后方物体偏红，透过蓝色玻璃偏蓝 | 所有玻璃只是整体变暗，没有颜色倾向，说明双源混合没生效 |
 | 展柜淡出（G-10） | 相机靠近时展柜玻璃平滑淡出，离开时淡入 | 展柜玻璃突然出现或消失，或者始终不变 |
 
-**当前进度（G-10、G-11、G-12）**：已按 [Pipeline OIT 设计](Pipeline-OIT-Design-todo.md) 迁至标准场景与原生 PPLL。`Camera::setTransparentMode` 选择链表或排序透明，管线负责清头指针、构建和合成；酒瓶与托盘玻璃共用 PPLL 材质。彩窗按能力选择双源或乘法回退，展柜由 `Material::setBlendConstant` 控制。可按 `O` 切换透明模式、`P` 暂停、`B` 切换动态合批。G-16 已独立拆出。
+**当前进度（G-10、G-11、G-12）**：已按 [Pipeline OIT 设计](Pipeline-OIT-Design-todo.md) 迁至标准场景与原生 PPLL。`Camera::setTransparentMode` 选择链表或排序透明，管线负责清头指针、构建和合成；酒瓶与托盘玻璃共用 PPLL 材质。彩窗按能力选择双源或乘法回退，展柜由 `Material::setBlendConstant` 控制。可按 `O` 切换透明模式、`P` 暂停、`B` 切换动态合批。G-16 已独立拆出。**2027-01-01 复查待补**：`OITApp::applicationDidFinishLaunching` 在必需 shader 为空时仍直接返回 `T3D_ERR_RES_LOAD_FAILED` 退出，尚未按 §7.1 第 8 条补齐缺 shader 时退回基础场景的安全降级路径。
 
 <details>
 <summary>迁移前的 OIT 裸绘实现与历史验收（不作为当前 Sample 的调用示例）</summary>
@@ -817,7 +818,7 @@
 | 穿梭无人机遮挡与动态连续性 | 4 架发光无人机在集装箱与龙门吊间连续穿梭，被挡住时正确消失、擦过边缘时 Hi-Z 轮廓响应同步变化 | 无人机静止、穿透遮挡，或深度同步滞后产生错位重影 |
 | 跨后端一致性与降级路径 | D3D11 与 GL4 主画面、轮廓光、双路巨幕及底栏三联态势条方向与观感完全一致；不支持硬件 Min/Max 时自动回退 4-tap SW 归约且不黑屏 | GL4 大屏画面倒置、矩阵炸裂，或无能力后端黑屏崩溃 |
 
-**当前进度（覆盖 G-19）**：`source/Samples/32-HiZOcclusionApp` 已实现并接入 `source/Samples/CMakeLists.txt`，D3D11 与 GL4 实机运行（~90 FPS）并人眼截图验收上述 4 项检查点全部成立且双后端画面像素级一致；第 3 帧触发、第 5 帧完成 23 项读回与负向契约自检，D3D11 与 GL4 均 `PASS=23, FAIL=0, SKIP=0`（全部 `mode=HW_MINMAX`，4×4→2×2 精确浮点值误差 `0.00000`，场景 Hi-Z `mip 2` `violations=0, edgeTexels=428, peakSpread=0.752`，全部子资源/多 mip/2DArray/同资源跨 slice/Cubemap 单面/BC3 块对齐拷贝 `mismatched=0`）。
+**当前进度（覆盖 G-19）**：`source/Samples/32-HiZOcclusionApp` 已实现并接入 `source/Samples/CMakeLists.txt`，D3D11 与 GL4 实机运行（~90 FPS）并人眼截图验收上述 4 项检查点全部成立且双后端画面像素级一致；第 3 帧触发、第 5 帧完成 23 项读回与负向契约自检，D3D11 与 GL4 均 `PASS=23, FAIL=0, SKIP=0`（全部 `mode=HW_MINMAX`，4×4→2×2 精确浮点值误差 `0.00000`，场景 Hi-Z `mip 2` `violations=0, edgeTexels=428, peakSpread=0.752`，全部子资源/多 mip/2DArray/同资源跨 slice/Cubemap 单面/BC3 块对齐拷贝 `mismatched=0`）。**2027-01-01 复查待修**：`HiZOcclusionApp::onFrameTick` 当前由 `HiZHarborBehaviour::onUpdate()` 触发，导致 `scheduleReadbacks()` 里的 `map()` 落在 `beginRender` / `endRender` 之外（G-25 回归已观察到 11 项 GPU 读回因此 `SKIP`），需改为在渲染帧内安全点（如主相机 `onPostRender`）发起读回。
 
 #### `33-ReversedZApp`：高空海峡大桥与远山航空观测站（G-18）
 
@@ -929,6 +930,60 @@ Quaternius 的早期套件是 CC0，但较新的套件改用了自有许可证�
 2. **代码生成的网格放进公共库。** 在 `Samples/Common/SampleMeshes.cpp`（目前为空）里实现长方体（带平铺 UV）、高度场、旋转体、三棱柱等生成函数，各 Sample 共用，不要每个 Sample 各写一份 `SubMesh::create`。
 3. **只提交用到的文件。** 不把整个素材包压缩文件放进仓库，只提交实际用到的模型和贴图；贴图优先用 1K 分辨率，HDRI 优先用 1K 或 2K。
 4. **记录来源。** 每个第三方素材目录下放一个 `SOURCE.txt`，写明素材名、来源 URL、作者、许可证和下载日期，并保留素材包自带的许可证文件。CC0 虽然不要求署名，但来源要可追溯，方便以后核对或替换。
-5. **补 LFS 规则。** 为 `assets/samples/raw/` 下的 `*.fbx`、`*.png`、`*.jpg`、`*.hdr`、`*.exr` 增加 Git LFS 追踪规则，避免二进制资源直接进 Git 历史。转换后的 `.tmesh` / `.ttex` 和 bundle 是否也走 LFS，按体积再定。
+5. **补 LFS 规则。** 为 `assets/samples/raw/` 下的 `*.fbx`、`*.png`、`*.jpg`、`*.hdr`、`*.exr` 增加 Git LFS 追踪规则，避免二进制资源直接进 Git 历史（2027-01-01 复查：`.gitattributes` 当前仅追踪 `dll` / `lib` / `dylib` / `so`，尚未补充）。转换后的 `.tmesh` / `.ttex` 和 bundle 是否也走 LFS，按体积再定。
 6. **新 Sample 用自己的 bundle。** 新 Sample 的资源打进各自的 bundle 目录（如 `assets/samples/<AppName>/bundle`），不再往共享 bundle 里加，避免继续放大打包时间和并行构建冲突。
+
+---
+
+## 8. 剩余未实现项优先级排期清单（后续逐项实现）
+
+> **统计基准**：2027-01-01 文档与代码全量复查。
+>
+> **范围说明**：本清单涵盖 **Core / RHI / D3D11 / GL4 / 工具链 / Sample** 中按文档设计尚未实现或尚未闭环的全部项目，**不包含 Vulkan / Metal / GLES3 跨后端对齐项**（这些后端的差异与未验证项保留在各条目正文，另行安排）。
+>
+> 建议严格按 **P0 → P1 → P2 → P3** 顺序逐项推进；每完成一项后更新状态、补充实测记录与回归结果。
+
+### P0：现有缺陷修复、规范清理与回归闭环（改动小、先清历史债）
+
+| 顺序 | 状态 | 任务项 | 关联条目 | 具体范围与代码定位 | 验收目标 |
+|---|---|---|---|---|---|
+| `T-01` | ⬜ | 修复 `32-HiZOcclusionApp` GPU 读回触发时机 | G-19 / G-25 | 将 `HiZOcclusionApp::scheduleReadbacks()` 从 `HiZHarborBehaviour::onUpdate()` 触发迁移至渲染帧内安全回调（如主相机 `onPostRender`），确保 `map()` 严格落在 `beginRender` / `endRender` 之间 | D3D11 / GL4 下 `32-HiZOcclusionApp` 恢复 `PASS=23, FAIL=0, SKIP=0`（消除 11 项读回 `SKIP`） |
+| `T-02` | ⬜ | 清理 `26-OcclusionCullingApp` 的 §7.1 第 11 条规范偏差 | G-07 / G-08 | 通过 `RenderPipeline` 抽象门面暴露遮挡统计与 `GPUProfiler` 数据，移除 `OcclusionCullingBehaviour.cpp` 对 `Render/T3DForwardRenderPipeline.h` 的直接包含与 `dynamic_cast<ForwardRenderPipeline *>`（同步整理统一 `#include <Tiny3D.h>`） | 零直接包含 `T3DForwardRenderPipeline.h`，D3D11 / GL4 下 `--check-culling` 零回归 |
+| `T-03` | ⬜ | 补齐 `28-OITApp` 缺 Shader 安全降级 | G-10 / G-11 / §7.1-8 | 修改 `OITApp::applicationDidFinishLaunching` 在必需 shader 为空时不再直接返回 `T3D_ERR_RES_LOAD_FAILED` 退出，按 §7.1 第 8 条退回基础可见场景并打印诊断日志 | 缺失 OIT / 双源混合 shader 时不崩溃、不黑屏、正常渲染基础场景 |
+| `T-04` | ⬜ | 补齐单线程模式与 G-09 窗口边界实测 | G-09 / G-21 / G-24 / G-25 | 1) 在 `T3D_ENABLE_RHI_THREAD=0` 单线程模式下重跑 D3D11 / GL4 的 `20-ComputeApp`（K40 / K44 / K45）及 `37-MSAAResolveApp`；<br>2) 实测 D3D11 窗口作源 blit 缩放路径、独占全屏、`FLIP_SEQUENTIAL` / `DISCARD` 兜底分支 | 单线程全套 `44/44` 通过，窗口各边界路径无 DXGI / Debug Layer 警告 |
+
+### P1：现代渲染与画质核心闭环（直接支撑 PBR / HDR / 阴影 / 调试）
+
+| 顺序 | 状态 | 任务项 | 关联条目 | 具体范围与代码定位 | 验收目标 |
+|---|---|---|---|---|---|
+| `T-05` | ⬜ | **sRGB 后缓冲** + `23-HDRApp` sRGB / BC 贴图闭环 | G-02 / G-09 | 1) `RenderWindowDesc` 新增 sRGB 后缓冲开关；<br>2) D3D11 Flip 模型下 RTV 使用 `*_UNORM_SRGB` 视图（MSAA 离屏颜色缓冲直接建 sRGB），GL4 选择 sRGB 像素格式并在默认帧缓冲同步开启 `GL_FRAMEBUFFER_SRGB`；<br>3) 将 `23-HDRApp` 场景贴图（砖墙、路面、招牌）从程序生成 `E_PF_B8G8R8A8` 切至 sRGB + BC1/BC7 纹理并接入 sRGB 后缓冲 | `23-HDRApp` 与 `24-SRGBApp` 在 D3D11 / GL4 上伽马与线性空间转换一致，无过灰/过暗与块错位 |
+| `T-06` | ⬜ | 新建 **`CascadedShadowApp`** 验证 `TT_2D_ARRAY` 与分层渲染 | G-03 / §7.2 | 新建纯 Core 门面驱动的山地森林场景 Sample，使用 4 级 CSM 深度纹理数组（`TT_2D_ARRAY`）与 GS `SV_RenderTargetArrayIndex` 单 Pass 分层渲染 | D3D11 / GL4 实机通过近/远阴影、级联过渡、太阳移动与分层渲染验收，零 Debug Layer / GL Error |
+| `T-07` | ⬜ | **HDRI 浮点源导入（`.hdr` / `.exr`）与 BC6H 离线编码** | G-01 / G-02 | 1) 扩展 `T3DFreeImageCodec.cpp` 支持 `.hdr` / `.exr` 浮点解码（输出 `R16G16B16A16_FLOAT` / `R32G32B32A32_FLOAT`）；<br>2) 扩展 `ImageConverter`（`imgconv`）与 `T3DBlockCompressor` 支持 `BC6H_UF16` / `BC6H_SF16` 编码及浮点 mip 链生成 | `.hdr` / `.exr` 可经 `imgconv` 转成浮点或 BC6H `.ttex`，在 D3D11 / GL4 正常加载采样且高动态亮度不截断 |
+| `T-08` | ⬜ | **普通纹理运行时 `generateMips()`** + `25-PointLightShadowApp` 监控屏幕 | G-04 / §7.3 | 1) 放宽 `RHICapabilities::checkGenerateMips` 对 `isRenderTexture()` 的硬限制，为普通非 RT `Texture` / `PixelBuffer` 开放 `generateMips()`（D3D11 补齐 `D3D11_BIND_RENDER_TARGET \| D3D11_RESOURCE_MISC_GENERATE_MIPS` 与 `kFormatSupportGenerateMips` 校验，GL4 走 `glGenerateTextureMipmap`）；<br>2) 在 `25-PointLightShadowApp` 补齐墙面“监控屏幕”相机及其逐帧动态 mip 更新检查点 | 普通纹理运行时生成 mip 在 D3D11 / GL4 读回通过；监控屏幕远/斜视角无闪烁摩尔纹且随物体同步更新 |
+| `T-09` | ⬜ | **调试名全覆盖 + `26-OcclusionCullingApp` 运行时 GPU 性能面板 + RenderDoc 抓帧记录** | G-07 / G-08 / §7.3 | 1) 补齐 D3D11 / GL4 中 Shader、Sampler、BlendState、DepthStencilState、RasterizerState 对象的 `setDebugName`；<br>2) 在 `26-OcclusionCullingApp` 通过 Core `UISystem::createCanvas` + `UICanvas::setValue` 实现画面角落 GPU 性能面板；<br>3) 在 D3D11 / GL4 下用 RenderDoc 抓帧并记录事件树与资源命名截图 | 性能面板实时显示各 Pass 耗时与可见数；RenderDoc 事件树按管线分组且全部资源/状态均有可读调试名 |
+
+### P2：RHI 能力补齐（G-10 / G-13 / G-15 / G-20）、GL4/D3D11 残余缺口与工具链收口
+
+| 顺序 | 状态 | 任务项 | 关联条目 | 具体范围与代码定位 | 验收目标 |
+|---|---|---|---|---|---|
+| `T-10` | ⬜ | **`SampleMask` 支持** | G-10 | 在 `BlendDesc` 或 `RHIContext` 暴露 `SampleMask`（默认 `0xFFFFFFFF`）；D3D11 移除 `OMSetBlendState` 中的硬编码 `0xFFFFFFFF`，GL4 接入 `GL_SAMPLE_MASK` / `glSampleMaski` | D3D11 / GL4 上 MSAA 采样掩码生效且默认状态零回归 |
+| `T-11` | ⬜ | **独立动态 `StencilRef`** | G-20 | `RHIContext` 新增 `setStencilRef(uint32_t ref)` 动态状态（保留 `DepthStencilDesc::StencilRef` 兼容默认），D3D11 与 GL4 支持同状态对象复用不同模板参考值 | 单一 `DepthStencilState` 连续绘制不同 `StencilRef` 读回精确通过 |
+| `T-12` | ⬜ | **Typed UAV Load 按格式探测** | G-20 | `PixelFormatSupportFlags` 新增 `kFormatSupportTypedUAVLoad`；D3D11 查 `D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD`，GL4 按驱动 `imageLoad` 格式支持填表并打印日志 | 能力表准确区分只写 UAV 与支持 Typed Load 的 UAV 格式（如 `R32_FLOAT` / `RGBA8` 等） |
+| `T-13` | ⬜ | **深度格式 GPU 读回** | G-20 | 放开 D3D11 / GL4 `map(RenderBuffer *, ReadbackRegion)` 对深度纹理的限制（明确 `D32_FLOAT` / `D24_UNORM_S8_UINT` / `D16_UNORM` 读回布局契约与非法格式拒绝） | D3D11 / GL4 深度 RT 异步读回值与预期深度一致，含 Reversed-Z 覆盖 |
+| `T-14` | ⬜ | **多视口 / 多裁剪矩形** | G-20 | `RHIContext` 新增 `setViewports(...)` / `setScissorRects(...)` 与 `maxViewports` 能力位；D3D11 接入 `RSSetViewports` / `RSSetScissorRects`，GL4 接入 `glViewportArrayv` / `glScissorArrayv` | D3D11 / GL4 配合 GS `SV_ViewportArrayIndex` 单次绘制输出至多个视口读回通过 |
+| `T-15` | ⬜ | **保守光栅化（`RasterizerDesc::Conservative`）** | G-20 | `RHICapabilities` 新增保守光栅化能力位；D3D11 通过 `ID3D11Device3` + `D3D11_FEATURE_D3D11_OPTIONS2::ConservativeRasterizationTier` + `CreateRasterizerState2` 实现，GL4 按 `GL_NV_conservative_raster` / `GL_INTEL_conservative_rasterization` 探测；**不支持时明确报错拒绝，禁止静默忽略** | 支持硬件上亚像素三角形覆盖正确；不支持硬件上 `createRasterizerState` 返回 `nullptr` 并打 error |
+| `T-16` | ⬜ | **显存预算查询** | G-20 | 在 RHI / `Agent` 暴露统一显存预算结构与查询接口；D3D11 接入 `IDXGIAdapter3::QueryVideoMemoryInfo`，GL4 按 `GL_NVX_gpu_memory_info` / `GL_ATI_meminfo` 探测或返回不支持 | D3D11 正常返回预算与当前占用字节数，不支持时明确返回不可用状态 |
+| `T-17` | ⬜ | **流式纹理驻留控制（`SetResourceMinLOD`）** | G-20 / G-15 | RHI / `Texture` 新增最小常驻 mip 设置（D3D11 `SetResourceMinLOD` / GL4 `GL_TEXTURE_BASE_LEVEL`），明确跳级上传期间未初始化中间 mip 的采样保护契约 | 动态升降 MinLOD 时采样清晰度按级平滑切换且不采样未初始化脏 mip |
+| `T-18` | ⬜ | **GL4 与 D3D11 后端零散缺口补齐** | G-02 / G-12 / G-17 | 1) **GL4**：基于 `glTextureView` 线性视图别名支持 sRGB UAV；补齐 GL4 压缩纹理缩放 / 跨格式 blit；验证 Linux GLX robustness 降级路径；<br>2) **D3D11**：为资源型 `PixelBufferCubemap` 补齐默认 UAV，使 `clearUnorderedAccess` 可直接作用 | `24-SRGBApp` 在 GL4 上由 `7 PASS / 1 SKIP` 提升为 `8/8 PASS`；GL4 压缩 blit 与 D3D11 Cubemap UAV 清除通过 |
+| `T-19` | ⬜ | **材质系统 CB 子偏移分配器 & 上层迁移 `Texture::update()`** | G-13 / G-15 | 1) `PassInstance` 接入帧级环形动态常量缓冲子偏移分配器，替代当前全缓冲 `ConstantBufferRanges()` 绑定；<br>2) 将 RmlUi（`T3DRmlRenderInterface`）动态纹理、字体图集等增量更新路径迁至 `Texture::update()` | 多物体同材质渲染 CPU 绑定开销下降且无串色；RmlUi 动态纹理更新无错行与泄漏 |
+| `T-20` | ⬜ | **工具链与 Sample 公共资产收口** | G-10 / G-11 / §7.5 | 1) 排查 `scc` 编译内置 `Skybox-Cubemap.shader` 失败的既有问题，并验证 `scc` 路径下双源混合 `SV_Target1` 跨编译与 PS UAV 反射绑定；<br>2) 充实 `source/Samples/Common/SampleMeshes.cpp` 公共几何生成库（长方体平铺 UV、高度场、旋转体、三棱柱等）；<br>3) 更新 `.gitattributes` 为 `assets/samples/raw/` 下 `*.fbx` / `*.png` / `*.jpg` / `*.hdr` / `*.exr` 增加 Git LFS 追踪规则；按需推进 CC0 导入试验与新 Sample 独立 bundle | `scc` 双源混合与 PS UAV 离线编译及运行通过；`SampleMeshes.cpp` 可被新 Sample 复用；`.gitattributes` LFS 规则就绪 |
+
+### P3：架构级调研与长期专题（先调研评估再立项）
+
+| 顺序 | 状态 | 任务项 | 关联条目 | 具体范围与决策前提 | 产出 / 验收目标 |
+|---|---|---|---|---|---|
+| `T-21` | 🔍 | **G-26 调研**：Render Pass 附件 Load / Store / Discard 语义 | G-26 | 盘点 `RHIContext::beginPass()`、相机清屏、多相机共享深度及临时 RT 的保留/丢弃语义，评估是否需要扩展 `beginPass` 参数 | 输出调研结论与收益评估；立项后另定颜色/深度/模板验收场景 |
+| `T-22` | 🔍 | **G-27 调研**：GPU 完成通知（Fence）与资源延迟回收生命周期 | G-27 | 梳理 CPU 提交、RHI 线程执行结束、GPU 访问完成三阶段边界，核对 `waitRHIBatch`、`ReadbackHandle`、查询轮询、staging 池与 resize 旧对象释放时机 | 输出所有权与释放时机审计报告，明确是否引入统一 fence / 延迟回收机制 |
+| `T-23` | ⬜ | **G-17 专项**：真实受控环境 TDR 验证 & 设备丢失在线重建 | G-17 | 1) 在受控测试机上触发真实驱动重置 / TDR 实测 D3D11 / GL4 首次捕获与干净退出；<br>2) 单独设计设备与全部 GPU 资源的在线重建机制（不阻塞现有退出策略） | 真实 TDR 完整捕获首因且不崩溃；在线重建专题单独验收 |
+| `T-24` | ⬜ | **G-22 / G-24 延伸专题**：非纹理缓冲异步失败传播 & 深度 MSAA 采样 | G-22 / G-24 | 1) 将 G-22 的 `CreationState` 异步失败传播扩展至 VB / IB / CB / StructuredBuffer；<br>2) 评估并设计深度 MSAA 采样（`Texture2DMS`）或自定义深度归约（Min/Max Depth Resolve） | 线性缓冲异步失败全链路拦截不崩溃；深度 MSAA 语义清晰且双后端一致 |
 
